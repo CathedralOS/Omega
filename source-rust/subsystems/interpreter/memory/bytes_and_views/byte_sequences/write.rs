@@ -1,0 +1,386 @@
+use semantic_vocabulary::{IntegerSign, IntegerType, PlaceId, ValueId};
+use terminal_psi::{
+    Operation, OperationKind, OperationResult, StructuralAccess, StructuralArgument,
+    StructuralMultiplicity,
+};
+
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::StructuralByteSequenceRuntimeField;
+use crate::engine::custody::whole_path_discard;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::binding::{ByteOwnerHome, ByteSequenceBinding};
+use terminal_semantics::descriptor_results::result_access;
+use terminal_semantics::view_descriptor_parameter;
+
+pub(crate) enum MutableByteSequenceStorage {
+    Owned(ByteOwnerHome),
+    Field(StructuralByteSequenceRuntimeField),
+    Array {
+        backing: crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage,
+        offset: u64,
+    },
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn mutable_byte_sequence_storage(
+        &self,
+        place: PlaceId,
+    ) -> Result<(MutableByteSequenceStorage, u64), TerminalInterpretError> {
+        let machine = self.program.machine(self.current_machine)?;
+        let result = machine
+            .structural_place(place)
+            .and_then(|declaration| declaration.kind.as_operation_result());
+        let owned_type = machine
+            .structural_parameter(place)
+            .filter(|parameter| parameter.access == StructuralAccess::Owned)
+            .map(|parameter| parameter.structural_type)
+            .or_else(|| result.map(|(_, structural_type)| structural_type));
+        if owned_type.is_some_and(|structural_type| {
+            self.structural_types()
+                .get(&structural_type)
+                .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
+        }) {
+            return self.owned_byte_sequence_storage(place);
+        }
+        let (structural_type, qualifications, projected_qualifications) =
+            if let Some((producer, structural_type)) = result {
+                let operation = machine.operation(producer).ok_or(malformed())?;
+                let result = operation.result.structural().ok_or(malformed())?;
+                if result_access(self.structural_types().values(), result)
+                    != Some(StructuralAccess::MutableBorrow)
+                    || result.place != place
+                    || result.structural_type != structural_type
+                    || result.multiplicity != StructuralMultiplicity::Affine
+                    || !result.qualification_establishments.is_empty()
+                    || !result.claims.is_empty()
+                    || !self
+                        .live_affine_frontier
+                        .contains(&whole_path_discard(place, structural_type))
+                {
+                    return Err(malformed());
+                }
+                (
+                    structural_type,
+                    &result.qualifications,
+                    &result.projected_qualifications,
+                )
+            } else {
+                let parameter = machine.structural_parameter(place).ok_or(malformed())?;
+                if parameter.access != StructuralAccess::MutableBorrow
+                    || (parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        && !view_descriptor_parameter(parameter, self.structural_types().values()))
+                {
+                    return Err(malformed());
+                }
+                (
+                    parameter.structural_type,
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                )
+            };
+        let bounded_owner = self
+            .structural_types()
+            .get(&structural_type)
+            .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence());
+        if terminal_semantics::byte_qualification_predicates_in(
+            self.program.catalogs.types.structural_domains.iter(),
+            structural_type,
+            qualifications,
+        )
+        .is_none()
+            || !projected_qualifications.is_empty()
+            || crate::engine::custody::place_is_claimed(&self.live_claims, place)
+        {
+            return Err(malformed());
+        }
+        let value = self.structural_value(place)?;
+        if value.structural_type != structural_type
+            || !matches!(self.structural_types().get(&structural_type), Some(declaration)
+                    if declaration.shape.is_borrowed_byte_carrier() || bounded_owner)
+        {
+            return Err(malformed());
+        }
+        let argument = StructuralArgument::whole(place, StructuralAccess::MutableBorrow);
+        let binding = &self.byte_descriptor_binding(&argument, value)?;
+        binding.validate_mutable_referent(self, value)?;
+        if let ByteSequenceBinding::MutableArray {
+            array,
+            array_type,
+            offset,
+            length: window_length,
+            ..
+        } = binding
+        {
+            let length = self
+                .checked_byte_array_extent(array, *array_type)
+                .ok_or(malformed())?;
+            if self.stored_byte_array_length(array)? as u128 != u128::from(length) {
+                return Err(malformed());
+            }
+            return Ok((
+                MutableByteSequenceStorage::Array {
+                    backing: array.clone(),
+                    offset: *offset,
+                },
+                *window_length,
+            ));
+        }
+        let storage = match binding {
+            ByteSequenceBinding::MutableField { field, .. } => {
+                MutableByteSequenceStorage::Field(field.clone())
+            }
+            ByteSequenceBinding::MutableOwner { home, .. } => {
+                MutableByteSequenceStorage::Owned(home.clone())
+            }
+            ByteSequenceBinding::Representation(_) => return Err(malformed()),
+            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::MutableArray { .. } => {
+                return Err(malformed());
+            }
+        };
+        let (bytes, _) = self.exclusive_owner_bytes(binding)?;
+        Ok((
+            storage,
+            u64::try_from(bytes.len()).map_err(|_| malformed())?,
+        ))
+    }
+
+    fn owned_byte_sequence_storage(
+        &self,
+        place: PlaceId,
+    ) -> Result<(MutableByteSequenceStorage, u64), TerminalInterpretError> {
+        let machine = self.program.machine(self.current_machine)?;
+        let (structural_type, qualifications, projected_qualifications, multiplicity) =
+            if let Some(parameter) = machine.structural_parameter(place) {
+                if parameter.access != StructuralAccess::Owned {
+                    return Err(malformed());
+                }
+                (
+                    parameter.structural_type,
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                    parameter.multiplicity,
+                )
+            } else {
+                let declaration = machine.structural_place(place).ok_or(malformed())?;
+                let (producer, structural_type) =
+                    declaration.kind.as_operation_result().ok_or(malformed())?;
+                let operation = machine.operation(producer).ok_or(malformed())?;
+                let result = operation.result.structural().ok_or(malformed())?;
+                if !matches!(
+                    operation.kind,
+                    OperationKind::EstablishByteSequenceConcatenation { .. }
+                ) || result.place != place
+                    || result.structural_type != structural_type
+                    || !result.qualification_establishments.is_empty()
+                    || !result.claims.is_empty()
+                {
+                    return Err(malformed());
+                }
+                (
+                    structural_type,
+                    &result.qualifications,
+                    &result.projected_qualifications,
+                    result.multiplicity,
+                )
+            };
+        let value = self.structural_value(place)?;
+        if multiplicity != StructuralMultiplicity::Unrestricted
+            || !projected_qualifications.is_empty()
+            || value.structural_type != structural_type
+            || &value.qualifications != qualifications
+            || !value.path.is_empty()
+            || crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            || self.live_affine_discard_at(place).is_some()
+            || terminal_semantics::byte_qualification_predicates_in(
+                self.program.catalogs.types.structural_domains.iter(),
+                structural_type,
+                qualifications,
+            )
+            .is_none()
+        {
+            return Err(malformed());
+        }
+        let terminal_psi::StructuralTypeShape::ByteSequence(
+            terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity },
+        ) = self.structural_declaration(structural_type)?.shape
+        else {
+            return Err(malformed());
+        };
+        let bytes = self.byte_sequence_values.require(&place)?.immutable()?;
+        let length = u64::try_from(bytes.len()).map_err(|_| malformed())?;
+        if length > capacity {
+            return Err(malformed());
+        }
+        Ok((
+            MutableByteSequenceStorage::Owned(ByteOwnerHome::Frame {
+                depth: self.call_stack.current(),
+                machine: self.current_machine,
+                place,
+            }),
+            length,
+        ))
+    }
+
+    pub(crate) fn byte_sequence_length(
+        &self,
+        source: PlaceId,
+    ) -> Result<u64, TerminalInterpretError> {
+        match crate::engine::custody::verified_structural_place(&self.byte_sequence_values, source)?
+        {
+            ByteSequenceBinding::Immutable(view) => {
+                u64::try_from(view.len()).map_err(|_| malformed())
+            }
+            binding @ ByteSequenceBinding::Representation(_) => {
+                self.byte_descriptor_length(binding, self.structural_value(source)?)
+            }
+            ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableArray { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => self
+                .mutable_byte_sequence_storage(source)
+                .map(|(_, length)| length),
+        }
+    }
+
+    pub(crate) fn byte_sequence_read(
+        &self,
+        source: PlaceId,
+        index: u64,
+        observed_length: u64,
+    ) -> Result<u8, TerminalInterpretError> {
+        let source = StructuralArgument::whole(source, StructuralAccess::SharedBorrow);
+        let (selected, binding) = self.readable_byte_descriptor(&source)?;
+        if self.byte_descriptor_length(&binding, &selected)? != observed_length
+            || index >= observed_length
+        {
+            return Err(malformed());
+        }
+        let index = usize::try_from(index).map_err(|_| malformed())?;
+        match &binding {
+            ByteSequenceBinding::MutableArray { array, offset, .. } => {
+                let index = usize::try_from(*offset)
+                    .ok()
+                    .and_then(|offset| offset.checked_add(index))
+                    .ok_or(malformed())?;
+                self.stored_byte_array_read(array, index)
+            }
+            ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {
+                self.exclusive_owner_bytes(&binding)?
+                    .0
+                    .get(index)
+                    .copied()
+                    .ok_or(malformed())
+            }
+            ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
+                binding.read_view(self)?.read(index)
+            }
+        }
+    }
+
+    pub(crate) fn execute_byte_sequence_write(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        let OperationKind::ByteSequenceWrite {
+            destination,
+            index,
+            value,
+            length,
+            ..
+        } = operation.kind
+        else {
+            return Err(malformed());
+        };
+        if operation.result != OperationResult::Unit {
+            return Err(malformed());
+        }
+        let (storage, current_length) = self.mutable_byte_sequence_storage(destination)?;
+        let byte_index = self.byte_sequence_unsigned_operand(index, 64)?;
+        let claimed_length = self.byte_sequence_unsigned_operand(length, 64)?;
+        let byte = self.byte_sequence_unsigned_operand(value, 8)?;
+        if claimed_length != current_length || byte_index >= current_length {
+            return Err(malformed());
+        }
+        let byte = u8::try_from(byte).map_err(|_| malformed())?;
+        let changed_parent = match &storage {
+            MutableByteSequenceStorage::Field(field) => Some(field.parent.clone()),
+            _ => None,
+        };
+        let (bytes, backing_index) = match storage {
+            MutableByteSequenceStorage::Owned(home) => {
+                (Some(self.byte_owner_bytes_mut(&home)?), byte_index)
+            }
+            MutableByteSequenceStorage::Field(field) => (
+                Some(
+                    self.structural_byte_sequence_fields
+                        .get_mut(&field)
+                        .ok_or(malformed())?
+                        .immutable_mut()?,
+                ),
+                byte_index,
+            ),
+            MutableByteSequenceStorage::Array { backing, offset } => {
+                let index = usize::try_from(offset.checked_add(byte_index).ok_or(malformed())?)
+                    .map_err(|_| malformed())?;
+                return self.stored_byte_array_write(&backing, index, byte);
+            }
+        };
+        bytes.ok_or(malformed())?.replace_byte(
+            usize::try_from(backing_index).map_err(|_| malformed())?,
+            byte,
+        )?;
+        if let Some(parent) = changed_parent {
+            self.invalidate_stored_provenance(&parent);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_retained_byte(
+        &mut self,
+        binding: &ByteSequenceBinding,
+        index: usize,
+        value: u8,
+    ) -> Result<(), TerminalInterpretError> {
+        match binding {
+            ByteSequenceBinding::MutableArray {
+                array,
+                offset,
+                length,
+                ..
+            } => {
+                if u64::try_from(index).map_err(|_| malformed())? >= *length {
+                    return Err(malformed());
+                }
+                let offset = usize::try_from(*offset).map_err(|_| malformed())?;
+                self.stored_byte_array_write(
+                    array,
+                    offset.checked_add(index).ok_or(malformed())?,
+                    value,
+                )
+            }
+            ByteSequenceBinding::MutableOwner { home, .. } => {
+                self.byte_owner_bytes_mut(home)?.replace_byte(index, value)
+            }
+            ByteSequenceBinding::MutableField { field, .. } => {
+                self.structural_byte_sequence_fields
+                    .get_mut(field)
+                    .ok_or(malformed())?
+                    .immutable_mut()?
+                    .replace_byte(index, value)?;
+                self.invalidate_stored_provenance(&field.parent);
+                Ok(())
+            }
+            _ => Err(malformed()),
+        }
+    }
+
+    fn byte_sequence_unsigned_operand(
+        &self,
+        operand: ValueId,
+        bits: u16,
+    ) -> Result<u64, TerminalInterpretError> {
+        self.unsigned_integer_value(
+            operand,
+            IntegerType::new(IntegerSign::Unsigned, bits).map_err(|_| malformed())?,
+        )
+    }
+}

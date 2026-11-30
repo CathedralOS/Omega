@@ -7,7 +7,6 @@
     before restoring caller frames.
 */
 
-#[path = "cleanup_delta.rs"]
 mod cleanup_delta;
 
 pub(crate) mod block_bindings {
@@ -241,7 +240,9 @@ pub(crate) mod block_bindings {
                 let affine = crate::engine::custody::consume_projected_affine_complement(
                     &execution.structural_types(),
                     &values,
-                    &execution.array_initialization.cases(&execution.structural_cases),
+                    &execution
+                        .array_initialization
+                        .cases(&execution.structural_cases),
                     &mut projected_frontier,
                     argument,
                 )?;
@@ -365,7 +366,9 @@ pub(crate) mod block_bindings {
                         crate::engine::custody::consume_affine_discard(
                             &execution.structural_types(),
                             &values,
-                            &execution.array_initialization.cases(&execution.structural_cases),
+                            &execution
+                                .array_initialization
+                                .cases(&execution.structural_cases),
                             &mut frontier,
                             remaining_claims().map(|(_, claim)| claim),
                             discard,
@@ -1400,36 +1403,42 @@ pub(crate) mod block_bindings {
                 projected_qualifications: Vec::new(),
                 additional_input_qualifications: Vec::new(),
             };
-            module.types.structural_types.push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                quotient_carrier: None,
-                id: structural_type,
-                identity: TerminalIdentityIndex(0),
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: true,
-                nominal_cleanup: None,
-                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                    access: Some(StructuralAccess::SharedBorrow),
-                }),
-                scalar_restriction: None,
-                requires: Vec::new(),
-            });
-            module.types.structural_domains.push(StructuralDomainDeclaration {
-                required_memberships: Some(Vec::new()),
-                complete_predicate_theory: true,
-                predicate: None,
-                id: domain,
-                semantic_domain: DomainSemanticId::new(1).unwrap(),
-                identity: TerminalIdentityIndex(0),
-                carrier: structural_type,
-                subject_identity: TerminalIdentityIndex(0),
-                content_projection: None,
-                byte_predicate: Some(ByteSequencePredicate::NoNul),
-                establishment_routes: None,
-                access_policy: None,
-            });
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: structural_type,
+                    identity: TerminalIdentityIndex(0),
+                    owns_linear_claim: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::SharedBorrow),
+                    }),
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                });
+            module
+                .types
+                .structural_domains
+                .push(StructuralDomainDeclaration {
+                    required_memberships: Some(Vec::new()),
+                    complete_predicate_theory: true,
+                    predicate: None,
+                    id: domain,
+                    semantic_domain: DomainSemanticId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(0),
+                    carrier: structural_type,
+                    subject_identity: TerminalIdentityIndex(0),
+                    content_projection: None,
+                    byte_predicate: Some(ByteSequencePredicate::NoNul),
+                    establishment_routes: None,
+                    access_policy: None,
+                });
             let machine = &mut module.machines[0];
             machine.structural_places.extend([
                 StructuralPlaceDeclaration {
@@ -1468,7 +1477,8 @@ pub(crate) mod block_bindings {
             block.structural_parameters.push(parameter.clone());
             machine.blocks.push(block);
             module
-                .types.structural_qualification_changes
+                .types
+                .structural_qualification_changes
                 .push(StructuralQualificationChange {
                     machine: machine.id,
                     edge,

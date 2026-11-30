@@ -617,7 +617,7 @@ pub(crate) mod stored_integer_writes {
 
 use layout_plans::MaterializationDiagnostic;
 
-use crate::storage_materialization::materialization::stored_integer_writes::{
+use crate::storage_materialization::staging::stored_integer_writes::{
     apply_fragment, byte_sized_width, container_range, low_mask, read_container, scalar_fragment,
     validate_fragment, validate_stored_integer_value,
 };

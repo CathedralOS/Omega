@@ -1,0 +1,720 @@
+use super::*;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn execute_primitive_establishment(
+        &mut self,
+        operation: &Operation,
+        value: ValueId,
+    ) -> Result<(), TerminalInterpretError> {
+        let result = operation.result.structural().ok_or(malformed())?;
+        let machine = self.program.machine(self.current_machine)?;
+        if local_type(machine, result.place) != Some(result.structural_type)
+            || !machine.structural_places.iter().any(|place| {
+                place.id == result.place
+                    && matches!(place.kind,
+                StructuralPlaceKind::OperationResult { producer, .. } if producer == operation.id)
+            })
+            || self.structural_values.contains_key(&result.place)
+        {
+            return Err(malformed());
+        }
+        let Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(expected)) = self
+            .structural_types()
+            .get(&result.structural_type)
+            .map(|entry| &entry.shape)
+        else {
+            return Err(malformed());
+        };
+        let scalar = self.scalar_value(value)?;
+        let restriction = self
+            .structural_types()
+            .get(&result.structural_type)
+            .and_then(|declaration| declaration.scalar_restriction.as_ref());
+        if scalar.scalar_type() != *expected
+            || !terminal_scalar_belongs_to_type(&scalar)
+            || restriction.is_some_and(|restriction| !scalar.satisfies_field(restriction))
+        {
+            return Err(malformed());
+        }
+        let identity = self.local_structural_identities.allocate()?;
+        let view = TerminalStructuralValue::minted(
+            identity,
+            result.structural_type,
+            result.qualifications.clone(),
+        );
+        self.structural_values.insert(result.place, view.clone())?;
+        self.structural_primitive_storage
+            .insert(StructuralRuntimePlace::from(&view), scalar)?;
+        Ok(())
+    }
+
+    pub(crate) fn scalar_field_at_carrier(
+        &self,
+        mut carrier: TerminalStructuralValue,
+        view: Option<crate::storage::reference::AggregateViewTip>,
+        field_path: &[StructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<Option<ObservedScalarField<'_>>, TerminalInterpretError> {
+        let translated;
+        let (field_path, stored_type) = match view {
+            None => (field_path, scalar_type),
+            Some(crate::storage::reference::AggregateViewTip::Aggregate { view, backing })
+                if backing == carrier.structural_type =>
+            {
+                let (path, tip) = crate::storage::reference::translate_aggregate_view_path(
+                    &self.structural_types(),
+                    view,
+                    backing,
+                    field_path,
+                )
+                .ok_or(malformed())?;
+                let crate::storage::reference::AggregateViewTip::Scalar {
+                    view: observed,
+                    backing: stored,
+                } = tip
+                else {
+                    return Ok(None);
+                };
+                if observed.logical_scalar != scalar_type {
+                    return Err(malformed());
+                }
+                let Some((prefix, namespace)) = scalar_field_projection(&path) else {
+                    return Ok(None);
+                };
+                carrier = crate::engine::custody::project_shared_structural_observation(
+                    &self.structural_types(),
+                    &carrier,
+                    prefix,
+                )?;
+                translated = namespace.to_vec();
+                (translated.as_slice(), stored.logical_scalar)
+            }
+            Some(crate::storage::reference::AggregateViewTip::ScalarRegion { .. }) => {
+                return Ok(None);
+            }
+            Some(_) => return Err(malformed()),
+        };
+        let Some(field) = terminal_semantics::runtime_structural_field(
+            self.structural_types(),
+            carrier.structural_type,
+            field_path,
+        ) else {
+            return Ok(None);
+        };
+        if matches!(
+            field.field_type,
+            terminal_psi::StructuralFieldType::Atomic(_)
+                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+        ) {
+            return Err(malformed());
+        }
+        let Some(declared) = field.field_type.scalar_type() else {
+            return Ok(None);
+        };
+        if declared != stored_type {
+            return Err(malformed());
+        }
+        let (_, namespace) = field_path.split_last().ok_or(malformed())?;
+        let namespace = match namespace {
+            [] => Vec::new(),
+            [StructuralPathSegment::Case(case)] => {
+                vec![semantic_vocabulary::CanonicalStructuralPathSegment::Case(
+                    *case,
+                )]
+            }
+            _ => return Err(malformed()),
+        };
+        let cell = self.observed_field_cell_in(&carrier, None, &namespace, field.id)?;
+        let mut leaf = carrier.clone();
+        leaf.path.extend_from_slice(field_path);
+        Ok(Some(ObservedScalarField {
+            carrier,
+            leaf,
+            declaration: field,
+            stored_type,
+            cell,
+        }))
+    }
+
+    fn scalar_field_read(
+        &self,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        let Some((prefix, field_path)) = scalar_field_projection(path) else {
+            return Ok(None);
+        };
+        let projection =
+            self.resolve_live_storage_projection(source, prefix, StructuralAccess::SharedBorrow)?;
+        self.scalar_field_projection_read(
+            source,
+            projection,
+            field_path,
+            scalar_type,
+            self.aggregate_argument_backings
+                .get(&source)
+                .and_then(|backing| backing.collection_home.as_ref()),
+        )
+    }
+
+    fn scalar_field_projection_read(
+        &self,
+        source: PlaceId,
+        projection: crate::storage::reference::ResolvedStructuralProjection,
+        field_path: &[StructuralPathSegment],
+        scalar_type: ScalarType,
+        fallback_collection_home: Option<&crate::storage::element_views::ElementViewHome>,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        let carrier = projection.value;
+        let view = projection.view_tip;
+        if let Some(view) = view {
+            let (storage, logical_scalar, shared_view) = self.aggregate_view_primitive_access(
+                &carrier,
+                view,
+                field_path,
+                projection
+                    .collection_home
+                    .as_ref()
+                    .or(fallback_collection_home),
+                false,
+            )?;
+            return self
+                .read_primitive_storage(source, storage, logical_scalar, scalar_type, shared_view)
+                .map(Some);
+        }
+        let Some(observed) =
+            self.scalar_field_at_carrier(carrier, view, field_path, scalar_type)?
+        else {
+            return Ok(None);
+        };
+        if let Some((storage, logical_scalar)) =
+            self.reference_byte_region_access(&observed.carrier, &observed.leaf)?
+        {
+            return self
+                .read_primitive_storage(source, storage, logical_scalar, scalar_type, false)
+                .map(Some);
+        }
+        let mut value = self.scalar_field_contents(&observed.cell)?.ok_or(
+            TerminalInterpretError::StructuralScalarFieldMissing {
+                source,
+                field: observed.declaration.id,
+            },
+        )?;
+        if value.scalar_type() != observed.stored_type {
+            return Err(malformed());
+        }
+        if observed.stored_type != scalar_type {
+            value = scalar_reference_observation(value, scalar_type)?;
+        }
+        Ok(Some(value))
+    }
+
+    pub(crate) fn execute_primitive_read(
+        &mut self,
+        operation: &Operation,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Result<(), TerminalInterpretError> {
+        let result = operation.result.scalar().ok_or(malformed())?;
+        let sites = self.program.package_sites()?;
+        let scalar = if let Some(field) = sites.projected_field(self.current_machine, operation.id)
+        {
+            let (_, parent) = path.split_last().ok_or(malformed())?;
+            let package = self.resolve_live_storage_projection(
+                source,
+                parent,
+                StructuralAccess::SharedBorrow,
+            )?;
+            let cell = self.observed_field_cell_in(&package.value, package.view_tip, &[], field)?;
+            let stored = self.scalar_field_contents(&cell)?.ok_or(malformed())?;
+            let TerminalScalarValue::Callable { contract, .. } = stored else {
+                return Err(malformed());
+            };
+            let module = &self.program.catalogs;
+            if stored
+                .selected_machine(&module.execution.callables, contract)
+                .is_none()
+                || !sites.admits_descriptor(module, self.current_machine, operation.id, contract)
+            {
+                return Err(malformed());
+            }
+            stored
+        } else {
+            self.read_primitive_place(source, path, result.scalar_type)?
+        };
+        self.values.insert(result.id, scalar)?;
+        Ok(())
+    }
+
+    pub(crate) fn read_primitive_place(
+        &self,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        expected: ScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if let Some(value) =
+            self.element_view_scalar_read(self.capture_primitive_home(source)?, path, expected)?
+        {
+            return Ok(value);
+        }
+        if let Some(value) = self.scalar_field_read(source, path, expected)? {
+            if !terminal_scalar_belongs_to_type(&value) {
+                return Err(malformed());
+            }
+            return Ok(value);
+        }
+        let (storage, scalar_type, shared_view) = self.primitive_access(source, false, path)?;
+        self.read_primitive_storage(source, storage, scalar_type, expected, shared_view)
+    }
+
+    pub(crate) fn read_primitive_argument(
+        &self,
+        argument: &StructuralArgument,
+        completed: &TerminalStructuralValue,
+        relative_path: &[StructuralPathSegment],
+        expected: ScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if !matches!(
+            argument.access,
+            StructuralAccess::Owned
+                | StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+        ) {
+            return Err(malformed());
+        }
+        let mut path = argument.path.clone();
+        path.extend_from_slice(relative_path);
+        if path.is_empty() {
+            let machine = self.program.machine(self.current_machine)?;
+            if let Some(parameter) = machine
+                .structural_parameter(argument.place)
+                .filter(|parameter| parameter.access == StructuralAccess::Owned)
+            {
+                let current = self.structural_value(argument.place)?;
+                if current != completed
+                    || current.structural_type != parameter.structural_type
+                    || !matches!(self.structural_declaration(parameter.structural_type)?.shape,
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) if scalar == expected)
+                {
+                    return Err(malformed());
+                }
+                let (storage, actual, shared) =
+                    self.primitive_view_access(completed, &[], expected, false)?;
+                return self.read_primitive_storage(
+                    argument.place,
+                    storage,
+                    actual,
+                    expected,
+                    shared,
+                );
+            }
+        }
+        self.read_primitive_place(argument.place, &path, expected)
+    }
+
+    pub(crate) fn read_primitive_home(
+        &self,
+        home: PrimitiveStorageHome,
+        path: &[StructuralPathSegment],
+        expected: ScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if let Some(value) = self.element_view_scalar_read(home, path, expected)? {
+            return Ok(value);
+        }
+        let (storage, scalar_type, shared_view) = self.primitive_home_access(home, false, path)?;
+        self.read_primitive_storage(home.place, storage, scalar_type, expected, shared_view)
+    }
+
+    pub(crate) fn read_primitive_storage(
+        &self,
+        source: PlaceId,
+        storage: PrimitiveStorage,
+        scalar_type: ScalarType,
+        expected: ScalarType,
+        shared_view: bool,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        if expected != scalar_type {
+            return Err(malformed());
+        }
+        if let PrimitiveStorageEndpoint::Projection {
+            fragments,
+            logical,
+            stored,
+        } = &storage.endpoint
+        {
+            if *logical != scalar_type {
+                return Err(malformed());
+            }
+            return self.read_storage_projection(source, fragments, *stored, expected);
+        }
+        if let Some(encoding) = storage.encoding {
+            if encoding.view != encoding.source {
+                let stored = self.read_encoded_primitive(
+                    source,
+                    &storage.endpoint,
+                    encoding.source,
+                    encoding.source,
+                )?;
+                let bits = encoding::encode(encoding.source, stored)?;
+                let viewed = encoding::decode(encoding.view, bits)?;
+                return encoding::convert_scalar(viewed, expected);
+            }
+            return self.read_encoded_primitive(
+                source,
+                &storage.endpoint,
+                encoding.source,
+                expected,
+            );
+        }
+        let scalar = match storage.endpoint {
+            PrimitiveStorageEndpoint::RepresentationByte(byte) => {
+                use crate::storage::byte_sequences::read::RepresentationByteReader;
+                let value = self.read_representation_byte(&byte.view, byte.index)?;
+                encoding::unsigned_byte_scalar(value)
+            }
+            PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {
+                self.owned_array_home(&home)?;
+                let arrays = crate::storage_primitives::frame_fields!(
+                    self,
+                    home.depth => scalar_array_values
+                );
+                arrays
+                    .backing(&home.place)
+                    .filter(|array| array.structural_type == home.structural_type)
+                    .ok_or(malformed())?
+                    .element(index)?
+                    .ok_or(TerminalInterpretError::StructuralPrimitiveStorageMissing(
+                        source,
+                    ))
+            }
+            PrimitiveStorageEndpoint::Scalar(storage) => self
+                .primitive_cell(&storage)?
+                .map(|cell| cell.read())
+                .transpose()?
+                .ok_or(TerminalInterpretError::StructuralPrimitiveStorageMissing(
+                    source,
+                )),
+            PrimitiveStorageEndpoint::ScalarField(field) => self
+                .scalar_field_contents(&field)?
+                .ok_or(TerminalInterpretError::StructuralScalarFieldMissing {
+                    source,
+                    field: field.field,
+                }),
+            PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
+            PrimitiveStorageEndpoint::ViewByte { bytes, index } => {
+                let Some(integer) = scalar_type.as_integer() else {
+                    return Err(malformed());
+                };
+                bytes
+                    .get(index)
+                    .map(|byte| TerminalScalarValue::Integer {
+                        scalar_type: integer,
+                        value: IntegerValue::Unsigned(u128::from(*byte)),
+                    })
+                    .ok_or(malformed())
+            }
+            PrimitiveStorageEndpoint::ArrayElement { array, index } => {
+                let Some(integer) = scalar_type.as_integer() else {
+                    return Err(malformed());
+                };
+                self.stored_byte_array_read(&array, index).map(|byte| {
+                    TerminalScalarValue::Integer {
+                        scalar_type: integer,
+                        value: IntegerValue::Unsigned(u128::from(byte)),
+                    }
+                })
+            }
+        }?;
+        if expected != scalar_type || !terminal_scalar_belongs_to_type(&scalar) {
+            return Err(malformed());
+        }
+        if scalar.scalar_type() == scalar_type {
+            return Ok(scalar);
+        }
+        if !shared_view {
+            return Err(malformed());
+        }
+        scalar_reference_observation(scalar, scalar_type)
+    }
+
+    pub(crate) fn execute_primitive_store(
+        &mut self,
+        operation: &Operation,
+        destination: PlaceId,
+        value: ValueId,
+        path: &[StructuralPathSegment],
+    ) -> Result<(), TerminalInterpretError> {
+        if operation.result != OperationResult::Unit {
+            return Err(malformed());
+        }
+        let scalar = self.scalar_value(value)?;
+        let plan = self.program.primitive_store_plan(
+            self.current_machine,
+            operation,
+            destination,
+            path,
+        )?;
+        if plan.validates_utf8 {
+            self.validate_utf8_primitive_write(destination, plan.root, path, scalar.clone())?;
+        }
+        if let Some(restriction) = &plan.restriction
+            && (!crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&scalar)
+                || !scalar.satisfies_field(restriction))
+        {
+            return Err(malformed());
+        }
+        drop(plan);
+        self.store_primitive_place(destination, path, scalar)
+    }
+
+    fn validate_utf8_primitive_write(
+        &self,
+        destination: PlaceId,
+        root: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        replacement: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        let Some((StructuralPathSegment::FixedIndex(written_index), array_path)) =
+            path.split_last()
+        else {
+            return Err(malformed());
+        };
+        let declaration = terminal_semantics::runtime_structural_path_tip(
+            self.structural_types(),
+            root,
+            array_path,
+        )
+        .ok_or(malformed())?;
+        let terminal_psi::StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = declaration.shape
+        else {
+            return Err(malformed());
+        };
+        let byte_type =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .map_err(|_| malformed())?;
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(value),
+        } = replacement
+        else {
+            return Err(malformed());
+        };
+        if scalar_type != byte_type || *written_index >= length {
+            return Err(malformed());
+        }
+        let replacement = u8::try_from(value).map_err(|_| malformed())?;
+        // Keep only the current UTF-8 scalar while walking the candidate array.
+        let mut encoded = [0u8; 4];
+        let mut pending = 0;
+        let mut selected = array_path.to_vec();
+        for index in 0..length {
+            selected.push(StructuralPathSegment::FixedIndex(index));
+            let (storage, stored_type, shared_view) =
+                self.primitive_access(destination, true, &selected)?;
+            let byte = self.read_primitive_storage(
+                destination,
+                storage,
+                stored_type,
+                semantic_vocabulary::ScalarType::Integer(byte_type),
+                shared_view,
+            )?;
+            selected.pop();
+            let TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(value),
+                ..
+            } = byte
+            else {
+                return Err(malformed());
+            };
+            let candidate = if index == *written_index {
+                replacement
+            } else {
+                u8::try_from(value).map_err(|_| malformed())?
+            };
+            if pending == 0 && candidate.is_ascii() {
+                continue;
+            }
+            encoded[pending] = candidate;
+            pending += 1;
+            match std::str::from_utf8(&encoded[..pending]) {
+                Ok(_) => pending = 0,
+                Err(error) if error.error_len().is_none() && pending < encoded.len() => {}
+                Err(_) => return Err(malformed()),
+            }
+        }
+        if pending != 0 {
+            return Err(malformed());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn store_primitive_place(
+        &mut self,
+        destination: PlaceId,
+        path: &[StructuralPathSegment],
+        scalar: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        let (storage, scalar_type, _) = self.primitive_access(destination, true, path)?;
+        self.store_primitive_storage(destination, storage, scalar_type, scalar)
+    }
+
+    pub(crate) fn store_primitive_home(
+        &mut self,
+        home: PrimitiveStorageHome,
+        path: &[StructuralPathSegment],
+        scalar: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        let (storage, scalar_type, _) = self.primitive_home_access(home, true, path)?;
+        self.store_primitive_storage(home.place, storage, scalar_type, scalar)
+    }
+
+    pub(crate) fn store_primitive_storage(
+        &mut self,
+        destination: PlaceId,
+        storage: PrimitiveStorage,
+        scalar_type: ScalarType,
+        scalar: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        let mut writes = PrimitiveStorageWrites::default();
+        writes.stage(self, destination, storage, scalar_type, scalar)?;
+        writes.commit(self)
+    }
+
+    pub(super) fn commit_primitive_store(
+        &mut self,
+        destination: PlaceId,
+        endpoint: PrimitiveStorageEndpoint,
+        scalar: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        match endpoint {
+            PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {
+                let arrays = frame_field_mut!(self, home.depth, scalar_array_values);
+                let array = arrays.backing_mut(&home.place).ok_or(
+                    TerminalInterpretError::StructuralPrimitiveStorageMissing(destination),
+                )?;
+                array.set_element(index, scalar)?;
+            }
+            PrimitiveStorageEndpoint::Scalar(storage) => {
+                self.structural_primitive_storage
+                    .insert(storage.clone(), scalar)?;
+                self.invalidate_stored_provenance(&storage);
+            }
+            PrimitiveStorageEndpoint::ScalarField(field) => {
+                self.invalidate_stored_provenance(&field.parent);
+                let stored = self.scalar_field_cell_mut(&field)?.ok_or(
+                    TerminalInterpretError::StructuralScalarFieldMissing {
+                        source: destination,
+                        field: field.field,
+                    },
+                )?;
+                stored.write(scalar)?;
+            }
+            PrimitiveStorageEndpoint::ArrayElement { array, index } => {
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(value),
+                    ..
+                } = scalar
+                else {
+                    return Err(malformed());
+                };
+                let byte = u8::try_from(value).map_err(|_| malformed())?;
+                self.stored_byte_array_write(&array, index, byte)?;
+            }
+            PrimitiveStorageEndpoint::RepresentationByte(_)
+            | PrimitiveStorageEndpoint::ViewByte { .. }
+            | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn retire_plain_locals(&mut self) {
+        self.retire_unrestricted_views();
+        let Some(machine) = self.program.machines().get(&self.current_machine) else {
+            return;
+        };
+        for place in &machine.structural_places {
+            if local_type(machine, place.id).is_some()
+                && let Some(view) = self.structural_values.remove(&place.id)
+            {
+                self.structural_primitive_storage
+                    .remove(&StructuralRuntimePlace::from(&view));
+                let origin = self
+                    .reference_referents
+                    .get(&StructuralRuntimePlace::from(&view))
+                    .cloned();
+                self.retired_structural_homes.push((place.id, view, origin));
+            }
+        }
+    }
+
+    pub(crate) fn retire_reentered_results(
+        &mut self,
+        target: semantic_vocabulary::BlockId,
+    ) -> Result<(), TerminalInterpretError> {
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let block = machine
+            .block(&target)
+            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let mut retired = Vec::new();
+        for place in block
+            .operations
+            .iter()
+            .filter_map(|operation| operation.result.structural())
+            .map(|result| result.place)
+        {
+            if self.live_affine_discard_at(place).is_some()
+                || crate::engine::custody::place_is_claimed(&self.live_claims, place)
+            {
+                return Err(TerminalInterpretError::AffineFrontierMismatch);
+            }
+            if let Some(previous) = self.structural_values.remove(&place) {
+                let root = StructuralRuntimePlace::from(&previous);
+                if local_type(machine, place).is_some() {
+                    self.structural_primitive_storage.remove(&root);
+                }
+                retired.push(root);
+            }
+            if let Some(home) = self.linear_homes.remove(&place) {
+                retired.push(StructuralRuntimePlace::from(&home));
+            }
+            self.scalar_array_values.remove(&place);
+            self.byte_sequence_values.remove(&place);
+            self.primitive_loan_values.remove(&place);
+            self.element_view_values.remove(&place);
+        }
+        for root in retired {
+            self.queue_retired_descriptor_home(root);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retains_entry_array_element(
+        &self,
+        home: &PrimitiveStorageHome,
+        index: usize,
+    ) -> bool {
+        self.owned_array_home(home).is_ok()
+            && self
+                .frame_array(home.depth, home.place)
+                .is_some_and(|array| {
+                    array.structural_type == home.structural_type && index < array.len()
+                })
+    }
+
+    pub(crate) fn owned_array_home(
+        &self,
+        home: &PrimitiveStorageHome,
+    ) -> Result<MachineId, TerminalInterpretError> {
+        let owner_machine =
+            *crate::storage_primitives::frame_fields!(self, home.depth => current_machine);
+        if owner_machine != home.machine {
+            return Err(malformed());
+        }
+        Ok(owner_machine)
+    }
+}

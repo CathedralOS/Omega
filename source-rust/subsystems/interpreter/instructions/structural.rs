@@ -41,7 +41,6 @@ use terminal_semantics::{
     scalar_array_leaf_shape,
 };
 
-#[path = "byte_record.rs"]
 mod byte_record;
 
 struct ResolvedStructuralWindow {
@@ -2702,5 +2701,4 @@ impl TerminalExecution<'_> {
 }
 
 #[cfg(test)]
-#[path = "byte_carrier_leaf_copy_tests.rs"]
 mod byte_carrier_leaf_copy_tests;
