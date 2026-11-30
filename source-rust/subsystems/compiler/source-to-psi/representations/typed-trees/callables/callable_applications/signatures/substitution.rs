@@ -1,4 +1,4 @@
-use super::{CallableApplication, CallableLifetimeBinding, CallableLifetimeOrigin};
+use super::super::{CallableApplication, CallableLifetimeBinding, CallableLifetimeOrigin};
 use crate::source_state::{TypedTrees, data, domain, signature};
 use arena::{Handle, HandleSpan};
 
@@ -26,7 +26,7 @@ impl CallableApplication {
         program.intern_service_reach_environment(&environment)
     }
 
-    pub(super) fn applied_reach_row(
+    pub(in crate::callables::callable_applications) fn applied_reach_row(
         &mut self,
         program: &mut TypedTrees,
         row: semantic_vocabulary::ServiceReachRowId,
@@ -50,7 +50,7 @@ impl CallableApplication {
     /// A copied declaration owns the written reach clause, including a
     /// written empty ceiling. Substitute each target in the binder scope
     /// that also produces the copied signature's normalized reach.
-    pub(super) fn copy_authored_reach(
+    pub(in crate::callables::callable_applications) fn copy_authored_reach(
         &mut self,
         program: &mut TypedTrees,
         declared: symbols::SymbolHandle,
@@ -77,7 +77,7 @@ impl CallableApplication {
         Ok(())
     }
 
-    pub(super) fn invocations(
+    pub(in crate::callables::callable_applications) fn invocations(
         &mut self,
         program: &mut TypedTrees,
         declared: HandleSpan<signature::AuthoredInvocation>,
@@ -600,5 +600,4 @@ impl CallableApplication {
 }
 
 #[cfg(test)]
-#[path = "../tests/signatures.rs"]
 mod tests;

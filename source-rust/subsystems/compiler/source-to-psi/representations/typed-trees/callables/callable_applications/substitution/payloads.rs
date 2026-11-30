@@ -1,4 +1,4 @@
-use super::{CallableApplication, CallableLifetimeOrigin};
+use super::super::{CallableApplication, CallableLifetimeOrigin};
 use crate::source_state::{TypedTrees, expression, static_applications, types};
 use arena::HandleSpan;
 
@@ -344,10 +344,10 @@ impl CallableApplication {
                                     "elided nominal result lost its supplying lifetime telescope",
                                 );
                             }
-                            return Ok(super::ScopedCallableLifetime {
+                            return Ok(super::super::ScopedCallableLifetime {
                                 name: lifetime.clone(),
                                 region: Default::default(),
-                                origin: super::CallableLifetimeOrigin::Lexical,
+                                origin: super::super::CallableLifetimeOrigin::Lexical,
                             });
                         }
                         if self.invocation_elision.is_some() && program.type_reference_table.operand_lifetimes(original).get(slot).is_some_and(|region| !region.declaration.is_valid()) {
@@ -540,7 +540,7 @@ impl CallableApplication {
         &self,
         program: &TypedTrees,
         rows: &[expression::ExpressionHandle],
-    ) -> Result<Vec<Option<super::call_targets::AppliedCallTarget>>, &'static str> {
+    ) -> Result<Vec<Option<super::super::call_targets::AppliedCallTarget>>, &'static str> {
         rows.iter()
             .map(
                 |handle| match program.expression_table.expression(*handle) {
@@ -560,7 +560,7 @@ impl CallableApplication {
         &mut self,
         program: &mut TypedTrees,
         rows: &[expression::ExpressionHandle],
-        call_targets: Vec<Option<super::call_targets::AppliedCallTarget>>,
+        call_targets: Vec<Option<super::super::call_targets::AppliedCallTarget>>,
     ) -> Result<(), &'static str> {
         for (&handle, call_target) in rows.iter().zip(call_targets) {
             let tests = program.expression_table.executable_domain_tests(handle);

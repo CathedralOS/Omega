@@ -1,5 +1,5 @@
 pub(crate) mod applications {
-    use super::super::CallableApplication;
+    use super::super::super::CallableApplication;
     use crate::source_state::{TypedTrees, expression, name::Identifier};
     use symbols::SymbolHandle;
 
@@ -285,7 +285,7 @@ pub(crate) mod applications {
     }
 }
 
-use super::CallableApplication;
+use super::super::CallableApplication;
 use crate::source_state::{TypedTrees, expression, name::Identifier};
 use symbols::{SymbolHandle, SymbolKind};
 

@@ -1,4 +1,4 @@
-use super::CallableApplication;
+use super::super::CallableApplication;
 use crate::source_state::{TypedTrees, expression, types};
 
 impl TypedTrees {
@@ -524,5 +524,4 @@ impl CallableApplication {
 }
 
 #[cfg(test)]
-#[path = "../tests/selected_operands.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-use super::{AppliedCallableOwner, AppliedCallableSignature, CallableApplication};
+use super::super::{AppliedCallableOwner, AppliedCallableSignature, CallableApplication};
 use crate::source_state::type_identity;
 use crate::source_state::{TypedTrees, data, signature, static_applications, types};
 use arena::HandleSpan;
@@ -748,5 +748,4 @@ impl TypedTrees {
 }
 
 #[cfg(test)]
-#[path = "../tests/requirement_instances.rs"]
 mod tests;
