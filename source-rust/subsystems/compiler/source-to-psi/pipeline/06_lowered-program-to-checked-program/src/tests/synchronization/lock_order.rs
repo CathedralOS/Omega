@@ -424,6 +424,16 @@ machine work_unmasked_lock(ctx: @Context) reaches MachineControl + |assembly|::I
     release(ctx);
 }
 
+machine enable_helper() reaches MachineControl + |assembly|::InterruptControl {
+    asm { sti; }
+}
+
+machine work_unmasked_via_helper(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
+    enable_helper();
+    acquire(ctx);
+    release(ctx);
+}
+
 machine work_masks_around_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl {
     asm { sti; }
     asm { cli; }
@@ -437,6 +447,7 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
     handler(@ctx);
     work_stays_masked(@ctx);
     work_unmasked_lock(@ctx);
+    work_unmasked_via_helper(@ctx);
     work_masks_around_lock(@ctx);
 }
 "#;
@@ -465,6 +476,12 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
     let unmasked =
         lock_order_summary_masked(module, find_machine(module, "work_unmasked_lock"), |_| None)
             .expect("unmasked summary");
+    let unmasked_helper = lock_order_summary_masked(
+        module,
+        find_machine(module, "work_unmasked_via_helper"),
+        |_| None,
+    )
+    .expect("unmasked_helper summary");
     let masks_around = lock_order_summary_masked(
         module,
         find_machine(module, "work_masks_around_lock"),
@@ -477,4 +494,7 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
     let failure = check_interrupt_preemption(&unmasked, &[&handler])
         .expect("unmasked shared lock must reject preemption");
     assert_eq!(failure.cause, ProgressFailure::Deadlock);
+    let helper_failure = check_interrupt_preemption(&unmasked_helper, &[&handler])
+        .expect("helper-enabled unmasked shared lock must reject preemption");
+    assert_eq!(helper_failure.cause, ProgressFailure::Deadlock);
 }

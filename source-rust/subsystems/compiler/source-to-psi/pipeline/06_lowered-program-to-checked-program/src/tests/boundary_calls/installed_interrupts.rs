@@ -345,3 +345,85 @@ machine entry(
     }
     assert_eq!(refused_copies, 2);
 }
+
+#[test]
+fn static_interrupt_work_allows_masked_and_post_publication_interrupt_control_reach() {
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+    let source = r#"
+use {omega}/language/core/assembly.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/static_interrupt.omg;
+
+data Ctx {}
+machine spin() -> |never|::Never { spin() }
+machine enable_via_helper() reaches |assembly|::InterruptControl { asm { sti; } }
+
+MaskedWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
+    machine run(context: @Ctx) -> |never|::Never
+    reaches none
+    crashes Trap {
+        spin()
+    }
+}
+
+EnablingWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
+    machine run(context: @Ctx) -> |never|::Never
+    reaches |assembly|::InterruptControl
+    crashes Trap {
+        enable_via_helper();
+        spin()
+    }
+}
+
+machine main(ctx: @Ctx) -> |never|::Never
+reaches |assembly|::InterruptControl
+crashes Trap {
+    EnablingWork::run(ctx)
+}
+"#;
+    let program = frontier_with_core(source, "", DependencyScope::Product, &core);
+    let prepared = crate::preparation::prepare_typed_trees(program, &[], &[]).unwrap();
+    let trees = prepared.trees();
+    for name in ["MaskedWork::run", "EnablingWork::run", "main"] {
+        let machine = trees
+            .machines()
+            .iter()
+            .find(|m| m.name.as_str() == name)
+            .unwrap_or_else(|| panic!("expected machine {name}"));
+        assert!(
+            trees.deferred_refusal(machine.symbol).is_none(),
+            "{name} must not be refused: {:?}",
+            trees.deferred_refusal(machine.symbol)
+        );
+    }
+}
