@@ -1,0 +1,172 @@
+use diagnostics::Diagnostic;
+
+pub struct BoundaryApplicationSettlement<'input> {
+    pub selected_provider_plans: &'input build_providers::selections::SelectedProviderPlanFacts,
+    pub selected_provider_provenance:
+        Vec<provider_admission::CompilerIntrinsicPlanProvenance<'input>>,
+    pub calling_applications: Vec<calling_conventions::BoundaryCallingApplication>,
+}
+
+impl BoundaryApplicationSettlement<'_> {
+    pub fn settle(
+        &self,
+        artifact: &terminal_codec::CanonicalTerminalArtifact,
+        scope: &crate::NativeExecutionScope,
+    ) -> Result<boundary_applications::TerminalBoundaryApplicationCoverage, Vec<Diagnostic>> {
+        settle(
+            artifact,
+            self.selected_provider_plans,
+            &self.selected_provider_provenance,
+            &self.calling_applications,
+            &native_binding_admission::RetainedNativeBindings::default(),
+            None,
+            scope,
+        )
+    }
+}
+
+pub fn settle(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    provenance: &[provider_admission::CompilerIntrinsicPlanProvenance<'_>],
+    calling: &[calling_conventions::BoundaryCallingApplication],
+    native_bindings: &native_binding_admission::RetainedNativeBindings,
+    profile: Option<target::TargetProfile>,
+    scope: &crate::NativeExecutionScope,
+) -> Result<boundary_applications::TerminalBoundaryApplicationCoverage, Vec<Diagnostic>> {
+    let demands = scope.reach().boundary_application_demands();
+    demands
+        .validate_for_terminal(artifact.manifest().semantic())
+        .map_err(|message| vec![Diagnostic::error(message)])?;
+    let provenance = provenance
+        .iter()
+        .map(
+            |row| provider_correspondence::CompilerIntrinsicPlanProvenance {
+                plan: row.plan,
+                semantic_schema: row.semantic_schema,
+                row_executions: row.row_executions,
+            },
+        )
+        .collect::<Vec<_>>();
+    let module = artifact.semantic_module();
+    let mut provider_demands = Vec::new();
+    let mut native_realizations = Vec::new();
+    for demand in demands.rows() {
+        let mut candidates = native_bindings.rows.iter().filter(|row| {
+            module
+                .boundary_machine(row.boundary)
+                .and_then(|boundary| boundary.declaration.as_ref())
+                .is_some_and(|declaration| {
+                    declaration.source.state.same_identity_as(
+                        &module.identities,
+                        demand.requirement().declaration(),
+                        &module.identities,
+                    )
+                })
+        });
+        let first = candidates.next();
+        if candidates.next().is_some() {
+            return Err(vec![Diagnostic::error(
+                "native boundary application has competing receipts",
+            )]);
+        }
+        let Some(row) = first else {
+            provider_demands.push(demand.clone());
+            continue;
+        };
+        if !matches!(
+            demand.application(),
+            terminal_psi::BoundaryApplication::Empty
+        ) {
+            return Err(vec![Diagnostic::error(
+                "native binding application needs its complete applied requirement",
+            )]);
+        }
+        let abi = module
+            .calling_abi_identity(row.boundary)
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let mut applications = calling.iter().filter(|application| application.abi == abi);
+        let application = applications
+            .next()
+            .filter(|_| applications.next().is_none())
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "native boundary application has no unique calling application",
+                )]
+            })?;
+        let profile = profile.ok_or_else(|| {
+            vec![Diagnostic::error(
+                "native boundary application has no target",
+            )]
+        })?;
+        let execution = native_binding_admission::validate_native_binding_execution(
+            row,
+            native_bindings,
+            module,
+            profile,
+            application,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        native_realizations.push(
+            boundary_applications::BoundaryApplicationRealizationCompanion::native_binding(
+                demand.terminal_operation(),
+                execution.receipt(),
+                execution.contract(),
+                execution.calling(),
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?,
+        );
+    }
+    let provider_demands = terminal_psi::TerminalBoundaryApplicationDemands::new(
+        demands.terminal_psi(),
+        provider_demands,
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let provider_realizations = provider_correspondence::select_boundary_applications(
+        &provenance,
+        selected,
+        module,
+        &provider_demands,
+    )?;
+    native_realizations.extend_from_slice(provider_realizations.rows());
+    let realizations = boundary_applications::TerminalBoundaryApplicationRealizations::new(
+        demands,
+        native_realizations,
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let opaque_applications = project_opaque_applications(calling, artifact.semantic_module())
+        .map_err(|message| vec![Diagnostic::error(message)])?;
+    boundary_applications::TerminalBoundaryApplicationCoverage::new(demands.clone(), realizations)
+        .map_err(|message| vec![Diagnostic::error(message)])
+        .map(|coverage| coverage.with_opaque_applications(opaque_applications))
+}
+
+fn project_opaque_applications(
+    calling_applications: &[calling_conventions::BoundaryCallingApplication],
+    module: &terminal_psi::TerminalModule,
+) -> Result<boundary_applications::BoundaryOpaqueRepresentationApplications, &'static str> {
+    let rows = calling_applications
+    .iter()
+    .flat_map(|application| {
+        application.opaque_applications.iter().map(|use_| {
+            module
+                .identities
+                .index_of(&application.requirement_identity)
+                .ok_or(
+                    "boundary opaque application names a requirement absent from the module identity table",
+                )
+                .map(|requirement_identity| {
+                    boundary_applications::BoundaryOpaqueRepresentationApplication {
+                        abi: application.abi.clone(),
+                        requirement_identity,
+                        shape_root: use_.shape_root,
+                        application_report_fingerprint: use_.application_report_fingerprint,
+                        selected_application_commitment: use_
+                            .selected_application_commitment,
+                    }
+                })
+        })
+    })
+    .collect::<Result<_, _>>()?;
+    boundary_applications::BoundaryOpaqueRepresentationApplications::new(rows)
+}
