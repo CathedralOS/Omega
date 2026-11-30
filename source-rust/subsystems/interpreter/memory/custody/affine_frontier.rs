@@ -1,0 +1,567 @@
+use super::*;
+
+pub(crate) fn bind_affine_frontier(
+    parameters: &[StructuralParameterDeclaration],
+    values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    bind_affine_frontier_types(parameters, structural_types, |place| {
+        values.get(&place).map(|value| value.structural_type)
+    })
+}
+
+pub(crate) fn bind_affine_frontier_types(
+    parameters: &[StructuralParameterDeclaration],
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    source_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    let mut frontier = BTreeSet::new();
+    for parameter in parameters.iter().filter(|parameter| {
+        parameter.multiplicity == StructuralMultiplicity::Affine
+            && (parameter.access == StructuralAccess::Owned
+                || terminal_semantics::view_descriptor_parameter(
+                    parameter,
+                    structural_types.values(),
+                ))
+    }) {
+        let structural_type = source_type(parameter.place).ok_or(
+            TerminalInterpretError::VerifiedStructuralPlaceMissing(parameter.place),
+        )?;
+        if structural_type != parameter.structural_type
+            || !frontier.insert(StructuralAffineDiscard {
+                place: parameter.place,
+                path: Vec::new(),
+                structural_type: parameter.structural_type,
+            })
+        {
+            return Err(malformed());
+        }
+    }
+    Ok(frontier)
+}
+
+pub(crate) fn remove_affine_root(
+    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    place: PlaceId,
+) -> bool {
+    let Some(root) = frontier
+        .iter()
+        .find(|entry| entry.place == place && entry.path.is_empty())
+        .cloned()
+    else {
+        return false;
+    };
+    frontier.remove(&root)
+}
+
+pub(crate) fn whole_value_frontier<'a>(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    place: PlaceId,
+    structural_type: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+    claim_paths: impl IntoIterator<Item = &'a [StructuralPathSegment]>,
+    case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    let mut frontier = BTreeSet::new();
+    if multiplicity == StructuralMultiplicity::Affine {
+        frontier.insert(StructuralAffineDiscard {
+            place,
+            path: Vec::new(),
+            structural_type,
+        });
+        exclude_linear_regions(
+            structural_types,
+            &mut frontier,
+            claim_paths.into_iter().map(|path| (place, path)),
+            case_membership,
+        )?;
+    }
+    Ok(frontier)
+}
+
+pub(crate) fn exclude_linear_regions<'a>(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    claims: impl IntoIterator<Item = (PlaceId, &'a [StructuralPathSegment])>,
+    case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<(), TerminalInterpretError> {
+    let mut claims = claims.into_iter();
+    let Some(first_claim) = claims.next() else {
+        return Ok(());
+    };
+    let affine_roots = frontier
+        .iter()
+        .map(|entry| entry.place)
+        .collect::<BTreeSet<_>>();
+    for (place, path) in std::iter::once(first_claim).chain(claims) {
+        if !affine_roots.contains(&place) {
+            continue;
+        }
+        let containing = frontier
+            .iter()
+            .find(|entry| entry.place == place && path.starts_with(&entry.path))
+            .cloned()
+            .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+        frontier.remove(&containing);
+        split_affine_frontier_at_projection(
+            structural_types,
+            frontier,
+            containing,
+            path,
+            case_membership,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) trait StructuralHomes {
+    fn home(&self, place: PlaceId) -> Option<&TerminalStructuralValue>;
+
+    fn require_home(
+        &self,
+        place: PlaceId,
+    ) -> Result<&TerminalStructuralValue, TerminalInterpretError> {
+        self.home(place)
+            .ok_or(TerminalInterpretError::VerifiedStructuralPlaceMissing(
+                place,
+            ))
+    }
+}
+
+impl StructuralHomes for RuntimeRows<PlaceId, TerminalStructuralValue> {
+    fn home(&self, place: PlaceId) -> Option<&TerminalStructuralValue> {
+        self.get(&place)
+    }
+}
+
+/// Cleanup preflight and live execution split the same frontier. Preflight
+/// records changes in sponsored rows while execution edits the live set.
+pub(crate) trait AffineFrontier {
+    fn entries(&self) -> impl Iterator<Item = &StructuralAffineDiscard>;
+    fn contains_entry(&self, entry: &StructuralAffineDiscard) -> bool;
+    fn add(&mut self, entry: StructuralAffineDiscard) -> Result<bool, TerminalInterpretError>;
+    fn discard(&mut self, entry: &StructuralAffineDiscard) -> Result<(), TerminalInterpretError>;
+    fn discard_matching(
+        &mut self,
+        matches: impl Fn(&StructuralAffineDiscard) -> bool,
+    ) -> Result<(), TerminalInterpretError>;
+}
+
+impl AffineFrontier for BTreeSet<StructuralAffineDiscard> {
+    fn entries(&self) -> impl Iterator<Item = &StructuralAffineDiscard> {
+        self.iter()
+    }
+    fn contains_entry(&self, entry: &StructuralAffineDiscard) -> bool {
+        self.contains(entry)
+    }
+    fn add(&mut self, entry: StructuralAffineDiscard) -> Result<bool, TerminalInterpretError> {
+        Ok(self.insert(entry))
+    }
+    fn discard(&mut self, entry: &StructuralAffineDiscard) -> Result<(), TerminalInterpretError> {
+        self.remove(entry);
+        Ok(())
+    }
+    fn discard_matching(
+        &mut self,
+        matches: impl Fn(&StructuralAffineDiscard) -> bool,
+    ) -> Result<(), TerminalInterpretError> {
+        self.retain(|entry| !matches(entry));
+        Ok(())
+    }
+}
+
+pub(crate) fn projected_ownership_claims<'a>(
+    claims: impl IntoIterator<Item = (&'a ClaimId, &'a LiveClaim)>,
+    argument: &StructuralArgument,
+) -> Result<Vec<(ClaimId, LiveClaim)>, TerminalInterpretError> {
+    let mut selected = Vec::new();
+    for (identity, claim) in claims {
+        if claim.place != Some(argument.place) {
+            continue;
+        }
+        if let Some(suffix) = claim.path.strip_prefix(argument.path.as_slice()) {
+            selected.push((
+                *identity,
+                LiveClaim {
+                    path: suffix.to_vec(),
+                    ..*claim
+                },
+            ));
+        } else if argument.path.starts_with(&claim.path) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+    }
+    Ok(selected)
+}
+
+pub(crate) fn consume_projected_affine_complement(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    values: &impl StructuralHomes,
+    structural_cases: &impl CaseSelections,
+    frontier: &mut impl AffineFrontier,
+    argument: &StructuralArgument,
+) -> Result<bool, TerminalInterpretError> {
+    if argument.access != StructuralAccess::Owned || argument.path.is_empty() {
+        return Err(malformed());
+    }
+    crate::boundary::structural_inputs::case_membership::validate_case_projection(
+        structural_types,
+        values,
+        structural_cases,
+        argument.place,
+        &argument.path,
+    )?;
+    let containing = frontier
+        .entries()
+        .any(|entry| entry.place == argument.place && argument.path.starts_with(&entry.path));
+    let contained = frontier
+        .entries()
+        .any(|entry| entry.place == argument.place && entry.path.starts_with(&argument.path));
+    if containing {
+        consume_affine_projection(
+            structural_types,
+            values,
+            structural_cases,
+            frontier,
+            argument,
+        )?;
+    } else if contained {
+        frontier.discard_matching(|entry| {
+            entry.place == argument.place && entry.path.starts_with(&argument.path)
+        })?;
+    }
+    Ok(containing || contained)
+}
+
+pub(crate) fn consume_affine_discard<'a>(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    values: &impl StructuralHomes,
+    structural_cases: &impl CaseSelections,
+    frontier: &mut impl AffineFrontier,
+    mut claims: impl Iterator<Item = &'a LiveClaim>,
+    discard: &StructuralAffineDiscard,
+) -> Result<(), TerminalInterpretError> {
+    let root = values.require_home(discard.place)?;
+    if resolve_structural_path_type(structural_types, root.structural_type, &discard.path)?
+        != discard.structural_type
+        || claims.any(|claim| {
+            claim.place == Some(discard.place)
+                && terminal_semantics::structural_paths_may_overlap(&claim.path, &discard.path)
+        })
+    {
+        return Err(TerminalInterpretError::AffineFrontierMismatch);
+    }
+    consume_affine_projection(
+        structural_types,
+        values,
+        structural_cases,
+        frontier,
+        &StructuralArgument {
+            place: discard.place,
+            path: discard.path.clone(),
+            access: StructuralAccess::Owned,
+        },
+    )
+}
+
+pub(crate) fn consume_affine_projection(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    values: &impl StructuralHomes,
+    structural_cases: &impl CaseSelections,
+    frontier: &mut impl AffineFrontier,
+    argument: &StructuralArgument,
+) -> Result<(), TerminalInterpretError> {
+    if !consume_affine_projection_if_present(
+        structural_types,
+        values,
+        structural_cases,
+        frontier,
+        argument,
+    )? {
+        return Err(TerminalInterpretError::AffineFrontierMismatch);
+    }
+    Ok(())
+}
+
+/// Compare the live entries with an intact value's affine custody. Linear
+/// claims own their regions separately; component entries do not restore an
+/// ended wrapper's availability.
+pub(crate) fn validate_complete_affine_frontier<'claims>(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    values: &impl StructuralHomes,
+    cases: &impl CaseSelections,
+    frontier: &impl AffineFrontier,
+    claims: impl Iterator<Item = &'claims LiveClaim>,
+    subject: &StructuralArgument,
+    structural_type: StructuralTypeId,
+) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    let invalid = || TerminalInterpretError::AffineFrontierMismatch;
+    let root = values.require_home(subject.place)?;
+    if resolve_structural_path_type(types, root.structural_type, &subject.path)? != structural_type
+    {
+        return Err(invalid());
+    }
+    let declaration = types.declaration(&structural_type)?;
+    // Linear claims split an affine whole around their paths. Validate that
+    // whole frontier, including surviving siblings, before replacing it with
+    // components. A component at a claim's path is absent from the whole
+    // frontier, so an already decomposed wrapper cannot pass again.
+    let expected = whole_value_frontier(
+        types,
+        subject.place,
+        structural_type,
+        declaration.multiplicity,
+        claims.filter_map(|claim| {
+            (claim.place == Some(subject.place))
+                .then(|| claim.path.strip_prefix(subject.path.as_slice()))
+                .flatten()
+        }),
+        &|current| {
+            let mut path = subject.path.clone();
+            path.extend_from_slice(&current.path);
+            crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
+                types, root, cases, &path,
+            )
+        },
+    )?
+    .into_iter()
+    .map(|mut entry| {
+        let mut path = subject.path.clone();
+        path.extend(entry.path);
+        entry.path = path;
+        entry
+    })
+    .collect::<BTreeSet<_>>();
+    let actual = frontier.entries().filter(|entry| {
+        entry.place == subject.place
+            && terminal_semantics::structural_paths_may_overlap(&entry.path, &subject.path)
+    });
+    if !actual.eq(expected.iter()) {
+        return Err(invalid());
+    }
+    Ok(expected)
+}
+
+pub(crate) fn consume_affine_projection_if_present(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    values: &impl StructuralHomes,
+    structural_cases: &impl CaseSelections,
+    frontier: &mut impl AffineFrontier,
+    argument: &StructuralArgument,
+) -> Result<bool, TerminalInterpretError> {
+    let root = values.require_home(argument.place)?;
+    crate::boundary::structural_inputs::case_membership::validate_case_projection(
+        structural_types,
+        values,
+        structural_cases,
+        argument.place,
+        &argument.path,
+    )?;
+    let Some(containing) = frontier
+        .entries()
+        .find(|entry| {
+            entry.place == argument.place && argument.path.starts_with(entry.path.as_slice())
+        })
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    if containing.path.is_empty() && containing.structural_type != root.structural_type {
+        return Err(TerminalInterpretError::AffineFrontierMismatch);
+    }
+    frontier.discard(&containing)?;
+    let case_membership = |current: &StructuralAffineDiscard| {
+        crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
+            structural_types,
+            root,
+            structural_cases,
+            &current.path,
+        )
+    };
+    split_affine_frontier_at_projection(
+        structural_types,
+        frontier,
+        containing,
+        &argument.path,
+        &case_membership,
+    )?;
+    Ok(true)
+}
+
+pub(super) fn cleanup_field_type(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    field: &terminal_psi::StructuralFieldDeclaration,
+) -> Result<Option<StructuralTypeId>, TerminalInterpretError> {
+    if let Some(structural) = field.field_type.as_structural() {
+        return Ok(Some(structural));
+    }
+    match field.field_type.byte_sequence_carrier() {
+        Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }) | None => Ok(None),
+        Some(_) => terminal_semantics::inline_carrier_declaration(structural_types.values(), field)
+            .map(|declaration| Some(declaration.id))
+            .ok_or_else(
+                || TerminalInterpretError::AffineProjectionNotRepresentable {
+                    context: format!(
+                        "inline view field has no descriptor declaration: {:?}",
+                        field.field_type
+                    ),
+                },
+            ),
+    }
+}
+
+pub(crate) fn split_affine_frontier_at_projection(
+    structural_types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        StructuralTypeDeclaration,
+    >,
+    frontier: &mut impl AffineFrontier,
+    current: StructuralAffineDiscard,
+    projected_path: &[StructuralPathSegment],
+    case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
+) -> Result<(), TerminalInterpretError> {
+    if current.path == projected_path {
+        return Ok(());
+    }
+    let Some(next_segment) = projected_path.get(current.path.len()) else {
+        return Err(TerminalInterpretError::AffineFrontierMismatch);
+    };
+    let declaration = structural_types.declaration(&current.structural_type)?;
+    let selected = match &declaration.shape {
+        StructuralTypeShape::Record { fields, .. } => {
+            let mut selected = None;
+            for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+                let Some(field_type) = cleanup_field_type(structural_types, field)? else {
+                    continue;
+                };
+                let segment = StructuralPathSegment::Field(field.identity);
+                let mut path = current.path.clone();
+                path.push(segment.clone());
+                let child = StructuralAffineDiscard {
+                    place: current.place,
+                    path,
+                    structural_type: field_type,
+                };
+                if &segment == next_segment {
+                    selected = Some(child);
+                } else if !frontier.add(child)? {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+            }
+            selected
+        }
+        StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        } if matches!(next_segment, StructuralPathSegment::FixedIndex(index) if index < length) => {
+            let StructuralPathSegment::FixedIndex(selected_index) = next_segment else {
+                unreachable!()
+            };
+            let mut selected = None;
+            for index in 0..*length {
+                let mut path = current.path.clone();
+                path.push(StructuralPathSegment::FixedIndex(index));
+                let child = StructuralAffineDiscard {
+                    place: current.place,
+                    path,
+                    structural_type: *element,
+                };
+                if index == *selected_index {
+                    selected = Some(child);
+                } else if !frontier.add(child)? {
+                    return Err(TerminalInterpretError::AffineFrontierMismatch);
+                }
+            }
+            selected
+        }
+        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+            let active_case = case_membership(&current).ok_or(malformed())?;
+            let selected_case = find_structural_case(cases, active_case).ok_or(malformed())?;
+            let mut selected = None;
+            for (case, fields) in declaration
+                .shape
+                .direct_fields()
+                .map(|fields| (None, fields))
+                .into_iter()
+                .chain(std::iter::once((
+                    Some(selected_case.id),
+                    selected_case.fields.as_slice(),
+                )))
+            {
+                for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+                    let Some(field_type) = cleanup_field_type(structural_types, field)? else {
+                        continue;
+                    };
+                    let segment = StructuralPathSegment::Field(field.identity);
+                    let mut path = current.path.clone();
+                    if let Some(case) = case {
+                        path.push(StructuralPathSegment::Case(case));
+                    }
+                    path.push(segment);
+                    let child = StructuralAffineDiscard {
+                        place: current.place,
+                        path,
+                        structural_type: field_type,
+                    };
+                    if projected_path.starts_with(&child.path) {
+                        selected = Some(child);
+                    } else if !frontier.add(child)? {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                }
+            }
+            selected
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::FixedArray { .. } => None,
+    }
+    .ok_or_else(
+        || TerminalInterpretError::AffineProjectionNotRepresentable {
+            context: format!(
+                "cannot split affine type {:?} at {:?} toward {:?}",
+                current.structural_type, current.path, projected_path
+            ),
+        },
+    )?;
+    split_affine_frontier_at_projection(
+        structural_types,
+        frontier,
+        selected,
+        projected_path,
+        case_membership,
+    )
+}
