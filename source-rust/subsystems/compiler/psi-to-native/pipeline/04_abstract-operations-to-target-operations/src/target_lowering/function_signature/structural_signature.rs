@@ -1,0 +1,122 @@
+use calling_conventions::terminal_layout::StructuralLayouts;
+use std::ops::Deref;
+
+use calling_conventions::{CallPlan, CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+use semantic_vocabulary::StructuralTypeId;
+use target::NativeTarget;
+use terminal_psi::StructuralAccess;
+
+use crate::target_lowering::LoweringError;
+use crate::target_lowering::structural_layout::scalar_storage_type;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParameterLane {
+    Internal,
+    Foreign,
+}
+
+pub(crate) struct StructuralCallSignature {
+    signature: CallSignature,
+    scalar_parameter_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StructuralCallPlan(CallPlan);
+
+impl StructuralCallPlan {
+    pub(crate) fn into_call_plan(self) -> CallPlan {
+        self.0
+    }
+}
+
+impl Deref for StructuralCallPlan {
+    type Target = CallPlan;
+
+    fn deref(&self) -> &CallPlan {
+        &self.0
+    }
+}
+
+impl StructuralCallSignature {
+    pub(crate) fn parameter_shape(
+        lane: ParameterLane,
+        structural_type: StructuralTypeId,
+        referent: ValueShape,
+        access: StructuralAccess,
+        declarations: &StructuralLayouts<'_>,
+    ) -> ValueShape {
+        if let Some(pointer) = declarations.get(structural_type).and_then(|ty| {
+            calling_conventions::terminal_layout::opaque_borrow_transport(&ty.shape, access)
+        }) {
+            return pointer;
+        }
+        match access {
+            StructuralAccess::Owned => referent,
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow => {
+                if lane == ParameterLane::Internal
+                    && scalar_storage_type(structural_type, declarations).is_some()
+                {
+                    ValueShape::borrowed_scalar_reference()
+                } else {
+                    ValueShape::borrowed_reference(referent.byte_size, referent.alignment)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn derive(
+        scalar_shapes: &[ValueShape],
+        formals: impl IntoIterator<Item = (StructuralTypeId, StructuralAccess)>,
+        result: Option<ValueShape>,
+        declarations: &StructuralLayouts<'_>,
+    ) -> Result<Self, LoweringError> {
+        let mut shapes = scalar_shapes.to_vec();
+        for (structural_type, access) in formals {
+            let referent = declarations
+                .formal_storage_shape(structural_type, access)
+                .map_err(crate::target_lowering::structural_layout::geometry_error)?;
+            shapes.push(Self::parameter_shape(
+                ParameterLane::Internal,
+                structural_type,
+                referent,
+                access,
+                declarations,
+            ));
+        }
+        Ok(Self {
+            signature: CallSignature {
+                parameters: shapes,
+                result,
+            },
+            scalar_parameter_count: scalar_shapes.len(),
+        })
+    }
+
+    pub(crate) fn structural_shapes(&self) -> &[ValueShape] {
+        &self.signature.parameters[self.scalar_parameter_count..]
+    }
+
+    pub(crate) fn bind_scalar_plan(
+        &self,
+        plan: &CallPlan,
+        target: NativeTarget,
+    ) -> Option<StructuralCallPlan> {
+        (self.structural_shapes().is_empty()
+            && plan.policy == CallingPolicy::native_for_target(target)
+            && plan
+                .parameters
+                .iter()
+                .map(|placement| placement.shape)
+                .eq(self.signature.parameters.iter().copied())
+            && plan.result.as_ref().map(|placement| placement.shape) == self.signature.result)
+            .then(|| StructuralCallPlan(plan.clone()))
+    }
+
+    pub(crate) fn plan(&self, target: NativeTarget) -> Result<StructuralCallPlan, LoweringError> {
+        evaluate_call_plan(CallingPolicy::native_for_target(target), &self.signature)
+            .map(StructuralCallPlan)
+            .map_err(LoweringError::AbiPlan)
+    }
+}

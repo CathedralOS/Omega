@@ -1,0 +1,121 @@
+/*
+We project lowered target functions and their instruction/terminator graphs
+into canonical `LegalizedScalarFunction` rosters (`derive_target_function_rosters`)
+for consumption by instruction selection.
+*/
+
+use crate::preparation::LegalizationError;
+use target_operations::TargetOperationPlan;
+
+pub(crate) mod custody;
+
+pub(crate) mod scalar_graph;
+
+pub(crate) struct SourceFunctionRosters {
+    pub scalar_functions: Vec<legalized_operations::LegalizedScalarFunction>,
+}
+
+pub(crate) use custody::validate_source_custody;
+
+/// Ordinary legalization consumes only target execution and immutable judgments.
+pub(crate) fn derive_target_function_rosters(
+    target: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<SourceFunctionRosters, LegalizationError> {
+    let geometries = crate::preparation::native_geometry::NativeGeometries::new(
+        target.functions.iter().map(|function| {
+            (
+                function.graph.structural_types.as_ref(),
+                function.graph.structural_types.storage_inputs(),
+            )
+        }),
+        target.target,
+    )
+    .map_err(|cause| LegalizationError::custody_with_cause(cause))?;
+    let mut scalar_functions = Vec::with_capacity(target.functions.len());
+    for function in &target.functions {
+        let geometry = geometries
+            .get(
+                &function.graph.structural_types,
+                function.graph.structural_types.storage_inputs(),
+            )
+            .ok_or_else(LegalizationError::custody)?;
+        let mut blocks = Vec::with_capacity(function.graph.blocks.len());
+        for block in &function.graph.blocks {
+            let mut instructions = Vec::with_capacity(block.operations.len());
+            for row in &block.operations {
+                if matches!(
+                    row.kind,
+                    target_operations::TargetUnitOperation::CleanupCall { .. }
+                ) {
+                    continue;
+                }
+                instructions.push(
+                    scalar_graph::instruction::project(
+                        function.machine,
+                        evidence.accepted_obligation_facts,
+                        types,
+                        target,
+                        geometry,
+                        row,
+                    )
+                    .map_err(|error| {
+                        error.attributed(
+                            function.machine,
+                            row.source.as_ref().map(|source| source.operation),
+                        )
+                    })?,
+                );
+            }
+            let parameters = block
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(position, parameter)| {
+                    Ok(legalized_operations::LegalizedValueDefinition {
+                        value: parameter.value,
+                        scalar_type: types
+                            .scalar(parameter.scalar_type)
+                            .ok_or_else(LegalizationError::custody)?,
+                        definition_site: optimization_unit::ValueDefinitionSite::BlockParameter {
+                            block: block.block,
+                            position: u32::try_from(position)
+                                .map_err(|cause| LegalizationError::custody_with_cause(cause))?,
+                        },
+                    })
+                })
+                .collect::<Result<_, LegalizationError>>()?;
+            blocks.push(legalized_operations::LegalizedScalarBlock {
+                id: block.block,
+                parameters,
+                structural_parameters: block.structural_parameters.clone().into(),
+                instructions,
+                terminator: crate::preparation::legalization_control::project(
+                    function.machine,
+                    block,
+                    function
+                        .structural_contract
+                        .as_ref()
+                        .map(|contract| contract.parameters.as_slice())
+                        .unwrap_or(&[]),
+                    evidence.accepted_obligation_facts,
+                    types,
+                )?,
+            });
+        }
+        scalar_functions.push(legalized_operations::LegalizedScalarFunction {
+            machine: function.machine,
+            attachment: function.attachment,
+            provenance: function.provenance.clone(),
+            call_plan: function.graph.call_plan.clone(),
+            parameters: scalar_graph::parameters(function, types)?,
+            structural: crate::preparation::legalization::scalar_graph_input::structural_contract(
+                function,
+            )?,
+            entry_block: function.graph.entry,
+            blocks,
+        });
+    }
+    Ok(SourceFunctionRosters { scalar_functions })
+}

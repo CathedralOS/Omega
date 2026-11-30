@@ -1,0 +1,164 @@
+use super::Error;
+use crate::preparation::LegalizationError;
+use legalized_operations::{
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedValueDefinition,
+};
+
+pub(crate) mod call_instructions;
+
+pub(crate) mod storage_instructions;
+
+pub(crate) fn project_reference(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    use target_operations::TargetUnitOperation as Target;
+    let (operation, home, indices): (_, _, &[_]) = match targeted {
+        Target::BorrowAt {
+            psi_operation,
+            result_home,
+            ..
+        } => (*psi_operation, result_home, &[]),
+        Target::UpgradeMutability {
+            psi_operation,
+            result_home,
+            indices,
+            ..
+        }
+        | Target::EstablishReference {
+            psi_operation,
+            result_home,
+            indices,
+            ..
+        }
+        | Target::EstablishAccessReference {
+            psi_operation,
+            result_home,
+            indices,
+            ..
+        } => (*psi_operation, result_home, indices),
+        _ => return Err(Error::custody()),
+    };
+    let (_, result) = home
+        .operation_result()
+        .filter(|(defining, _)| *defining == operation)
+        .ok_or(Error::custody())?;
+    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
+        facts, machine, operation, indices,
+    )?;
+    let shape = home.layout.shape();
+    // Formation already owns its result contract and selector geometry.
+    Ok(match targeted {
+        Target::BorrowAt { address, .. } => LegalizedScalarInstructionKind::BorrowAt {
+            result: result.clone(),
+            address: *address,
+            shape,
+        },
+        Target::UpgradeMutability { source, .. } => {
+            LegalizedScalarInstructionKind::UpgradeMutability {
+                result: result.clone(),
+                source: source.clone(),
+                indices,
+                shape,
+            }
+        }
+        Target::EstablishReference {
+            source, storage, ..
+        } => LegalizedScalarInstructionKind::EstablishReference {
+            result: result.clone(),
+            source: source.clone(),
+            storage: *storage,
+            indices,
+            shape,
+        },
+        Target::EstablishAccessReference {
+            source,
+            correspondence,
+            ..
+        } => LegalizedScalarInstructionKind::EstablishAccessReference {
+            result: result.clone(),
+            source: source.clone(),
+            correspondence: correspondence.clone(),
+            indices,
+            shape,
+        },
+        _ => return Err(Error::custody()),
+    })
+}
+
+/// A fixed-array reference into a view keeps its result home, the
+/// measured length and the proof that the length equals the extent.
+pub(crate) fn project_fixed_array(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::ElementViewFixedArray {
+        psi_operation,
+        result_home,
+        source,
+        indices,
+        length,
+        extent,
+        obligation,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    let (_, result) = result_home
+        .operation_result()
+        .filter(|(defining, _)| *defining == *psi_operation)
+        .ok_or(Error::custody())?;
+    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
+        facts,
+        machine,
+        *psi_operation,
+        indices,
+    )?;
+    let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
+        facts,
+        machine,
+        *psi_operation,
+        *obligation,
+    )?;
+    Ok(LegalizedScalarInstructionKind::ElementViewFixedArray {
+        result: result.clone(),
+        source: source.clone(),
+        indices,
+        length: *length,
+        extent: *extent,
+        obligation: *obligation,
+        accepted_fact,
+        shape: result_home.layout.shape(),
+    })
+}
+
+pub(crate) use crate::preparation::legalization_instruction::project;
+
+/// The instruction owns its already-retained execution and custody annotations.
+pub(crate) fn with_metadata(
+    source: &target_operations::TargetInstructionSource,
+    kind: LegalizedScalarInstructionKind,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<LegalizedScalarInstruction, Error> {
+    Ok(LegalizedScalarInstruction {
+        operation: source.operation,
+        result: source
+            .result
+            .map(|result| {
+                Ok::<_, Error>(LegalizedValueDefinition {
+                    value: result.value,
+                    scalar_type: types
+                        .scalar(result.scalar_type)
+                        .ok_or_else(Error::custody)?,
+                    definition_site: result.site,
+                })
+            })
+            .transpose()?,
+        kind,
+        work: source.metadata.work.clone(),
+        effect: source.metadata.effect,
+        ownership: source.metadata.ownership.clone(),
+    })
+}

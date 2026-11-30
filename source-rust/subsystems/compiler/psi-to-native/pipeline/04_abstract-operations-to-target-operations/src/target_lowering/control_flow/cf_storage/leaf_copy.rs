@@ -1,0 +1,282 @@
+use super::RowSite;
+use super::aggregate_results::established_home;
+use crate::target_lowering::LoweringError;
+use crate::target_lowering::structural_layout::structural_shape;
+use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
+use abstract_operations::AbstractOperation;
+use semantic_vocabulary::{
+    IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use target_operations::TargetUnitOperation;
+use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralTypeShape};
+
+pub(crate) fn transport(
+    operation: &AbstractOperation,
+    site: &mut RowSite<'_>,
+) -> Result<(), LoweringError> {
+    let (function, types) = (site.function, site.types);
+    let owned_path;
+    let (psi_operation, result, source, path, package_storage_type, transfer) = match operation {
+        AbstractOperation::StructuralLeafCopy {
+            psi_operation,
+            result,
+            source,
+            path,
+            package_storage_type,
+        } => (
+            *psi_operation,
+            result,
+            *source,
+            path,
+            *package_storage_type,
+            None,
+        ),
+        AbstractOperation::MoveStructuralValue {
+            psi_operation,
+            result,
+            source,
+        }
+        | AbstractOperation::TransformContent {
+            psi_operation,
+            result,
+            source,
+            ..
+        } => {
+            owned_path = source.path.clone().into();
+            (
+                *psi_operation,
+                result,
+                source.place,
+                &owned_path,
+                None,
+                Some(source),
+            )
+        }
+        _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
+    };
+    let root_type = site
+        .live
+        .structural_observation_type(function, source)
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    if transfer.is_none()
+        && let Some((_, origin)) = site
+            .live
+            .structural_homes
+            .get(&source)
+            .and_then(|home| home.operation_result())
+        && !origin.claims.is_empty()
+    {
+        // A case can carry a copyable reply beside an owned permit.
+        // Only the fields touched by this copy can duplicate custody.
+        let storage_path;
+        let path = match path {
+            abstract_operations::StructuralCopyPath::Ordinary(path) => path.as_slice(),
+            abstract_operations::StructuralCopyPath::Case(path) => {
+                storage_path = terminal_semantics::canonical_structural_storage_path(
+                    types.values().copied(),
+                    root_type,
+                    path,
+                )
+                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+                &storage_path
+            }
+        };
+        for claim in &origin.claims {
+            if terminal_semantics::structural_claim_paths_may_overlap(
+                types.values().copied(),
+                root_type,
+                &claim.path,
+                path,
+            ) != Some(false)
+            {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
+        }
+    }
+    let mut relocations = Vec::new();
+    let mut moved_leaves = BTreeSet::new();
+    let package = package_storage_type
+        .map(|storage| {
+            super::references::OpenedReferenceField::new(types, storage, result.structural_type)
+                .ok_or(LoweringError::unsupported_control_flow(function.machine))
+        })
+        .transpose()?;
+    let copied = if let Some(argument) = transfer {
+        super::references::subtree_leaves(
+            function,
+            types,
+            site.live,
+            &[],
+            result.structural_type,
+            argument,
+            true,
+            &mut relocations,
+            &mut moved_leaves,
+        )?;
+        BTreeMap::new()
+    } else {
+        super::references::copied_leaves(function, types, site.live, result, source, path, package)?
+    };
+    copy_extent(
+        psi_operation,
+        result,
+        source,
+        path,
+        root_type,
+        package,
+        site,
+    )?;
+    site.live.references.extend(copied);
+    super::references::relocate_leaves(site.live, Some(result.place), relocations, moved_leaves);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn copy_extent(
+    psi_operation: OperationId,
+    result: &StructuralOperationResult,
+    source: PlaceId,
+    path: &abstract_operations::StructuralCopyPath,
+    root_type: StructuralTypeId,
+    package: Option<super::references::OpenedReferenceField>,
+    site: &mut RowSite<'_>,
+) -> Result<(), LoweringError> {
+    let (function, types, live, operations, provenance) = site.parts();
+    let (endpoint, shape, byte_offset, indices) = match path {
+        abstract_operations::StructuralCopyPath::Case(path) => {
+            let (endpoint, shape, offset) =
+                crate::target_lowering::structural_layout::case_projection(root_type, path, types)?;
+            (endpoint, shape, offset, Vec::new())
+        }
+        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => (
+            root_type,
+            structural_shape(root_type, types)?,
+            0,
+            Vec::new(),
+        ),
+        abstract_operations::StructuralCopyPath::Ordinary(path) => {
+            crate::target_lowering::structural_layout::runtime_leaf_copy_projection_at(
+                root_type,
+                function.arrival_parameter(source),
+                path,
+                package.map_or(result.structural_type, |field| field.storage_type),
+                types,
+            )?
+        }
+    };
+    let byte_carrier = endpoint != result.structural_type
+        && byte_carrier_leaf_copy(types, root_type, path, result.structural_type);
+    let shape = if byte_carrier {
+        crate::target_lowering::structural_layout::structural_shape(result.structural_type, types)?
+    } else {
+        shape
+    };
+    let quotient = matches!(path, abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty())
+        && abstract_operations::quotients::licensed_copy(
+            types.catalog(),
+            function.machine,
+            psi_operation,
+            source,
+            root_type,
+            result,
+            function.operations(),
+        );
+    let occurrence_access = match path {
+        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => function
+            .arrival_parameter(source)
+            .map(|parameter| parameter.access)
+            .or_else(|| {
+                function.operations().find_map(|operation| {
+                    let declaration = operation.structural_storage()?;
+                    (declaration.place == source).then(|| {
+                        terminal_semantics::descriptor_results::descriptor_value_access(
+                            types.catalog().iter(),
+                            declaration.structural_type,
+                            declaration.multiplicity,
+                        )
+                        .unwrap_or(declaration.access)
+                    })
+                })
+            }),
+        _ => None,
+    };
+    if package.is_some_and(|field| field.storage_type != endpoint) {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    if endpoint != result.structural_type
+        && package.is_none()
+        && !byte_carrier
+        && !quotient
+        && !terminal_semantics::shared_descriptor_copy_matches(
+            types.catalog().iter(),
+            endpoint,
+            occurrence_access,
+            result.structural_type,
+            result.multiplicity,
+        )
+    {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    let indices = super::scalar_sources::runtime_indices(
+        indices,
+        function,
+        &super::scalar_sources::ScalarSources::from(&*live),
+        types,
+    )?;
+    let result_home = established_home(live, psi_operation, result, types, function.machine)?;
+    if result_home.layout.shape() != shape {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
+    operations.push(TargetUnitOperation::StructuralLeafCopy {
+        psi_operation,
+        result_home,
+        source,
+        path: path.clone(),
+        byte_offset,
+        indices,
+    });
+    provenance.operations.push(psi_operation);
+    Ok(())
+}
+
+fn byte_carrier_leaf_copy(
+    types: &StructuralTypeLookup<'_>,
+    root: StructuralTypeId,
+    path: &abstract_operations::StructuralCopyPath,
+    expected: StructuralTypeId,
+) -> bool {
+    let abstract_operations::StructuralCopyPath::Ordinary(path) = path else {
+        return false;
+    };
+    let Some((StructuralPathSegment::FixedIndex(index), prefix)) = path.split_last() else {
+        return false;
+    };
+    let Some(parent) = types.subtree(root, prefix) else {
+        return false;
+    };
+    let Some(declaration) = types.get(parent) else {
+        return false;
+    };
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(length),
+    } = &declaration.shape
+    else {
+        return false;
+    };
+    let byte_type =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
+    if !types.values().any(|candidate| {
+        candidate.id == *element
+            && candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type)
+    }) {
+        return false;
+    };
+    let Some(layout) =
+        terminal_semantics::byte_carrier_scalar_layout(types.values().copied(), expected)
+    else {
+        return false;
+    };
+    layout.fits_at(*index, *length)
+}
