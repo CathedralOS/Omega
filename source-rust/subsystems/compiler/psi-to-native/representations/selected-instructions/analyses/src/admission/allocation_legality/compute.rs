@@ -42,23 +42,38 @@ pub(crate) fn compute_terminal_allocation_legality(
     if environment != register_environment {
         return Err(AllocationLegalityError::RootMismatch);
     }
-    let functions = ranges
-        .plan()
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(function_index, live_ranges)| {
-            function::compute_reusing(
-                function_index,
-                live_ranges,
-                availability,
-                physical,
-                reservations,
-                None,
-            )
-            .map(std::sync::Arc::new)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let compute_one = |(function_index, live_ranges): (
+        usize,
+        &std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+    )| {
+        function::compute_reusing(
+            function_index,
+            live_ranges,
+            availability,
+            physical,
+            reservations,
+            None,
+        )
+        .map(std::sync::Arc::new)
+    };
+    let functions = if worker_budget::current_workers() > 1 && ranges.plan().functions.len() >= 2 {
+        use rayon::prelude::*;
+        ranges
+            .plan()
+            .functions
+            .par_iter()
+            .enumerate()
+            .map(compute_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        ranges
+            .plan()
+            .functions
+            .iter()
+            .enumerate()
+            .map(compute_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(AllocationLegalityPlan {
         selected: ranges.plan().selected.clone(),
         register_environment,

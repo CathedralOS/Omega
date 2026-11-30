@@ -33,20 +33,24 @@ pub(crate) fn compute_terminal_live_ranges(
     selected: &impl crate::SelectedProgramView,
     liveness: &ValidatedLiveness,
 ) -> Result<LiveRangePlan, LiveRangeError> {
-    let functions = selected
-        .selected_plan()
-        .functions
-        .iter()
-        .zip(&liveness.plan().functions)
-        .enumerate()
-        .map(|(index, (function, live))| {
-            let abi = selected
-                .selected_plan()
-                .contracts
-                .function_abi(function.machine);
-            compute_function(index, function, live, abi).map(Arc::new)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let selected_plan = selected.selected_plan();
+    let live_functions = &liveness.plan().functions;
+    let count = selected_plan.functions.len().min(live_functions.len());
+    let compute_one = |index: usize| {
+        let function = &selected_plan.functions[index];
+        let live = &live_functions[index];
+        let abi = selected_plan.contracts.function_abi(function.machine);
+        compute_function(index, function, live, abi).map(Arc::new)
+    };
+    let functions = if worker_budget::current_workers() > 1 && count >= 2 {
+        use rayon::prelude::*;
+        (0..count)
+            .into_par_iter()
+            .map(compute_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        (0..count).map(compute_one).collect::<Result<Vec<_>, _>>()?
+    };
     Ok(LiveRangePlan {
         selected: selected.shared_selected_plan(),
         optimization_unit: selected.optimization_unit_identity(),
