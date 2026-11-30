@@ -12,7 +12,10 @@ use std::sync::Arc;
 fn selects_only_requested_files_and_ancestors_in_canonical_order() {
     let tree = baseline_tree();
     let selected = tree
-        .select_files(&[(b"report.txt", b"report.txt"), (b"docs/inner/a.txt", b"docs/inner/a.txt")])
+        .select_files(&[
+            (b"report.txt", b"report.txt"),
+            (b"docs/inner/a.txt", b"docs/inner/a.txt"),
+        ])
         .unwrap();
     let expected = from_entries(&[
         OutputTreeEntry::directory(b"docs"),
@@ -24,11 +27,16 @@ fn selects_only_requested_files_and_ancestors_in_canonical_order() {
     assert_eq!(selected, expected);
     assert_eq!(
         selected,
-        tree.select_files(&[(b"docs/inner/a.txt", b"docs/inner/a.txt"), (b"report.txt", b"report.txt")])
-            .unwrap()
+        tree.select_files(&[
+            (b"docs/inner/a.txt", b"docs/inner/a.txt"),
+            (b"report.txt", b"report.txt")
+        ])
+        .unwrap()
     );
     assert_eq!(
-        tree.select_files(&[(b"report.txt", b"report.txt")]).unwrap().entry_count(),
+        tree.select_files(&[(b"report.txt", b"report.txt")])
+            .unwrap()
+            .entry_count(),
         1
     );
     assert_eq!(tree.select_files(&[]).unwrap(), empty());
