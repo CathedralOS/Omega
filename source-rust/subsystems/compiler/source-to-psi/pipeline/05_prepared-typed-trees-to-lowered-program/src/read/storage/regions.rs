@@ -64,7 +64,24 @@ pub(crate) enum Region {
     Variable(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl std::hash::Hash for Region {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Parameter(parameter) => {
+                parameter.declaration.hash(state);
+                parameter.ordinal.hash(state);
+            }
+            Self::Fixed(index) | Self::Variable(index) => index.hash(state),
+            Self::Storage { machine, root } => {
+                machine.hash(state);
+                root.hash(state);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum OwnedStorageRoot {
     Binding(SymbolHandle),
     Temporary(crate::source_state::expression::ExpressionHandle),
@@ -237,24 +254,24 @@ impl Program<'_> {
         if tuple.is_empty() {
             return Regions::NONE;
         }
-        if let Some(position) = self.region_tuples.iter().position(|known| *known == tuple) {
-            return Regions(position as u32);
+        if let Some(&regions) = self.region_tuple_index.get(&tuple) {
+            return regions;
         }
+        let regions = Regions(self.region_tuples.len() as u32);
+        self.region_tuple_index.insert(tuple.clone(), regions);
         self.region_tuples.push(tuple);
-        Regions((self.region_tuples.len() - 1) as u32)
+        regions
     }
 
     /// The region a text identity stands for, interned.
     pub(crate) fn fixed_region(&mut self, identity: String) -> Region {
-        if let Some(position) = self
-            .fixed_regions
-            .iter()
-            .position(|known| *known == identity)
-        {
-            return Region::Fixed(position as u32);
+        if let Some(&region) = self.fixed_region_index.get(&identity) {
+            return region;
         }
+        let region = Region::Fixed(self.fixed_regions.len() as u32);
+        self.fixed_region_index.insert(identity.clone(), region);
         self.fixed_regions.push(identity);
-        Region::Fixed((self.fixed_regions.len() - 1) as u32)
+        region
     }
 
     /// A copied declaration keeps the named lifetimes of its exact source.
@@ -1240,6 +1257,9 @@ impl Program<'_> {
         free: &[LifetimeParameterIdentity],
         bound: &Substitution,
     ) -> ValueType {
+        if value_type.regions() == Regions::NONE || free.is_empty() {
+            return value_type;
+        }
         let tuple = self.region_tuple(value_type.regions()).to_vec();
         let mut contextual = Substitution::new();
         for region in tuple {

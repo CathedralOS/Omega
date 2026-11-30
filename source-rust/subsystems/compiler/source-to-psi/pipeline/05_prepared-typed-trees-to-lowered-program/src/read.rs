@@ -536,8 +536,12 @@ pub(crate) struct Program<'t> {
     /// The region tuples `body::Regions` names, by position; the first is
     /// the empty tuple (`regions`).
     region_tuples: Vec<Vec<regions::Region>>,
+    /// Index of non-empty interned `region_tuples` for O(1) deduplication.
+    region_tuple_index: std::collections::HashMap<Vec<regions::Region>, crate::body::Regions>,
     /// The text identities of `regions::Region::Fixed`, by position.
     fixed_regions: Vec<String>,
+    /// Index of interned `fixed_regions` for O(1) deduplication.
+    fixed_region_index: std::collections::HashMap<String, regions::Region>,
     /// Each region variable: what it was decided as, if it was, and the
     /// region a loan it stands for is within (`regions::RegionVariable`).
     region_variables: Vec<regions::RegionVariable>,
@@ -807,7 +811,9 @@ impl<'t> Program<'t> {
             data_indices: Vec::new(),
             lifetime_owner: SymbolHandle::invalid(),
             region_tuples: vec![Vec::new()],
+            region_tuple_index: Default::default(),
             fixed_regions: Vec::new(),
+            fixed_region_index: Default::default(),
             region_variables: Vec::new(),
             elision: regions::Elision::Declaration,
             elided_member_regions: Vec::new(),
