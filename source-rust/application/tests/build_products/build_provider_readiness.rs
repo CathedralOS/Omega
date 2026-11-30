@@ -21,6 +21,11 @@ fn build_for(backing: &str) -> String {
 }
 
 fn check(source: &str) -> Result<(), Vec<Diagnostic>> {
+    let backing = std::fs::read_to_string(fixture().join("backing/main.omg")).unwrap();
+    check_with_provider(source, &backing)
+}
+
+fn check_with_provider(source: &str, backing: &str) -> Result<(), Vec<Diagnostic>> {
     package_compilation::toolchain_library::configure(
         &support::repository_root().join("source/library"),
     )
@@ -29,9 +34,12 @@ fn check(source: &str) -> Result<(), Vec<Diagnostic>> {
     let root = temp.path().join("app");
     let vendor = root.join("vendor");
     std::fs::create_dir_all(&vendor).unwrap();
-    for file in ["build.omg", "main.omg"] {
-        std::fs::copy(fixture().join("backing").join(file), vendor.join(file)).unwrap();
-    }
+    std::fs::copy(
+        fixture().join("backing/build.omg"),
+        vendor.join("build.omg"),
+    )
+    .unwrap();
+    std::fs::write(vendor.join("main.omg"), backing).unwrap();
     std::fs::copy(fixture().join("main.omg"), root.join("main.omg")).unwrap();
     let entry = root.join("build.omg");
     std::fs::write(&entry, source).unwrap();
@@ -160,4 +168,22 @@ machine build(builder: @mutable BuildPlan) suspends {
         &missing,
         "no visible public implementation in its supplied library",
     );
+}
+
+#[test]
+fn a_newly_installed_wait_runs_on_the_receivers_disjoint_private_cell() {
+    let supplier = include_str!(
+        "../../../../tests/fixtures/synchronization/run/independent_wait/supplier/main.omg"
+    );
+    let source = r#"use main.omg as app;
+use {images}/main.omg as signals;
+machine build(builder: @mutable BuildPlan) suspends {
+    builder.product = BuildProduct::Application { name: "deferred_wait" };
+    let mutable signal: |signals|::Signal;
+    signal.word.store(0, Publish);
+    suspend Build::await_provider::<|signals|::Wait, |signals|::ObservedWait>(builder);
+    |signals|::Wait::until_clear(@signal);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    check_with_provider(source, supplier).unwrap();
 }

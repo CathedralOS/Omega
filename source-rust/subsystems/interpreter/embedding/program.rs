@@ -2946,9 +2946,86 @@ pub(crate) mod program {
             Option<psi_provider_selections::PrivateWaitFailure>,
             crate::TerminalInterpretError,
         > {
+            use crate::engine::execution::SuspendedCallResult;
+            use psi_provider_selections::{PausedCall, ProgressStart};
+            let mut calls = Vec::new();
+            let start = if let Some(pending) = execution
+                .awaiting_effect
+                .as_ref()
+                .filter(|p| p.park.is_some())
+            {
+                let site = &pending.site;
+                let unknown = || psi_provider_selections::PrivateWaitFailure {
+                    machine: site.machine,
+                    operation: site.operation,
+                    cause:
+                        terminal_semantics::synchronization::ProgressFailure::UnprovedContinuation,
+                };
+                if site.program != *self.execution_identity()
+                    || site.machine != execution.current_machine
+                    || site.block != execution.current
+                    || execution.boundary_supplies.get(&site.boundary)
+                        != Some(&crate::boundary::effects::AdmittedBoundarySupply::HostImport)
+                    || self
+                        .module()
+                        .machine(site.machine)
+                        .and_then(|m| m.block(&site.block))
+                        .and_then(|b| b.operations.get(execution.next_operation))
+                        .map(|op| op.id)
+                        != Some(site.operation)
+                {
+                    return Ok(Some(unknown()));
+                }
+                for caller in execution.call_stack.callers() {
+                    let call = caller.next_operation.checked_sub(1).and_then(|index| {
+                        self.module()
+                            .machine(caller.current_machine)?
+                            .block(&caller.current)?
+                            .operations
+                            .get(index)
+                    });
+                    let Some(call) = call else {
+                        return Ok(Some(unknown()));
+                    };
+                    let matches_destination = match (&caller.result, &call.result) {
+                        (SuspendedCallResult::Unit, terminal_psi::OperationResult::Unit) => true,
+                        (
+                            SuspendedCallResult::Scalar(id),
+                            terminal_psi::OperationResult::Scalar(result),
+                        ) => *id == result.id,
+                        (
+                            SuspendedCallResult::Structural { result, .. },
+                            terminal_psi::OperationResult::Structural(expected),
+                        ) => result == expected,
+                        _ => false,
+                    };
+                    if !matches_destination {
+                        return Ok(Some(unknown()));
+                    }
+                    calls.push(PausedCall {
+                        machine: caller.current_machine,
+                        block: caller.current,
+                        operation: call.id,
+                    });
+                }
+                calls.reverse();
+                let parked = PausedCall {
+                    machine: site.machine,
+                    block: site.block,
+                    operation: site.operation,
+                };
+                ProgressStart::Readiness {
+                    entry,
+                    callers: &calls,
+                    parked,
+                    boundary: site.boundary,
+                }
+            } else {
+                ProgressStart::Entry(entry)
+            };
             Ok(psi_provider_selections::invocation_progress_failure(
                 self.program.catalogs.execution_view()?,
-                entry,
+                start,
                 scope,
                 components,
                 |slot| match execution.boundary_supplies.get(&slot) {
