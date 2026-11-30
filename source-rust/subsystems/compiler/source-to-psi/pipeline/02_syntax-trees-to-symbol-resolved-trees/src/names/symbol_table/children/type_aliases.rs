@@ -1,16 +1,16 @@
 /* Alias parameters belong to the source declaration, without runtime children. */
 
 use super::insert_callable_signature_children;
-use crate::resolution::names::symbol_table::names::{parameter_seeds, type_parameter_seeds};
+use crate::names::symbol_table::names::{parameter_seeds, type_parameter_seeds};
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use crate::source_symbols::{SymbolTableAppender, SymbolTableBuilder};
 use symbols::SymbolHandle;
 
-pub(in crate::resolution::names::symbol_table) fn insert_type_alias_symbol_children(
+pub(in crate::names::symbol_table) fn insert_type_alias_symbol_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     alias_symbol: SymbolHandle,
     alias: &TypeAliasDefinition,

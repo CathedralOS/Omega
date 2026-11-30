@@ -14,9 +14,9 @@ use crate::source_symbols::SymbolTable;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::scopes::MachineScope;
 
-pub(in crate::resolution::names) fn needs_declared_projection(
+pub(in crate::names) fn needs_declared_projection(
     table: &ExpressionTable,
     mut expression: ExpressionHandle,
 ) -> bool {
@@ -73,7 +73,7 @@ impl ReceiverType<'_> {
     }
 }
 
-pub(in crate::resolution::names) fn declared_nominal(
+pub(in crate::names) fn declared_nominal(
     reference: &TypeReference,
     children: &Arena<TypeReference>,
 ) -> Option<SymbolHandle> {
@@ -81,7 +81,7 @@ pub(in crate::resolution::names) fn declared_nominal(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn call_target(
+pub(in crate::names) fn call_target(
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
     state_symbol: SymbolHandle,

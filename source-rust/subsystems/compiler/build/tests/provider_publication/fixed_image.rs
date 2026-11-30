@@ -1,7 +1,7 @@
 //! Follow an authored UEFI provider choice through saved Psi into its native plan.
 
 use native_intrinsics::CompilerIntrinsicExecutionIdentity;
-use provider_realization::target_supply::{
+use provider_realization::test_support::{
     TargetSupplyExecutionInputs, TargetSupplyRealizationRequest, realize_target_supply,
 };
 use target::TargetProfile;
@@ -261,7 +261,7 @@ fn scalar_firmware_observation_preserves_the_entrys_existing_storage_grants_on_r
 
 #[test]
 fn uefi_nominates_only_the_two_qualified_entry_occurrences() {
-    use provider_realization::program_entry::SelectedCompilerProgramEntry;
+    use provider_realization::test_support::SelectedCompilerProgramEntry;
     let reopened = published_firmware_application();
     let module = reopened.semantic_module();
     let profile = TargetProfile::UefiX64;

@@ -1,0 +1,80 @@
+use super::super::super::CodecError;
+use super::super::super::wire::{Reader, Writer};
+use semantic_vocabulary::ServiceId;
+use terminal_psi::{OperationKind, RegisterAccessEvent, RegisterOperation};
+
+pub(crate) fn encode_register_access(
+    writer: &mut Writer,
+    service: Option<ServiceId>,
+    event: RegisterAccessEvent,
+) -> Result<(), CodecError> {
+    if !event.operation().is_admitted()
+        || service.is_some() != event.operation().requires_service_authority()
+    {
+        return crate::codec_error::malformed(
+            "register access disagrees with its catalog service authority",
+        );
+    }
+    if let Some(service) = service {
+        writer.u8(121);
+        writer.id(service);
+    } else {
+        writer.u8(126);
+    }
+    writer.u16(event.operation().catalog_tag());
+    for value in event.inputs() {
+        writer.id(*value);
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_register_access(
+    reader: &mut Reader<'_>,
+    requires_service: bool,
+) -> Result<OperationKind, CodecError> {
+    let service = requires_service
+        .then(|| reader.id("ServiceId"))
+        .transpose()?;
+    let operation = RegisterOperation::from_catalog_tag(reader.u16()?).ok_or(
+        CodecError::MalformedStructuralFoundation("unknown register access catalog identity"),
+    )?;
+    if service.is_some() != operation.requires_service_authority() {
+        return crate::codec_error::malformed(
+            "register access wire tag disagrees with catalog service authority",
+        );
+    }
+    let event = match operation {
+        RegisterOperation::GlobalDescriptorTable(_)
+        | RegisterOperation::TaskRegisterActivate
+        | RegisterOperation::TaskRegisterRead
+        | RegisterOperation::SegmentReload(_)
+        | RegisterOperation::SegmentRead(_) => {
+            return crate::codec_error::malformed(
+                "descriptor-table operations require a checked structural operand",
+            );
+        }
+        RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
+        RegisterOperation::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
+        RegisterOperation::InterruptControl(kind) => RegisterAccessEvent::InterruptControl { kind },
+        RegisterOperation::SystemRead(register) => RegisterAccessEvent::Read { register },
+        RegisterOperation::SystemWrite(register) => RegisterAccessEvent::Write {
+            register,
+            value: reader.id("ValueId")?,
+        },
+        RegisterOperation::PortRead => RegisterAccessEvent::PortRead {
+            port: reader.id("ValueId")?,
+        },
+        RegisterOperation::PortWrite => RegisterAccessEvent::PortWrite {
+            port: reader.id("ValueId")?,
+            value: reader.id("ValueId")?,
+        },
+        RegisterOperation::ModelSpecificRead => RegisterAccessEvent::ModelSpecificRead {
+            index: reader.id("ValueId")?,
+        },
+        RegisterOperation::ModelSpecificWrite => RegisterAccessEvent::ModelSpecificWrite {
+            index: reader.id("ValueId")?,
+            value: reader.id("ValueId")?,
+        },
+    };
+    Ok(OperationKind::RegisterAccess { service, event })
+}

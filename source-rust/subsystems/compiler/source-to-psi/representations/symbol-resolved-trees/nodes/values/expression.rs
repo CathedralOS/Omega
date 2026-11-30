@@ -1030,6 +1030,8 @@ pub struct TableMembershipExpression {
 pub struct TableMemberExpression {
     pub receiver: ExpressionHandle,
     pub member_symbol: SymbolHandle,
+    pub qualifier: Option<DiagnosticName>,
+    pub qualifier_symbol: SymbolHandle,
     pub member: DiagnosticName,
     /// The read of a positional pattern's binding: the field at this
     /// place in the receiver's declaration order. `member` is empty.
@@ -1193,6 +1195,8 @@ pub struct TableStructLiteral {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
 pub struct TableStructLiteralField {
+    pub qualifier: Option<DiagnosticName>,
+    pub qualifier_symbol: SymbolHandle,
     pub name: DiagnosticName,
     pub field_symbol: SymbolHandle,
     pub value: ExpressionHandle,

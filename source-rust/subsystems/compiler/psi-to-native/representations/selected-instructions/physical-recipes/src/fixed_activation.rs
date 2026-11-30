@@ -1,5 +1,5 @@
-//! Locations retained by a Linux x86-64 activation while its worker or caller is parked.
-use calling_conventions::MachineRegister;
+//! Locations retained by a hosted x86-64 or AArch64 activation while its worker or caller is parked.
+use calling_conventions::{CallingPolicy, MachineRegister};
 pub use target_vocabulary::FixedActivationAction;
 
 /// A SysV caller can keep these registers live across a call. Each side of
@@ -13,12 +13,30 @@ pub const SAVED_REGISTERS: [MachineRegister; 7] = [
     MachineRegister::X86R14,
     MachineRegister::X86R15,
 ];
+/// Microsoft x64 callee-saved GPRs (plus RSP).
+pub const WIN64_SAVED_GPRS: [MachineRegister; 9] = [
+    MachineRegister::X86Rsp,
+    MachineRegister::X86Rbx,
+    MachineRegister::X86Rbp,
+    MachineRegister::X86Rdi,
+    MachineRegister::X86Rsi,
+    MachineRegister::X86R12,
+    MachineRegister::X86R13,
+    MachineRegister::X86R14,
+    MachineRegister::X86R15,
+];
+/// AArch64 callee-saved GPRs x19..=x29 plus link register x30 (SP is stored first at +0).
+/// Platform register x18 is deliberately untouched.
+pub const AARCH64_SAVED_GPRS: [u8; 12] = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+/// AArch64 callee-saved floating-point registers d8..=d15.
+pub const AARCH64_SAVED_D_REGS: [u8; 8] = [8, 9, 10, 11, 12, 13, 14, 15];
+
 const WORD: u32 = 8;
 pub const MXCSR: u32 = SAVED_REGISTERS.len() as u32 * WORD;
 pub const X87_CONTROL: u32 = MXCSR + 4;
 const CONTEXT_BYTES: u32 = MXCSR + WORD;
 
-// All offsets are from the start of the exclusive retained byte loan.
+// Default SysV x86-64 offsets from the start of the exclusive retained byte loan.
 pub const CALLER_CONTEXT: u32 = 0;
 pub const WORKER_CONTEXT: u32 = CALLER_CONTEXT + CONTEXT_BYTES;
 pub const BACKING_LENGTH: u32 = WORKER_CONTEXT + CONTEXT_BYTES;
@@ -29,6 +47,75 @@ pub const REPLY_SIZE: u32 = REPLY_TYPE + WORD;
 pub const PHASE: u32 = REPLY_SIZE + WORD;
 pub const BACKING_BASE: u32 = PHASE + WORD;
 pub const CONTROL_BYTES: u32 = BACKING_BASE + WORD;
+
+/// Target-specific control-block layout inside the aligned activation header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedControlLayout {
+    pub caller_context: u32,
+    pub worker_context: u32,
+    pub backing_length: u32,
+    pub pending_publication: u32,
+    pub reply_destination: u32,
+    pub reply_type: u32,
+    pub reply_size: u32,
+    pub phase: u32,
+    pub backing_base: u32,
+    pub control_bytes: u32,
+    /// Offset within a context block for MXCSR (x86-64) or FPCR (AArch64).
+    pub fp_control_offset: u32,
+    /// Offset within a context block for XMM6..15 (Win64, 16-byte aligned) or D8..15 (AArch64).
+    pub vector_offset: u32,
+}
+
+impl FixedControlLayout {
+    pub const fn for_target(target: target::NativeTarget) -> Self {
+        let (context_bytes, fp_control_offset, vector_offset) =
+            match CallingPolicy::native_for_target(target) {
+                CallingPolicy::SystemVAMD64 => (CONTEXT_BYTES, MXCSR, 0),
+                CallingPolicy::MicrosoftX64 => {
+                    // 9 GPRs (72B) + MXCSR(4B) + X87(2B) + 2B pad = 80B (16B-aligned)
+                    // + 10 * 16B (xmm6..xmm15) = 240B.
+                    let mxcsr = WIN64_SAVED_GPRS.len() as u32 * WORD;
+                    let xmm = mxcsr + WORD; // 80 (multiple of 16)
+                    (xmm + 10 * 16, mxcsr, xmm)
+                }
+                CallingPolicy::Aapcs64
+                | CallingPolicy::DarwinAapcs64
+                | CallingPolicy::LinuxSyscallAarch64 => {
+                    // SP (8B) + 12 GPRs x19..=x30 (96B) = 104B
+                    // + 8 D-regs d8..=d15 (64B) = 168B + FPCR (8B) = 176B (multiple of 16).
+                    let d_regs = (1 + AARCH64_SAVED_GPRS.len() as u32) * WORD;
+                    let fpcr = d_regs + AARCH64_SAVED_D_REGS.len() as u32 * WORD;
+                    (fpcr + WORD, fpcr, d_regs)
+                }
+                CallingPolicy::LinuxSyscallX86_64 => (CONTEXT_BYTES, MXCSR, 0),
+            };
+        let caller_context = 0;
+        let worker_context = caller_context + context_bytes;
+        let backing_length = worker_context + context_bytes;
+        let pending_publication = backing_length + WORD;
+        let reply_destination = pending_publication + WORD;
+        let reply_type = reply_destination + WORD;
+        let reply_size = reply_type + WORD;
+        let phase = reply_size + WORD;
+        let backing_base = phase + WORD;
+        let control_bytes = backing_base + WORD;
+        Self {
+            caller_context,
+            worker_context,
+            backing_length,
+            pending_publication,
+            reply_destination,
+            reply_type,
+            reply_size,
+            phase,
+            backing_base,
+            control_bytes,
+            fp_control_offset,
+            vector_offset,
+        }
+    }
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -45,6 +132,7 @@ pub type FixedTransferPlan<Origin> = crate::PhysicalRecipe<Origin, FixedTransfer
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedTransfer {
+    pub target: target::NativeTarget,
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub worker: semantic_vocabulary::MachineId,
     pub stack_top: u32,
@@ -65,6 +153,7 @@ impl<Origin> FixedTransferPlan<Origin> {
 /// The two post-call sequences differ only when the core operation returns a
 /// tagged outcome. The nonzero path is Ready for prepare/resume and Parked for step.
 pub struct FixedCall<Origin> {
+    pub target: target::NativeTarget,
     pub physical_identity: [u8; 32],
     pub frame: std::sync::Arc<machine_code::TargetFrameLayoutPlan>,
     pub binding: target_vocabulary::NormalizedForeignCallBinding,

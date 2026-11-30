@@ -1,0 +1,901 @@
+use super::*;
+
+/// Prepared once for a module's qualification judgment. These are checking
+/// facts, not declared defaults or runtime custody owners.
+#[derive(Default)]
+pub(crate) struct MembershipFacts {
+    pub(super) machines: Vec<MachineMembershipFacts>,
+}
+
+/// The membership facts that the scalar qualification check proved for one
+/// module's checked bodies. The structural check of the same bodies reads
+/// them rather than replaying every body again. They borrow the module they
+/// were proved from, so it cannot change while they are kept.
+pub struct BodyMemberships<'m> {
+    module: &'m TerminalModule,
+    facts: MembershipFacts,
+}
+
+impl<'m> BodyMemberships<'m> {
+    pub(crate) fn new(module: &'m TerminalModule, facts: MembershipFacts) -> Self {
+        Self { module, facts }
+    }
+
+    pub(crate) fn module(&self) -> &'m TerminalModule {
+        self.module
+    }
+
+    pub(crate) fn facts(&self) -> &MembershipFacts {
+        &self.facts
+    }
+}
+
+pub(super) struct MachineMembershipFacts {
+    pub(super) machine: MachineId,
+    #[cfg(test)]
+    pub(super) peak_incoming_states: usize,
+    pub(super) before: Vec<(DescriptorPosition, Facts)>,
+    edges: Vec<(EdgeId, DescriptorPosition)>,
+    cast_sources: Vec<CastMembershipSource>,
+}
+
+pub(super) struct CastMembershipSource {
+    key: (EdgeId, u32, bool),
+    location: Option<DescriptorLocation>,
+}
+
+impl MachineMembershipFacts {
+    pub(super) fn edge_position(&self, edge: EdgeId) -> Option<DescriptorPosition> {
+        self.edges
+            .binary_search_by_key(&edge, |(id, _)| *id)
+            .ok()
+            .map(|index| self.edges[index].1)
+    }
+
+    pub(super) fn on_edge(&self, edge: EdgeId) -> Option<&Facts> {
+        let position = self.edge_position(edge)?;
+        self.before
+            .binary_search_by_key(&position, |(position, _)| *position)
+            .ok()
+            .map(|index| &self.before[index].1)
+    }
+}
+
+impl MembershipFacts {
+    pub(super) fn machine(&self, id: MachineId) -> Option<&MachineMembershipFacts> {
+        self.machines
+            .binary_search_by_key(&id, |facts| facts.machine)
+            .ok()
+            .map(|index| &self.machines[index])
+    }
+
+    /// A missing program point has no observation from which to blame a cast.
+    pub(crate) fn scalar_on_edge(
+        &self,
+        module: &TerminalModule,
+        machine: MachineId,
+        edge: EdgeId,
+        value: ValueId,
+        domain: ScalarDomainId,
+    ) -> Option<bool> {
+        let facts = self.machine(machine)?.on_edge(edge)?;
+        Some(facts.proves(
+            module,
+            &Fact {
+                subject: Subject::Value(value),
+                domain: Domain::Scalar(domain),
+            },
+        ))
+    }
+
+    pub(crate) fn structural_on_edge(
+        &self,
+        module: &TerminalModule,
+        change: &terminal_psi::StructuralQualificationChange,
+        referent: bool,
+        domain: StructuralDomainId,
+    ) -> Option<bool> {
+        let machine = self.machine(change.machine)?;
+        let key = (change.edge, change.argument_ordinal, referent);
+        let index = machine
+            .cast_sources
+            .binary_search_by_key(&key, |source| source.key)
+            .ok()?;
+        let location = machine.cast_sources[index].location.as_ref()?;
+        let facts = machine.on_edge(change.edge)?;
+        Some(facts.proves(
+            module,
+            &Fact {
+                subject: Subject::Storage {
+                    version: ContentPlaceVersion::Current,
+                    location: location.clone(),
+                },
+                domain: Domain::Structural(domain),
+            },
+        ))
+    }
+}
+
+pub(super) fn declared_roots(
+    rows: impl IntoIterator<Item = Fact>,
+    roots: &mut Vec<(PlaceId, Fact)>,
+) {
+    for fact in rows {
+        if let Subject::Storage { location, .. } = &fact.subject {
+            roots.push((location.root, fact));
+        }
+    }
+}
+
+pub(super) fn observed_defaults(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    storage: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    position: DescriptorPosition,
+    location: &DescriptorLocation,
+    declarations: &[(PlaceId, Fact)],
+    state: &mut Facts,
+) {
+    let first = declarations.partition_point(|(root, _)| *root < location.root);
+    let end = declarations.partition_point(|(root, _)| *root <= location.root);
+    introduce(module, machine, storage, position, declarations[first..end].iter().filter(|(_, fact)| {
+        matches!(&fact.subject, Subject::Storage { location: subject, .. } if location.contains(subject))
+    }).map(|(_, fact)| fact.clone()), state);
+}
+
+pub(super) fn returned_binding(
+    machine: &TerminalMachine,
+    terminator: &terminal_psi::Terminator,
+) -> Judged<Option<SubjectBinding>> {
+    Ok(match (terminator, &machine.result) {
+        (
+            terminal_psi::Terminator::Return { value, .. },
+            terminal_psi::TerminalMachineResult::Scalar(result),
+        ) => Some(SubjectBinding::Scalar {
+            formal: result.id,
+            carrier: result.scalar_type,
+            actual: *value,
+        }),
+        (
+            terminal_psi::Terminator::ReturnStructural { source, .. },
+            terminal_psi::TerminalMachineResult::Structural(result),
+        ) => Some(SubjectBinding::Structural {
+            formal: result.place,
+            carrier: result.structural_type,
+            actual: DescriptorLocation::whole(*source),
+        }),
+        (
+            terminal_psi::Terminator::ReturnUnit { .. },
+            terminal_psi::TerminalMachineResult::Unit,
+        ) => Some(SubjectBinding::Unit),
+        (
+            terminal_psi::Terminator::Return { .. }
+            | terminal_psi::Terminator::ReturnStructural { .. }
+            | terminal_psi::Terminator::ReturnUnit { .. },
+            _,
+        ) => {
+            return Err(unavailable(
+                machine.id,
+                "membership completion differs from its declared result",
+            ));
+        }
+        _ => None,
+    })
+}
+
+/// A return captures the value before cleanup. Its own image moves to the
+/// result, while contained references keep depending on their original storage.
+pub(super) fn capture_return(state: &mut Facts, source: &SubjectBinding) {
+    let SubjectBinding::Structural { actual: source, .. } = source else {
+        return;
+    };
+    for (fact, dependencies) in &mut state.0 {
+        let Subject::Storage {
+            version: ContentPlaceVersion::Current,
+            location,
+        } = &fact.subject
+        else {
+            continue;
+        };
+        if !source.contains(location) {
+            continue;
+        }
+        if let Some(dependencies) = dependencies {
+            dependencies.retain(|dependency| !matches!(dependency, Dependency::ValueImage(location) if source.contains(location)));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn analyze(module: &TerminalModule) -> Judged<MembershipFacts> {
+    analyze_from(&DescriptorRowSource::new(module))
+}
+
+/// `analyze`, reading the reference rows from `rows`.
+pub(crate) fn analyze_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<MembershipFacts> {
+    let bodies = rows
+        .module()
+        .machines
+        .iter()
+        .map(|machine| machine.id)
+        .collect::<Vec<_>>();
+    analyze_bodies_from(rows, &bodies)
+}
+
+/// Check every header, but prove normal completion only for these exact bodies.
+/// A check form retains abstract requirements as callable contracts, not bodies.
+pub(crate) fn analyze_bodies(
+    module: &TerminalModule,
+    bodies: &[MachineId],
+) -> Judged<MembershipFacts> {
+    analyze_bodies_from(&DescriptorRowSource::new(module), bodies)
+}
+
+/// `analyze_bodies`, reading the reference rows from `rows`.
+pub(crate) fn analyze_bodies_from(
+    rows: &DescriptorRowSource<'_, '_>,
+    bodies: &[MachineId],
+) -> Judged<MembershipFacts> {
+    analyze_observations(rows, bodies, &[], &mut [])
+}
+
+/// Nominal provenance of an exact completed operand at one position. A
+/// membership test reads that provenance without introducing a qualification.
+pub enum TestedMembership {
+    Scalar {
+        value: ValueId,
+        domain: ScalarDomainId,
+    },
+    Structural {
+        place: DescriptorLocation,
+        domain: StructuralDomainId,
+    },
+}
+
+pub struct MembershipTest {
+    pub position: DescriptorPosition,
+    pub subject: TestedMembership,
+}
+
+/// Answer the body's tests together using the same dataflow that checks
+/// cast provenance and normal-result membership. Answers retain source order.
+/// The reference rows come from the module's shared analyses, so testing
+/// several bodies adapts each reached body once.
+pub fn test_memberships_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: MachineId,
+    tests: &[MembershipTest],
+) -> Result<Vec<bool>, &'static str> {
+    if tests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut answers = vec![false; tests.len()];
+    analyze_observations(
+        &DescriptorRowSource::of(analyses),
+        &[machine],
+        tests,
+        &mut answers,
+    )
+    .map_err(|error| error.detail)?;
+    Ok(answers)
+}
+
+pub(super) fn analyze_observations(
+    rows: &DescriptorRowSource<'_, '_>,
+    bodies: &[MachineId],
+    tests: &[MembershipTest],
+    answers: &mut [bool],
+) -> Judged<MembershipFacts> {
+    use crate::descriptor_results::{DescriptorAnalysis, DescriptorSlotKind};
+    let module = rows.module();
+    let mut result = MembershipFacts::default();
+    let contracts = module
+        .machines
+        .iter()
+        .map(|machine| &machine.contract)
+        .chain(&module.execution.declaration_contracts)
+        .chain(
+            module
+                .execution
+                .callables
+                .contracts
+                .iter()
+                .map(|callable| &callable.proof),
+        );
+    let headers = contracts
+        .map(|contract| (&contract.membership_requires, &contract.membership_ensures))
+        .chain(
+            module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .map(|boundary| (&boundary.membership_requires, &boundary.membership_ensures)),
+        );
+    let (has_input_memberships, has_result_memberships) =
+        headers.fold((false, false), |(inputs, outputs), (requires, ensures)| {
+            (
+                inputs || !requires.is_empty(),
+                outputs || !ensures.is_empty(),
+            )
+        });
+    let promises = if has_result_memberships || has_input_memberships {
+        validate_headers(module)?;
+        let declared = module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .collect::<BTreeSet<_>>();
+        if bodies.iter().any(|id| !declared.contains(id)) {
+            return Err(unavailable(
+                None,
+                "membership checking names an absent body",
+            ));
+        }
+        prepare_promises(module)?
+    } else {
+        Vec::new()
+    };
+    // A forwarded scalar completion can use an incoming membership. The
+    // other scalar completion origins use their route or predicate directly.
+    // Structural changes, executable tests and normal-result promises have
+    // their own observation sites.
+    let catalog = &module.types.scalar_qualifications;
+    let mut bodies = bodies.to_vec();
+    if tests.is_empty() {
+        let mut observed = catalog
+            .returns
+            .iter()
+            .filter(|row| {
+                matches!(row.site, terminal_psi::ScalarReturnSite::Completion { .. })
+                    && row
+                        .origins
+                        .contains(&terminal_psi::ScalarReturnOrigin::Forwarded)
+            })
+            .map(|row| row.machine)
+            .chain(
+                module
+                    .types
+                    .structural_qualification_changes
+                    .iter()
+                    .map(|row| row.machine),
+            )
+            .chain(promises.iter().map(|(machine, _)| *machine))
+            .collect::<BTreeSet<_>>();
+        // A scalar successor checks a known prerequisite list against its
+        // displayed domains. Only an opaque prerequisite can ask whether the
+        // incoming value already carries the membership.
+        let opaque_domains = catalog
+            .domains
+            .iter()
+            .filter(|domain| domain.required_memberships.is_none())
+            .map(|domain| domain.id)
+            .collect::<BTreeSet<_>>();
+        if !opaque_domains.is_empty() {
+            let opaque_sets = catalog
+                .sets
+                .iter()
+                .filter(|set| set.domains.iter().any(|id| opaque_domains.contains(id)))
+                .map(|set| set.id)
+                .collect::<BTreeSet<_>>();
+            observed.extend(module.machines.iter().filter_map(|machine| {
+                machine
+                    .block_parameters()
+                    .any(|parameter| opaque_sets.contains(&parameter.qualifications))
+                    .then_some(machine.id)
+            }));
+        }
+        if has_input_memberships {
+            for machine in &module.machines {
+                let required = machine.module_invocations().any(|call| {
+                    module
+                        .invocation_machine_contract(
+                            call.inputs.callee,
+                            call.inputs.required_contract,
+                        )
+                        .is_some_and(|header| !header.membership_requires.is_empty())
+                }) || machine.boundary_invocations().any(|call| {
+                    module
+                        .boundary_machine(call.boundary)
+                        .is_some_and(|boundary| !boundary.membership_requires.is_empty())
+                }) || machine.callable_invocations().any(|call| {
+                    module
+                        .execution
+                        .callables
+                        .contract(call.inputs.contract)
+                        .is_some_and(|contract| !contract.proof.membership_requires.is_empty())
+                });
+                if required {
+                    observed.insert(machine.id);
+                }
+            }
+        }
+        bodies.retain(|machine| observed.contains(machine));
+    }
+    if bodies.is_empty() {
+        return Ok(result);
+    }
+    // The descriptor builder follows calls from exactly these bodies, so a
+    // callee's returned storage and writes still constrain its caller.
+    let graphs = rows
+        .closure(DescriptorSlotKind::References, bodies.iter().copied())
+        .map_err(|_| {
+            unavailable(
+                None,
+                "runtime membership has no complete storage transfer graph",
+            )
+        })?;
+    let mut graphs_by_id = graphs.iter().collect::<Vec<_>>();
+    graphs_by_id.sort_unstable_by_key(|graph| graph.id);
+    if graphs_by_id.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        return Err(unavailable(
+            None,
+            "runtime membership has duplicate machine storage graphs",
+        ));
+    }
+    bodies.sort_unstable();
+    bodies.dedup();
+    if bodies.iter().any(|id| {
+        graphs_by_id
+            .binary_search_by_key(id, |graph| graph.id)
+            .is_err()
+    }) {
+        return Err(unavailable(
+            None,
+            "membership checking names an absent body",
+        ));
+    }
+    let mut storage =
+        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &graphs);
+    for machine in &module.machines {
+        if bodies.binary_search(&machine.id).is_err() {
+            continue;
+        }
+        let graph = graphs_by_id
+            .binary_search_by_key(&machine.id, |graph| graph.id)
+            .ok()
+            .map(|index| graphs_by_id[index])
+            .ok_or_else(|| {
+                unavailable(
+                    machine.id,
+                    "runtime membership lost its machine's storage graph",
+                )
+            })?;
+        let flow = storage.flow(machine.id).map_err(|_| {
+            unavailable(
+                machine.id,
+                "runtime membership storage aliases could not be resolved",
+            )
+        })?;
+        let mut machine_facts = MachineMembershipFacts {
+            machine: machine.id,
+            #[cfg(test)]
+            peak_incoming_states: 0,
+            before: Vec::new(),
+            edges: Vec::new(),
+            cast_sources: Vec::new(),
+        };
+        let mut events = BTreeMap::new();
+        let mut arrivals = BTreeMap::new();
+        let mut returns = BTreeMap::new();
+        let mut declarations = Vec::new();
+        // Only block entries can receive multiple edges. Count the initial
+        // call as an arrival so a back edge also meets the entry facts.
+        let mut entries = vec![machine.entry];
+        declared_roots(seed_entry(module, machine)?, &mut declarations);
+        for block in &machine.blocks {
+            let mut declared = scalar_declarations(module, &block.parameters)?;
+            declared.extend(parameter_declarations(
+                module,
+                machine.id,
+                &block.structural_parameters,
+            )?);
+            declared_roots(declared.iter().cloned(), &mut declarations);
+            arrivals.insert((block.id, 0), declared);
+            for (ordinal, operation) in block.operations.iter().enumerate() {
+                let ordinal = u32::try_from(ordinal).map_err(|_| {
+                    unavailable(machine.id, "membership operation ordinal overflow")
+                })?;
+                let event = operation_event(module, machine, operation)?;
+                declared_roots(event.declared.iter().cloned(), &mut declarations);
+                events.insert((block.id, ordinal), event);
+            }
+            let cut = (
+                block.id,
+                u32::try_from(block.operations.len()).map_err(|_| {
+                    unavailable(machine.id, "membership terminator ordinal overflow")
+                })?,
+            );
+            let mut required = Vec::new();
+            if let Some((_, call)) = block.terminator.declared_invocation()
+                && let Some((preconditions, _)) =
+                    call_contract(module, machine, Some(call), None, None)?
+            {
+                let site = CallSite::Edge(block.terminator.edge());
+                required.extend(preconditions.into_iter().map(|fact| (site, fact)));
+            }
+            for (edge, actions) in block.terminator.cleanup_rosters() {
+                let mut prior_call = false;
+                for action in actions {
+                    let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) = action
+                    else {
+                        continue;
+                    };
+                    let call = invocation.module_invocation().declared();
+                    if let Some((preconditions, _)) =
+                        call_contract(module, machine, Some(call), None, None)?
+                    {
+                        if prior_call && !preconditions.is_empty() {
+                            return Err(unavailable(
+                                machine.id,
+                                "a later cleanup has no checked post-cleanup input membership",
+                            ));
+                        }
+                        required.extend(
+                            preconditions
+                                .into_iter()
+                                .map(|fact| (CallSite::Edge(edge), fact)),
+                        );
+                    }
+                    prior_call = true;
+                }
+            }
+            if !required.is_empty() {
+                events.insert(
+                    cut,
+                    Event {
+                        required,
+                        produced: Vec::new(),
+                        declared: Vec::new(),
+                    },
+                );
+            }
+            if let Some(step) = flow.get(&cut) {
+                entries.extend(step.successors.iter().map(|edge| edge.target.0));
+            }
+            for edge in block.terminator.edges() {
+                machine_facts.edges.push((edge, cut));
+            }
+            if let Some(binding) = returned_binding(machine, &block.terminator)? {
+                returns.insert(cut, binding);
+            }
+        }
+        entries.sort_unstable();
+        let joins: Vec<_> = entries
+            .chunk_by(|a, b| a == b)
+            .filter(|incoming| incoming.len() > 1)
+            .map(|incoming| (incoming[0], 0))
+            .collect();
+        declarations.sort_by_key(|(root, _)| *root);
+        let first_promise = promises.partition_point(|(id, _)| *id < machine.id);
+        let end_promise = promises.partition_point(|(id, _)| *id <= machine.id);
+        let machine_promises = &promises[first_promise..end_promise];
+        machine_facts.edges.sort_by_key(|(edge, _)| *edge);
+        machine_facts.edges.dedup_by(|later, earlier| {
+            if later.0 != earlier.0 {
+                return false;
+            }
+            *earlier = *later;
+            true
+        });
+        let mut entry = Facts::default();
+        introduce(
+            module,
+            machine,
+            &mut storage,
+            graph.entry,
+            seed_entry(module, machine)?
+                .into_iter()
+                .chain(inputs::of_contract(module, &machine.contract, None)?),
+            &mut entry,
+        );
+        let mut before = BTreeMap::from([(graph.entry, entry)]);
+        // Casts read facts on edges. Edges leaving the same terminator share
+        // one observation, and an unreachable terminator has no observation.
+        let mut edge_facts: BTreeMap<_, _> = machine_facts
+            .edges
+            .iter()
+            .map(|(_, position)| (*position, None))
+            .collect();
+        for test in tests {
+            if !flow.contains_key(&test.position) {
+                return Err(unavailable(
+                    machine.id,
+                    "membership test has no execution point",
+                ));
+            }
+            edge_facts.entry(test.position).or_insert(None);
+        }
+        let mut completed = BTreeMap::new();
+        let mut unsatisfied_calls = BTreeMap::new();
+        let mut pending = BTreeSet::from([graph.entry]);
+        let mut straight_line = None;
+        loop {
+            let (position, mut incoming) = if let Some(next) = straight_line.take() {
+                next
+            } else if let Some(position) = pending.pop_first() {
+                let incoming = if joins.binary_search(&position).is_ok() {
+                    before.get(&position).cloned()
+                } else {
+                    before.remove(&position)
+                }
+                .ok_or_else(|| {
+                    unavailable(machine.id, "membership point lost its incoming facts")
+                })?;
+                (position, incoming)
+            } else {
+                break;
+            };
+            let step = flow
+                .get(&position)
+                .ok_or_else(|| unavailable(machine.id, "membership point has no storage event"))?;
+            #[cfg(test)]
+            {
+                machine_facts.peak_incoming_states =
+                    machine_facts.peak_incoming_states.max(before.len() + 1);
+            }
+            if let Some(declared) = arrivals.get(&position) {
+                introduce(
+                    module,
+                    machine,
+                    &mut storage,
+                    position,
+                    declared.iter().cloned(),
+                    &mut incoming,
+                );
+            }
+            for source in step
+                .observed_inputs()
+                .chain(step.value_transfers.iter().map(|(source, _)| source))
+            {
+                observed_defaults(
+                    module,
+                    machine,
+                    &mut storage,
+                    position,
+                    source,
+                    &declarations,
+                    &mut incoming,
+                );
+            }
+            for edge in &step.successors {
+                for (source, _) in edge.derivations() {
+                    observed_defaults(
+                        module,
+                        machine,
+                        &mut storage,
+                        position,
+                        source,
+                        &declarations,
+                        &mut incoming,
+                    );
+                }
+            }
+            let mut goals = Vec::new();
+            if let Some(binding) = returns.get(&position) {
+                if let SubjectBinding::Structural { actual, .. } = binding {
+                    observed_defaults(
+                        module,
+                        machine,
+                        &mut storage,
+                        position,
+                        actual,
+                        &declarations,
+                        &mut incoming,
+                    );
+                }
+                for (_, goal) in machine_promises {
+                    let goal = match goal {
+                        ReturnPromise::Result(fact) => bind_return_fact(machine.id, binding, fact)?,
+                        ReturnPromise::Input(fact) => fact.clone(),
+                    };
+                    if let (Domain::Scalar(_), Subject::Storage { location, .. }) =
+                        (goal.domain, &goal.subject)
+                        && let Some(carrier) = machine.structural_place_type(location.root)
+                        && let Some(domains) = declared_scalar_domains(module, carrier, location)
+                    {
+                        introduce(
+                            module,
+                            machine,
+                            &mut storage,
+                            position,
+                            domains.iter().map(|domain| Fact {
+                                subject: goal.subject.clone(),
+                                domain: Domain::Scalar(*domain),
+                            }),
+                            &mut incoming,
+                        );
+                    }
+                    match observe(module, machine, &mut storage, position, goal) {
+                        Some((goal, _)) => goals.push(goal),
+                        None => {
+                            return Err(unavailable(
+                                machine.id,
+                                "normal membership guarantee has no exact returned storage observation",
+                            ));
+                        }
+                    }
+                }
+            }
+            if let Some(event) = events.get(&position)
+                && !event.required.is_empty()
+            {
+                let missing = event.required.iter().find_map(|(site, goal)| {
+                    observe(module, machine, &mut storage, position, goal.clone())
+                        .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
+                        .then_some(*site)
+                });
+                unsatisfied_calls.insert(position, missing);
+            }
+            if let Some(observation) = edge_facts.get_mut(&position) {
+                *observation = Some(incoming.clone());
+            }
+            let mut transferred = incoming.transferred(&step.value_transfers);
+            if let Some(reads) = graph.scalar_payload_reads.get(&position) {
+                for (source, destination) in reads {
+                    let ScalarTerm::Value { id, .. } = destination else {
+                        continue;
+                    };
+                    if let Some(source) = storage.location(machine.id, position, source) {
+                        transferred.extend(incoming.scalar_read(&source, *id));
+                    }
+                }
+            }
+            for (destination, source) in &step.scalar_value_stores {
+                transferred.extend(incoming.scalar_store(*source, destination));
+            }
+            let mut after = incoming;
+            if let Some(binding) = returns.get(&position) {
+                capture_return(&mut after, binding);
+            }
+            let writes = storage
+                .storage_writes(machine.id, position)
+                .map_err(|detail| unavailable(machine.id, detail))?;
+            after.invalidate(writes.as_deref());
+            after.invalidate(Some(&step.definitions));
+            if let Some(defined) = graph.payload_scalar_definitions.get(&position) {
+                after.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if defined.contains(&value)));
+            }
+            after.accept_transfers(transferred, writes.as_deref());
+            if !goals.is_empty() {
+                completed.insert(
+                    position,
+                    goals.iter().all(|goal| after.proves(module, goal)),
+                );
+            }
+            for (edge_ordinal, edge) in step.successors.iter().enumerate() {
+                let transfers = edge
+                    .derivations()
+                    .filter_map(|(source, destination)| {
+                        Some((
+                            storage.location(machine.id, position, source)?,
+                            storage.location(machine.id, edge.target, destination)?,
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                let transported = after.transferred(&transfers);
+                let scalar_transfers = graph
+                    .payload_scalar_bindings
+                    .get(&position)
+                    .and_then(|rows| rows.get(edge_ordinal))
+                    .map(|bindings| transport_scalar_bindings(&after, bindings));
+                let mut next = if edge_ordinal + 1 == step.successors.len() {
+                    std::mem::take(&mut after)
+                } else {
+                    after.clone()
+                };
+                let mut defined = edge.definitions.clone();
+                defined.extend(edge.parameters.iter().cloned());
+                next.invalidate(Some(&defined));
+                if let Some(parameters) = (edge.target.1 == 0)
+                    .then(|| graph.payload_scalar_parameters.get(&edge.target.0))
+                    .flatten()
+                {
+                    next.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if parameters.contains(&value)));
+                }
+                next.accept_transfers(transported, Some(&defined));
+                if let Some(transfers) = scalar_transfers {
+                    next.accept_transfers(transfers, Some(&defined));
+                }
+                if let Some(event) = events.get(&position) {
+                    introduce(
+                        module,
+                        machine,
+                        &mut storage,
+                        edge.target,
+                        event.declared.iter().chain(&event.produced).cloned(),
+                        &mut next,
+                    );
+                }
+                // Within a block only the preceding operation can reach the
+                // next cut. Keep its state in hand until the terminator.
+                if edge.target.1 != 0 && step.successors.len() == 1 {
+                    straight_line = Some((edge.target, next));
+                    continue;
+                }
+                let changed = match before.get_mut(&edge.target) {
+                    Some(previous) => previous.intersect(&next),
+                    None => {
+                        before.insert(edge.target, next);
+                        true
+                    }
+                };
+                if changed {
+                    pending.insert(edge.target);
+                }
+            }
+        }
+        if let Some(site) = unsatisfied_calls.into_values().flatten().next() {
+            return Err(MembershipError {
+                failure: MembershipFailure::UnmetInput {
+                    machine: machine.id,
+                    site,
+                },
+                detail: "call does not establish the routed membership of its actual input",
+            });
+        }
+        if completed.values().any(|proved| !proved) {
+            return Err(unavailable(
+                machine.id,
+                "normal completion does not establish its promised runtime membership",
+            ));
+        }
+        for change in module
+            .types
+            .structural_qualification_changes
+            .iter()
+            .filter(|change| change.machine == machine.id)
+        {
+            let Some(position) = machine_facts.edge_position(change.edge) else {
+                continue;
+            };
+            for referent in [false, true] {
+                let mut source = DescriptorLocation::whole(change.source);
+                if referent {
+                    source.path.push(DescriptorPathSegment::Referent);
+                }
+                let canonical = storage.location(machine.id, position, &source);
+                machine_facts.cast_sources.push(CastMembershipSource {
+                    key: (change.edge, change.argument_ordinal, referent),
+                    location: canonical,
+                });
+            }
+        }
+        machine_facts.cast_sources.sort_by_key(|source| source.key);
+        machine_facts.cast_sources.dedup_by(|later, earlier| {
+            if later.key != earlier.key {
+                return false;
+            }
+            std::mem::swap(earlier, later);
+            true
+        });
+        for (test, answer) in tests.iter().zip(answers.iter_mut()) {
+            let query = match &test.subject {
+                TestedMembership::Scalar { value, domain } => Fact {
+                    subject: Subject::Value(*value),
+                    domain: Domain::Scalar(*domain),
+                },
+                TestedMembership::Structural { place, domain } => Fact {
+                    subject: Subject::Storage {
+                        version: ContentPlaceVersion::Current,
+                        location: place.clone(),
+                    },
+                    domain: Domain::Structural(*domain),
+                },
+            };
+            if let Some(Some(available)) = edge_facts.get(&test.position)
+                && let Some((fact, _)) =
+                    observe(module, machine, &mut storage, test.position, query)
+            {
+                *answer = available.proves(module, &fact);
+            }
+        }
+        machine_facts.before = edge_facts
+            .into_iter()
+            .filter_map(|(position, facts)| Some((position, facts?)))
+            .collect();
+        result.machines.push(machine_facts);
+        storage.release_storage_snapshots();
+    }
+    result.machines.sort_unstable_by_key(|facts| facts.machine);
+    Ok(result)
+}

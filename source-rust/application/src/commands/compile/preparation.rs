@@ -22,11 +22,107 @@ pub(super) struct SharedProductCheck<'a> {
     pub shared_advisories_reported: std::cell::Cell<bool>,
 }
 
+enum NativePublicationState<'a> {
+    Pending {
+        stage: Option<ProductStage<'a>>,
+        deployments: Vec<TargetProfile>,
+    },
+    Published(Vec<(TargetProfile, PublishedDeployment<'a>)>),
+    Failed(Vec<Diagnostic>),
+}
+
+/// Publish each distinct opened Product only when its targets reach native
+/// compilation, releasing each deployment as soon as its target finishes.
+pub(super) struct SharedNativePublication<'a> {
+    state: std::cell::RefCell<NativePublicationState<'a>>,
+}
+
+impl<'a> SharedNativePublication<'a> {
+    fn new(stage: ProductStage<'a>, deployments: Vec<TargetProfile>) -> Self {
+        Self {
+            state: std::cell::RefCell::new(NativePublicationState::Pending {
+                stage: Some(stage),
+                deployments,
+            }),
+        }
+    }
+
+    fn plan_registered_tests(
+        &self,
+        profile: TargetProfile,
+        assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
+        execution: TestExecution,
+    ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
+        let state = self.state.borrow();
+        let NativePublicationState::Pending {
+            stage: Some(stage), ..
+        } = &*state
+        else {
+            unreachable!("test planning runs before native publication")
+        };
+        stage.plan_registered_tests(profile, assumptions, execution)
+    }
+
+    pub(super) fn take_deployment(
+        &self,
+        arguments: &CompileArguments,
+        planned: &'a PlannedProduct,
+        profile: TargetProfile,
+        usage: &mut project_build::DeclarationUsageAdvisories,
+        timeline: &std::cell::RefCell<Timeline>,
+    ) -> Result<PublishedDeployment<'a>, Vec<Diagnostic>> {
+        let mut state = self.state.borrow_mut();
+        if let NativePublicationState::Pending { stage, deployments } = &mut *state {
+            let stage = stage
+                .take()
+                .expect("pending native publication retains its ProductStage");
+            let mut advisories = Vec::new();
+            let mut timings = if arguments.timings {
+                CompileTimings::enabled()
+            } else {
+                CompileTimings::default()
+            };
+            let publication = stage.publish(&mut advisories, usage, &mut timings);
+            if arguments.timings {
+                print_phases("Product (source)", &timings);
+            }
+            match publication {
+                Ok(publication) => {
+                    print_advisories(planned, &mut advisories);
+                    let deployments =
+                        timeline.borrow_mut().record("prepare_native_program", || {
+                            let profiles = deployments.clone();
+                            profiles
+                                .into_iter()
+                                .zip(publication.into_deployments(deployments))
+                                .collect::<Vec<_>>()
+                        });
+                    *state = NativePublicationState::Published(deployments);
+                }
+                Err(errors) => {
+                    *state = NativePublicationState::Failed(errors);
+                }
+            }
+        }
+        match &mut *state {
+            NativePublicationState::Published(deployments) => {
+                let index = deployments
+                    .iter()
+                    .position(|(target, _)| *target == profile)
+                    .expect("prepared native deployment matches its requested target");
+                Ok(deployments.swap_remove(index).1)
+            }
+            NativePublicationState::Failed(errors) => Err(errors.clone()),
+            NativePublicationState::Pending { .. } => unreachable!(),
+        }
+    }
+}
+
 pub(super) enum PreparedProduct<'a> {
     BuildOutputs(Rc<ProductStage<'a>>),
     Psi(Rc<ProductStage<'a>>),
     Check(Rc<SharedProductCheck<'a>>),
-    Native(Box<PublishedDeployment<'a>>),
+    Native(Rc<SharedNativePublication<'a>>),
 }
 
 impl<'a> PreparedProduct<'a> {
@@ -34,8 +130,6 @@ impl<'a> PreparedProduct<'a> {
         arguments: &CompileArguments,
         planned: &'a PlannedProduct,
         deployments: &[TargetProfile],
-        usage: &mut project_build::DeclarationUsageAdvisories,
-        timeline: &std::cell::RefCell<Timeline>,
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
         if arguments.floor_only {
@@ -71,35 +165,31 @@ impl<'a> PreparedProduct<'a> {
                 .map(|_| Self::Check(Rc::clone(&shared)))
                 .collect()
         } else {
-            let mut advisories = Vec::new();
-            let mut timings = if arguments.timings {
-                CompileTimings::enabled()
-            } else {
-                CompileTimings::default()
-            };
-            let publication = stage.publish(&mut advisories, usage, &mut timings);
-            if arguments.timings {
-                print_phases("Product (source)", &timings);
-            }
-            let publication = publication?;
-            print_advisories(planned, &mut advisories);
-            timeline
-                .borrow_mut()
-                .record("prepare_native_program", || {
-                    publication.into_deployments(deployments)
-                })
-                .into_iter()
-                .map(|target| Self::Native(Box::new(target)))
+            let shared = Rc::new(SharedNativePublication::new(stage, deployments.to_vec()));
+            deployments
+                .iter()
+                .map(|_| Self::Native(Rc::clone(&shared)))
                 .collect()
         };
         Ok((products, rollback))
     }
 
-    fn stage(&self) -> &ProductStage<'a> {
+    fn plan_registered_tests(
+        &self,
+        profile: TargetProfile,
+        assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
+        execution: TestExecution,
+    ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         match self {
-            Self::BuildOutputs(stage) | Self::Psi(stage) => stage,
-            Self::Check(shared) => &shared.stage,
-            Self::Native(deployment) => deployment.stage(),
+            Self::BuildOutputs(stage) | Self::Psi(stage) => {
+                stage.plan_registered_tests(profile, assumptions, execution)
+            }
+            Self::Check(shared) => {
+                shared
+                    .stage
+                    .plan_registered_tests(profile, assumptions, execution)
+            }
+            Self::Native(shared) => shared.plan_registered_tests(profile, assumptions, execution),
         }
     }
 }
@@ -127,7 +217,6 @@ pub(super) fn prepare_targets<'a>(
     arguments: &CompileArguments,
     plans: Option<&'a OpenedProduct>,
     targets: &CompilationTargets<'a>,
-    usage: &mut project_build::DeclarationUsageAdvisories,
 ) -> Vec<TargetResult<'a>> {
     let mut prepared: Vec<_> = targets.profiles.iter().map(|_| None).collect();
     let mut products = Vec::<ProductOutputs<'_>>::new();
@@ -172,19 +261,18 @@ pub(super) fn prepare_targets<'a>(
         } else {
             &deployments
         };
-        let (products, rollback) =
-            match PreparedProduct::new(arguments, planned, deployments, usage, targets.timeline) {
-                Ok(prepared) => prepared,
-                Err(errors) => {
-                    for (index, profile, _) in outputs {
-                        prepared[index] = Some((
-                            profile,
-                            Err(attribute_error(planned, errors.clone().into())),
-                        ));
-                    }
-                    continue;
+        let (products, rollback) = match PreparedProduct::new(arguments, planned, deployments) {
+            Ok(prepared) => prepared,
+            Err(errors) => {
+                for (index, profile, _) in outputs {
+                    prepared[index] = Some((
+                        profile,
+                        Err(attribute_error(planned, errors.clone().into())),
+                    ));
                 }
-            };
+                continue;
+            }
+        };
         for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
                 let tests = if arguments.check_only || arguments.emit_psi.is_some() {
@@ -195,7 +283,7 @@ pub(super) fn prepare_targets<'a>(
                     } else {
                         TestExecution::Available
                     };
-                    product.stage().plan_registered_tests(
+                    product.plan_registered_tests(
                         profile,
                         &arguments.installation_assumptions,
                         execution,

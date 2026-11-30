@@ -1,0 +1,208 @@
+use super::*;
+use crate::source_state::data::{DataField, DataProperties, DataVariant};
+use arena::{Handle, HandleSpan};
+
+fn machine() -> MachineId {
+    MachineId::new(1).unwrap()
+}
+
+#[test]
+fn copy_permission_does_not_hide_an_owned_nested_record() {
+    let mut records = arena::IdTable::default();
+    let owned = records.push(RecordType {
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        cleanup: None,
+        identity: "Owned".into(),
+        shape: crate::StorageShape::Record(Vec::new()),
+        requires: Vec::new(),
+        authored_layout: false,
+        erased: Vec::new(),
+    });
+    assert!(!copy_field_is_unrestricted(
+        ValueType::record(owned),
+        &records
+    ));
+    records.get_mut(owned).unwrap().multiplicity =
+        terminal_psi::StructuralMultiplicity::Unrestricted;
+    assert!(copy_field_is_unrestricted(
+        ValueType::record(owned),
+        &records
+    ));
+    assert!(!copy_field_is_unrestricted(
+        ValueType::record(StructuralTypeId::new(2).unwrap()),
+        &records,
+    ));
+}
+
+/// `data P [copy] { x: ...; }` as the typed trees hold a plain record.
+fn plain() -> (DataDefinition, Vec<DataMember>) {
+    let data = DataDefinition {
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        ..DataDefinition::default()
+    };
+    (data, vec![DataMember::Field(DataField::default())])
+}
+
+fn detail(data: &DataDefinition, members: &[DataMember]) -> String {
+    let refusal = record_shape(machine(), data, None, members).unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+    refusal.detail
+}
+
+/// A plain `[copy]` record is served; each declaration feature outside
+/// this slice is refused under its own name.
+#[test]
+fn each_data_declaration_outside_the_slice_is_refused_by_name() {
+    let (data, members) = plain();
+    assert_eq!(record_shape(machine(), &data, None, &members), Ok(()));
+    let mut affine = data.clone();
+    affine.properties.multiplicity = language_core::Multiplicity::Affine;
+    assert_eq!(record_shape(machine(), &affine, None, &members), Ok(()));
+    // Lifetime parameters select nothing a value is made of, so the
+    // shape is served with them; a type parameter beside them is not.
+    let mut borrowing = data.clone();
+    borrowing.lifetime_parameters = vec![Identifier::generated("buffer")];
+    assert_eq!(record_shape(machine(), &borrowing, None, &members), Ok(()));
+    borrowing.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
+    assert_eq!(detail(&borrowing, &members), "type generic data");
+    // A declaration-level `requires` is no longer refused here: its
+    // clauses are read by the clause reader. A case-level one still is.
+    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 5] = [
+        ("type generic data", |data, _| {
+            data.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
+        }),
+        // Cases beside a field: a sum alone is served, the mix is not.
+        ("type mixed data", |_, members| {
+            members.push(DataMember::Variant(DataVariant::default()));
+        }),
+        ("type data requires", |_, members| {
+            *members = vec![DataMember::Variant(DataVariant {
+                requires_facts: HandleSpan::from_parts(Handle::from_parts(1, 1), 1),
+                ..DataVariant::default()
+            })];
+        }),
+        ("type data with retired field identities", |_, members| {
+            *members = vec![DataMember::Variant(DataVariant {
+                retired_payload_identities: vec![2],
+                ..DataVariant::default()
+            })];
+        }),
+        ("type opaque data with declared members", |data, _| {
+            data.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
+        }),
+    ];
+    for (expected, change) in cases {
+        let (mut data, mut members) = plain();
+        change(&mut data, &mut members);
+        assert_eq!(detail(&data, &members), expected);
+    }
+    // Data with no member at all is a record with an empty roster.
+    let (data, _) = plain();
+    assert_eq!(record_shape(machine(), &data, None, &[]), Ok(()));
+    let mut opaque = data.clone();
+    opaque.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
+    assert_eq!(record_shape(machine(), &opaque, None, &[]), Ok(()));
+    // A sum alone, with or without payload, is served.
+    let sum = vec![
+        DataMember::Variant(DataVariant::default()),
+        DataMember::Variant(DataVariant::default()),
+    ];
+    assert_eq!(record_shape(machine(), &data, None, &sum), Ok(()));
+    // An erased field is a member with no storage, so its shape is
+    // served; `declared_erased` reads what it holds.
+    let (data, mut members) = plain();
+    members.push(DataMember::Field(DataField {
+        relevance: language_core::BindingRelevance::Erased,
+        ..DataField::default()
+    }));
+    assert_eq!(record_shape(machine(), &data, None, &members), Ok(()));
+}
+
+fn tags(tags: &[&str]) -> Vec<Identifier> {
+    tags.iter().copied().map(Identifier::generated).collect()
+}
+
+/// `data Pair<'a, 'b>` is served; a binder repeated is rejected
+/// (lifetimes.md: "Duplicate binders and undeclared tags reject"), and
+/// one the typed trees hold without a tag is refused.
+#[test]
+fn a_data_declaration_states_each_lifetime_binder_once() {
+    let nowhere = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+    assert_eq!(lifetime_binders(machine(), &[], nowhere), Ok(()));
+    assert_eq!(
+        lifetime_binders(machine(), &tags(&["a", "b"]), nowhere),
+        Ok(())
+    );
+    let repeated = lifetime_binders(machine(), &tags(&["a", "b", "a"]), nowhere).unwrap_err();
+    assert_eq!(
+        repeated.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(repeated.source_span, None);
+    assert_eq!(
+        repeated.detail,
+        "this declaration states the lifetime `'a` twice: duplicate lifetime binders reject"
+    );
+    assert_eq!(
+        lifetime_binders(machine(), &[Identifier::default()], nowhere)
+            .unwrap_err()
+            .detail,
+        "spelling lifetime parameter without a tag"
+    );
+}
+
+/// `Inner<'a>` is served where the owner of its occurrence declares
+/// `'a` and `Inner` declares one lifetime. Too few or too many
+/// arguments are refused, and an argument the owner does not declare is
+/// rejected; a machine is read under no owner, so there a lifetime the
+/// typed trees did not resolve is undeclared. A lifetime they did resolve must be
+/// the parameter the argument names, whatever the owner declares.
+#[test]
+fn a_lifetime_application_matches_its_declaration_and_its_owner() {
+    use RetainedLifetime::{Open, Resolved};
+    let detail =
+        |declared: usize, arguments: &[&str], retained: &[RetainedLifetime<'_>], owner: &[&str]| {
+            lifetime_application(machine(), declared, &tags(arguments), retained, |tag| {
+                owner.contains(&tag)
+            })
+            .map_err(|refusal| refusal.detail)
+        };
+    assert_eq!(detail(1, &["a"], &[], &["a"]), Ok(()));
+    assert_eq!(detail(1, &["b"], &[], &["a", "b"]), Ok(()));
+    assert_eq!(detail(2, &["a", "a"], &[Open, Open], &["a"]), Ok(()));
+    assert_eq!(detail(0, &[], &[], &[]), Ok(()));
+    let arity = Err("typing lifetime argument count differs from the data declaration's".into());
+    assert_eq!(detail(1, &[], &[], &["a"]), arity);
+    assert_eq!(detail(1, &["a", "a"], &[], &["a"]), arity);
+    assert_eq!(detail(0, &["a"], &[], &["a"]), arity);
+    let undeclared = Err("typing lifetime argument its owner does not declare".into());
+    // An authored tag the owner does not declare is the program's error.
+    assert_eq!(
+        detail(1, &["b"], &[], &["a"]),
+        Err(undeclared_lifetime_rule("b"))
+    );
+    assert_eq!(
+        detail(1, &["a"], &[], &[]),
+        Err(undeclared_lifetime_rule("a"))
+    );
+    assert_eq!(
+        lifetime_application(machine(), 1, &tags(&["b"]), &[], |_| false)
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(detail(1, &[""], &[], &[""]), undeclared);
+    // What the typed trees resolved decides, not the owner's tags.
+    assert_eq!(detail(1, &["a"], &[Resolved(Some("a"))], &[]), Ok(()));
+    assert_eq!(
+        detail(1, &["a"], &[Resolved(Some("b"))], &["a"]),
+        undeclared
+    );
+    assert_eq!(detail(1, &["a"], &[Resolved(None)], &["a"]), undeclared);
+    assert_eq!(detail(2, &["a", "a"], &[Open], &["a"]), undeclared);
+}

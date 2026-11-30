@@ -215,7 +215,10 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::IsCase {
             subject: operand, ..
         }
-        | ExpressionKind::Borrow { place: operand, .. } => expression(machine, operand)?,
+        | ExpressionKind::Borrow { place: operand, .. }
+        | ExpressionKind::EstablishAccessReference { place: operand, .. } => {
+            expression(machine, operand)?
+        }
         ExpressionKind::Call {
             callee, arguments, ..
         } => {

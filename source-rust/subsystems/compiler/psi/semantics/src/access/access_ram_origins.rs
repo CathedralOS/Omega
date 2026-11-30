@@ -137,6 +137,14 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         };
         let mut descriptor_prefix = argument.path.as_slice();
         for prefix_length in 0..=argument.path.len() {
+            if prefix_length > 0
+                && matches!(
+                    argument.path[prefix_length - 1],
+                    terminal_psi::StructuralPathSegment::Case(_)
+                )
+            {
+                continue;
+            }
             let selected = crate::structural_window_projection(
                 self.module.types.structural_types.iter(),
                 root_type,

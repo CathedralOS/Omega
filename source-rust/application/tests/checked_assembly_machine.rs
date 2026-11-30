@@ -421,9 +421,9 @@ fn an_unrelated_service_cannot_authorize_a_port_write() {
     let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
     assert!(!output.status.success(), "{report}");
     assert!(
-        report
-            .contains("port write reaches PortIo outside this machine's authored service ceiling")
-            && !report.contains("defect of the checker"),
+        report.contains(
+            "assembly operation reaches PortIo outside this machine's authored service ceiling"
+        ) && !report.contains("defect of the checker"),
         "{report}"
     );
 }
@@ -550,5 +550,424 @@ machine main() crashes Trap {
             && bad_fact_report.contains("entry requirement of assembly block")
             && bad_fact_report.contains("done"),
         "{bad_fact_report}"
+    );
+}
+
+#[test]
+fn asm_machine_serves_entry_register_bindings_branches_backedges_and_ensures() {
+    let drain = r#"
+asm machine drain(count: u32)
+registers ecx = count
+{
+    transition -> check;
+
+    asm machine check {
+        test ecx, ecx;
+        jz done;
+        transition -> step;
+
+        asm machine step
+        requires ecx > 0
+        {
+            sub ecx, 1;
+            jmp check;
+        }
+    }
+
+    asm machine done
+    requires ecx == 0
+    ensures ecx == 0
+    {
+        ret;
+    }
+}
+
+asm machine sum_pair(a: u32, b: u32) -> u32
+requires a == 10u32 && b == 32u32
+ensures result == 42u32
+registers eax = a, edx = b
+{
+    transition -> add_them;
+
+    asm machine add_them
+    requires eax == 10u32 && edx == 32u32
+    ensures eax == 42u32
+    {
+        add eax, edx;
+        transition -> finish;
+
+        asm machine finish
+        requires eax == 42u32
+        {
+            ret;
+        }
+    }
+}
+
+public machine main() crashes Trap {
+    drain(3u32);
+    let total: u32 = sum_pair(10u32, 32u32);
+    transition total == 42u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let (run, report) = observations::run(
+        &stage_source(drain),
+        &["run", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    assert!(
+        run.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
+
+    // Negative twin 1: conditional branch without explicit adjacent `transition -> next;`.
+    let missing_not_taken = drain.replace("transition -> step;", "");
+    let (bad_term, bad_term_report) = check_x86_source(&missing_not_taken);
+    assert!(
+        !bad_term.status.success() && bad_term_report.contains("complete explicit terminator"),
+        "{bad_term_report}"
+    );
+
+    // Negative twin 2: false block `ensures` guarantee on a nested `asm machine`.
+    let bad_ensures = drain.replace("ensures eax == 42u32", "ensures eax == 99u32");
+    let (bad_ensures_out, bad_ensures_report) = check_x86_source(&bad_ensures);
+    assert!(
+        !bad_ensures_out.status.success() && bad_ensures_report.contains("add_them"),
+        "{bad_ensures_report}"
+    );
+
+    // Negative twin 3: duplicate register in `registers` clause.
+    let dup_reg = drain.replace("registers eax = a, edx = b", "registers eax = a, eax = b");
+    let (dup_out, dup_report) = check_x86_source(&dup_reg);
+    assert!(
+        !dup_out.status.success() && dup_report.contains("binds `eax` more than once"),
+        "{dup_report}"
+    );
+
+    // Negative twin 4: `registers` clause on a nested `asm machine` block.
+    let nested_reg = drain.replace(
+        "asm machine check {",
+        "asm machine check registers eax = 1 {",
+    );
+    let (nested_out, nested_report) = check_x86_source(&nested_reg);
+    assert!(
+        !nested_out.status.success()
+            && nested_report.contains("only permitted on an independently entered `asm machine`"),
+        "{nested_report}"
+    );
+}
+
+#[test]
+fn asm_machine_conditional_branch_executes_natively_and_in_psi() {
+    let source = if cfg!(target_arch = "aarch64") {
+        r#"
+asm machine countdown(seed: u32) -> u32
+requires seed == 2u32
+ensures result == 0u32
+registers w0 = seed
+{
+    transition -> loop_head;
+
+    asm machine loop_head
+    requires w0 > 0u32
+    {
+        subs w0, w0, 1;
+        b.eq done;
+        transition -> repeat;
+
+        asm machine repeat
+        requires w0 > 0u32
+        {
+            b loop_head;
+        }
+    }
+
+    asm machine done
+    requires w0 == 0u32
+    ensures w0 == 0u32
+    {
+        ret;
+    }
+}
+
+public machine main() crashes Trap {
+    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#
+    } else {
+        r#"
+asm machine countdown(seed: u32) -> u32
+requires seed == 2u32
+ensures result == 0u32
+registers eax = seed
+{
+    transition -> loop_head;
+
+    asm machine loop_head
+    requires eax > 0u32
+    {
+        sub eax, 1;
+        jz done;
+        transition -> repeat;
+
+        asm machine repeat
+        requires eax > 0u32
+        {
+            jmp loop_head;
+        }
+    }
+
+    asm machine done
+    requires eax == 0u32
+    ensures eax == 0u32
+    {
+        ret;
+    }
+}
+
+public machine main() crashes Trap {
+    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#
+    };
+    observations::assert_silent_return(|| stage_source(source), &["main.omg"]);
+}
+
+#[test]
+fn interpreted_system_registers_and_gdt_require_and_update_supplied_psi_model() {
+    use std::sync::Arc;
+    use terminal_interpreter::{
+        TerminalDescriptorTableState, TerminalExecutionStatus, TerminalInstantiation,
+        TerminalInterpretError, TerminalProcessorStateEnvironment, TerminalProgram,
+        TerminalRuntimeSupplyRequest, TerminalX86FlagsEnvironment, terminal_target_context,
+    };
+    use terminal_psi::{ControlRegister, RegisterOperation, SystemRegister};
+
+    // 1. x86-64 control register + MSR + interrupt control + SGDT/LGDT round-trip.
+    let x86_source = r#"
+public machine exercise() reaches MachineControl crashes Trap {
+    let mutable cr0: u64 = 0u64;
+    let mutable msr_val: u64 = 0u64;
+    let mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    asm {
+        read_cr0 cr0;
+        write_cr0 cr0;
+        rdmsr msr_val, 3221225600u32;
+        wrmsr 3221225600u32, msr_val;
+        cli;
+        sgdt @mutable gdtr;
+        lgdt @gdtr;
+    }
+    transition gdtr[0] == 39u8 && gdtr[1] == 0u8 && cr0 == 2147811379u64 && msr_val == 1281u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let directory = stage_source(x86_source);
+    let (output, report) = observations::run(
+        &directory,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "exercise",
+            "--target",
+            "uefi_x86_64",
+            "--output",
+            "x86.psi",
+        ],
+        &["main.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(directory.path().join("x86.psi")).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let authorized = psi_authorization::authorize_terminal_artifact(
+        Arc::new(artifact),
+        Some(&psi_authorization::HostProducerTrust::accept(
+            "test compiler",
+        )),
+    )
+    .unwrap();
+    let program = TerminalProgram::admit(&authorized);
+    let target = terminal_target_context(authorized.artifact().view(), "uefi_x86_64");
+    let base_supplies = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&target),
+            target_layouts: None,
+            native_code_layouts: None,
+            memory_ordering: None,
+            x86_flags: Some(TerminalX86FlagsEnvironment::new(0x202).unwrap()),
+        })
+        .unwrap();
+
+    // Without a supplied processor model, preflight must reject explicitly.
+    let missing = program.execution_requirements(Some(&base_supplies));
+    assert!(
+        matches!(
+            missing,
+            Err(TerminalInterpretError::UnsupportedCapability(
+                terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
+                    operation: RegisterOperation::SystemRead(SystemRegister::Control(
+                        ControlRegister::Cr0
+                    ))
+                }
+            ))
+        ),
+        "{missing:?}"
+    );
+
+    // With the supplied x86-64 processor model, Psi executes end-to-end and
+    // updates the live modeled state.
+    let model = TerminalProcessorStateEnvironment::x86_64()
+        .with_system_register(SystemRegister::Control(ControlRegister::Cr0), 2147811379u64)
+        .unwrap()
+        .with_model_specific_register(3221225600u32, 1281u64)
+        .unwrap()
+        .with_interrupt_control()
+        .unwrap()
+        .with_descriptor_tables(TerminalDescriptorTableState {
+            gdtr_limit: 39,
+            gdtr_base: 0x0000_0000_0010_0000,
+            task_register: 0x28,
+            code_segment: 0x08,
+            data_segment: 0x10,
+            extra_segment: 0x10,
+            stack_segment: 0x10,
+            fs_segment: 0,
+            gs_segment: 0,
+        })
+        .unwrap();
+    let supplied = base_supplies.with_processor_state(model).unwrap();
+    program.execution_requirements(Some(&supplied)).unwrap();
+    let mut instance = program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&supplied),
+            ..TerminalInstantiation::default()
+        })
+        .unwrap();
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000);
+    let outcome = instance.invoke(&mut meter).unwrap();
+    assert!(
+        matches!(outcome, TerminalExecutionStatus::Complete(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(instance.x86_flags().unwrap().snapshot(), 0x002);
+    assert_eq!(
+        instance
+            .processor_state()
+            .unwrap()
+            .descriptor_tables()
+            .unwrap()
+            .gdtr_base,
+        0x0000_0000_0010_0000
+    );
+
+    // 2. AArch64 system register read/write on a supplied AArch64 Psi model.
+    let arm_source = r#"
+public machine exercise() reaches MachineControl crashes Trap {
+    let mutable sctlr: u64 = 0u64;
+    let mutable esr: u64 = 0u64;
+    asm {
+        read_sctlr_el1 sctlr;
+        write_sctlr_el1 77u64;
+        read_esr_el1 esr;
+    }
+    transition sctlr == 42u64 && esr == 99u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let arm_dir = stage_source(arm_source);
+    let (arm_out, arm_report) = observations::run(
+        &arm_dir,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "exercise",
+            "--target",
+            "linux_arm64",
+            "--output",
+            "arm.psi",
+        ],
+        &["main.omg"],
+    );
+    assert!(arm_out.status.success(), "{arm_report}");
+    let arm_bytes = std::fs::read(arm_dir.path().join("arm.psi")).unwrap();
+    let arm_artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&arm_bytes).unwrap();
+    let arm_auth = psi_authorization::authorize_terminal_artifact(
+        Arc::new(arm_artifact),
+        Some(&psi_authorization::HostProducerTrust::accept(
+            "test compiler",
+        )),
+    )
+    .unwrap();
+    let arm_program = TerminalProgram::admit(&arm_auth);
+    let arm_target = terminal_target_context(arm_auth.artifact().view(), "linux_arm64");
+    let arm_base = arm_program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&arm_target),
+            target_layouts: None,
+            native_code_layouts: None,
+            memory_ordering: None,
+            x86_flags: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        arm_program.execution_requirements(Some(&arm_base)),
+        Err(TerminalInterpretError::UnsupportedCapability(
+            terminal_interpreter::TerminalUnsupportedCapability::RegisterAccess {
+                operation: RegisterOperation::SystemRead(SystemRegister::SctlrEl1)
+            }
+        ))
+    ));
+    let arm_model = TerminalProcessorStateEnvironment::aarch64()
+        .with_system_register(SystemRegister::SctlrEl1, 42u64)
+        .unwrap()
+        .with_system_register(SystemRegister::EsrEl1, 99u64)
+        .unwrap();
+    let arm_supplied = arm_base.with_processor_state(arm_model).unwrap();
+    arm_program
+        .execution_requirements(Some(&arm_supplied))
+        .unwrap();
+    let mut arm_instance = arm_program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&arm_supplied),
+            ..TerminalInstantiation::default()
+        })
+        .unwrap();
+    let arm_outcome = arm_instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(arm_outcome, TerminalExecutionStatus::Complete(_)),
+        "{arm_outcome:?}"
+    );
+    assert_eq!(
+        arm_instance
+            .processor_state()
+            .unwrap()
+            .system_register(SystemRegister::SctlrEl1),
+        Some(77u64)
     );
 }

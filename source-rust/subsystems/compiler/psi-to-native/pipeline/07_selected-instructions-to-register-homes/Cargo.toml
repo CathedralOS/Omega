@@ -5,6 +5,8 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 selected-body = { path = "../../representations/selected-instructions/published" }
 allocated-body = { path = "../../representations/register-homes/published" }
 allocated-body-issuer = { path = "../../representations/register-homes/published/issuer" }

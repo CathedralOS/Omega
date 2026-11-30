@@ -1,0 +1,17 @@
+use {omega}/language/core/never.omg;
+
+// Compiler-owned terminal edges for the UEFI x86-64 OS handoff invocation.
+// `transfer` consumes the bound image custody into the nonreturning
+// entry/stack transition that selects and enters the loaded OS entry;
+// `firmware_return` performs the invocation's physical return with an
+// EFI_STATUS code. Both are sealed compiler primitives whose declarations
+// carry exact catalog custody; ordinary packages cannot claim compiler
+// backing by copying these names or signatures.
+public boundary trait UefiOsHandoffTermination {
+    machine transfer() -> |never|::Never
+        reaches UefiOsHandoffTermination
+        crashes none;
+    machine firmware_return(status: u64) -> |never|::Never
+        reaches UefiOsHandoffTermination
+        crashes none;
+}

@@ -484,10 +484,11 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 ),
             ));
         }
-        let ranking_bindings = rankings
-            .as_ref()
-            .map_err(Clone::clone)?
-            .admit(&storage, &mut references)?;
+        let ranking_bindings =
+            rankings
+                .as_ref()
+                .map_err(Clone::clone)?
+                .admit(&storage, &mut references, module)?;
         if fill {
             storage.owed_are_minted(tables)?;
             match inputs.get() {

@@ -31,82 +31,48 @@
     boundary.
 */
 
-#[path = "embedding/boundary_effects.rs"]
-mod boundary_effects;
-#[path = "embedding/boundary_inputs.rs"]
-mod boundary_inputs;
-#[path = "embedding/boundary_storage_inputs.rs"]
-mod boundary_storage_inputs;
-#[path = "embedding/boundary_values.rs"]
-mod boundary_values;
-#[path = "embedding/call_observations.rs"]
-mod call_observations;
-#[path = "embedding/layout_target.rs"]
-mod layout_target;
-#[path = "embedding/suspension.rs"]
-mod suspension;
-pub use call_observations::{ObservedTerminalCall, TerminalCallObservation};
-pub use suspension::TerminalSuspension;
-#[path = "instructions/activation.rs"]
-mod activation;
-#[path = "memory/component_byte_loans.rs"]
-mod component_byte_loans;
-#[path = "embedding/program.rs"]
 mod embedding;
-#[path = "instructions/calls.rs"]
-mod engine_calls;
-#[path = "memory/custody.rs"]
-mod engine_custody;
-#[path = "instructions/execution.rs"]
-mod engine_execution;
-#[path = "instructions/structural.rs"]
-mod engine_structural;
-#[path = "instructions/terminators.rs"]
-mod engine_terminators;
-#[path = "memory/extents/mod.rs"]
-pub mod extents;
-#[path = "instructions/frame_store.rs"]
-mod frame_store;
-#[path = "memory/storage-access/mod.rs"]
-pub mod storage_access;
-#[path = "memory/bytes_and_views.rs"]
-mod storage_bytes_and_views;
-#[path = "memory/materialization/mod.rs"]
-pub(crate) mod storage_materialization;
-#[path = "memory/primitives.rs"]
-mod storage_primitives;
-#[path = "memory/providers.rs"]
-mod storage_providers;
-#[path = "memory/records_and_arrays.rs"]
-mod storage_records_and_arrays;
-#[path = "memory/references.rs"]
-mod storage_references;
+mod instructions;
+mod memory;
+
+pub use embedding::call_observations::{ObservedTerminalCall, TerminalCallObservation};
+pub use embedding::suspension::TerminalSuspension;
+pub use memory::{extents, storage_access};
+
+pub(crate) use embedding::{boundary_inputs, call_observations, layout_target, suspension};
+pub(crate) use instructions::{activation, frame_store};
+pub(crate) use memory::{
+    component_byte_loans, materialization as storage_materialization,
+    primitives as storage_primitives, providers as storage_providers,
+};
 
 pub(crate) mod boundary {
-    pub(crate) use crate::boundary_effects as effects;
-    pub(crate) use crate::boundary_inputs as structural_inputs;
-    pub(crate) use crate::boundary_values::{
+    pub(crate) use crate::embedding::boundary_effects as effects;
+    pub(crate) use crate::embedding::boundary_inputs as structural_inputs;
+    pub(crate) use crate::embedding::boundary_values::{
         entry_results, errors, memory_ordering, native_code_layouts, result_custody, results,
         values,
     };
 }
 
 pub(crate) mod engine {
-    pub(crate) use crate::engine_calls as calls;
-    pub(crate) use crate::engine_custody as custody;
-    pub(crate) use crate::engine_execution::{capabilities, execution, scalar_operations};
-    pub(crate) use crate::engine_terminators as terminators;
+    pub(crate) use crate::instructions::calls;
+    pub(crate) use crate::instructions::execution::{
+        capabilities, scalar_operations, stepping as execution,
+    };
+    pub(crate) use crate::instructions::terminators;
+    pub(crate) use crate::memory::custody;
 }
 
 pub(crate) mod storage {
-    pub(crate) use crate::storage_bytes_and_views::{byte_sequences, element_views};
-    pub(crate) use crate::storage_primitives::{
+    pub(crate) use crate::memory::bytes_and_views::{byte_sequences, element_views};
+    pub(crate) use crate::memory::primitives::{
         activation_storage, primitive_storage, runtime_rows, scalar_storage, storage_addresses,
         structural_identities,
     };
-    pub(crate) use crate::storage_providers as provider_storage;
-    pub(crate) use crate::storage_records_and_arrays::{record, scalar_array, structural_storage};
-    pub(crate) use crate::storage_references as reference;
+    pub(crate) use crate::memory::providers as provider_storage;
+    pub(crate) use crate::memory::records_and_arrays::{record, scalar_array, structural_storage};
+    pub(crate) use crate::memory::references as reference;
 }
 
 pub use boundary::entry_results::TerminalEntryResultRequest;
@@ -128,10 +94,10 @@ pub use boundary::effects::storage_inputs::{
 };
 pub use boundary::effects::{
     AdmittedTargetLayouts, ProviderInstallationSelection, TerminalAbandonedEffect,
-    TerminalCallStorageRequirements,
-    TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalRuntimeSupplies,
-    TerminalRuntimeSupplyRequest, TerminalTargetContext, TerminalX86FlagsEnvironment,
-    admit_target_layouts, terminal_target_context,
+    TerminalCallStorageRequirements, TerminalDescriptorTableState, TerminalEffect,
+    TerminalEffectHandler, TerminalEffectRejection, TerminalProcessorStateEnvironment,
+    TerminalRuntimeSupplies, TerminalRuntimeSupplyRequest, TerminalTargetContext,
+    TerminalX86FlagsEnvironment, admit_target_layouts, terminal_target_context,
 };
 pub use boundary::errors::{
     ProviderInstallationError, TerminalArtifactInterpretError, TerminalInterpretError,
@@ -206,7 +172,3 @@ impl TerminalExecution<'_> {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "embedding/reference_completion_tests.rs"]
-mod reference_completion_tests;

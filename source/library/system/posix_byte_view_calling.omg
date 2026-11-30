@@ -117,7 +117,7 @@ machine posix_byte_view_parameters(signature: @|abi|::BoundarySignature, plan: @
         plan.call.result.shape = |abi|::AbiValueShape { class: |abi|::AbiValueClass::Integer, byte_size: shape.byte_size, alignment: shape.alignment };
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_result_register(@plan.call.convention), value_byte_offset: 0, byte_size: shape.byte_size
+            register: posix_byte_view_result_register(@plan.state.initial_regime), value_byte_offset: 0, byte_size: shape.byte_size
         };
         posix_byte_view_parameters_from(signature, plan, 0, 0, 6)
     }
@@ -201,10 +201,10 @@ machine posix_byte_view_parameter(signature: @|abi|::BoundarySignature, plan: @m
     {
         plan.call.parameters[ordinal].location_count = 2;
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word, @plan.call.convention), value_byte_offset: 0, byte_size: 8
+            register: posix_byte_view_argument_register(word, @plan.state.initial_regime, @plan.call.entry_control), value_byte_offset: 0, byte_size: 8
         };
         plan.call.parameters[ordinal].locations[1] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word + 1, @plan.call.convention), value_byte_offset: 8, byte_size: 8
+            register: posix_byte_view_argument_register(word + 1, @plan.state.initial_regime, @plan.call.entry_control), value_byte_offset: 8, byte_size: 8
         };
         word + 2
     }
@@ -213,17 +213,22 @@ machine posix_byte_view_parameter(signature: @|abi|::BoundarySignature, plan: @m
     {
         plan.call.parameters[ordinal].location_count = 1;
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
-            register: posix_byte_view_argument_register(word, @plan.call.convention), value_byte_offset: 0, byte_size: size
+            register: posix_byte_view_argument_register(word, @plan.state.initial_regime, @plan.call.entry_control), value_byte_offset: 0, byte_size: size
         };
         word + 1
     }
 }
 
-machine posix_byte_view_argument_register(word: u64, convention: @|abi|::CallingConvention) -> |abi|::MachineRegister {
-    transition convention {
-        |abi|::CallingConvention::LinuxSyscallX86_64 -> x86(word, |abi|::MachineRegister::X86R10),
-        |abi|::CallingConvention::SystemVAMD64 -> x86(word, |abi|::MachineRegister::X86Rcx),
+machine posix_byte_view_argument_register(word: u64, regime: @|abi|::MachineRegime, control: @|abi|::EntryControl) -> |abi|::MachineRegister {
+    transition regime {
+        |abi|::MachineRegime::X86Long64 -> x86_control(word, control),
         _ -> |abi|::MachineRegister::Aarch64X { index: word }
+    }
+    machine x86_control(word: u64, control: @|abi|::EntryControl) -> |abi|::MachineRegister {
+        transition control {
+            |abi|::EntryControl::SupervisorCall -> x86(word, |abi|::MachineRegister::X86R10),
+            _ -> x86(word, |abi|::MachineRegister::X86Rcx)
+        }
     }
     machine x86(word: u64, fourth: |abi|::MachineRegister) -> |abi|::MachineRegister {
         transition word {
@@ -236,17 +241,15 @@ machine posix_byte_view_argument_register(word: u64, convention: @|abi|::Calling
         }
     }
 }
-machine posix_byte_view_result_register(convention: @|abi|::CallingConvention) -> |abi|::MachineRegister {
-    transition convention {
-        |abi|::CallingConvention::LinuxSyscallX86_64 -> |abi|::MachineRegister::X86Rax,
-        |abi|::CallingConvention::SystemVAMD64 -> |abi|::MachineRegister::X86Rax,
+machine posix_byte_view_result_register(regime: @|abi|::MachineRegime) -> |abi|::MachineRegister {
+    transition regime {
+        |abi|::MachineRegime::X86Long64 -> |abi|::MachineRegister::X86Rax,
         _ -> |abi|::MachineRegister::Aarch64X { index: 0 }
     }
 }
 
 machine posix_byte_view_linux_arm64_entry() -> |abi|::BoundaryEntryPlan {
     let mutable plan: |abi|::BoundaryEntryPlan;
-    plan.call.convention = |abi|::CallingConvention::LinuxSyscallAarch64;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::SupervisorCall { number_register: |abi|::MachineRegister::Aarch64X { index: 8 }, immediate: 0 };
     plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::Aarch64X { index: 0 };
@@ -266,7 +269,6 @@ machine posix_byte_view_linux_arm64_entry() -> |abi|::BoundaryEntryPlan {
 }
 machine posix_byte_view_linux_x86_entry() -> |abi|::BoundaryEntryPlan {
     let mutable plan: |abi|::BoundaryEntryPlan;
-    plan.call.convention = |abi|::CallingConvention::LinuxSyscallX86_64;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::SupervisorCall { number_register: |abi|::MachineRegister::X86Rax, immediate: 0 };
     plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::X86Rax;
@@ -283,7 +285,6 @@ machine posix_byte_view_linux_x86_entry() -> |abi|::BoundaryEntryPlan {
 
 machine posix_byte_view_system_v_entry() -> |abi|::BoundaryEntryPlan {
     let mutable plan: |abi|::BoundaryEntryPlan;
-    plan.call.convention = |abi|::CallingConvention::SystemVAMD64;
     plan.call.stack_alignment = 16;
     plan.call.entry_control = |abi|::EntryControl::CallReturn;
     plan.state.initial_regime = |abi|::MachineRegime::X86Long64;

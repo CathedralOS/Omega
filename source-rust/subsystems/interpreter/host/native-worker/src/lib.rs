@@ -23,31 +23,31 @@ corrupting the host interpreter or replaying side effects.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-mod channel;
 mod host_clock;
-pub use host_clock::read_host_clock_nanoseconds;
 mod host_filesystem;
+mod ipc;
+mod private_filesystem;
+mod runtime;
+
+pub(crate) use ipc::{channel, shared_backing, wire, worker};
+pub(crate) use runtime::{
+    native_code, native_provider_runtime, pointer_links, provider_references,
+};
+
+pub use host_clock::read_host_clock_nanoseconds;
 #[cfg(windows)]
 pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
-mod private_filesystem;
-pub use private_filesystem::PrivateLinuxFilesystem;
-pub use target::LinuxFilesystemOperation;
-mod native_code;
-mod native_provider_runtime;
-mod pointer_links;
-pub use pointer_links::{NativePointerSlot, NativePointerTarget};
-mod provider_references;
-pub use provider_references::{NativeProviderReference, NativeResultStorage};
-mod shared_backing;
-mod wire;
-mod worker;
 pub use native_provider_runtime::{
     NativeAdapterId, NativeAdapterStorage, NativeArgument, NativeHomeId, NativeParameterStorage,
     NativeProviderCommand, NativeProviderError, NativeProviderOperation, NativeProviderProcess,
     NativeProviderQuarantine, NativeProviderSession, native_provider_quarantine,
     settle_native_provider_quarantine,
 };
+pub use pointer_links::{NativePointerSlot, NativePointerTarget};
+pub use private_filesystem::PrivateLinuxFilesystem;
+pub use provider_references::{NativeProviderReference, NativeResultStorage};
+pub use target::LinuxFilesystemOperation;
 pub use worker::run_worker_if_requested;
 
 #[cfg(test)]
@@ -55,7 +55,7 @@ mod physical_tests;
 
 /// Host IPC primitives for the sponsor that launches its own private worker.
 pub mod transport {
-    pub use crate::channel::prepare;
-    pub use crate::wire::{Duplex, Packet, exchange};
-    pub use crate::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
+    pub use crate::ipc::channel::prepare;
+    pub use crate::ipc::wire::{Duplex, Packet, exchange};
+    pub use crate::ipc::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
 }

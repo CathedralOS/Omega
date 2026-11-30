@@ -13,6 +13,7 @@
 // dependency.
 
 
+use {omega}/language/core/drop.omg;
 public data Receipt [linear] dropped by drop_receipt {
     code: i32;
     first: u64;
@@ -35,7 +36,7 @@ machine verify_payload(receipt: @Receipt) {}
 Acknowledged satisfies Acknowledgement {
     machine acknowledge(receipt: Receipt in Receipt::Issued) crashes Trap {
         verify_payload(@receipt);
-        drop(receipt);
+        |drop|::drop(receipt);
     }
 }
 

@@ -6,12 +6,12 @@ use crate::source_symbols::{JoinedPath, SymbolTable};
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
 
-use crate::resolution::names::expression_paths::resolve_expression_table_call_target_symbol;
-use crate::resolution::names::expressions::{
+use crate::names::expression_paths::resolve_expression_table_call_target_symbol;
+use crate::names::expressions::{
     assign_member_symbol, assign_membership_symbol, assign_name_symbol,
     assign_struct_literal_symbols,
 };
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::scopes::MachineScope;
 
 macro_rules! assign_calls {
     ($symbols:ident, $machine:ident, $parameters:ident, $state_symbol:ident, $expression_table:ident, $child_type_references:ident, $expression:expr) => {
@@ -36,13 +36,13 @@ macro_rules! assign_calls {
     depth; their contracts must not remain name-only for downstream consumers.
     Membership domain names retain their separate declaration lookup.
 */
-pub(in crate::resolution::names) fn assign_contract_reference_symbols(
+pub(in crate::names) fn assign_contract_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     new_runtime_contracts: &[RuntimeCallableContractHandle],
-    openings: &crate::resolution::names::runtime_callable_types::CallableOpenings,
+    openings: &crate::names::runtime_callable_types::CallableOpenings,
     assign_all_declarations: bool,
-    declaration_scopes: Option<&crate::resolution::names::scopes::DeclarationScopeIndex>,
+    declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<Diagnostic>> {
     if !assign_all_declarations && new_runtime_contracts.is_empty() {
         return Ok(());
@@ -51,8 +51,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
     let scopes = match declaration_scopes {
         Some(scopes) => scopes,
         None => {
-            owned_scopes =
-                crate::resolution::names::scopes::DeclarationScopeIndex::build(program, symbols)?;
+            owned_scopes = crate::names::scopes::DeclarationScopeIndex::build(program, symbols)?;
             &owned_scopes
         }
     };
@@ -62,7 +61,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
     let runtime_scopes = new_runtime_contracts
         .iter()
         .map(|&handle| {
-            crate::resolution::names::runtime_callable_types::callable_parameters(
+            crate::names::runtime_callable_types::callable_parameters(
                 program,
                 symbols,
                 conformance_scopes,
@@ -91,7 +90,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
     let expression_table = &mut tables.bodies.expressions;
     let child_type_references = &mut tables.declarations.child_type_references;
     let declared_type_equations = &mut tables.declarations.declared_type_equations;
-    let scope_context = crate::resolution::names::scopes::ContractScopeContext {
+    let scope_context = crate::names::scopes::ContractScopeContext {
         attached_machines,
         binder_roles,
         resolution_indexes: &program.resolution_indexes,
@@ -112,11 +111,11 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
                 .resolution_indexes
                 .data_definition_position(data_definitions, machine.attached_data_symbol)
                 .map(|position| &data_definitions[position as usize]);
-            let invocation_scope = crate::resolution::names::scopes::declaration_type_scope(
+            let invocation_scope = crate::names::scopes::declaration_type_scope(
                 data_type_parameters.span_or_empty(machine.type_parameters),
                 conformance_scopes.parameters(machine.symbol),
             );
-            let lexical_scope = crate::resolution::names::scopes::declaration_type_scope(
+            let lexical_scope = crate::names::scopes::declaration_type_scope(
                 &invocation_scope,
                 data_definition.map_or(&[], |definition| {
                     data_type_parameters.span_or_empty(definition.type_parameters)
@@ -143,7 +142,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
                 declared_type_equations.span_mut_or_empty(machine.declared_type_equations)
             {
                 for reference in [&mut equation.parameter, &mut equation.definition] {
-                    crate::resolution::names::type_references::assign_type_value_expression_symbols(
+                    crate::names::type_references::assign_type_value_expression_symbols(
                         symbols,
                         &scope,
                         entry_parameters,
@@ -239,7 +238,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
         {
             let scope = scope_context.scope(
                 operator.symbol,
-                crate::resolution::names::scopes::LexicalRequirements::none(),
+                crate::names::scopes::LexicalRequirements::none(),
                 data_type_parameters.span_or_empty(operator.type_parameters),
                 SymbolHandle::invalid(),
                 None,
@@ -281,7 +280,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
                 .unwrap_or_default();
             let scope = scope_context.scope(
                 signature.symbol,
-                crate::resolution::names::scopes::LexicalRequirements::none(),
+                crate::names::scopes::LexicalRequirements::none(),
                 &owner_parameters,
                 SymbolHandle::invalid(),
                 None,
@@ -309,7 +308,7 @@ pub(in crate::resolution::names) fn assign_contract_reference_symbols(
         let signature = &declaration.signature;
         let scope = scope_context.scope(
             signature.symbol,
-            crate::resolution::names::scopes::LexicalRequirements::none(),
+            crate::names::scopes::LexicalRequirements::none(),
             parameters,
             SymbolHandle::invalid(),
             None,
@@ -350,7 +349,7 @@ fn assign_callable_value_symbols(
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
 ) {
-    let type_parameters = crate::resolution::names::scopes::declaration_type_scope(
+    let type_parameters = crate::names::scopes::declaration_type_scope(
         signature_type_parameters,
         machine.type_parameters,
     );
@@ -358,7 +357,7 @@ fn assign_callable_value_symbols(
         type_parameters: &type_parameters,
         contract_result_data: return_type
             .and_then(|reference| {
-                crate::resolution::names::expression_paths::projected_receivers::declared_nominal(
+                crate::names::expression_paths::projected_receivers::declared_nominal(
                     reference,
                     child_type_references,
                 )
@@ -367,7 +366,7 @@ fn assign_callable_value_symbols(
         ..*machine
     };
     for bound in evidence_bounds {
-        crate::resolution::names::type_references::assign_type_argument_value_expression_symbols(
+        crate::names::type_references::assign_type_argument_value_expression_symbols(
             symbols,
             contract_scope,
             bound.trait_symbol,
@@ -391,7 +390,7 @@ fn assign_callable_value_symbols(
         .chain(return_type)
     {
         let mut reference = reference.clone();
-        crate::resolution::names::type_references::assign_type_value_expression_symbols(
+        crate::names::type_references::assign_type_value_expression_symbols(
             symbols,
             contract_scope,
             parameters,
@@ -443,7 +442,7 @@ fn assign_contract_domain_arguments(
     if arguments.is_empty() {
         return;
     }
-    crate::resolution::names::type_references::assign_type_reference_argument_symbols_with_constraints(
+    crate::names::type_references::assign_type_reference_argument_symbols_with_constraints(
         symbols,
         child_types,
         machine.type_constraints,
@@ -451,7 +450,7 @@ fn assign_contract_domain_arguments(
         arguments,
     );
     if let Some(last) = path.last() {
-        crate::resolution::names::type_references::assign_domain_index_values(
+        crate::names::type_references::assign_domain_index_values(
             symbols,
             machine,
             parameters,
@@ -514,7 +513,7 @@ fn assign_contract_call_symbols(
                     if let crate::source_resolved::expression::MatchPattern::Destructure(pattern) =
                         component
                     {
-                        crate::resolution::names::expression_paths::assign_pattern_field_symbols(
+                        crate::names::expression_paths::assign_pattern_field_symbols(
                             symbols,
                             expression_table,
                             pattern,
@@ -541,7 +540,7 @@ fn assign_contract_call_symbols(
         }
         ExpressionNode::Cast(cast) => {
             assign_calls!(cast.value);
-            crate::resolution::names::type_references::reassign_type_reference_symbols_and_values(
+            crate::names::type_references::reassign_type_reference_symbols_and_values(
                 symbols,
                 machine,
                 parameters,
@@ -562,7 +561,7 @@ fn assign_contract_call_symbols(
         ExpressionNode::Call(call) => {
             assign_calls!(call.callee);
             if call.requirement_application.is_valid() {
-                crate::resolution::names::type_references::reassign_type_reference_symbols_and_values(
+                crate::names::type_references::reassign_type_reference_symbols_and_values(
                     symbols,
                     machine,
                     parameters,
@@ -578,7 +577,7 @@ fn assign_contract_call_symbols(
                 assign_calls!(argument);
             }
             let callback_relation =
-                crate::resolution::names::expression_paths::resolve_callback_result_relation(
+                crate::names::expression_paths::resolve_callback_result_relation(
                     machine,
                     state_symbol,
                     &call,
@@ -591,7 +590,7 @@ fn assign_contract_call_symbols(
             // machine select their declarations here too.
             let target_symbol = callback_relation
                 .or_else(|| {
-                    crate::resolution::names::targets::normalize_expression_module_call(
+                    crate::names::targets::normalize_expression_module_call(
                         symbols,
                         machine.type_parameters,
                         expression_table,
@@ -609,7 +608,7 @@ fn assign_contract_call_symbols(
                         symbols,
                     )
                 });
-            crate::resolution::names::expressions::assign_static_arguments_type_symbols(
+            crate::names::expressions::assign_static_arguments_type_symbols(
                 symbols,
                 machine,
                 parameters,
@@ -624,7 +623,7 @@ fn assign_contract_call_symbols(
                     call.callback_result_relation = binder;
                 }
                 for (position, argument) in call.machine_arguments.iter_mut().enumerate() {
-                    crate::resolution::names::targets::assign_call_static_argument_symbol(
+                    crate::names::targets::assign_call_static_argument_symbol(
                         symbols,
                         machine,
                         state_symbol,
@@ -635,7 +634,7 @@ fn assign_contract_call_symbols(
                     );
                 }
             }
-            crate::resolution::names::expressions::retain_unresolved_call(
+            crate::names::expressions::retain_unresolved_call(
                 symbols,
                 machine,
                 parameters,
@@ -690,7 +689,7 @@ fn assign_contract_call_symbols(
         ExpressionNode::Unary(unary) => assign_calls!(unary.operand),
         ExpressionNode::TypeExpression(type_reference)
         | ExpressionNode::ZeroValue(type_reference) => {
-            crate::resolution::names::type_references::reassign_type_reference_symbols_and_values(
+            crate::names::type_references::reassign_type_reference_symbols_and_values(
                 symbols,
                 machine,
                 parameters,
@@ -702,7 +701,7 @@ fn assign_contract_call_symbols(
         }
         ExpressionNode::Name(path) => {
             if path.static_application.is_valid()
-                && let Some(written) = crate::resolution::names::propositions::foundation_arguments(
+                && let Some(written) = crate::names::propositions::foundation_arguments(
                     symbols,
                     machine.symbol,
                     machine.type_parameters,
@@ -758,7 +757,7 @@ fn assign_contract_call_symbols(
 */
 pub(crate) fn finalize_outcome_specific_contract_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
-    pending: &[crate::resolution::lowering::lowerer::PendingOutcomeSpecificContract],
+    pending: &[crate::lowering::lowerer::PendingOutcomeSpecificContract],
 ) -> Result<(), Diagnostic> {
     for pending in pending {
         let (result_data, result_case) = {

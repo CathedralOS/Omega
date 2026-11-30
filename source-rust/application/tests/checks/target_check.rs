@@ -33,7 +33,7 @@ fn a_data_predicate_keeps_its_own_carrier_beside_the_target_contract() {
 
 #[test]
 fn a_layout_dependent_subtraction_must_fit_its_carrier() {
-    let directory = "samples/cli/facts/size_align_layout_geometry";
+    let directory = "samples/cli/facts/extended/size_align_layout_geometry";
     let positive = check(format!("{directory}/local/main.omg"), "linux_x86_64");
     assert!(positive.status.success(), "{positive:?}");
     let negative = check(

@@ -173,7 +173,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave1_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires first < 64 && second < 64 {
+    requires group < 32 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave1(sets, group + 1) }
     }
@@ -196,7 +196,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave2_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires first < 64 && second < 64 {
+    requires group < 16 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave2(sets, group + 1) }
     }
@@ -219,7 +219,7 @@ machine run_waves(sets: @mutable DisjointSet) {
     }
 
     machine wave3_union(sets: @mutable DisjointSet, group: u64, first: u64, second: u64)
-    requires first < 64 && second < 64 {
+    requires group < 4 && first < 64 && second < 64 {
         _ = union_sets(sets, first, second);
         transition { _ -> wave3(sets, group + 1) }
     }

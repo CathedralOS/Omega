@@ -978,7 +978,9 @@ impl Lowering<'_> {
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::Record { .. }
             | ExpressionKind::Case { .. } => Err(self.internal("a data literal has a scalar type")),
-            ExpressionKind::Borrow { .. } | ExpressionKind::OwnedTemporary { .. } => {
+            ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
+            | ExpressionKind::OwnedTemporary { .. } => {
                 Err(self.internal("a loan outside a call's arguments"))
             }
             ExpressionKind::Not(operand) => {

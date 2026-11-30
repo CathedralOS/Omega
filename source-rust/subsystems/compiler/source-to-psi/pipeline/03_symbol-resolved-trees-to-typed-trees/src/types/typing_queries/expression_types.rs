@@ -1,0 +1,301 @@
+use super::*;
+
+/*
+    The declared type of an operand, for the forms whose type is written in a
+    declaration or follows from one: a place (a parameter, an annotated local,
+    a field or element of one), a cast, and builtin arithmetic over plain
+    operands. `None` is "typing does not read this form", never "no domains":
+    the caller defers the run. The callable-value query also retains the
+    compiler's `old` projection. Exact call returns are read below; matches
+    and unannotated locals are not read here. The checker of the lowered form
+    types every expression and re-checks each entry against the operand it finds.
+*/
+pub(crate) fn declared_expression_type(
+    program: &TypedTrees,
+    owner: SymbolHandle,
+    expression: ExpressionHandle,
+) -> Option<TypeReferenceHandle> {
+    DeclaredExpressionTypes::default().get(program, owner, expression)
+}
+
+/// Scratch for one immutable typing frontier. Reuse it across operator sites so
+/// nested operand trees are read once per actual owner, not once per parent.
+#[derive(Default)]
+pub(crate) struct DeclaredExpressionTypes {
+    rows: std::collections::HashMap<
+        (SymbolHandle, ExpressionHandle),
+        Option<TypeReferenceHandle>,
+        arena::BuildIndexHasher,
+    >,
+}
+
+impl DeclaredExpressionTypes {
+    pub(crate) fn get(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+    ) -> Option<TypeReferenceHandle> {
+        if let Some(projection) = program.package_projection(expression) {
+            return Some(projection.result_type);
+        }
+        let key = (owner, expression);
+        if let Some(result) = self.rows.get(&key) {
+            return *result;
+        }
+        // A malformed cyclic expression yields no type; it cannot recurse into
+        // invented operand information. Storage grows only with queried pairs.
+        self.rows.insert(key, None);
+        let result = self.read(program, owner, expression);
+        self.rows.insert(key, result);
+        result
+    }
+
+    /// Selection supplies the exact declared return type of an operator
+    /// declaration that needs no static application, before an enclosing cast
+    /// is accounted. No contract or membership evidence is inferred.
+    pub(super) fn selected_operator_result(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+    ) -> Option<TypeReferenceHandle> {
+        let span = program.expression_table.source_span(expression);
+        for form in crate::expressions::operator_calls::forms(program, expression)
+            .into_iter()
+            .flatten()
+        {
+            let mut operands = Vec::with_capacity(form.operands().len());
+            for operand in form.operands() {
+                operands.push(
+                    if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                        program, *operand,
+                    ) {
+                        None
+                    } else {
+                        Some(self.get(program, owner, *operand)?)
+                    },
+                );
+            }
+            let Some(target) = crate::expressions::operator_calls::selection_for_operands(
+                program, owner, form, &operands, span,
+            )
+            .ok()
+            .flatten() else {
+                continue;
+            };
+            if !target.arguments.is_empty() {
+                return None;
+            }
+            return target.result_type.filter(|reference| {
+                program
+                    .type_reference_table
+                    .contains_type_reference(*reference)
+            });
+        }
+        None
+    }
+
+    pub(super) fn read(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+    ) -> Option<TypeReferenceHandle> {
+        let table = &program.expression_table;
+        if !table.expression_is_valid(expression) {
+            return None;
+        }
+        let retained = table.constructed_value_type_reference(expression);
+        if program
+            .type_reference_table
+            .contains_type_reference(retained)
+        {
+            return Some(retained);
+        }
+        // A domain declaration binds its own self to the declared carrier.
+        // Its refinement facts can therefore select indexed parents before
+        // any machine binds or supplies a value of this domain.
+        if matches!(table.expression(expression), ExpressionNode::Name(_))
+            && let Some(domain) = program.domain_definition(owner)
+            && crate::source_state::domain::domain_subject_reference(program, domain, expression)
+        {
+            return Some(domain.target_type);
+        }
+        // A requirement's namespace receiver is not a value argument. Read its
+        // exact public signature before a surrounding cast accounts for the
+        // result's domains; the receiving type cannot supply that information.
+        if let ExpressionNode::Call(call) = table.expression(expression)
+            && call.selects_only_nominal_route()
+            && table.expression_is_valid(call.receiver)
+            && let Ok(signature) = program.source_call_requirement_signature(
+                owner,
+                crate::source_state::references::StaticArgumentCall::Expression(expression, call),
+            )
+        {
+            return program
+                .type_reference_table
+                .contains_type_reference(signature.return_type)
+                .then_some(signature.return_type);
+        }
+        if let ExpressionNode::Call(call) = table.expression(expression)
+            && call.selects_only_nominal_route()
+            && !call.receiver.is_valid()
+            && program
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(call.target_symbol)
+            && program
+                .symbols
+                .builtin_function_for_symbol(call.target_symbol)
+                != Some(symbols::BuiltinFunction::ContentOld)
+        {
+            let result = program
+                .state_by_symbol(call.target_symbol)
+                .map(|state| state.return_type)
+                .or_else(|| {
+                    program
+                        .machine_by_symbol(call.target_symbol)
+                        .and_then(|machine| {
+                            program
+                                .machine_states(machine)
+                                .first()
+                                .map(|state| state.return_type)
+                        })
+                })
+                .or_else(|| {
+                    program
+                        .trait_machine_signature(call.target_symbol)
+                        .map(|(_, signature)| signature.return_type)
+                })?;
+            // A static selection cannot change a result with no free
+            // parameters. A dependent result still needs its applied type.
+            return (program.type_reference_table.contains_type_reference(result)
+                && (call.carries_only_positional_arguments()
+                    || crate::source_state::domain::index_argument_is_closed(program, result)))
+            .then_some(result);
+        }
+        match table.expression(expression) {
+            ExpressionNode::SavedSubject(saved) => {
+                self.get(program, owner, program.saved_value_source(saved)?)
+            }
+            ExpressionNode::Member(member) => {
+                let receiver = self.get(program, owner, member.receiver)?;
+                selected_member_value_type(program, receiver, member.selection)
+            }
+            // A value `match` has the one type all its arms have. Arms that
+            // disagree give no type here; the receiving judgment reports
+            // them.
+            ExpressionNode::Match(dispatch) => {
+                let mut joined: Option<TypeReferenceHandle> = None;
+                for arm in table.match_arms(dispatch.arms) {
+                    let candidate = self.get(program, owner, arm.value)?;
+                    if joined.is_some_and(|previous| {
+                        program.normalized_type_identity(previous)
+                            != program.normalized_type_identity(candidate)
+                    }) {
+                        return None;
+                    }
+                    joined.get_or_insert(candidate);
+                }
+                joined
+            }
+            ExpressionNode::Indexed(_)
+                if let Some(result) = self.selected_operator_result(program, owner, expression) =>
+            {
+                Some(result)
+            }
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Name(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Call(_) => {
+                declared_callable_value_type(program, owner, expression).ok()
+            }
+            // An accounted entry and a settled cast carry their result. A plain
+            // carrier cast results in the carrier it names.
+            ExpressionNode::Cast(cast) if cast.result_type.is_valid() => Some(cast.result_type),
+            ExpressionNode::Cast(cast)
+                if cast.form == language_core::CastForm::Value
+                    && cast.domain == ArithmeticDomain::Exact
+                    && cast.semantic_domain.is_empty()
+                    && cast.target_type.is_valid() =>
+            {
+                Some(cast.target_type)
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+                let operand = self.get(program, owner, unary.operand)?;
+                let bare = program
+                    .type_reference_table
+                    .unconstrained_type_reference(operand);
+                match program.type_reference_table.type_reference(bare) {
+                    TypeReferenceNode::Reference { referee, .. } => Some(*referee),
+                    _ => None,
+                }
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                let operand = self.get(program, owner, unary.operand)?;
+                crate::source_state::operator::core_integer_operand(program, operand)
+                    .map(|_| operand)
+            }
+            // Selection supplies the exact declared return type before an enclosing
+            // cast is accounted. No contract or membership evidence is inferred.
+            ExpressionNode::Binary(binary) if binary.operator.is_arithmetic() => {
+                let mut operands = Vec::with_capacity(2);
+                for operand in [binary.left, binary.right] {
+                    operands.push(
+                        if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                            program, operand,
+                        ) {
+                            None
+                        } else {
+                            Some(self.get(program, owner, operand)?)
+                        },
+                    );
+                }
+                if let Some(result) = self.selected_operator_result(program, owner, expression) {
+                    return Some(result);
+                }
+                let [left, right] = operands.as_slice() else {
+                    unreachable!("binary operator has two operands")
+                };
+                if let Some(result) = crate::source_state::operator::core_integer_result(
+                    program,
+                    binary.operator,
+                    binary.policy,
+                    *left,
+                    *right,
+                ) {
+                    return Some(result);
+                }
+                // Keep the existing bare float and open-carrier queries.
+                // A suffixed policy operation returns the same bare carrier; its
+                // validity and arithmetic policy remain the checker's obligations.
+                let mut result = None;
+                for reference in operands.iter().flatten() {
+                    let TypeReferenceNode::Named { symbol, .. } =
+                        program.type_reference_table.type_reference(*reference)
+                    else {
+                        return None;
+                    };
+                    let kind = program.symbols.get(*symbol).kind;
+                    // A suffixed primitive fixes its result to the operand
+                    // carrier even before a generic carrier is applied. This
+                    // type query does not establish that its arithmetic is valid.
+                    if !(kind == SymbolKind::BuiltinType
+                        || (binary.policy != ArithmeticDomain::Exact
+                            && kind == SymbolKind::TypeParameter))
+                        || result.is_some_and(|earlier| earlier != *symbol)
+                    {
+                        return None;
+                    }
+                    result = Some(*symbol);
+                }
+                result.and_then(|_| operands.into_iter().flatten().next())
+            }
+            _ => None,
+        }
+    }
+}

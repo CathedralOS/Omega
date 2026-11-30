@@ -81,6 +81,19 @@ pub enum Proposition {
         binder: PlaceId,
         body: Box<Proposition>,
     },
+    /// A checked port write instruction (`out port, byte`) completed on every
+    /// path reaching this point (`|assembly_model|::port_written(port, byte)`).
+    PortWritten {
+        port: ScalarTerm,
+        byte: ScalarTerm,
+    },
+    /// A checked model-specific register write (`wrmsr index, value`)
+    /// completed on every path reaching this point
+    /// (`|assembly_model|::model_specific_written(index, value)`).
+    ModelSpecificWritten {
+        index: ScalarTerm,
+        value: ScalarTerm,
+    },
 }
 
 impl Proposition {
@@ -228,6 +241,54 @@ impl Proposition {
                     pending.push(premise);
                 }
                 Self::ContentConservation(conservation) => conservation.validate()?,
+                Self::PortWritten { port, byte } => {
+                    port.validate()?;
+                    byte.validate()?;
+                    let u16_ty = ScalarType::Integer(
+                        IntegerType::new(crate::IntegerSign::Unsigned, 16)
+                            .expect("u16 is a valid integer carrier"),
+                    );
+                    let u8_ty = ScalarType::Integer(
+                        IntegerType::new(crate::IntegerSign::Unsigned, 8)
+                            .expect("u8 is a valid integer carrier"),
+                    );
+                    if port.scalar_type() != u16_ty {
+                        return Err(PropositionError::MismatchedScalarTypes {
+                            left: u16_ty,
+                            right: port.scalar_type(),
+                        });
+                    }
+                    if byte.scalar_type() != u8_ty {
+                        return Err(PropositionError::MismatchedScalarTypes {
+                            left: u8_ty,
+                            right: byte.scalar_type(),
+                        });
+                    }
+                }
+                Self::ModelSpecificWritten { index, value } => {
+                    index.validate()?;
+                    value.validate()?;
+                    let u32_ty = ScalarType::Integer(
+                        IntegerType::new(crate::IntegerSign::Unsigned, 32)
+                            .expect("u32 is a valid integer carrier"),
+                    );
+                    let u64_ty = ScalarType::Integer(
+                        IntegerType::new(crate::IntegerSign::Unsigned, 64)
+                            .expect("u64 is a valid integer carrier"),
+                    );
+                    if index.scalar_type() != u32_ty {
+                        return Err(PropositionError::MismatchedScalarTypes {
+                            left: u32_ty,
+                            right: index.scalar_type(),
+                        });
+                    }
+                    if value.scalar_type() != u64_ty {
+                        return Err(PropositionError::MismatchedScalarTypes {
+                            left: u64_ty,
+                            right: value.scalar_type(),
+                        });
+                    }
+                }
             }
         }
         Ok(())
@@ -358,6 +419,14 @@ impl PropositionContext {
                 Proposition::ContentConservation(conservation) => {
                     self.validate_content_term(conservation.left())?;
                     self.validate_content_term(conservation.right())?;
+                }
+                Proposition::PortWritten { port, byte } => {
+                    self.validate_term(port)?;
+                    self.validate_term(byte)?;
+                }
+                Proposition::ModelSpecificWritten { index, value } => {
+                    self.validate_term(index)?;
+                    self.validate_term(value)?;
                 }
             }
         }

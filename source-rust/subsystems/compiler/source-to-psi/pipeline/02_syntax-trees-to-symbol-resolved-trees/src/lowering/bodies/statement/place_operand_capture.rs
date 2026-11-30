@@ -19,12 +19,10 @@
 */
 
 use super::value_call_hoisting::expression_contains;
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::statement::hoist_temps::{
-    hoist_into_temp, hoist_operand_into_temp,
-};
-use crate::resolution::lowering::statement::statement_nodes::set_expression;
+use crate::lowering::expression::expression_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::statement::hoist_temps::{hoist_into_temp, hoist_operand_into_temp};
+use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, UnaryOperator};
 use crate::source_resolved::statement::Statement;
 

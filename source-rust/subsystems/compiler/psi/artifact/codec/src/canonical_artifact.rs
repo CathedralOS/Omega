@@ -321,7 +321,9 @@ impl CanonicalTerminalArtifact {
             let mut fields = Cursor::new(section);
             let metadata_len = section_len(&mut fields, "publication declarations")?;
             let metadata = record_storage::decode(fields.take(metadata_len)?, Default::default())
-                .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
+                .map_err(|error| {
+                CanonicalTerminalArtifactError::Publication(error.to_string())
+            })?;
             let evidence = if fields.remaining() == 0 {
                 None
             } else {
@@ -886,11 +888,11 @@ mod tests {
         assert!(closed.semantic_bytes() == received.semantic_bytes());
         assert_eq!(
             hex(&content_identity(closed.semantic_bytes())),
-            "c4002272227de175d49fa77c289b5eb9183dfffb941cd1b1d9fa991568e1b47b"
+            "39399cf4b936160d18def5a4c34e42db72025bae0b7420774ee8c29b28fce99a"
         );
         assert_eq!(
             closed.identity().program_fingerprint.to_string(),
-            "642b6fab1eac91129fda5a32da85db1dea9ce02198e144dcbcf72bb60b3f7228"
+            "e24dea664adc3c291ece1c2e86b01c65fe5f035702376b3e3afd52b33d1464b7"
         );
         let debug = received
             .debug_bytes()
@@ -910,12 +912,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "e6465b98d4360bc110f614bf7d677458d03a9af120d899843b4e4e4223901bbb"
+            "475cb22f2d78c868bb661b77e2413647a01470d54a4863382aea2433a1105d9c"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "6b3edb62ebcb365c5f00f2b6bf58f3c2e605156e1fc732730ace4497638aed45"
+            "60e701e234961ea260137a252d0694df8124131dca142669a6ad2add380f4ed3"
         );
         assert!(encoded.as_slice() == bytes);
     }

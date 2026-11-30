@@ -248,4 +248,52 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn uefi_handoff_termination_matches_only_exact_bundled_entries() {
+        let bytes = crate::bytes(BundledFile::CoreUefiHandoffTermination);
+        for (declaration, operation) in [
+            (
+                "UefiOsHandoffTermination::transfer",
+                UefiHandoffOperation::Transfer,
+            ),
+            (
+                "UefiOsHandoffTermination::firmware_return",
+                UefiHandoffOperation::FirmwareReturn,
+            ),
+        ] {
+            assert_eq!(
+                SealedIntrinsicCatalog::classify(site(
+                    "uefi_handoff_termination.omg",
+                    declaration,
+                    bytes,
+                )),
+                Some(SealedIntrinsic::UefiHandoffTermination(operation)),
+            );
+            for forged_file in ["uefi_x86_64_handoff.omg", "other.omg"] {
+                assert_eq!(
+                    SealedIntrinsicCatalog::classify(site(forged_file, declaration, bytes)),
+                    None,
+                );
+            }
+            let mut edited = bytes.to_vec();
+            edited.push(b' ');
+            assert_eq!(
+                SealedIntrinsicCatalog::classify(site(
+                    "uefi_handoff_termination.omg",
+                    declaration,
+                    &edited,
+                )),
+                None,
+            );
+        }
+        assert_eq!(
+            SealedIntrinsicCatalog::classify(site(
+                "uefi_handoff_termination.omg",
+                "Lookalike::transfer",
+                bytes,
+            )),
+            None,
+        );
+    }
 }

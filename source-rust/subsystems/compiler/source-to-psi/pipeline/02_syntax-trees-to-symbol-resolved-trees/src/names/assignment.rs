@@ -11,7 +11,7 @@ use super::namespaces::{requirement_namespaces, scopes};
 use super::spelled_integers::{SpelledIntegers, spelled_integers};
 use super::symbol_table::{self, build_symbol_table, insert_selected_machine_children};
 use super::types::{runtime_callable_scopes, runtime_callable_types, type_references};
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
@@ -33,7 +33,7 @@ fn assign_program_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     generic_origin_frontier: usize,
-    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
+    storage: crate::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
 ) -> Vec<Diagnostic> {
@@ -67,6 +67,13 @@ fn assign_program_symbols(
         diagnostics.push(error);
         return diagnostics;
     }
+    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
+    let mut callable_openings = runtime_callable_types::CallableOpenings::default();
+    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    // `DeclarationScopeIndex` reads resolved declaration type references
+    // (`domain.target_type` for `DomainDefinition::index_binders`,
+    // `conformance.trait_symbol`, and `row.declaring_trait`), so it must be
+    // built after `assign_type_reference_symbols` settles those headers.
     let declaration_scopes = match scopes::DeclarationScopeIndex::build(program, symbols) {
         Ok(scopes) => scopes,
         Err(errors) => {
@@ -74,20 +81,15 @@ fn assign_program_symbols(
             return diagnostics;
         }
     };
-    let mut callable_openings = match runtime_callable_types::CallableOpenings::of(
+    if let Err(errors) = callable_openings.include_machine_bindings(
         program,
         runtime_callable_contracts,
         None,
         Some(&declaration_scopes.declaration_type_scopes),
     ) {
-        Ok(openings) => openings,
-        Err(errors) => {
-            diagnostics.extend(errors);
-            return diagnostics;
-        }
-    };
-    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
-    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+        diagnostics.extend(errors);
+        return diagnostics;
+    }
     if let Err(errors) = runtime_callable_types::assign_signatures(
         program,
         symbols,
@@ -125,12 +127,12 @@ fn assign_symbols(
     program: &mut SymbolResolvedTrees,
     sources: Option<Arc<SourceMap>>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
     namespace_declarations: &NamespaceDeclarations,
     generic_origin_frontier: usize,
     operand_bindings: &[(
         crate::source_resolved::types::OperandLifetimeOwnerHandle,
-        crate::resolution::lowering::operand_owners::DeclarationInput,
+        crate::lowering::operand_owners::DeclarationInput,
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
@@ -152,13 +154,13 @@ fn assign_symbols(
     scopes::record_declaration_owners(program, &mut symbols)?;
     program.symbols = symbols;
     let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program, 0);
-    crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
+    crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
-        crate::resolution::lowering::lowerer::StorageWatermarks::default(),
+        crate::lowering::lowerer::StorageWatermarks::default(),
         runtime_callable_scopes,
         &runtime_callable_contracts,
     );
@@ -174,14 +176,14 @@ fn assign_symbols_against_resolved_base(
     program: &mut SymbolResolvedTrees,
     sources: Arc<SourceMap>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    roots: crate::resolution::lowering::lowerer::RootWatermarks,
-    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    roots: crate::lowering::lowerer::RootWatermarks,
+    storage: crate::lowering::lowerer::StorageWatermarks,
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
     namespace_declarations: &NamespaceDeclarations,
     generic_origin_frontier: usize,
     operand_bindings: &[(
         crate::source_resolved::types::OperandLifetimeOwnerHandle,
-        crate::resolution::lowering::operand_owners::DeclarationInput,
+        crate::lowering::operand_owners::DeclarationInput,
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
@@ -211,7 +213,7 @@ fn assign_symbols_against_resolved_base(
     program.symbols = symbols;
     let runtime_callable_contracts =
         symbol_table::append_runtime_callable_symbols(program, storage.runtime_callable_contracts);
-    crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
+    crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
@@ -310,7 +312,7 @@ pub(crate) fn assign_declarations(
     lowerer.declarations_extended = true;
     lowerer.declaration_scopes = None;
     let integers = spelled_integers(syntax);
-    let operand_bindings = crate::resolution::lowering::operand_owners::bindings(lowerer)?;
+    let operand_bindings = crate::lowering::operand_owners::bindings(lowerer)?;
     let seeded_roots = lowerer.seed.map(|seed| (seed.roots, seed.storage));
     let first_machine = seeded_roots.map_or(0, |(roots, _)| roots.machines);
     match seeded_roots {
@@ -378,9 +380,8 @@ pub(crate) fn assign_declarations(
         .symbol_resolved_trees
         .generic_binding_overlaps
         .extend(header_overlaps);
-    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
-        &lowerer.symbol_resolved_trees,
-    );
+    let current =
+        crate::lowering::lowerer::StorageWatermarks::capture(&lowerer.symbol_resolved_trees);
     lowerer.validated_expressions = current.expressions;
     lowerer.validated_statements = current.state_statements;
     lowerer.bound_state_parameters = current.state_parameters;
@@ -488,7 +489,7 @@ pub(crate) fn assign_body_symbols(
         selected_machines,
         Some(&declaration_scopes.declaration_type_scopes),
     )?;
-    let selected = crate::resolution::SelectedMachines::new(selected_machines);
+    let selected = crate::resolver::SelectedMachines::new(selected_machines);
     lowerer
         .symbol_resolved_trees
         .generic_binding_overlaps
@@ -497,9 +498,8 @@ pub(crate) fn assign_body_symbols(
         .symbol_resolved_trees
         .generic_binding_overlaps
         .extend(body_overlaps);
-    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
-        &lowerer.symbol_resolved_trees,
-    );
+    let current =
+        crate::lowering::lowerer::StorageWatermarks::capture(&lowerer.symbol_resolved_trees);
     lowerer.validated_expressions = current.expressions;
     lowerer.validated_statements = current.state_statements;
     lowerer.bound_state_parameters = current.state_parameters;
@@ -507,4 +507,57 @@ pub(crate) fn assign_body_symbols(
     lowerer.bound_package_openings = current.package_openings;
     lowerer.bound_runtime_callable_contracts = current.runtime_callable_contracts;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+
+    #[test]
+    fn deferred_machine_signatures_resolve_generic_carrier_domain_const_indices() {
+        let source = "public data Unit [copy] { scale: i32; }
+public data Units {}
+public const Units::METER: Unit = Unit { scale: 1 };
+public domain<T, const U: Unit> T::Quantity<U>;
+public machine measure(left: i64 in Quantity<Units::METER>) -> i64 in Quantity<Units::METER> {
+    left
+}";
+        let frontier = crate::resolve(crate::tests::source_request(source)).unwrap();
+        let trees = frontier.trees();
+        let meter = trees
+            .const_declarations
+            .iter()
+            .find(|declaration| trees.symbols.name(declaration.symbol) == "Units::METER")
+            .expect("Units::METER constant")
+            .symbol;
+        let machine = trees
+            .machines
+            .iter()
+            .find(|machine| trees.symbols.name(machine.symbol) == "measure")
+            .expect("measure machine");
+        let entry =
+            trees.machine_state(*trees.machine_state_handles(machine.states).first().unwrap());
+        let param_type = &trees.state_parameters(entry.parameters)[0].type_reference;
+        let return_type = entry.return_type.as_ref().expect("return type");
+        for reference in [param_type, return_type] {
+            let TypeReference::Constrained(constrained) = reference else {
+                panic!("expected constrained type, got {reference:?}");
+            };
+            let [TypeConstraint::Domain(domain)] = trees
+                .tables
+                .types
+                .constraints
+                .span_or_empty(constrained.constraints)
+            else {
+                panic!("expected one Quantity domain constraint");
+            };
+            let [TypeReference::Named { symbol, name, .. }] =
+                trees.child_type_references(domain.arguments)
+            else {
+                panic!("expected one named domain index argument");
+            };
+            assert_eq!(name.as_str(), "Units::METER");
+            assert_eq!(*symbol, meter);
+        }
+    }
 }

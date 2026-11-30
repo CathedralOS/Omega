@@ -5,7 +5,7 @@ mod base {
     use crate::source_symbols::{SymbolLookup, SymbolTable};
     use symbols::{SymbolHandle, SymbolKind};
 
-    use crate::resolution::names::lookup::{
+    use crate::names::lookup::{
         child_indexed_symbol_by_kinds, child_or_attached_data_child_symbol_by_kinds,
         child_symbol_by_kinds,
     };
@@ -15,7 +15,7 @@ mod base {
         absence permits a longer certified address; ambiguity cannot be resolved by
         choosing the sole declaration that happens to have the requested descendant.
     */
-    pub(in crate::resolution::names) fn resolve_base_lookup(
+    pub(in crate::names) fn resolve_base_lookup(
         symbols: &SymbolTable,
         machine_symbol: SymbolHandle,
         state_symbol: SymbolHandle,
@@ -47,7 +47,7 @@ mod base {
             return SymbolLookup::Unique(machine_child);
         }
 
-        let lexical = crate::resolution::names::lookup::lexical_declaration_lookup(
+        let lexical = crate::names::lookup::lexical_declaration_lookup(
             symbols,
             machine_symbol,
             member.as_str(),
@@ -80,7 +80,7 @@ mod base {
         )
     }
 
-    pub(in crate::resolution::names) fn resolve_base_indexed_symbol(
+    pub(in crate::names) fn resolve_base_indexed_symbol(
         symbols: &SymbolTable,
         machine_symbol: SymbolHandle,
         state_symbol: SymbolHandle,
@@ -111,7 +111,7 @@ mod base {
 }
 
 use self::base::resolve_base_indexed_symbol;
-use crate::resolution::names::lookup::{
+use crate::names::lookup::{
     child_indexed_symbol_by_kinds, child_or_attached_data_child_symbol_by_kinds,
 };
 
@@ -135,7 +135,7 @@ const SCOPED_PATH_MEMBER_KINDS: &[SymbolKind] = &[
     (`items[index]`): one walk serves both, and only the final member's lookup
     consults the indexed declaration form.
 */
-pub(in crate::resolution::names) fn resolve_state_scoped_table_path(
+pub(in crate::names) fn resolve_state_scoped_table_path(
     symbols: &SymbolTable,
     machine_symbol: SymbolHandle,
     state_symbol: SymbolHandle,
@@ -159,7 +159,7 @@ pub(in crate::resolution::names) fn resolve_state_scoped_table_path(
     declaration. An empty result means that selection or a descendant failed,
     so callers must not retain a partially selected suffix.
 */
-pub(in crate::resolution::names) fn resolve_state_scoped_table_path_member_symbols(
+pub(in crate::names) fn resolve_state_scoped_table_path_member_symbols(
     symbols: &SymbolTable,
     machine_symbol: SymbolHandle,
     state_symbol: SymbolHandle,
@@ -197,7 +197,7 @@ pub(in crate::resolution::names) fn resolve_state_scoped_table_path_member_symbo
     A failed suffix does not invalidate the caller's independently selected
     lexical head, but it cannot publish a complete member-selection chain.
 */
-pub(in crate::resolution::names) fn resolve_path_members_from_head(
+pub(in crate::names) fn resolve_path_members_from_head(
     symbols: &SymbolTable,
     head: SymbolHandle,
     suffix: &[crate::source_resolved::name::DiagnosticName],
@@ -241,7 +241,7 @@ pub(crate) fn qualified_declaration_owners(
     final member's declaration is looked up in its indexed form (`name[index]`)
     instead of its plain form, and only at that final member.
 */
-pub(in crate::resolution::names) fn resolve_state_scoped_members(
+pub(in crate::names) fn resolve_state_scoped_members(
     symbols: &SymbolTable,
     machine_symbol: SymbolHandle,
     state_symbol: SymbolHandle,
@@ -277,16 +277,16 @@ pub(in crate::resolution::names) fn resolve_state_scoped_members(
 
 /// Resolve a receiver only against bindings preceding this occurrence.
 /// State arenas also contain later locals; those are not lexical candidates.
-pub(in crate::resolution::names) fn resolve_lexical_members(
+pub(in crate::names) fn resolve_lexical_members(
     symbols: &SymbolTable,
-    machine: &crate::resolution::names::scopes::MachineScope<'_>,
+    machine: &crate::names::scopes::MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     members: &[crate::source_resolved::name::DiagnosticName],
 ) -> (SymbolHandle, SymbolHandle) {
     let Some((first, suffix)) = members.split_first() else {
         return invalid_symbol_pair();
     };
-    let head = crate::resolution::names::expressions::lexical_value_head(
+    let head = crate::names::expressions::lexical_value_head(
         machine,
         parameters,
         first.as_str(),
@@ -378,7 +378,7 @@ fn resolve_path_head_lookup(
         let prefix = &members[..prefix_length];
         let name = crate::source_resolved::name::DiagnosticName::new(
             prefix.joined_path(),
-            crate::resolution::names::lookup::diagnostic_path_source_span(prefix),
+            crate::names::lookup::diagnostic_path_source_span(prefix),
         );
         match base::resolve_base_lookup(symbols, machine_symbol, state_symbol, &name) {
             lookup @ (SymbolLookup::Unique(_) | SymbolLookup::Ambiguous { .. }) => {
@@ -412,7 +412,7 @@ fn nested_data_head(
         let prefix = &members[..=prefix_length];
         let name = crate::source_resolved::name::DiagnosticName::new(
             prefix.joined_path(),
-            crate::resolution::names::lookup::diagnostic_path_source_span(prefix),
+            crate::names::lookup::diagnostic_path_source_span(prefix),
         );
         match base::resolve_base_lookup(symbols, machine_symbol, state_symbol, &name) {
             SymbolLookup::Unique(nested) if symbols.get(nested).kind == SymbolKind::Data => {
@@ -438,7 +438,7 @@ fn nested_data_owners(
             let owner = &prefix[..length];
             let name = crate::source_resolved::name::DiagnosticName::new(
                 owner.joined_path(),
-                crate::resolution::names::lookup::diagnostic_path_source_span(owner),
+                crate::names::lookup::diagnostic_path_source_span(owner),
             );
             match base::resolve_base_lookup(symbols, machine_symbol, state_symbol, &name) {
                 SymbolLookup::Unique(owner) if symbols.get(owner).kind == SymbolKind::Data => {
@@ -453,7 +453,7 @@ fn nested_data_owners(
 /// Preserve the ordinary lookup's absence or ambiguity while its exact source
 /// and lexical frontier are available. A value's unresolved member needs type
 /// selection; only a static namespace can establish a missing member here.
-pub(in crate::resolution::names) fn unresolved_scoped_name(
+pub(in crate::names) fn unresolved_scoped_name(
     symbols: &SymbolTable,
     machine_symbol: SymbolHandle,
     state_symbol: SymbolHandle,
@@ -472,12 +472,12 @@ pub(in crate::resolution::names) fn unresolved_scoped_name(
     }
     let name = crate::source_resolved::name::DiagnosticName::new(
         members.joined_path(),
-        crate::resolution::names::lookup::diagnostic_path_source_span(members),
+        crate::names::lookup::diagnostic_path_source_span(members),
     );
     base::resolve_base_lookup(symbols, machine_symbol, state_symbol, &name).into()
 }
 
-pub(in crate::resolution::names) fn unresolved_scoped_call_name(
+pub(in crate::names) fn unresolved_scoped_call_name(
     symbols: &SymbolTable,
     owner: SymbolHandle,
     receiver: &[crate::source_resolved::name::DiagnosticName],
@@ -497,6 +497,6 @@ pub(in crate::resolution::names) fn unresolved_scoped_call_name(
     unresolved_scoped_name(symbols, owner, SymbolHandle::invalid(), &members)
 }
 
-pub(in crate::resolution::names) fn invalid_symbol_pair() -> (SymbolHandle, SymbolHandle) {
+pub(in crate::names) fn invalid_symbol_pair() -> (SymbolHandle, SymbolHandle) {
     (SymbolHandle::invalid(), SymbolHandle::invalid())
 }

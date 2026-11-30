@@ -5,13 +5,34 @@ interrupt helpers, and sealing the constructed `SelectedInstructionPlan` with
 its `SelectedInstructionValidationReceipt`.
 */
 
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::activation_storage_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::address_join_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::aggregate_result_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::arrival_parameter_input;
-pub(crate) mod atomic_access;
+pub(crate) mod bytes;
+pub(crate) mod call_abi;
+pub(crate) mod constraints;
+pub(crate) mod construction;
+pub(crate) mod edge_transfers;
+pub(crate) mod identity;
+pub(crate) mod inputs;
+pub(crate) mod model;
+pub(crate) mod scalar_graph;
+pub(crate) mod structural;
+pub(crate) mod transport;
+
+pub(crate) use bytes::{byte_view_homes, element_view_homes, extent_copy, field_bytes};
+pub(crate) use call_abi as scalar_call_abi;
+pub(crate) use inputs::{
+    activation_storage_input, address_join_input, aggregate_result_input, arrival_parameter_input,
+    byte_concatenation_input, byte_owner_input, established_view_input, literal_compare_input,
+    native_code_layout_input, owned_block_home_input, primitive_local_input, record_input,
+    reference_input, scalar_array_input, storage_origin_input, structural_array_input,
+    structural_local_input, zeroed_structural_input,
+};
+pub(crate) use transport::{
+    block_order, foreign_scalar_backings, parameter_use, place_declaration, shared_parameters,
+    value_transport,
+};
+
 /// Edges in target order, including each arm of a structural case.
-fn structural_successors(
+pub(in crate::instruction_selection::selection) fn structural_successors(
     terminator: &legalized_operations::LegalizedScalarTerminator,
 ) -> impl Iterator<
     Item = (
@@ -45,38 +66,6 @@ fn structural_successors(
                 .map(|arm| (arm.target, arm.structural_bindings.as_slice())),
         )
 }
-
-pub(crate) mod block_order;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::byte_concatenation_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::byte_owner_input;
-pub(crate) mod byte_view_homes;
-pub(crate) mod constraints;
-pub(crate) mod construction;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_edge_transfers as edge_transfers;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_shared_parameters as shared_parameters;
-pub(crate) mod element_view_homes;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::established_view_input;
-pub(crate) mod extent_copy;
-pub(crate) mod field_bytes;
-pub(crate) mod foreign_scalar_backings;
-pub(crate) mod identity;
-pub(crate) mod integer_conversion;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::literal_compare_input;
-pub(crate) mod model;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::native_code_layout_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::owned_block_home_input;
-pub(crate) mod parameter_use;
-pub(crate) mod place_declaration;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_call_abi as scalar_call_abi;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::primitive_local_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::record_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::reference_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::scalar_array_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::storage_origin_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::structural_array_input;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::structural_local_input;
-pub(crate) mod value_transport;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_inputs::zeroed_structural_input;
 
 pub(crate) use model::SelectedInstructionError;
 pub use model::ValidatedSelectedInstructions;

@@ -184,7 +184,10 @@ fn declaration_policy(
         .any(|operation| {
             matches!(
                 operation.kind,
-                terminal_psi::OperationKind::RegisterAccess { .. }
+                terminal_psi::OperationKind::RegisterAccess {
+                    service: Some(_),
+                    ..
+                }
             )
         })
     {

@@ -139,46 +139,102 @@ fn compute(
     if input.functions.len() != machine.functions.len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
-    for (function, machine_function) in input.functions.iter().zip(&machine.functions) {
-        if function.machine != machine_function.machine
-            || function.blocks.len() != machine_function.blocks.len()
-        {
-            return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
-        }
-        for (block, machine_block) in function.blocks.iter().zip(&machine_function.blocks) {
-            if block.id != machine_block.block
-                || block.instructions.len() + 1 != machine_block.instructions.len()
+    let encode_function =
+        |function: &selected_instructions::SelectedFunction,
+         machine_function: &post_allocation_machine::PostAllocationMachineFunction,
+         local_rows: &mut Vec<machine_code::SelectedFormEncodingRow>,
+         local_encoded: &mut SelectedFormEncodedRowStore|
+         -> Result<(), OptimizedSelectedFormEncodingError> {
+            if function.machine != machine_function.machine
+                || function.blocks.len() != machine_function.blocks.len()
             {
-                return Err(OptimizedSelectedFormEncodingError::BlockRosterMismatch);
+                return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
             }
-            for (operation, machine_instruction) in block
-                .instructions
-                .iter()
-                .chain(std::iter::once(terminator_instruction(&block.terminator)))
-                .zip(&machine_block.instructions)
-            {
-                if operation.id != machine_instruction.instruction {
-                    return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
+            for (block, machine_block) in function.blocks.iter().zip(&machine_function.blocks) {
+                if block.id != machine_block.block
+                    || block.instructions.len() + 1 != machine_block.instructions.len()
+                {
+                    return Err(OptimizedSelectedFormEncodingError::BlockRosterMismatch);
                 }
-                let address = frame_address::resolve(machine_function, frame, machine_instruction)?;
-                // The resolved address must satisfy the frame-space equation
-                // admission states; this is cheap and runs on every build.
-                frame_address::validate_address(
-                    machine_function,
-                    frame,
-                    machine_instruction,
-                    address,
-                )?;
-                rows.push(row_encoding::encode_row(
-                    target,
-                    operation,
-                    machine_instruction,
-                    physical,
-                    &function.normalized_foreign_calls,
-                    address,
-                    &mut encoded,
-                )?);
+                for (operation, machine_instruction) in block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                    .zip(&machine_block.instructions)
+                {
+                    if operation.id != machine_instruction.instruction {
+                        return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
+                    }
+                    let address =
+                        frame_address::resolve(machine_function, frame, machine_instruction)?;
+                    // The resolved address must satisfy the frame-space equation
+                    // admission states; this is cheap and runs on every build.
+                    frame_address::validate_address(
+                        machine_function,
+                        frame,
+                        machine_instruction,
+                        address,
+                    )?;
+                    local_rows.push(row_encoding::encode_row(
+                        target,
+                        operation,
+                        machine_instruction,
+                        physical,
+                        &function.normalized_foreign_calls,
+                        address,
+                        local_encoded,
+                    )?);
+                }
             }
+            Ok(())
+        };
+    if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
+        use rayon::prelude::*;
+        let mut jobs: Vec<(usize, usize)> = machine
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(idx, mf)| {
+                let count: usize = mf.blocks.iter().map(|b| b.instructions.len()).sum();
+                (idx, count)
+            })
+            .collect();
+        jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
+            (b_len, a_idx).cmp(&(a_len, b_idx))
+        });
+        let mut encoded_functions: Vec<(
+            usize,
+            Result<
+                (
+                    Vec<machine_code::SelectedFormEncodingRow>,
+                    SelectedFormEncodedRowStore,
+                ),
+                OptimizedSelectedFormEncodingError,
+            >,
+        )> = jobs
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|(idx, count)| {
+                let mut local_rows = Vec::with_capacity(count);
+                let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
+                let res = encode_function(
+                    &input.functions[idx],
+                    &machine.functions[idx],
+                    &mut local_rows,
+                    &mut local_encoded,
+                );
+                (idx, res.map(|()| (local_rows, local_encoded)))
+            })
+            .collect();
+        encoded_functions.sort_unstable_by_key(|(idx, _)| *idx);
+        for (_, item) in encoded_functions {
+            let (mut local_rows, local_encoded) = item?;
+            encoded.append_from(&local_encoded, &mut local_rows);
+            rows.extend(local_rows);
+        }
+    } else {
+        for (function, machine_function) in input.functions.iter().zip(&machine.functions) {
+            encode_function(function, machine_function, &mut rows, &mut encoded)?;
         }
     }
     let counts = counts_of(&rows)?;

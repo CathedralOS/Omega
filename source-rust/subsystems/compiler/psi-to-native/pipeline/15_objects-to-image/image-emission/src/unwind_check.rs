@@ -2,7 +2,7 @@
 //!
 //! The writer builds `.pdata`/`.xdata` from the prologue steps that frame
 //! encoding recorded. This check reads the finished bytes back with
-//! `image_pe::unwind_records` and compares them with stage 09's frame layout
+//! `image_pe::read_pe_function_frames` and compares them with stage 09's frame layout
 //! instead: every compiled function whose frame releases bytes or restores a
 //! register must have exactly one record over its whole span, and undoing that
 //! record must release the planned extent and reload each planned register
@@ -12,7 +12,7 @@ use crate::ObjectArtifact;
 use calling_conventions::MachineRegister;
 use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
-use image_pe::unwind_records::{PeFunctionFrame, read_pe_function_frames};
+use image_pe::{PeFunctionFrame, read_pe_function_frames};
 
 pub(crate) fn validate(
     artifact: &ObjectArtifact,

@@ -763,7 +763,11 @@ mod bound_fact_index {
             Some(&mut root),
         );
         // Flattening the new conjunction also moves the axiom's fact position.
-        let mut branch = BranchPreparation::new(Some((&parent.facts, &root.prepared)));
+        let mut branch = BranchPreparation::new(Some((
+            &parent.facts,
+            &root.prepared,
+            parent.definitions.family(),
+        )));
         let child = Known::prepare(
             &context,
             assumptions.iter(),
@@ -3483,4 +3487,45 @@ fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
             .unwrap();
         }
     }
+}
+
+#[test]
+fn equal_through_equations_cites_only_reachable_first_wins_equalities() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = IdTable::from_rows((0..8u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type: ScalarType::Integer(ty),
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
+    let add = |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right));
+    let lit = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let assumptions = [
+        Proposition::IntegerMathEqual(term(1), add(term(3), term(4))),
+        Proposition::IntegerMathEqual(term(2), add(term(3), term(5))),
+        Proposition::Equal(scalar(5), scalar(4)),
+        // Unrelated definitions and a duplicate later definition for `v5`.
+        Proposition::Equal(scalar(6), lit(10)),
+        Proposition::Equal(scalar(7), lit(20)),
+        Proposition::Equal(scalar(8), lit(30)),
+        Proposition::Equal(scalar(5), scalar(4)),
+    ];
+    let goal = Proposition::Equal(scalar(1), scalar(2));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.equal_through_equations(&goal).unwrap();
+    let accepted =
+        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    let used: Vec<usize> = accepted.assumptions.iter().map(|used| used.index).collect();
+    assert_eq!(used, vec![0, 1, 2]);
 }

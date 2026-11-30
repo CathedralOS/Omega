@@ -1,0 +1,245 @@
+use super::vocabulary::{Spelled, Vocabulary, is_vocabulary_spelling};
+use super::{Error, Result, TypeIdentityPackageOwnerVisitor, scoped};
+use std::borrow::Cow;
+
+pub(super) struct Reader<'a> {
+    text: &'a str,
+    position: usize,
+    pub(super) callable_regions: bool,
+    pub(super) erased_schema: Option<Box<super::ErasedSchema>>,
+    projected_owners: Option<Vec<(usize, usize, String)>>,
+}
+
+impl<'a> Reader<'a> {
+    pub(super) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            position: 0,
+            callable_regions: false,
+            erased_schema: None,
+            projected_owners: None,
+        }
+    }
+
+    pub(super) fn project_owners(&mut self, on: bool) {
+        self.projected_owners = on.then(Vec::new);
+    }
+
+    pub(super) fn projects_owners(&self) -> bool {
+        self.projected_owners.is_some()
+    }
+
+    pub(super) fn replace_owner(&mut self, start: usize, replacement: String) {
+        if let Some(edits) = &mut self.projected_owners {
+            edits.push((start, self.position, replacement));
+        }
+    }
+
+    pub(super) fn projected(self) -> Option<String> {
+        let edits = self.projected_owners.filter(|edits| !edits.is_empty())?;
+        let mut projected = String::with_capacity(self.text.len());
+        let mut offset = 0;
+        for (start, end, replacement) in edits {
+            projected.push_str(&self.text[offset..start]);
+            projected.push_str(&replacement);
+            offset = end;
+        }
+        projected.push_str(&self.text[offset..]);
+        Some(projected)
+    }
+
+    pub(super) fn position(&self) -> usize {
+        self.position
+    }
+
+    pub(super) fn consumed_since(&self, position: usize) -> &'a str {
+        &self.text[position..self.position]
+    }
+
+    pub(super) fn finish(&self) -> Result {
+        if self.position == self.text.len() {
+            Ok(())
+        } else {
+            Err(Error::MalformedIdentity)
+        }
+    }
+
+    pub(super) fn next(&self, byte: u8) -> bool {
+        self.text.as_bytes().get(self.position) == Some(&byte)
+    }
+
+    pub(super) fn expect(&mut self, byte: u8) -> Result {
+        if !self.next(byte) {
+            return Err(Error::MalformedIdentity);
+        }
+        self.position += 1;
+        Ok(())
+    }
+
+    fn peek_token(&self) -> Option<&'a str> {
+        let rest = &self.text[self.position..];
+        let length = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_lowercase() || matches!(byte, b'-' | b'_'))
+            .count();
+        (length != 0).then(|| &rest[..length])
+    }
+
+    pub(super) fn production<F: Vocabulary>(&mut self) -> Result<F> {
+        let token = self.peek_token().ok_or(Error::MalformedIdentity)?;
+        let form = F::parse(token).ok_or(Error::MalformedIdentity)?;
+        self.position += token.len();
+        Ok(form)
+    }
+
+    pub(super) fn peek<F: Vocabulary>(&self) -> Option<F> {
+        self.peek_token().and_then(F::parse)
+    }
+
+    pub(super) fn peek_compound<F: Vocabulary>(&self) -> Option<F> {
+        let token = self.peek_token()?;
+        self.opens(token).then(|| F::parse(token)).flatten()
+    }
+
+    pub(super) fn opens_vocabulary_compound(&self) -> bool {
+        self.peek_token()
+            .is_some_and(|token| self.opens(token) && is_vocabulary_spelling(token))
+    }
+
+    fn opens(&self, token: &str) -> bool {
+        self.text.as_bytes().get(self.position + token.len()) == Some(&b'(')
+    }
+
+    pub(super) fn expect_tag(&mut self, tag: impl Spelled) -> Result {
+        match self.peek_token() {
+            Some(token) if token == tag.spelling() => {
+                self.position += token.len();
+                Ok(())
+            }
+            _ => Err(Error::MalformedIdentity),
+        }
+    }
+
+    fn raw_value(&mut self) -> Result<(&'a str, usize)> {
+        self.expect(b'(')?;
+        let start = self.position;
+        let mut decoded = 0usize;
+        loop {
+            match self.text.as_bytes().get(self.position).copied() {
+                Some(b')') => {
+                    let value = &self.text[start..self.position];
+                    self.position += 1;
+                    return Ok((value, decoded));
+                }
+                Some(b'\\') => {
+                    self.position += 1;
+                    if !matches!(
+                        self.text.as_bytes().get(self.position),
+                        Some(b'\\' | b'(' | b')' | b',')
+                    ) {
+                        return Err(Error::MalformedIdentity);
+                    }
+                }
+                Some(b'(' | b',') | None => return Err(Error::MalformedIdentity),
+                Some(_) => {}
+            }
+            self.position += 1;
+            decoded += 1;
+        }
+    }
+
+    pub(super) fn opaque(
+        &mut self,
+        tag: impl Spelled,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result {
+        scoped(visitor, |_| {
+            self.expect_tag(tag)
+                .and_then(|()| self.raw_value())
+                .map(|_| ())
+        })
+    }
+
+    pub(super) fn leaf_opaque(
+        &mut self,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result {
+        scoped(visitor, |_| self.raw_value().map(|_| ()))
+    }
+
+    pub(super) fn atom(
+        &mut self,
+        tag: impl Spelled,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result<Cow<'a, str>> {
+        scoped(visitor, |visitor| {
+            self.expect_tag(tag)
+                .and_then(|()| self.unescaped_value(visitor))
+        })
+    }
+
+    pub(super) fn leaf_atom(
+        &mut self,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result<Cow<'a, str>> {
+        scoped(visitor, |visitor| self.unescaped_value(visitor))
+    }
+
+    fn unescaped_value(
+        &mut self,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result<Cow<'a, str>> {
+        let (raw, decoded) = self.raw_value()?;
+        if raw.len() == decoded {
+            return Ok(Cow::Borrowed(raw));
+        }
+        visitor.reserve(decoded)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(decoded)
+            .map_err(|_| Error::AllocationFailed)?;
+        let mut source = raw.bytes();
+        while let Some(byte) = source.next() {
+            bytes.push(if byte == b'\\' {
+                source.next().expect("prevalidated escape")
+            } else {
+                byte
+            });
+        }
+        Ok(Cow::Owned(
+            String::from_utf8(bytes).map_err(|_| Error::MalformedIdentity)?,
+        ))
+    }
+
+    pub(super) fn leaf_byte_atom(
+        &mut self,
+        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    ) -> Result<&'a str> {
+        scoped(visitor, |_| self.hexadecimal_value())
+    }
+
+    fn hexadecimal_value(&mut self) -> Result<&'a str> {
+        let (raw, _) = self.raw_value()?;
+        let (length, hexadecimal) = raw.split_once(':').ok_or(Error::MalformedIdentity)?;
+        if length.is_empty() || (length.len() > 1 && length.starts_with('0')) {
+            return Err(Error::MalformedIdentity);
+        }
+        let length = length
+            .bytes()
+            .try_fold(0usize, |value, byte| {
+                if !byte.is_ascii_digit() {
+                    return None;
+                }
+                value.checked_mul(10)?.checked_add(usize::from(byte - b'0'))
+            })
+            .ok_or(Error::MalformedIdentity)?;
+        if length.checked_mul(2) != Some(hexadecimal.len())
+            || !hexadecimal
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::MalformedIdentity);
+        }
+        Ok(hexadecimal)
+    }
+}

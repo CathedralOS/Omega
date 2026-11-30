@@ -60,6 +60,14 @@ fn clone_atomic(proposition: &Proposition) -> Proposition {
             source: source.clone(),
             target: *target,
         },
+        PortWritten { port, byte } => PortWritten {
+            port: port.clone(),
+            byte: byte.clone(),
+        },
+        ModelSpecificWritten { index, value } => ModelSpecificWritten {
+            index: index.clone(),
+            value: value.clone(),
+        },
         Conjunction(_)
         | Disjunction(_)
         | Implication { .. }
@@ -315,6 +323,12 @@ impl PartialEq for Proposition {
                 } => {
                     matches!(right, IntegerIeeeFloatExact { source: b, target: bt } if a == b && at == bt)
                 }
+                PortWritten { port: a, byte: b } => {
+                    matches!(right, PortWritten { port: c, byte: d } if a == c && b == d)
+                }
+                ModelSpecificWritten { index: a, value: b } => {
+                    matches!(right, ModelSpecificWritten { index: c, value: d } if a == c && b == d)
+                }
             };
             if !equal {
                 return false;
@@ -407,6 +421,14 @@ impl std::hash::Hash for Proposition {
                     pending.push(premise.as_ref());
                 }
                 ContentConservation(conservation) => conservation.hash(state),
+                PortWritten { port, byte } => {
+                    port.hash(state);
+                    byte.hash(state);
+                }
+                ModelSpecificWritten { index, value } => {
+                    index.hash(state);
+                    value.hash(state);
+                }
             }
             match pending.pop() {
                 Some(next) => current = next,

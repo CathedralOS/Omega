@@ -63,7 +63,15 @@ impl Proposition {
                     Self::Equal(left, right)
                     | Self::LessThan(left, right)
                     | Self::LessOrEqual(left, right)
-                    | Self::ScalarIeeeFloatComparison { left, right, .. } => {
+                    | Self::ScalarIeeeFloatComparison { left, right, .. }
+                    | Self::PortWritten {
+                        port: left,
+                        byte: right,
+                    }
+                    | Self::ModelSpecificWritten {
+                        index: left,
+                        value: right,
+                    } => {
                         pending.push(Pending::Scalar(right));
                         pending.push(Pending::Scalar(left));
                     }

@@ -1,0 +1,981 @@
+//! Compute retained post-call loan regions and lifetimes for call arguments
+//! that back returned references or provider outputs.
+
+use super::loan_sources::borrowed_descriptor_shape;
+use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
+
+/// The storage one call input keeps borrowed after the call returns, and
+/// for how long. `path` is the caller's storage path under the input's
+/// place: the argument's own path, or the longer exact source a returned
+/// reference's published origin binds (`grid.cells` for `pick(@mutable grid,
+/// i)` returning `@mutable grid.cells[i].x`). The argument's own loan still
+/// covers its whole place for the call; this narrower region is what
+/// lifetimes.md, "Returned views", requires to "remain live for the
+/// result's use".
+pub struct RetainedCallLoan {
+    /// The actual returned descriptor descends from a checked mutability upgrade.
+    pub upgraded_mutability: bool,
+    pub position: usize,
+    pub path: Vec<StructuralPathSegment>,
+    pub lifetime: crate::descriptor_lifetimes::DescriptorLifetime,
+}
+
+impl RetainedCallLoan {
+    /// A checked upgrade of a stored slice lends its payload, including
+    /// when the caller supplied the descriptor inside a record or array.
+    pub fn upgraded_view_descriptor(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        machine: &terminal_psi::TerminalMachine,
+        argument: &terminal_psi::StructuralArgument,
+    ) -> Option<crate::descriptor_lifetimes::DescriptorLocation> {
+        if !self.upgraded_mutability {
+            return None;
+        }
+        let ty = machine.structural_place_type(argument.place)?;
+        let types = &module.types.structural_types;
+        if !crate::runtime_structural_path_tip(types.iter(), ty, &self.path)?
+            .shape
+            .is_view_descriptor()
+        {
+            return None;
+        }
+        crate::descriptor_lifetimes::descriptor_location(
+            types,
+            argument.place,
+            ty,
+            &self.path,
+            None,
+        )
+    }
+}
+
+/// The exact retained region for a bound source beneath `argument`.
+/// A loan row captures fields, cases and fixed indices exactly; a
+/// runtime selector chosen inside the callee, a referent crossing or a
+/// representation step stops the region at the storage enclosing it.
+/// Stopping early only widens the retained region, never narrows it.
+fn retained_call_path(
+    argument: &terminal_psi::StructuralArgument,
+    source: &[StructuralPathSegment],
+) -> Vec<StructuralPathSegment> {
+    let exact = source[argument.path.len()..]
+        .iter()
+        .take_while(|segment| {
+            matches!(
+                segment,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::FixedIndex(_)
+            )
+        })
+        .count();
+    source[..argument.path.len() + exact].to_vec()
+}
+
+fn retain_call_lifetime(
+    retained: &mut Vec<RetainedCallLoan>,
+    position: usize,
+    path: Vec<StructuralPathSegment>,
+    upgraded_mutability: bool,
+    lifetime: crate::descriptor_lifetimes::DescriptorLifetime,
+) {
+    if let Some(previous) = retained.iter_mut().find(|previous| {
+        previous.position == position
+            && previous.path == path
+            && previous.upgraded_mutability == upgraded_mutability
+    }) {
+        let previous = &mut previous.lifetime;
+        if previous.returned_origin != lifetime.returned_origin {
+            previous.returned_origin = None;
+        }
+        previous.live.extend(lifetime.live);
+        for (at, names) in lifetime.demanded {
+            previous.demanded.entry(at).or_default().extend(names);
+        }
+        for (at, names) in lifetime.surviving {
+            previous.surviving.entry(at).or_default().extend(names);
+        }
+        for (at, names) in lifetime.authorized {
+            previous.authorized.entry(at).or_default().extend(names);
+        }
+    } else {
+        retained.push(RetainedCallLoan {
+            upgraded_mutability,
+            position,
+            path,
+            lifetime,
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct CallLifetimeIndex<'a> {
+    pub predecessors: &'a crate::descriptor_lifetimes::FlowPredecessors<'a>,
+    pub cutoff: Option<&'a crate::descriptor_lifetimes::DeadTailCutoff>,
+    pub at: crate::descriptor_lifetimes::DescriptorPosition,
+    pub include_surviving: bool,
+}
+
+fn indexed_descriptor_lifetime(
+    flow: &std::collections::BTreeMap<
+        crate::descriptor_lifetimes::DescriptorPosition,
+        crate::descriptor_lifetimes::DescriptorFlowStep,
+    >,
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
+    index: Option<CallLifetimeIndex<'_>>,
+) -> crate::descriptor_lifetimes::DescriptorLifetime {
+    match index {
+        Some(index) if index.include_surviving => {
+            crate::descriptor_lifetimes::descriptor_location_lifetime_indexed(
+                flow,
+                index.predecessors,
+                index.cutoff,
+                at,
+                descriptor,
+            )
+        }
+        Some(index) => {
+            crate::descriptor_lifetimes::descriptor_location_lifetime_with_contents_indexed(
+                flow,
+                index.predecessors,
+                index.cutoff,
+                at,
+                descriptor,
+                true,
+                |_, _| false,
+            )
+        }
+        None => crate::descriptor_lifetimes::descriptor_location_lifetime(flow, at, descriptor),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retain_provider_inputs(
+    module: &terminal_psi::TerminalModule,
+    result: &terminal_psi::StructuralOperationResult,
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+    arguments: &[terminal_psi::StructuralArgument],
+    slots: &[crate::descriptor_results::DescriptorResultSlot],
+    at: crate::descriptor_lifetimes::DescriptorPosition,
+    flow: &std::collections::BTreeMap<
+        crate::descriptor_lifetimes::DescriptorPosition,
+        crate::descriptor_lifetimes::DescriptorFlowStep,
+    >,
+    index: Option<CallLifetimeIndex<'_>>,
+    retained: &mut Vec<RetainedCallLoan>,
+) -> Result<(), &'static str> {
+    use crate::descriptor_results::DescriptorStoredOrigin;
+    for slot in slots {
+        slot.visit(
+            result.structural_type,
+            &mut Vec::new(),
+            &mut |path, containing_type, slot| {
+                let declared = crate::descriptor_lifetimes::descriptor_location_type(
+                    &module.types.structural_types,
+                    containing_type,
+                    &slot.path,
+                )
+                .and_then(|ty| module.structural_type(ty));
+                if !declared.is_some_and(|row| row.shape.is_borrowed_descriptor())
+                    && borrowed_descriptor_shape(module, containing_type, &slot.path).is_none()
+                {
+                    return Ok(());
+                }
+                let descriptor = crate::descriptor_lifetimes::DescriptorLocation {
+                    root: result.place,
+                    path: path.to_vec(),
+                };
+                let mut pending = Vec::new();
+                for origin in &slot.origins {
+                    if let DescriptorStoredOrigin::Provider(provider) = origin {
+                        pending.extend(
+                            provider
+                                .lifetime_dependencies
+                                .iter()
+                                .map(|debt| &debt.origin),
+                        );
+                    }
+                }
+                if pending.is_empty() {
+                    return Ok(());
+                }
+                let lifetime = indexed_descriptor_lifetime(flow, at, &descriptor, index);
+                if lifetime.live.contains(&at) {
+                    return Err("returned provider dependency crosses its own call formation");
+                }
+                retain_result_dependencies(
+                    module, parameters, arguments, pending, &lifetime, retained,
+                )?;
+                Ok::<(), &'static str>(())
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn retain_result_dependencies(
+    module: &terminal_psi::TerminalModule,
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+    arguments: &[terminal_psi::StructuralArgument],
+    mut pending: Vec<&crate::descriptor_results::DescriptorStoredOrigin>,
+    lifetime: &crate::descriptor_lifetimes::DescriptorLifetime,
+    retained: &mut Vec<RetainedCallLoan>,
+) -> Result<(), &'static str> {
+    use crate::descriptor_results::DescriptorStoredOrigin;
+    if parameters.len() != arguments.len() {
+        return Err("returned value differs from its input contract");
+    }
+    // Keeping an input live grants no authority to use its loan.
+    let mut inputs = Vec::new();
+    while let Some(origin) = pending.pop() {
+        let (position, stored) = match origin {
+            DescriptorStoredOrigin::OwnerBacking(query) => {
+                pending.push(&query.owner);
+                continue;
+            }
+            DescriptorStoredOrigin::Provider(provider) => {
+                pending.extend(
+                    provider
+                        .lifetime_dependencies
+                        .iter()
+                        .map(|debt| &debt.origin),
+                );
+                continue;
+            }
+            DescriptorStoredOrigin::ProducedContents(contents) => {
+                pending.extend(
+                    contents
+                        .lifetime_dependencies
+                        .iter()
+                        .map(|debt| &debt.origin),
+                );
+                continue;
+            }
+            DescriptorStoredOrigin::Parameter { position, .. } => (*position, false),
+            DescriptorStoredOrigin::IncomingSlot { position, .. }
+            | DescriptorStoredOrigin::IncomingContents { position, .. } => (*position, true),
+            DescriptorStoredOrigin::Literal { .. } | DescriptorStoredOrigin::Empty => {
+                continue;
+            }
+            DescriptorStoredOrigin::Invocation { .. }
+            | DescriptorStoredOrigin::AccessFormation { .. }
+            | DescriptorStoredOrigin::NativeAddress { .. }
+            | DescriptorStoredOrigin::Carried { .. } => {
+                return Err("returned value dependency needs its admitted retention resource");
+            }
+        };
+        let formal = parameters
+            .get(position)
+            .ok_or("returned value dependency names no input formal")?;
+        let argument = arguments
+            .get(position)
+            .ok_or("returned value dependency names no actual argument")?;
+        if argument.access != formal.access {
+            return Err("returned value dependency changes its input access");
+        }
+        if argument.access == StructuralAccess::Owned {
+            // A moved descriptor carries its original permission;
+            // the call did not form a new loan of its storage.
+            continue;
+        }
+        let formal_type = module
+            .structural_type(formal.structural_type)
+            .ok_or("returned value dependency has no typed input formal")?;
+        if formal_type.shape.is_view_descriptor() {
+            // The view carries its original payload loan through
+            // descriptor flow; this is not a loan of its storage.
+            continue;
+        }
+        if stored
+            && !crate::descriptor_results::is_descriptor(
+                module.types.structural_types.iter(),
+                formal.structural_type,
+            )
+        {
+            // A reference held inside an input retains its own
+            // original loan through descriptor flow, not a new
+            // borrow of the enclosing record's storage.
+            continue;
+        }
+        if !inputs.contains(&position) {
+            inputs.push(position);
+        }
+    }
+    for position in inputs {
+        let argument = arguments
+            .get(position)
+            .ok_or("returned value dependency names no actual argument")?;
+        retain_call_lifetime(
+            retained,
+            position,
+            argument.path.clone(),
+            false,
+            crate::descriptor_lifetimes::DescriptorLifetime {
+                returned_origin: None,
+                recurring_authority: None,
+                live: lifetime.live.clone(),
+                demanded: lifetime.demanded.clone(),
+                surviving: lifetime.surviving.clone(),
+                authorized: Default::default(),
+            },
+        );
+    }
+    Ok(())
+}
+
+/// A reference or view returned by a call keeps its input loan until
+/// every transported result descriptor ends (lifetimes.md, "Returned
+/// views": the source must "remain live for the result's use").
+/// Reconstruct the callee's actual origins before using the existing call
+/// binding; a result header alone cannot extend a loan or supply an
+/// unrelated backing resource.
+pub fn reference_call_lifetimes(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
+    reference_call_lifetimes_with_index(module, caller, operation, analysis, None)
+}
+
+pub fn reference_call_lifetimes_indexed(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    index: CallLifetimeIndex<'_>,
+) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
+    reference_call_lifetimes_with_index(module, caller, operation, analysis, Some(index))
+}
+
+fn reference_call_lifetimes_with_index(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    index: Option<CallLifetimeIndex<'_>>,
+) -> Result<Vec<RetainedCallLoan>, crate::descriptor_results::DescriptorGraphError> {
+    let refuse = |detail| {
+        crate::descriptor_results::DescriptorGraphError::at_operation(
+            module, caller.id, operation, detail,
+        )
+    };
+    use super::super::reference_origins::{
+        ReferenceCallContract, ReferenceCallOrigin, bind_reference_call_results,
+    };
+    use crate::descriptor_lifetimes::{DescriptorLocation, descriptor_location, descriptor_path};
+
+    let invocation = operation.declared_invocation();
+    let runtime = operation.kind.callable_invocation();
+    if invocation.is_none()
+        && runtime.is_none()
+        && !matches!(
+            operation.kind,
+            terminal_psi::OperationKind::CallDynamic { .. }
+        )
+    {
+        return Ok(Vec::new());
+    }
+    let Some(result) = operation.result.as_structural().filter(|result| {
+        terminal_psi::structural_type_has_borrowed_storage_by(
+            |id| module.structural_type(id),
+            result.structural_type,
+        )
+    }) else {
+        return Ok(Vec::new());
+    };
+    let has_reference_contents = terminal_psi::structural_type_contains_reference_by(
+        |id| module.structural_type(id),
+        result.structural_type,
+    );
+    let result_inventory = crate::reference_inventory(
+        module.types.structural_types.iter(),
+        result.structural_type,
+        usize::MAX,
+    )
+    .ok_or_else(|| refuse("returned contents have no complete reference inventory"))?;
+    // An opaque value packet carries its existing loans. It does not
+    // form a new reference to the storage that previously held the value.
+    let returns_reference = !result_inventory.references.is_empty();
+    let arguments = operation.kind.structural_arguments();
+    let at = if let Some(at) = index.map(|i| i.at) {
+        at
+    } else {
+        let mut positions = caller.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .filter_map(move |(ordinal, candidate)| {
+                    (candidate.id == operation.id && candidate == operation)
+                        .then_some((block.id, ordinal))
+                })
+        });
+        let (block, ordinal) = positions
+            .next()
+            .ok_or_else(|| refuse("returned reference has no exact caller operation"))?;
+        if positions.next().is_some() {
+            return Err(refuse(
+                "returned reference has ambiguous caller operation coordinates",
+            ));
+        }
+        (
+            block,
+            u32::try_from(ordinal).map_err(|_| refuse("call ordinal overflows"))?,
+        )
+    };
+    let (declared_parameters, slots, actual, public) = if let Some(call) = runtime {
+        let contract = module
+            .execution
+            .callables
+            .contract(call.contract)
+            .ok_or_else(|| refuse("returned runtime value has no exact public contract"))?;
+        let declared =
+            super::super::callable_reference_result(&module.types.structural_types, contract)
+                .map_err(refuse)?;
+        if !contract.result.matches_machine_result(
+            &terminal_psi::TerminalMachineResult::Structural(
+                terminal_psi::StructuralResultDeclaration {
+                    place: result.place,
+                    structural_type: result.structural_type,
+                    multiplicity: result.multiplicity,
+                    qualifications: result.qualifications.clone(),
+                    projected_qualifications: result.projected_qualifications.clone(),
+                    reference_sources: Vec::new(),
+                },
+            ),
+        ) {
+            return Err(refuse(
+                "returned runtime value changes its public result carrier",
+            ));
+        }
+        let slots = crate::descriptor_results::public_result_slots(
+            &module.types.structural_types,
+            crate::descriptor_results::DescriptorSlotKind::Views,
+            &declared,
+            result.place,
+        )
+        .ok_or_else(|| refuse("returned runtime views have no complete declared frontier"))?;
+        (
+            contract.structural_parameters.as_slice(),
+            Some(slots),
+            Vec::new(),
+            Some(declared),
+        )
+    } else {
+        let Some(call) = invocation else {
+            return Err(refuse(if returns_reference {
+                "returned dynamic reference needs its admitted completion resource"
+            } else {
+                "returned dynamic view needs its declared lifetime contract"
+            }));
+        };
+        match call.callee {
+            terminal_psi::TargetMachineCallable::Boundary(boundary) => {
+                let declaration = module
+                    .boundary_machine(boundary)
+                    .ok_or_else(|| refuse("returned boundary borrow has no exact declaration"))?;
+                let terminal_psi::BoundaryMachineResult::Structural(expected) = &declaration.result
+                else {
+                    return Err(refuse("returned borrow has no structural boundary result"));
+                };
+                if result.qualifications != expected.qualifications
+                    || result.projected_qualifications != expected.projected_qualifications
+                {
+                    return Err(refuse(
+                        "returned borrow differs from its boundary result contract",
+                    ));
+                }
+                // An activation returns the inputs selected by its checked case.
+                // A provider supplies a separate declaration of its return loans.
+                let slots = if declaration.declaration.as_ref().is_some_and(|checked| {
+                    crate::calls::owned_activation::transfers_owner(checked.execution)
+                }) {
+                    None
+                } else {
+                    Some(
+                        crate::boundary_result_slots(
+                            &module.types.structural_types,
+                            declaration,
+                            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                            result,
+                        )
+                        .map_err(refuse)?,
+                    )
+                };
+                (
+                    declaration.structural_parameters.as_slice(),
+                    slots,
+                    Vec::new(),
+                    None,
+                )
+            }
+            terminal_psi::TargetMachineCallable::Machine(callee) => {
+                let callee = module
+                    .machine(callee)
+                    .ok_or_else(|| refuse("returned reference call has no actual callee body"))?;
+                let signature = callee.result.structural().ok_or_else(|| {
+                    refuse("returned reference call has no structural result contract")
+                })?;
+                if result.structural_type != signature.structural_type
+                    || result.multiplicity != signature.multiplicity
+                {
+                    return Err(refuse(
+                        "returned reference call changes its declared result carrier",
+                    ));
+                }
+                // A rigid call reaches a bodiless requirement: its declared
+                // lifetimes are the only origins, and no body can narrow them.
+                // It binds through the same public account a selected call reads.
+                if let Some(requirement) =
+                    super::super::requirement_reference_result(module, callee.id).map_err(refuse)?
+                {
+                    (
+                        callee.structural_parameters.as_slice(),
+                        Some(Vec::new()),
+                        Vec::new(),
+                        Some(requirement),
+                    )
+                } else {
+                    let mut contents = analysis.result_contents(module, callee.id).ok_or_else(|| {
+                    // A dependency can fail before its return sources are
+                    // exported. Keep that flow's actual machine and site.
+                    analysis.flow(callee.id).err().unwrap_or_else(|| {
+                        refuse("returned reference callee has no complete actual source correspondence")
+                    })
+                })?;
+                    let mut actual = if has_reference_contents {
+                        super::super::reference_origins::reference_result_contents(
+                            &module.types.structural_types,
+                            &callee.structural_parameters,
+                            signature,
+                            &contents,
+                        )
+                        .map_err(refuse)?
+                    } else {
+                        Vec::new()
+                    };
+                    if actual != signature.reference_sources {
+                        return Err(refuse(
+                            "returned reference header differs from its actual body origins",
+                        ));
+                    }
+                    let public = call
+                        .required_contract
+                        .filter(|_| returns_reference)
+                        .map(|required| {
+                            super::super::selected_reference_result(
+                                module, caller.id, callee.id, required,
+                            )
+                        })
+                        .transpose()
+                        .map_err(refuse)?;
+                    if let Some(public) = &public {
+                        public
+                            .validate_actual_sources(&callee.structural_parameters, &actual)
+                            .map_err(refuse)?;
+                    } else if actual.iter().any(|mapping| mapping.sources.len() > 1) {
+                        // The declaration covers every call. The loans created
+                        // by this invocation follow its actual return paths.
+                        contents.slots = analysis
+                            .result_slots_at_call(caller.id, at, operation.id)
+                            .ok_or_else(|| {
+                                refuse("returned reference lacks its call-specific origins")
+                            })?;
+                        actual = super::super::reference_origins::reference_result_contents(
+                            &module.types.structural_types,
+                            &callee.structural_parameters,
+                            signature,
+                            &contents,
+                        )
+                        .map_err(refuse)?;
+                    }
+                    (
+                        callee.structural_parameters.as_slice(),
+                        Some(contents.slots),
+                        actual,
+                        public,
+                    )
+                }
+            }
+        }
+    };
+    let parameters = public.as_ref().map_or(declared_parameters, |public| {
+        public.contract().structural_parameters.as_slice()
+    });
+    // An admitted boundary establishes its own result provenance. Its
+    // logical input debts below retain loans without claiming that the
+    // returned bytes lie inside an input's storage.
+    let admitted_boundary = invocation.is_some_and(|call| {
+        matches!(
+            call.callee,
+            terminal_psi::TargetMachineCallable::Boundary(_)
+        )
+    });
+    let bindings = if !returns_reference || admitted_boundary {
+        Vec::new()
+    } else if let Some(public) = &public {
+        super::super::reference_origins::bind_public_reference_call_results(
+            module.types.structural_types.iter(),
+            public,
+            arguments,
+        )
+        .map_err(refuse)?
+    } else {
+        bind_reference_call_results(
+            module.types.structural_types.iter(),
+            ReferenceCallContract::Machine {
+                parameters,
+                sources: &actual,
+            },
+            arguments,
+        )
+        .map_err(refuse)?
+    };
+    let flow = analysis.flow_arc(caller.id)?;
+    let call_summary = || {
+        analysis
+            .call_summary(caller.id, at, operation.id)
+            .ok_or_else(|| refuse("call result has no checked transfer"))
+    };
+    let slots = match slots {
+        Some(slots) => slots,
+        None => call_summary()?
+            .result
+            .slots()
+            .cloned()
+            .ok_or_else(|| refuse("activation result has no checked return slots"))?,
+    };
+    let compute_lifetime =
+        |descriptor: &DescriptorLocation| indexed_descriptor_lifetime(&flow, at, descriptor, index);
+    let mut retained = Vec::new();
+    for (mapping_index, binding) in bindings.into_iter().enumerate() {
+        let source_positions = if let Some(public) = &public {
+            use terminal_psi::ReferenceResultShape;
+            public
+                .reference_regions(&binding.path)
+                .map(|region| {
+                    let region = region.map_err(refuse)?;
+                    let terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } =
+                        region.origin
+                    else {
+                        return Err(refuse(
+                            "selected reference input unexpectedly uses provider storage",
+                        ));
+                    };
+                    usize::try_from(argument_index).map(Some).map_err(|_| {
+                        refuse("selected reference input ordinal exceeds host positions")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            actual
+                .get(mapping_index)
+                .ok_or_else(|| refuse("returned reference binding lost its body mapping"))?
+                .sources
+                .iter()
+                .map(|origin| {
+                    origin
+                        .parameter()
+                        .map(|formal| {
+                            terminal_psi::structural_parameter_position(parameters, formal.place)
+                                .ok_or_else(|| refuse("returned reference names no formal input"))
+                        })
+                        .transpose()
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if source_positions.len() != binding.sources.len() {
+            return Err(refuse(
+                "returned reference binding differs from its exact source ordinals",
+            ));
+        }
+        let descriptor = descriptor_location(
+            &module.types.structural_types,
+            result.place,
+            result.structural_type,
+            &binding.path,
+            None,
+        )
+        .ok_or_else(|| refuse("returned reference has no exact result descriptor path"))?;
+        let alternatives = binding.sources.len();
+        let input_choice = alternatives > 1
+            && binding.sources.iter().all(|source| {
+                matches!(
+                    source.origin,
+                    ReferenceCallOrigin::Parameter {
+                        transfers_existing: false,
+                        ..
+                    }
+                )
+            });
+        for (ordinal, (position, bound)) in source_positions
+            .into_iter()
+            .zip(binding.sources)
+            .enumerate()
+        {
+            let (position, source, transfers_existing, upgraded_mutability) =
+                match (position, bound.origin) {
+                    (
+                        Some(position),
+                        ReferenceCallOrigin::Parameter {
+                            source,
+                            transfers_existing,
+                            upgraded_mutability,
+                        },
+                    ) => (position, source, transfers_existing, upgraded_mutability),
+                    // The producing call establishes its own address. Its reconstructed
+                    // provider debts below still retain every required input loan.
+                    (None, ReferenceCallOrigin::Invocation { .. }) => continue,
+                    _ => return Err(refuse("returned reference binding changes its origin")),
+                };
+            let transfers_element_reference = bound.extent
+                == semantic_vocabulary::ReferenceOriginExtent::Projected
+                && matches!(
+                    bound.suffix.last(),
+                    Some(terminal_psi::ReferenceOriginProjection::Exact(
+                        StructuralPathSegment::Referent
+                    ))
+                )
+                && caller
+                    .structural_place_type(source.place)
+                    .is_some_and(|root| {
+                        crate::runtime_structural_path_tip(
+                            module.types.structural_types.iter(),
+                            root,
+                            &source.path,
+                        )
+                        .and_then(|tip| {
+                            super::super::reference_origins::reference_origin_type(
+                                module.types.structural_types.iter(),
+                                tip.id,
+                                &bound.suffix[..bound.suffix.len() - 1],
+                            )
+                        })
+                        .and_then(|carrier| {
+                            crate::structural_declaration(
+                                module.types.structural_types.iter(),
+                                carrier,
+                            )
+                        })
+                        .is_some_and(|row| {
+                            matches!(row.shape, StructuralTypeShape::Reference { .. })
+                        })
+                    });
+            if transfers_existing || (!upgraded_mutability && transfers_element_reference) {
+                // The existing descriptor flow transports that input
+                // occurrence. It does not form a new loan of its backing.
+                continue;
+            }
+            let argument = arguments
+                .get(position)
+                .ok_or_else(|| refuse("returned reference input has no actual argument"))?;
+            if argument.access == StructuralAccess::Owned
+                || source.place != argument.place
+                || !source.path.starts_with(&argument.path)
+            {
+                return Err(refuse(
+                    "returned reference does not retain an actual input loan",
+                ));
+            }
+            let mut lifetime = compute_lifetime(&descriptor);
+            if input_choice {
+                lifetime.returned_origin =
+                    Some(Box::new(crate::descriptor_lifetimes::ReturnedLoanOrigin {
+                        leaf: (at, descriptor.clone()),
+                        alternatives,
+                        source: ordinal,
+                    }));
+            }
+            if lifetime.live.contains(&at) {
+                return Err(refuse(
+                    "returned reference loan crosses its own call formation",
+                ));
+            }
+            retain_call_lifetime(
+                &mut retained,
+                position,
+                retained_call_path(argument, &source.path),
+                upgraded_mutability,
+                lifetime,
+            );
+        }
+    }
+    // A view leaf uses actual body slots for a direct call and the
+    // declared input union for a runtime callable. A view into a borrowed formal's
+    // own storage keeps the argument's loan for the view's use. One that
+    // reaches through a reference held by the input points into that
+    // reference's original backing, whose own loan the descriptor flow
+    // already transports; it is not a borrow of the caller's carrier.
+    let is_view = |shape: &StructuralTypeShape| {
+        matches!(
+            shape,
+            StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                )
+        )
+    };
+    if !result_inventory.unknown_contents.is_empty() {
+        let summary = call_summary()?;
+        for packet in summary.result.contents() {
+            let dependencies = packet
+                .origins
+                .iter()
+                .filter_map(|origin| match origin {
+                    crate::descriptor_results::DescriptorStoredOrigin::ProducedContents(
+                        contents,
+                    ) => Some(&contents.lifetime_dependencies),
+                    _ => None,
+                })
+                .flatten()
+                .map(|debt| &debt.origin)
+                .collect::<Vec<_>>();
+            if dependencies.is_empty() {
+                continue;
+            }
+            let location = DescriptorLocation {
+                root: result.place,
+                path: packet.path.clone(),
+            };
+            let lifetime = compute_lifetime(&location);
+            if lifetime.live.contains(&at) {
+                return Err(refuse("returned contents cross their own call formation"));
+            }
+            retain_result_dependencies(
+                module,
+                parameters,
+                arguments,
+                dependencies,
+                &lifetime,
+                &mut retained,
+            )
+            .map_err(refuse)?;
+        }
+    }
+    for slot in &slots {
+        slot.visit(
+            result.structural_type,
+            &mut Vec::new(),
+            &mut |path, containing_type, slot| {
+                descriptor_path(&module.types.structural_types, containing_type, &slot.path)
+                    .ok_or_else(|| refuse("returned view slot has no typed result leaf"))?;
+                let Some(result_shape) = borrowed_descriptor_shape(module, containing_type, &slot.path) else {
+                    return Ok(());
+                };
+                let descriptor = DescriptorLocation {
+                    root: result.place,
+                    path: path.to_vec(),
+                };
+                for origin in &slot.origins {
+                    let upgraded = crate::stored_reference_access(&result_shape) == Some(StructuralAccess::MutableBorrow)
+                        && matches!(origin,
+                        crate::descriptor_results::DescriptorStoredOrigin::Parameter { projection, .. }
+                            | crate::descriptor_results::DescriptorStoredOrigin::IncomingContents { projection, .. }
+                            if projection.upgraded_mutability
+                    );
+                    if upgraded {
+                        let (position, path) = super::super::reference_origins::descriptor_regions::descriptor_input_origin_path(
+                            &module.types.structural_types, parameters, origin,
+                        ).map_err(refuse)?;
+                        let argument = arguments.get(position)
+                            .ok_or_else(|| refuse("upgraded view result has no actual input"))?;
+                        let formal = &parameters[position];
+                        let mut input_path = Vec::new();
+                        for step in path {
+                            if crate::runtime_structural_path_tip(module.types.structural_types.iter(), formal.structural_type, &input_path)
+                                .is_some_and(|row| row.shape.is_view_descriptor())
+                            {
+                                break;
+                            }
+                            let terminal_psi::ReferenceOriginProjection::Exact(segment) = step else { break; };
+                            input_path.push(segment);
+                        }
+                        let mut actual_path = argument.path.clone();
+                        actual_path.extend(input_path);
+                        let lifetime = compute_lifetime(&descriptor);
+                        if lifetime.live.contains(&at) {
+                            return Err(refuse("upgraded view result loan crosses its own call formation"));
+                        }
+                        retain_call_lifetime(&mut retained, position, retained_call_path(argument, &actual_path), true, lifetime);
+                        continue;
+                    }
+                    let crate::descriptor_results::DescriptorStoredOrigin::Parameter {
+                        position,
+                        projection,
+                    } = origin
+                    else {
+                        continue;
+                    };
+                    // A formal that is itself a view hands back the descriptor
+                    // it was given, or a window of it: that view's backing is
+                    // the original one, not the argument's storage.
+                    let formal = parameters
+                        .get(*position)
+                        .and_then(|formal| module.structural_type(formal.structural_type))
+                        .ok_or_else(|| refuse("returned view input has no typed formal"))?;
+                    if is_view(&formal.shape)
+                        || projection
+                            .path
+                            .contains(&terminal_psi::StructuralPathSegment::Referent)
+                    {
+                        continue;
+                    }
+                    let argument = arguments
+                        .get(*position)
+                        .ok_or_else(|| refuse("returned view input has no actual argument"))?;
+                    if argument.access == StructuralAccess::Owned {
+                        // An owned input moves into the callee, so a view it
+                        // returns is a descriptor the input carried, as when a
+                        // view passed by value comes back. The descriptor flow
+                        // transports that view's own loan; the call lends none.
+                        continue;
+                    }
+                    let lifetime = compute_lifetime(&descriptor);
+                    if lifetime.live.contains(&at) {
+                        return Err(refuse("returned view loan crosses its own call formation"));
+                    }
+                    retain_call_lifetime(
+                        &mut retained,
+                        *position,
+                        argument.path.clone(),
+                        false,
+                        lifetime,
+                    );
+                }
+                Ok::<(), crate::descriptor_results::DescriptorGraphError>(())
+            },
+        )?;
+    }
+    retain_provider_inputs(
+        module,
+        result,
+        parameters,
+        arguments,
+        &slots,
+        at,
+        &flow,
+        index,
+        &mut retained,
+    )
+    .map_err(refuse)?;
+    if retained
+        .iter()
+        .any(|loan| loan.position >= parameters.len())
+    {
+        return Err(refuse("returned borrow dependency has no input position"));
+    }
+    // Consumers walk the call's arguments in order: each input's own
+    // region first, then its narrower ones in path order.
+    retained.sort_by(|left, right| {
+        (left.position, left.path.len(), &left.path).cmp(&(
+            right.position,
+            right.path.len(),
+            &right.path,
+        ))
+    });
+    Ok(retained)
+}

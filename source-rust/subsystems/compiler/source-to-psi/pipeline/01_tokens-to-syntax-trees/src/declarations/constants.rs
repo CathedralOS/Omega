@@ -76,7 +76,8 @@ fn initializer_shown_type(
         // cast can name the same type reference.
         ShownType::Cast(target) => return Ok(target),
         ShownType::Anonymous => {
-            return Err(ParseError::at_source_span(
+            return Err(ParseError::with_kind(
+                diagnostics::ParseRefusalKind::UntypedAnonymousConstant,
                 "this constant has no type annotation and its initializer is wholly anonymous, so the declaration does not say what it holds: annotate the constant, as in `const LIMIT: u8 = 5;`, or give a literal a suffix, as in `5u8`",
                 span,
             ));

@@ -14,6 +14,7 @@ diagnostics = { path = "../../../../../../foundation/diagnostics" }
 image = { path = "../image" }
 native-object = { path = "../../../representations/object-file" }
 target = { path = "../../../targets/target" }
+wire = { path = "../../../../../../foundation/wire" }
 
 [dev-dependencies]
 image = { path = "../image", features = ["test-support"] }

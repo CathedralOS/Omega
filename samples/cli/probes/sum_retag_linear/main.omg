@@ -13,6 +13,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: @mutable Token) {}
 
@@ -26,7 +27,7 @@ machine change(token: Token, increment: bool) -> Choice {
     }
     machine replace(token: Token) -> Choice {
         let value: u64 = token.value;
-        drop(token);
+        |drop|::drop(token);
         Choice::Success { token: Token { value: ((value as +Wrapping) + 1) as u64 } }
     }
 }
@@ -49,7 +50,7 @@ machine consume(choice: Choice) -> u64 {
     }
     machine read_and_drop(token: Token) -> u64 {
         let value: u64 = token.value;
-        drop(token);
+        |drop|::drop(token);
         value
     }
 }

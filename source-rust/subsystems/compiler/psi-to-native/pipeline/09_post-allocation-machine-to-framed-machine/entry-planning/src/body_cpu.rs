@@ -2,7 +2,7 @@
 use calling_conventions::{
     MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
 };
-use frame_planning::instruction_roster::SelectedInstructionRoster;
+use frame_planning::SelectedInstructionRoster;
 use installation_admission::cpu::{
     BodyCpuEffects, Error, Footprint, callable_cpu_targets, check_mask_operation, is_call,
 };
@@ -28,7 +28,7 @@ impl PlannedBodyCpuState {
     }
     pub fn require_body(
         &self,
-        frame: &crate::PhysicalFrameProgram,
+        frame: &frame_planning::PhysicalFrameProgram,
         entry: MachineId,
         preemption: Preemption,
     ) -> Result<(), Error> {
@@ -71,7 +71,7 @@ fn planned_call_effects(architecture: target::Architecture) -> StateEffectsEvide
 }
 
 pub fn plan(
-    frame_program: &crate::PhysicalFrameProgram,
+    frame_program: &frame_planning::PhysicalFrameProgram,
     entry: MachineId,
     preemption: Preemption,
 ) -> Result<PlannedBodyCpuState, Error> {

@@ -6,8 +6,8 @@ use super::references::{
     assign_call_symbol, assign_member_symbol, assign_membership_symbol, assign_name_symbol,
     assign_pattern_head_symbol, assign_struct_literal_symbols,
 };
-use crate::resolution::names::expression_paths::assign_pattern_field_symbols;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::expression_paths::assign_pattern_field_symbols;
+use crate::names::scopes::MachineScope;
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::expression::ExpressionTable;
@@ -22,7 +22,7 @@ use crate::source_resolved::types::TypeReference;
 */
 macro_rules! context_wrapped {
     ($name:ident ($parameter:ident : $ty:ty) => $method:ident) => {
-        pub(in crate::resolution::names) fn $name(
+        pub(in crate::names) fn $name(
             symbols: &SymbolTable,
             machine: &MachineScope<'_>,
             parameters: &[StateParameter],
@@ -60,7 +60,7 @@ context_wrapped! {
     carries.
 */
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_static_arguments_type_symbols(
+pub(in crate::names) fn assign_static_arguments_type_symbols(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -82,7 +82,7 @@ pub(in crate::resolution::names) fn assign_static_arguments_type_symbols(
     }
 }
 
-pub(in crate::resolution::names) fn assign_statement_expression_symbols(
+pub(in crate::names) fn assign_statement_expression_symbols(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -112,7 +112,7 @@ pub(in crate::resolution::names) fn assign_statement_expression_symbols(
     the same expression walk resolves every other leaf in its ordinary context.
 */
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_expression_with_declaration_references(
+pub(in crate::names) fn assign_expression_with_declaration_references(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -170,7 +170,7 @@ impl ExpressionSymbolContext<'_, '_> {
         if !type_reference.is_valid() {
             return;
         }
-        crate::resolution::names::type_references::reassign_type_reference_symbols_and_values(
+        crate::names::type_references::reassign_type_reference_symbols_and_values(
             self.symbols,
             self.machine,
             self.parameters,
@@ -192,7 +192,7 @@ impl ExpressionSymbolContext<'_, '_> {
         if !arguments.is_empty() {
             let path = self.expression_table.name_path_members(domain);
             if let Some(name) = path.last() {
-                crate::resolution::names::type_references::assign_domain_index_values(
+                crate::names::type_references::assign_domain_index_values(
                     self.symbols,
                     self.machine,
                     self.parameters,
@@ -224,7 +224,7 @@ impl ExpressionSymbolContext<'_, '_> {
         if argument.type_reference.is_valid() {
             self.reassign_type_reference(argument.type_reference);
         }
-        crate::resolution::names::targets::assign_static_argument_symbol(
+        crate::names::targets::assign_static_argument_symbol(
             self.symbols,
             self.machine.symbol,
             self.machine.type_parameters,
@@ -259,7 +259,7 @@ impl ExpressionSymbolContext<'_, '_> {
                 symbols::SymbolKind::Data | symbols::SymbolKind::Variant
             )
         {
-            let selected = crate::resolution::names::paths::resolve_path_members_from_head(
+            let selected = crate::names::paths::resolve_path_members_from_head(
                 self.symbols,
                 owner,
                 &member.path,
@@ -569,7 +569,7 @@ impl ExpressionSymbolContext<'_, '_> {
         let MatchPattern::Value(head) = *component else {
             return;
         };
-        let (head, application) = crate::resolution::names::lookup::normalize_payload_free_head(
+        let (head, application) = crate::names::lookup::normalize_payload_free_head(
             self.symbols,
             self.expression_table,
             head,
@@ -580,7 +580,7 @@ impl ExpressionSymbolContext<'_, '_> {
         };
         let selected = path.symbol;
         if path.static_application.is_valid()
-            || !crate::resolution::names::lookup::is_payload_free_variant(self.symbols, selected)
+            || !crate::names::lookup::is_payload_free_variant(self.symbols, selected)
         {
             return;
         }
@@ -632,12 +632,12 @@ impl ExpressionSymbolContext<'_, '_> {
             return;
         };
         let members = self.expression_table.name_path_members(path.members);
-        let domain = match crate::resolution::names::membership_selection(
+        let domain = match crate::names::membership_selection(
             self.symbols,
             &members.joined_path(),
             self.expression_table.source_span(head),
         ) {
-            Ok(Some(crate::resolution::names::MembershipSelection::Domain(domain))) => domain,
+            Ok(Some(crate::names::MembershipSelection::Domain(domain))) => domain,
             Err(_) => SymbolHandle::invalid(),
             _ => return,
         };

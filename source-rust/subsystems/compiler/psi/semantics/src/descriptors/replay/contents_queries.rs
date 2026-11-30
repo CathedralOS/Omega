@@ -283,12 +283,17 @@ impl Replay<'_> {
         if owner != machine.id || !std::ptr::eq(self.machine(owner)?, machine) {
             return None;
         }
-        let history = match depth.history {
-            Some((context, history)) if std::ptr::eq(context, machine) => history,
-            Some(_) => return None,
-            None => self.snapshots.get(&owner)?.ready()?.before.as_ref(),
-        };
-        history.get(&position)
+        match depth.history {
+            Some((context, history)) if std::ptr::eq(context, machine) => {
+                history.get(&position).or_else(|| {
+                    depth
+                        .history_fallback
+                        .and_then(|extra| extra.get(&position))
+                })
+            }
+            Some(_) => None,
+            None => self.snapshots.get(&owner)?.ready()?.state_at(&position),
+        }
     }
 
     fn live_state<'state>(
@@ -1039,8 +1044,15 @@ impl Replay<'_> {
         let position = (block, completed.checked_sub(1)?);
         let call = machine.direct_call(position)?;
         let before = self.target_state(machine, state, Some((owner, position)), depth)?;
-        let reads =
-            DescriptorReadDepth::at(machine, before, depth.history.map(|(_, states)| states));
+        let reads = match (
+            depth.history.map(|(_, states)| states),
+            depth.history_fallback,
+        ) {
+            (Some(history), Some(fallback)) => {
+                DescriptorReadDepth::at_with_fallback(machine, before, history, fallback)
+            }
+            (history, _) => DescriptorReadDepth::at(machine, before, history),
+        };
         let mut value = BTreeSet::new();
         for origin in origins {
             value.extend(self.substitute_result_with_depth(machine, before, call, origin, &reads)?);

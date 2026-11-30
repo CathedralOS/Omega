@@ -1,0 +1,756 @@
+use super::*;
+
+// ============================================================================
+// SourceContentTheory & SourceIntegerTheory (public source-predicate theories)
+// ============================================================================
+
+/// One arena's append-only content vocabulary. Stored handles belong to that
+/// arena/signature pair.
+pub struct SourceContentTheory {
+    pub(super) state: Denotation,
+}
+
+impl SourceContentTheory {
+    pub fn new(arena: &mut TermArena, declarations: &mut Vec<Declaration>) -> Self {
+        let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
+        std::mem::swap(arena, &mut state.arena);
+        std::mem::swap(declarations, &mut state.declarations);
+        Self { state }
+    }
+
+    pub fn carrier(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+        kind: ContentAlgebraKind,
+        parameter: TermHandle,
+        level: Level,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        self.state.with_external(arena, declarations, |s| {
+            s.content_carrier_at(kind, parameter, level)
+        })
+    }
+}
+
+/// Declaration positions of the integer carrier and its relations and operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceIntegerVocabulary {
+    pub carrier: u32,
+    pub less_than: u32,
+    pub less_or_equal: u32,
+    pub add: u32,
+    pub subtract: u32,
+    pub multiply: u32,
+}
+
+/// Ten consecutive declaration positions declared by `SourceIntegerTheory::new`
+/// and accepted by `SourceIntegerTheory::resume`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceIntegerPositions {
+    pub vocabulary: SourceIntegerVocabulary,
+    pub numeral_zero: u32,
+    pub numeral_double: u32,
+    pub numeral_odd: u32,
+    pub numeral_negate: u32,
+}
+
+impl SourceIntegerPositions {
+    pub(super) fn in_declaration_order(&self) -> [u32; 10] {
+        let v = self.vocabulary;
+        [
+            v.carrier,
+            v.less_than,
+            v.less_or_equal,
+            v.add,
+            v.subtract,
+            v.multiply,
+            self.numeral_zero,
+            self.numeral_double,
+            self.numeral_odd,
+            self.numeral_negate,
+        ]
+    }
+
+    pub(super) fn check(
+        &self,
+        arena: &mut TermArena,
+        declarations: &[Declaration],
+    ) -> Result<(), BoundedDenotationError> {
+        let refused = || {
+            BoundedDenotationError::Unsupported(
+                "source integer positions do not name the declarations SourceIntegerTheory::new appended",
+            )
+        };
+        let order = self.in_declaration_order();
+        let carrier = order[0];
+        if (0..)
+            .zip(order)
+            .any(|(off, pos)| carrier.checked_add(off) != Some(pos))
+        {
+            return Err(refused());
+        }
+        let int = arena.insert(Term::Constant {
+            declaration: carrier,
+            levels: Vec::new(),
+        });
+        let tz = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        let to_t = arena.insert(Term::Pi {
+            domain: int,
+            codomain: tz,
+        });
+        let rel = arena.insert(Term::Pi {
+            domain: int,
+            codomain: to_t,
+        });
+        let ctor = arena.insert(Term::Pi {
+            domain: int,
+            codomain: int,
+        });
+        let op = arena.insert(Term::Pi {
+            domain: int,
+            codomain: ctor,
+        });
+        let expected = [tz, rel, rel, op, op, op, int, ctor, ctor, ctor];
+        for (pos, ty) in order.into_iter().zip(expected) {
+            let Some(d) = declarations.get(pos as usize) else {
+                return Err(refused());
+            };
+            if d.body.is_some() || d.level_arity != 0 || !arena.structurally_equal(d.ty, ty) {
+                return Err(refused());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One integer vocabulary in one caller's arena and declarations, and proof
+/// searches against it.
+pub struct SourceIntegerTheory {
+    pub(super) state: Denotation,
+    pub(super) positions: SourceIntegerPositions,
+}
+
+impl SourceIntegerTheory {
+    pub fn new(
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Result<Self, BoundedDenotationError> {
+        let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
+        let positions = state.declare_source_integer();
+        std::mem::swap(arena, &mut state.arena);
+        std::mem::swap(declarations, &mut state.declarations);
+        Ok(Self {
+            state,
+            positions: positions?,
+        })
+    }
+
+    pub fn resume(
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+        positions: SourceIntegerPositions,
+    ) -> Result<Self, BoundedDenotationError> {
+        positions.check(arena, declarations)?;
+        let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
+        let adopted = state.adopt_source_integer(positions);
+        std::mem::swap(arena, &mut state.arena);
+        std::mem::swap(declarations, &mut state.declarations);
+        adopted?;
+        Ok(Self { state, positions })
+    }
+
+    pub fn positions(&self) -> SourceIntegerPositions {
+        self.positions
+    }
+    pub fn vocabulary(&self) -> SourceIntegerVocabulary {
+        self.positions.vocabulary
+    }
+
+    pub fn source_safety_roster(&self) -> Vec<u32> {
+        let t = &self.state.tables;
+        let mut pos: Vec<u32> = t
+            .integer
+            .into_iter()
+            .chain(t.integer_less_than)
+            .chain(t.integer_less_or_equal)
+            .chain(t.binary_ops.into_iter().flatten())
+            .chain(t.numeral_zero)
+            .chain(t.numeral_ctors.into_iter().flatten())
+            .chain(t.laws.values().copied())
+            .chain(t.numeral_equations.values().copied())
+            .chain(t.numeral_quotients.values().copied())
+            .collect();
+        pos.sort_unstable();
+        pos.dedup();
+        pos
+    }
+
+    pub fn literal(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+        value: BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        self.state
+            .with_external(arena, declarations, |s| s.math_literal(value))
+    }
+
+    pub fn closed_predicate(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+        goal: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        self.state
+            .with_external(arena, declarations, |s| s.closed_source_predicate(goal, 0))
+    }
+
+    pub fn predicate_from_assumptions(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+        goal: TermHandle,
+        assumptions: &[TermHandle],
+        level_arity: u32,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        self.state.with_external(arena, declarations, |s| {
+            s.source_assumption_predicate(goal, assumptions, level_arity)
+        })
+    }
+}
+
+impl Denotation {
+    pub(super) fn with_external<T>(
+        &mut self,
+        arena: &mut TermArena,
+        decls: &mut Vec<Declaration>,
+        f: impl FnOnce(&mut Self) -> Result<T, BoundedDenotationError>,
+    ) -> Result<T, BoundedDenotationError> {
+        std::mem::swap(arena, &mut self.arena);
+        std::mem::swap(decls, &mut self.declarations);
+        let res = f(self);
+        std::mem::swap(arena, &mut self.arena);
+        std::mem::swap(decls, &mut self.declarations);
+        res
+    }
+
+    pub(super) fn declare_source_integer(
+        &mut self,
+    ) -> Result<SourceIntegerPositions, BoundedDenotationError> {
+        let vocabulary = SourceIntegerVocabulary {
+            carrier: self.integer()?,
+            less_than: self.integer_less_than()?,
+            less_or_equal: self.integer_less_or_equal()?,
+            add: self.binary_op_position(BinaryOp::Add)?,
+            subtract: self.binary_op_position(BinaryOp::Sub)?,
+            multiply: self.binary_op_position(BinaryOp::Mul)?,
+        };
+        let n = self.declare_numerals()?;
+        self.math_literal(BigInt::zero())?;
+        Ok(SourceIntegerPositions {
+            vocabulary,
+            numeral_zero: n.zero,
+            numeral_double: n.double,
+            numeral_odd: n.odd,
+            numeral_negate: n.negate,
+        })
+    }
+
+    pub(super) fn adopt_source_integer(
+        &mut self,
+        p: SourceIntegerPositions,
+    ) -> Result<(), BoundedDenotationError> {
+        let v = p.vocabulary;
+        self.tables.integer = Some(v.carrier);
+        self.tables.integer_less_than = Some(v.less_than);
+        self.tables.integer_less_or_equal = Some(v.less_or_equal);
+        self.tables.binary_ops = [Some(v.add), Some(v.subtract), Some(v.multiply)];
+        self.adopt_numerals(NumeralPositions {
+            zero: p.numeral_zero,
+            double: p.numeral_double,
+            odd: p.numeral_odd,
+            negate: p.numeral_negate,
+        })
+    }
+
+    pub(super) fn source_head(
+        &mut self,
+        term: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let sig = Signature::from_declarations(self.declarations.clone());
+        let values = &self.tables.closed_math_values;
+        weak_head_normalize_retaining(
+            &mut self.arena,
+            &sig,
+            term,
+            &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+            &|pos| values.get(pos as usize).and_then(Option::as_ref).is_some(),
+        )
+        .map_err(BoundedDenotationError::Kernel)
+    }
+
+    pub(super) fn source_binary(
+        &mut self,
+        term: TermHandle,
+    ) -> Result<Option<(u32, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let term = self.source_head(term)?;
+        let Term::Apply {
+            function,
+            argument: r,
+        } = self.arena.get(term)
+        else {
+            return Ok(None);
+        };
+        let f = self.source_head(function)?;
+        let Term::Apply {
+            function,
+            argument: l,
+        } = self.arena.get(f)
+        else {
+            return Ok(None);
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(function) else {
+            return Ok(None);
+        };
+        Ok(Some((declaration, l, r)))
+    }
+
+    pub(super) fn source_binary_op(
+        &mut self,
+        decl: u32,
+    ) -> Result<Option<BinaryOp>, BoundedDenotationError> {
+        for op in [BinaryOp::Add, BinaryOp::Sub, BinaryOp::Mul] {
+            if decl == self.binary_op_position(op)? {
+                return Ok(Some(op));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn source_congruence(
+        &mut self,
+        func: TermHandle,
+        from: TermHandle,
+        to: TermHandle,
+        proof: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (int, start, y) = (self.integer_constant()?, self.app(func, from), self.var(1));
+        let end = self.app(func, y);
+        let (body, base) = (self.id(int, start, end), self.refl(int, start));
+        Ok(self.id_elim(int, from, to, proof, base, body))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn source_binary_congruence(
+        &mut self,
+        int: TermHandle,
+        head: TermHandle,
+        term: TermHandle,
+        l: TermHandle,
+        r: TermHandle,
+        nl: TermHandle,
+        lp: TermHandle,
+        nr: TermHandle,
+        rp: TermHandle,
+    ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
+        let v0 = self.var(0);
+        let fl_app = self.app(head, v0);
+        let fl_body = self.app(fl_app, r);
+        let fl = self.lam(int, fl_body);
+        let first = self.source_congruence(fl, l, nl, lp)?;
+        let mid_fn = self.app(head, nl);
+        let middle = self.app(mid_fn, r);
+        let fr_body = self.app(mid_fn, v0);
+        let fr = self.lam(int, fr_body);
+        let second = self.source_congruence(fr, r, nr, rp)?;
+        let norm = self.app(mid_fn, nr);
+        Ok((
+            norm,
+            self.transitivity(int, term, middle, norm, first, second),
+        ))
+    }
+
+    pub(super) fn source_integer_value(
+        &mut self,
+        orig: TermHandle,
+        depth: usize,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        let (term, int) = (self.source_head(orig)?, self.integer_constant()?);
+        if let Some(v) = self.closed_math_value(term) {
+            return Ok(Some((v, term, self.refl(int, term))));
+        }
+        let Some((decl, l, r)) = self.source_binary(term)? else {
+            return Ok(None);
+        };
+        let Some(op) = self.source_binary_op(decl)? else {
+            return Ok(None);
+        };
+        let (Some((lv, lt, lp)), Some((rv, rt, rp))) = (
+            self.source_integer_value(l, depth + 1)?,
+            self.source_integer_value(r, depth + 1)?,
+        ) else {
+            return Ok(None);
+        };
+        let val = op.eval_big(&lv, &rv);
+        let (Some(li), Some(ri), Some(vi)) = (
+            integer_value_of(&lv),
+            integer_value_of(&rv),
+            integer_value_of(&val),
+        ) else {
+            return Ok(None);
+        };
+        let res = self.math_literal(val.clone())?;
+        let Some(eq) = self.numeral_binary_equation(op, li, ri, vi, lt, rt, res)? else {
+            return Ok(None);
+        };
+        let head = self.constant(decl);
+        let (norm, comb) = self.source_binary_congruence(int, head, term, l, r, lt, lp, rt, rp)?;
+        Ok(Some((
+            val,
+            res,
+            self.transitivity(int, term, norm, res, comb, eq),
+        )))
+    }
+
+    pub(super) fn closed_source_predicate(
+        &mut self,
+        orig: TermHandle,
+        depth: usize,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        let goal = self.source_head(orig)?;
+        if let Some((ty, l, r)) = self.identity_parts(goal) {
+            if self.arena.structurally_equal(l, r) {
+                return Ok(Some(self.refl(ty, l)));
+            }
+            let (Some((lv, lc, lp)), Some((rv, rc, rp))) = (
+                self.source_integer_value(l, depth + 1)?,
+                self.source_integer_value(r, depth + 1)?,
+            ) else {
+                return Ok(None);
+            };
+            if lv != rv {
+                return Ok(None);
+            }
+            let int = self.integer_constant()?;
+            let rev = self.symmetry(int, r, rc, rp);
+            return Ok(Some(self.transitivity(int, l, lc, r, lp, rev)));
+        }
+        if let Some(rel) = self.integer_relation(goal) {
+            let (strict, l, r) = match rel {
+                IntegerRelation::LessThan { left, right } => (true, left, right),
+                IntegerRelation::LessOrEqual { left, right } => (false, left, right),
+                IntegerRelation::Equality { .. } => return Ok(None),
+            };
+            let (Some((_, lc, lp)), Some((_, rc, rp))) = (
+                self.source_integer_value(l, depth + 1)?,
+                self.source_integer_value(r, depth + 1)?,
+            ) else {
+                return Ok(None);
+            };
+            let norm = self.order_term(strict, lc, rc)?;
+            let Some(ev) = self.closed_inhabitant(norm)? else {
+                return Ok(None);
+            };
+            let int = self.integer_constant()?;
+            let (lr, rr) = (self.symmetry(int, l, lc, lp), self.symmetry(int, r, rc, rp));
+            let first = self.ord_subst(strict, true, lc, l, rc, lr, ev)?;
+            return self.ord_subst(strict, false, rc, r, l, rr, first).map(Some);
+        }
+        match self.arena.get(goal) {
+            Term::Sigma { domain, codomain } => {
+                let Some(f) = self.closed_source_predicate(domain, depth + 1)? else {
+                    return Ok(None);
+                };
+                let rest = substitute(&mut self.arena, codomain, f);
+                let Some(s) = self.closed_source_predicate(rest, depth + 1)? else {
+                    return Ok(None);
+                };
+                Ok(Some(self.pair(f, s)))
+            }
+            Term::Box { ty } => {
+                let Term::Pi { domain, codomain } = self.arena.get(ty) else {
+                    return Ok(None);
+                };
+                if !matches!(self.arena.get(domain), Term::Empty)
+                    || !matches!(self.arena.get(codomain), Term::Empty)
+                {
+                    return Ok(None);
+                }
+                let body = self.var(0);
+                let value = self.lam(domain, body);
+                Ok(Some(self.arena.insert(Term::BoxIntro { ty, value })))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn source_normal_proposition(
+        &mut self,
+        term: TermHandle,
+        depth: usize,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        let head = self.source_head(term)?;
+        let node = match self.arena.get(head) {
+            Term::Constant {
+                declaration,
+                levels,
+            } if levels.is_empty() => return Ok(self.constant(declaration)),
+            Term::Apply { function, argument } => Term::Apply {
+                function: self.source_normal_proposition(function, depth + 1)?,
+                argument: self.source_normal_proposition(argument, depth + 1)?,
+            },
+            Term::Id { ty, left, right } => Term::Id {
+                ty: self.source_normal_proposition(ty, depth + 1)?,
+                left: self.source_normal_proposition(left, depth + 1)?,
+                right: self.source_normal_proposition(right, depth + 1)?,
+            },
+            Term::Sigma { domain, codomain } => Term::Sigma {
+                domain: self.source_normal_proposition(domain, depth + 1)?,
+                codomain: self.source_normal_proposition(codomain, depth + 1)?,
+            },
+            _ => return Ok(head),
+        };
+        Ok(self.arena.insert(node))
+    }
+
+    pub(super) fn source_normal_integer(
+        &mut self,
+        orig: TermHandle,
+        depth: usize,
+    ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        if let Some((_, t, eq)) = self.source_integer_value(orig, depth + 1)? {
+            return Ok((t, eq));
+        }
+        let (term, int) = (self.source_head(orig)?, self.integer_constant()?);
+        let Some((decl, l, r)) = self.source_binary(term)? else {
+            return Ok((term, self.refl(int, term)));
+        };
+        let Some(op) = self.source_binary_op(decl)? else {
+            return Ok((term, self.refl(int, term)));
+        };
+        let ((lt, leq), (rt, req)) = (
+            self.source_normal_integer(l, depth + 1)?,
+            self.source_normal_integer(r, depth + 1)?,
+        );
+        let head = self.constant(decl);
+        let (norm, eq) = self.source_binary_congruence(int, head, term, l, r, lt, leq, rt, req)?;
+        if op == BinaryOp::Mul
+            && let Some((ad, a, b)) = self.source_binary(rt)?
+            && ad == self.binary_op_position(BinaryOp::Add)?
+        {
+            let exp_eq = self.law(CoreLaw::MulDistributeAdd, &[lt, a, b])?;
+            let (p1, p2) = (
+                self.binary_terms(BinaryOp::Mul, lt, a)?,
+                self.binary_terms(BinaryOp::Mul, lt, b)?,
+            );
+            let exp = self.binary_terms(BinaryOp::Add, p1, p2)?;
+            let (rt2, req2) = self.source_normal_integer(exp, depth + 1)?;
+            let comb = self.transitivity(int, term, norm, exp, eq, exp_eq);
+            return Ok((rt2, self.transitivity(int, term, exp, rt2, comb, req2)));
+        }
+        Ok((norm, eq))
+    }
+
+    pub(super) fn source_flat_premises(
+        &mut self,
+        prop: TermHandle,
+        ev: TermHandle,
+        out: &mut Vec<(TermHandle, TermHandle)>,
+        depth: usize,
+    ) -> Result<(), BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        let prop = self.source_normal_proposition(prop, 0)?;
+        if let Term::Sigma { domain, codomain } = self.arena.get(prop) {
+            if self.occurs_free(codomain, 0) {
+                return Err(BoundedDenotationError::Unsupported(
+                    "dependent source predicate premises require value abstraction",
+                ));
+            }
+            let (f, s) = (self.fst(ev), self.snd(ev));
+            self.source_flat_premises(domain, f, out, depth + 1)?;
+            let cod = substitute(&mut self.arena, codomain, f);
+            self.source_flat_premises(cod, s, out, depth + 1)?;
+        } else {
+            out.push((prop, ev));
+        }
+        Ok(())
+    }
+
+    pub(super) fn source_order_goal(
+        &mut self,
+        goal: TermHandle,
+        prems: &[(TermHandle, TermHandle)],
+        depth: usize,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if depth > 128 {
+            return Err(BoundedDenotationError::DepthLimitExceeded);
+        }
+        if let Some(p) = self.closed_source_predicate(goal, 0)? {
+            return Ok(Some(p));
+        }
+        if let Some(&(_, ev)) = prems
+            .iter()
+            .find(|&&(p, _)| self.arena.structurally_equal(goal, p))
+        {
+            return Ok(Some(ev));
+        }
+        let Some(IntegerRelation::LessOrEqual { left, right }) = self.integer_relation(goal) else {
+            return Ok(None);
+        };
+        if self.arena.structurally_equal(left, right) {
+            return self.le_refl(left).map(Some);
+        }
+        let add = self.binary_op_position(BinaryOp::Add)?;
+        let lsum = self.source_binary(left)?.filter(|(d, ..)| *d == add);
+        let Some((_, b, d)) = self.source_binary(right)?.filter(|(d, ..)| *d == add) else {
+            return Ok(None);
+        };
+        if let Some((_, a, c)) = lsum {
+            let (g1, g2) = (self.order_term(false, a, b)?, self.order_term(false, c, d)?);
+            if let Some(p1) = self.source_order_goal(g1, prems, depth + 1)?
+                && let Some(p2) = self.source_order_goal(g2, prems, depth + 1)?
+            {
+                return self
+                    .law(CoreLaw::AddMonotoneBoth, &[a, b, c, d, p1, p2])
+                    .map(Some);
+            }
+        }
+        let (zero, sum) = (
+            self.math_literal(BigInt::zero())?,
+            self.binary_terms(BinaryOp::Add, b, d)?,
+        );
+        for kept_first in [true, false] {
+            let (kept, widened) = if kept_first { (b, d) } else { (d, b) };
+            let (kg, zg) = (
+                self.order_term(false, left, kept)?,
+                self.order_term(false, zero, widened)?,
+            );
+            let (Some(kp), Some(zp)) = (
+                self.source_order_goal(kg, prems, depth + 1)?,
+                self.source_order_goal(zg, prems, depth + 1)?,
+            ) else {
+                continue;
+            };
+            let (padded, both, law) = if kept_first {
+                (
+                    self.binary_terms(BinaryOp::Add, left, zero)?,
+                    self.law(CoreLaw::AddMonotoneBoth, &[left, b, zero, d, kp, zp])?,
+                    CoreLaw::AddZeroRight,
+                )
+            } else {
+                (
+                    self.binary_terms(BinaryOp::Add, zero, left)?,
+                    self.law(CoreLaw::AddMonotoneBoth, &[zero, b, left, d, zp, kp])?,
+                    CoreLaw::AddZeroLeft,
+                )
+            };
+            let ieq = self.law(law, &[left])?;
+            return self
+                .ord_subst(false, true, padded, left, sum, ieq, both)
+                .map(Some);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn source_assumption_predicate(
+        &mut self,
+        goal: TermHandle,
+        assumptions: &[TermHandle],
+        level_arity: u32,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ctx = Context::with_level_arity(level_arity)
+            .with_signature(Signature::from_declarations(self.declarations.clone()));
+        for prop in assumptions.iter().copied().chain(std::iter::once(goal)) {
+            infer_sort(
+                &mut self.arena,
+                &ctx,
+                prop,
+                &mut Budget::new(DEFAULT_CONVERSION_STEPS),
+            )
+            .map_err(BoundedDenotationError::Kernel)?;
+        }
+        let goal = self.source_normal_proposition(goal, 0)?;
+        let mut prems = Vec::new();
+        for (pos, &a) in assumptions.iter().enumerate() {
+            let ev = self.var((assumptions.len() - 1 - pos) as u32);
+            self.source_flat_premises(a, ev, &mut prems, 0)?;
+        }
+        let ids: Vec<_> = prems
+            .iter()
+            .copied()
+            .filter(|(p, _)| self.identity_parts(*p).is_some())
+            .collect();
+        let mut orders = Vec::new();
+        for &(p, ev) in &prems {
+            let (strict, l, r) = match self.integer_relation(p) {
+                Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
+                Some(IntegerRelation::LessThan { left, right }) => (true, left, right),
+                _ => continue,
+            };
+            let ((lt, leq), (rt, req)) = (
+                self.source_normal_integer(l, 0)?,
+                self.source_normal_integer(r, 0)?,
+            );
+            let f = self.ord_subst(strict, true, l, lt, r, leq, ev)?;
+            let pr = self.ord_subst(strict, false, r, rt, lt, req, f)?;
+            orders.push((self.order_term(strict, lt, rt)?, pr));
+        }
+        let Some(mut proof) = self.source_rewrite_proof(goal, &ids, |this, rw| {
+            if let Some((ty, l, r)) = this.identity_parts(rw) {
+                let int = this.integer_constant()?;
+                if ty == int {
+                    let ((lt, leq), (rt, req)) = (
+                        this.source_normal_integer(l, 0)?,
+                        this.source_normal_integer(r, 0)?,
+                    );
+                    if this.arena.structurally_equal(lt, rt) {
+                        let rev = this.symmetry(int, r, rt, req);
+                        return Ok(Some(this.transitivity(int, l, lt, r, leq, rev)));
+                    }
+                }
+                return this.closed_source_predicate(rw, 0);
+            }
+            let Some(IntegerRelation::LessOrEqual { left: l, right: r }) =
+                this.integer_relation(rw)
+            else {
+                return this.closed_source_predicate(rw, 0);
+            };
+            let ((lt, leq), (rt, req)) = (
+                this.source_normal_integer(l, 0)?,
+                this.source_normal_integer(r, 0)?,
+            );
+            let norm = this.order_term(false, lt, rt)?;
+            let Some(ev) = this.source_order_goal(norm, &orders, 0)? else {
+                return Ok(None);
+            };
+            let int = this.integer_constant()?;
+            let (rl, rr) = (
+                this.symmetry(int, l, lt, leq),
+                this.symmetry(int, r, rt, req),
+            );
+            let f = this.ord_subst(false, true, lt, l, rt, rl, ev)?;
+            this.ord_subst(false, false, rt, r, l, rr, f).map(Some)
+        })?
+        else {
+            return Ok(None);
+        };
+        for &dom in assumptions.iter().rev() {
+            proof = self.lam(dom, proof);
+        }
+        Ok(Some(proof))
+    }
+}

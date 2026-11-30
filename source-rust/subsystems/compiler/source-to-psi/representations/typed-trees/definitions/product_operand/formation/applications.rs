@@ -66,11 +66,33 @@ pub(super) enum OperandSource<'program> {
     Retained(SymbolHandle),
 }
 
+/// What kind of static argument a parameter slot expects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpectedArgument {
+    Type,
+    Value,
+    Machine,
+}
+
+impl ExpectedArgument {
+    fn from_parameter(kind: &TypeParameterKind) -> Self {
+        match kind {
+            TypeParameterKind::Type => Self::Type,
+            TypeParameterKind::Machine { .. } => Self::Machine,
+            _ => Self::Value,
+        }
+    }
+}
+
 /// A static argument with nothing left to substitute.
 enum Closed {
     Type(TypeReferenceHandle),
     Integer(numeric_literals::IntegerLiteral),
     Boolean(bool),
+    Machine {
+        symbol: SymbolHandle,
+        path: Box<[Identifier]>,
+    },
 }
 
 /// How many names, types and nested arguments one argument may hold before
@@ -169,8 +191,8 @@ impl Lower<'_> {
             let source = self
                 .source
                 .ok_or(unserved("a retained operand has no authored lookup scope"))?;
-            let (declaration, description) = if kind == SymbolKind::Domain {
-                (
+            let (declaration, description) = match kind {
+                SymbolKind::Domain => (
                     source.resolve_declaration(
                         symbols,
                         path,
@@ -178,9 +200,17 @@ impl Lower<'_> {
                         ProductOperandRole::Domain,
                     ),
                     "domain",
-                )
-            } else {
-                (source.resolve_type(symbols, path, name.source_span), "type")
+                ),
+                SymbolKind::Machine => (
+                    source.resolve_declaration(
+                        symbols,
+                        path,
+                        name.source_span,
+                        ProductOperandRole::CheckedMachine,
+                    ),
+                    "machine",
+                ),
+                _ => (source.resolve_type(symbols, path, name.source_span), "type"),
             };
             return declaration
                 .ok_or_else(|| Stop::Rejected(format!(
@@ -191,23 +221,40 @@ impl Lower<'_> {
         let at_declaration = |symbol: &SymbolHandle| {
             symbols.symbol_provenance_source_span(*symbol) == Some(declaration)
         };
-        let mut domains = self
-            .program
-            .domain_definitions()
-            .iter()
-            .map(|domain| domain.symbol)
-            .filter(at_declaration);
-        let mut types = self
-            .program
-            .data_definitions()
-            .iter()
-            .map(|data| data.symbol)
-            .chain(self.program.type_aliases().iter().map(|alias| alias.symbol))
-            .filter(at_declaration);
-        let matches = if kind == SymbolKind::Domain {
-            (domains.next(), domains.next())
-        } else {
-            (types.next(), types.next())
+        let matches = match kind {
+            SymbolKind::Domain => {
+                let mut domains = self
+                    .program
+                    .domain_definitions()
+                    .iter()
+                    .map(|domain| domain.symbol)
+                    .filter(at_declaration);
+                (domains.next(), domains.next())
+            }
+            SymbolKind::Machine => {
+                let mut machines = self
+                    .program
+                    .machines()
+                    .iter()
+                    .filter(|machine| {
+                        machine.body_is_present
+                            && machine.supply_mode
+                                == source_declarations::MachineSupplyMode::CheckedBody
+                    })
+                    .map(|machine| machine.symbol)
+                    .filter(at_declaration);
+                (machines.next(), machines.next())
+            }
+            _ => {
+                let mut types = self
+                    .program
+                    .data_definitions()
+                    .iter()
+                    .map(|data| data.symbol)
+                    .chain(self.program.type_aliases().iter().map(|alias| alias.symbol))
+                    .filter(at_declaration);
+                (types.next(), types.next())
+            }
         };
         match matches {
             (Some(symbol), None) => Ok(symbol),
@@ -275,7 +322,7 @@ impl Lower<'_> {
     fn supplied(
         &mut self,
         name: &ProductOperandName,
-        expects_type: bool,
+        expected: ExpectedArgument,
     ) -> Formed<Option<Closed>> {
         let Some(parameter) = self.parameter(name)? else {
             return Ok(None);
@@ -303,14 +350,14 @@ impl Lower<'_> {
             selecting_operand: self.selecting_operand,
             nodes: self.nodes,
         };
-        actual.argument(binding.argument, expects_type).map(Some)
+        actual.argument(binding.argument, expected).map(Some)
     }
 
     /// One static argument, closed.
     fn argument(
         &mut self,
         handle: Handle<ProductStaticOperand>,
-        expects_type: bool,
+        expected: ExpectedArgument,
     ) -> Formed<Closed> {
         self.deeper()?;
         if !self.graph.operands.is_valid(handle) {
@@ -324,20 +371,33 @@ impl Lower<'_> {
             return Ok(Closed::Integer(literal));
         }
         if operand.structural_type.is_valid() {
-            return self.ty(operand.structural_type, expects_type);
+            return self.ty(operand.structural_type, expected);
         }
         let names = self.graph.names.span_or_empty(operand.path).to_vec();
         let name = names
             .last()
             .ok_or(unserved("an empty static argument path"))?;
         if !operand.application.is_valid() && names.len() == 1 {
-            return self.bare_name(name, expects_type);
+            return self.bare_name(name, expected);
         }
         let path = names
             .iter()
             .map(|part| part.text.as_str())
             .collect::<Vec<_>>()
             .join("::");
+        if expected == ExpectedArgument::Machine {
+            if operand.application.is_valid() {
+                return Err(unserved(
+                    "a static machine argument applied to static arguments",
+                ));
+            }
+            let symbol = self.symbol(name, &path, SymbolKind::Machine)?;
+            let path = names
+                .iter()
+                .map(|part| Identifier::generated(&part.text))
+                .collect();
+            return Ok(Closed::Machine { symbol, path });
+        }
         if !operand.application.is_valid() {
             let symbol = self.symbol(name, &path, SymbolKind::Data)?;
             return self.type_application(symbol, name, Vec::new());
@@ -358,8 +418,14 @@ impl Lower<'_> {
         self.applied_arguments(symbol, name, &inputs, Self::argument)
     }
 
-    fn bare_name(&mut self, name: &ProductOperandName, expects_type: bool) -> Formed<Closed> {
-        if expects_type && let Some(symbol) = self.builtin_type(name)? {
+    fn bare_name(
+        &mut self,
+        name: &ProductOperandName,
+        expected: ExpectedArgument,
+    ) -> Formed<Closed> {
+        if expected == ExpectedArgument::Type
+            && let Some(symbol) = self.builtin_type(name)?
+        {
             return Ok(Closed::Type(self.named(symbol, name)));
         }
         if name.declaration.is_none() && name.builtin_type.is_none() {
@@ -369,8 +435,15 @@ impl Lower<'_> {
                 _ => {}
             }
         }
-        if let Some(supplied) = self.supplied(name, expects_type)? {
+        if let Some(supplied) = self.supplied(name, expected)? {
             return Ok(supplied);
+        }
+        if expected == ExpectedArgument::Machine {
+            let symbol = self.symbol(name, &name.text, SymbolKind::Machine)?;
+            return Ok(Closed::Machine {
+                symbol,
+                path: Box::new([Identifier::generated(&name.text)]),
+            });
         }
         let symbol = self.symbol(name, &name.text, SymbolKind::Data)?;
         self.type_application(symbol, name, Vec::new())
@@ -383,7 +456,7 @@ impl Lower<'_> {
         symbol: SymbolHandle,
         name: &ProductOperandName,
         inputs: &[T],
-        read: fn(&mut Self, T, bool) -> Formed<Closed>,
+        read: fn(&mut Self, T, ExpectedArgument) -> Formed<Closed>,
     ) -> Formed<Closed> {
         let parameters = self.program.declaration_type_parameters(symbol).to_vec();
         let arguments = self.closed_arguments(&parameters, name, inputs, read)?;
@@ -395,7 +468,7 @@ impl Lower<'_> {
         parameters: &[crate::source_state::data::TypeParameter],
         name: &ProductOperandName,
         inputs: &[T],
-        read: fn(&mut Self, T, bool) -> Formed<Closed>,
+        read: fn(&mut Self, T, ExpectedArgument) -> Formed<Closed>,
     ) -> Formed<Vec<TypeReferenceHandle>> {
         if parameters.len() != inputs.len() {
             return Err(Stop::Rejected(format!(
@@ -407,7 +480,11 @@ impl Lower<'_> {
         }
         let mut arguments = Vec::with_capacity(inputs.len());
         for (&input, parameter) in inputs.iter().zip(parameters) {
-            let closed = read(self, input, parameter.kind == TypeParameterKind::Type)?;
+            let closed = read(
+                self,
+                input,
+                ExpectedArgument::from_parameter(&parameter.kind),
+            )?;
             let argument = bound(self.program, parameter, closed)?;
             arguments.push(
                 self.program
@@ -475,7 +552,11 @@ impl Lower<'_> {
         )
     }
 
-    fn ty(&mut self, handle: Handle<ProductOperandType>, expects_type: bool) -> Formed<Closed> {
+    fn ty(
+        &mut self,
+        handle: Handle<ProductOperandType>,
+        expected: ExpectedArgument,
+    ) -> Formed<Closed> {
         self.deeper()?;
         if !self.graph.types.is_valid(handle) {
             return Err(unserved("a static type its request does not hold"));
@@ -488,7 +569,7 @@ impl Lower<'_> {
             )),
             ProductOperandType::Named(name) => {
                 let name = self.graph.names.get(name).clone();
-                self.bare_name(&name, expects_type)
+                self.bare_name(&name, expected)
             }
             ProductOperandType::Generic {
                 name,
@@ -508,7 +589,9 @@ impl Lower<'_> {
                     ProductArrayLength::Literal(length) => length,
                     ProductArrayLength::Parameter(name) => {
                         let name = self.graph.names.get(name).clone();
-                        let Some(Closed::Integer(literal)) = self.supplied(&name, false)? else {
+                        let Some(Closed::Integer(literal)) =
+                            self.supplied(&name, ExpectedArgument::Value)?
+                        else {
                             return Err(unserved(
                                 "an array extent that is not a literal or a helper's value",
                             ));
@@ -522,7 +605,7 @@ impl Lower<'_> {
                         return Err(unserved("a computed array extent"));
                     }
                 };
-                let Closed::Type(element_type) = self.ty(element, true)? else {
+                let Closed::Type(element_type) = self.ty(element, ExpectedArgument::Type)? else {
                     return Err(Stop::Rejected(
                         "an array element in a Product operand must be a type".into(),
                     ));
@@ -603,21 +686,30 @@ fn bound(
                 ..StaticMachineArgument::default()
             })
         }
+        (TypeParameterKind::Machine { .. }, Closed::Machine { symbol, path }) => {
+            Ok(StaticMachineArgument {
+                symbol,
+                path,
+                ..StaticMachineArgument::default()
+            })
+        }
         (TypeParameterKind::Type, _) => Err(Stop::Rejected(format!(
             "this application gives the type parameter `{name}` a value"
         ))),
         (TypeParameterKind::Const { .. }, _) => Err(Stop::Rejected(format!(
             "this application gives the value parameter `{name}` something that is not a value of its type"
         ))),
+        (TypeParameterKind::Machine { .. }, _) => Err(Stop::Rejected(format!(
+            "this application gives the machine parameter `{name}` something that is not a machine"
+        ))),
         (
             TypeParameterKind::Value { .. }
             | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
             | TypeParameterKind::Implementation
             | TypeParameterKind::Proposition { .. },
             _,
         ) => Err(unserved(
-            "a slot or provider with a runtime-value, proof, machine, implementation or proposition parameter",
+            "a slot or provider with a runtime-value, proof, implementation or proposition parameter",
         )),
     }
 }
@@ -776,7 +868,8 @@ pub(super) fn form(
             selecting_operand: operand.source_span,
             nodes: 0,
         };
-        let argument = lower.argument(argument, parameter.kind == TypeParameterKind::Type)?;
+        let argument =
+            lower.argument(argument, ExpectedArgument::from_parameter(&parameter.kind))?;
         closed.push(bound(program, parameter, argument)?);
     }
     let whole = StaticMachineArgument {
@@ -1014,7 +1107,7 @@ mod tests {
                 selecting_operand: Default::default(),
                 nodes: 0,
             };
-            match lower.argument(operand, true) {
+            match lower.argument(operand, ExpectedArgument::Type) {
                 Ok(Closed::Type(reference)) if name != "u0" => {
                     let TypeReferenceNode::Named { symbol, .. } =
                         lower.program.type_reference_table.type_reference(reference)

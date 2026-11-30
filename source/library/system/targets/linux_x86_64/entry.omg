@@ -123,7 +123,6 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
         -> |abi|::BoundaryPlanResult
     {
         let mutable plan: |abi|::BoundaryEntryPlan = output;
-        plan.call.convention = |abi|::CallingConvention::SystemVAMD64;
         plan.call.stack_alignment = 16;
         transition supervisor {
             true -> finish_supervisor(plan),

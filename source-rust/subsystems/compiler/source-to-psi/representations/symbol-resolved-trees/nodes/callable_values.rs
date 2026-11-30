@@ -548,8 +548,14 @@ pub fn callee_uses_value_binding(
     match expressions.expression(callee) {
         crate::source_resolved::expression::ExpressionNode::Name(path) => {
             // A qualified call names its final declaration. A local that
-            // shadows a namespace cannot make its missing member callable.
-            value_symbol(path.symbol)
+            // shadows a namespace cannot make its missing member callable, and
+            // a `::`-qualified `Type::name` path cannot read a struct field as
+            // a runtime callable value when a data type has both a field and an
+            // attached machine with the same name.
+            let is_qualified_field = path.members.count() > 1
+                && path.symbol.is_valid()
+                && symbols.get(path.symbol).kind == symbols::SymbolKind::Field;
+            (!is_qualified_field && value_symbol(path.symbol))
                 || (path.members.count() == 1 && value_symbol(path.head_symbol))
         }
         crate::source_resolved::expression::ExpressionNode::Member(member) => {

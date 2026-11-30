@@ -114,8 +114,8 @@ pub(crate) mod nodes {
             computed: Option<Box<ProofNode>>,
         },
         ValueEqualityTransport {
-            premise: Box<ProofNode>,
-            equalities: Vec<ProofNode>,
+            premise: std::sync::Arc<ProofNode>,
+            equalities: Vec<std::sync::Arc<ProofNode>>,
         },
         PredicateDenotation {
             premise: Box<ProofNode>,

@@ -2157,8 +2157,8 @@ fn product_entry_uses_the_same_closed_callback_application_as_an_ordinary_call()
         .expression_table
         .static_machine_application_mut(application)
         .lexical_owner = source.main;
-    let root = crate::EntryApplication::new(&source.program, application);
-    let unrelated = crate::EntryApplication::new(&TypedTrees::default(), application);
+    let root = prepared_source::EntryApplication::new(&source.program, application);
+    let unrelated = prepared_source::EntryApplication::new(&TypedTrees::default(), application);
     let before = source.program.clone();
     let prepared = crate::prepare_typed_trees(
         source.program,

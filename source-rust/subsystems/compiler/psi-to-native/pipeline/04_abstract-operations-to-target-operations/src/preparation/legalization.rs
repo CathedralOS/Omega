@@ -6,14 +6,13 @@ and the standalone target-plan validators (`verify_execution_plan` and
 obligation/runtime-index helpers.
 */
 
+pub(in crate::preparation) mod control;
+pub(in crate::preparation) mod instruction;
 pub(crate) mod model;
-
 pub(crate) mod obligations;
-
 pub(crate) mod runtime_indices;
-
-pub(in crate::preparation) use crate::preparation::legalization_scalar_graph as scalar_graph_input;
-pub(in crate::preparation) use crate::preparation::legalization_source as source;
+pub(in crate::preparation) mod scalar_graph;
+pub(in crate::preparation) mod source;
 
 pub use model::LegalizationError;
 pub(crate) use model::legalization_validator_identity;
@@ -23,7 +22,7 @@ pub(crate) use abstract_operations::AbstractOperationPlan;
 #[allow(unused_imports)]
 pub(crate) use legalized_operations::LegalizedOperationPlan;
 #[allow(unused_imports)]
-pub(crate) use scalar_graph_input::call_origin::validate_boundary_origins;
+pub(crate) use scalar_graph::call_origin::validate_boundary_origins;
 #[allow(unused_imports)]
 pub(crate) use target_operations::TargetOperationPlan;
 
@@ -108,34 +107,47 @@ fn function_abis(
     target: &TargetOperationPlan,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
-    let mut abis: Vec<_> = target
-        .functions
-        .iter()
-        .map(|function| {
-            let mut abi = legalized_operations::LegalizedFunctionAbi {
-                assembly_return: function.assembly_return,
-                assembly_register_versions: function.assembly_register_versions.clone(),
-                machine: function.machine,
-                call_plan: function.graph.call_plan.clone(),
-                entry_scalar_codecs: entry_scalar_codecs(function, types)?,
-                scalar_parameters: function.graph.scalar_parameters.clone(),
-                structural_parameters: function.graph.parameters.clone(),
-                scalar: function.scalar_abi.clone(),
-                mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
-            };
-            for value in abi.scalar_values_mut() {
-                value.scalar_type = types
-                    .scalar(value.scalar_type)
-                    .ok_or(LegalizationError::InstructionMetadata {
-                        machine: Some(function.machine),
-                        operation: None,
-                        reason: "function ABI scalar is absent from the accepted closed types",
-                    })?
-                    .as_checking();
-            }
-            Ok(abi)
-        })
-        .collect::<Result<Vec<_>, LegalizationError>>()?;
+    let build_abi = |function: &target_operations::TargetFunction| -> Result<
+        legalized_operations::LegalizedFunctionAbi,
+        LegalizationError,
+    > {
+        let mut abi = legalized_operations::LegalizedFunctionAbi {
+            assembly_return: function.assembly_return,
+            assembly_register_versions: function.assembly_register_versions.clone(),
+            machine: function.machine,
+            call_plan: function.graph.call_plan.clone(),
+            entry_scalar_codecs: entry_scalar_codecs(function, types)?,
+            scalar_parameters: function.graph.scalar_parameters.clone(),
+            structural_parameters: function.graph.parameters.clone(),
+            scalar: function.scalar_abi.clone(),
+            mixed_structural_scalar: function.mixed_structural_scalar_abi.clone(),
+        };
+        for value in abi.scalar_values_mut() {
+            value.scalar_type = types
+                .scalar(value.scalar_type)
+                .ok_or(LegalizationError::InstructionMetadata {
+                    machine: Some(function.machine),
+                    operation: None,
+                    reason: "function ABI scalar is absent from the accepted closed types",
+                })?
+                .as_checking();
+        }
+        Ok(abi)
+    };
+    let mut abis: Vec<_> = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
+        use rayon::prelude::*;
+        target
+            .functions
+            .par_iter()
+            .map(build_abi)
+            .collect::<Result<Vec<_>, LegalizationError>>()?
+    } else {
+        target
+            .functions
+            .iter()
+            .map(build_abi)
+            .collect::<Result<Vec<_>, LegalizationError>>()?
+    };
     abis.sort_unstable_by_key(|row| row.machine);
     if abis
         .windows(2)
@@ -207,6 +219,7 @@ pub fn prepare_execution_plan(
         .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn verify_target_operation_plan_with_closed_module(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,
@@ -231,6 +244,7 @@ pub fn verify_target_operation_plan_with_closed_module(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn verify_target_operation_plan_input(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,
@@ -267,6 +281,7 @@ pub(crate) fn audit_target_operation_plan(
     audit_target_operation_plan_with_module(target, abstract_plan, unit, closed_types, None)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn audit_target_operation_plan_with_module(
     target: &TargetOperationPlan,
     abstract_plan: &AbstractOperationPlan,
@@ -455,13 +470,13 @@ fn verify_target_source_correspondence(
     use semantic_vocabulary::ScalarType;
     use target_operations::{TargetControlTerminator, TargetUnitOperation};
 
-    scalar_graph_input::call_origin::validate_qualified_numeric_executions(
+    scalar_graph::call_origin::validate_qualified_numeric_executions(
         target,
         &unit.boundary_machines,
         module,
     )?;
     source::validate_source_custody(target, abstract_plan, unit)?;
-    scalar_graph_input::normalized_foreign::validate_native_callback_roster(target)?;
+    scalar_graph::normalized_foreign::validate_native_callback_roster(target)?;
 
     for ((target_fn, abstract_fn), unit_fn) in target
         .functions

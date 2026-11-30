@@ -360,7 +360,6 @@ fn finish_logical_witness<'source>(
         &bodies,
         &components,
         body::Signatures {
-            inferred_inputs: None,
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,

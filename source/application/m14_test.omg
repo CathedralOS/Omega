@@ -1,0 +1,470 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III Layer 7 (`driver/m14_test.omg`): 9 focused
+positive + negative twin test groups validating Milestone 14:
+  1. `.psi` (`PSITERM\0`) header, lossless round-trip, & magic/version refusal.
+  2. `.psi` multi-block tag & trailing validation + retired tag/trailing refusal.
+  3. `.psi` input limit, truncation, & oversized count pre-loop refusal.
+  4. `run_psi_module` execution agreement (`add(20, 22) == 42`) & work-budget pause.
+  5. AArch64 instruction encoding, fixups, `x18` reservation, & negative refusals.
+  6. `linux_arm64` ELF64 (`EM_AARCH64=183`, `movz x8, #94`, `svc #0`) & refusal.
+  7. `macos_arm64` Mach-O (`0xFEEDFACF`, `CPU_TYPE_ARM64`, `LC_CODE_SIGNATURE`) & refusal.
+  8. `windows_arm64` PE32+ (`0xAA64`, `.idata`, `adrp+ldr+blr` IAT) & refusal.
+  9. `build.omg` all-5-target parsing & CLI dispatch + `CHK_BUILD_*` refusals.
+
+Stack discipline: every large container (`PsiBuffer`, `PsiModule`,
+`PsiExecState`, `Elf64Arm64Image`, `MachO64Arm64Image`, `Pe64Arm64Image`) is
+allocated inside its own leaf test machine so frames never nest simultaneously.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/lower.omg as lower;
+use {compiler_source_to_psi}/check.omg as chk;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/elf64_arm64.omg as elf_a64;
+use {compiler_psi_to_native}/macho64_arm64.omg as macho_a64;
+use {compiler_psi_to_native}/pe64_arm64.omg as pe_a64;
+use cli.omg as cli;
+
+// --- Helpers ---
+
+machine read_u16_le_arr(b: @[u8], pos: u64) -> u16 {
+    transition pos < 1000000 && pos + 1 < b.length {
+        true -> rd(b, pos),
+        _ -> 0
+    }
+    machine rd(b: @[u8], pos: u64) -> u16
+    requires pos < 1000000, pos + 1 < b.length {
+        (b[pos] as u16) | ((b[pos + 1] as u16) << 8)
+    }
+}
+
+machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 {
+    transition pos < 1000000 && pos + 3 < b.length {
+        true -> rd(b, pos),
+        _ -> 0
+    }
+    machine rd(b: @[u8], pos: u64) -> u32
+    requires pos < 1000000, pos + 3 < b.length {
+        (b[pos] as u32) | ((b[pos + 1] as u32) << 8) | ((b[pos + 2] as u32) << 16) | ((b[pos + 3] as u32) << 24)
+    }
+}
+
+machine read_u32_be_arr(b: @[u8], pos: u64) -> u32 {
+    transition pos < 1000000 && pos + 3 < b.length {
+        true -> rd(b, pos),
+        _ -> 0
+    }
+    machine rd(b: @[u8], pos: u64) -> u32
+    requires pos < 1000000, pos + 3 < b.length {
+        ((b[pos] as u32) << 24) | ((b[pos + 1] as u32) << 16) | ((b[pos + 2] as u32) << 8) | (b[pos + 3] as u32)
+    }
+}
+
+machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 {
+    walk(buf, 0, 14695981039346656037)
+    machine walk(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64 {
+        transition i < buf.len && i < 65536 {
+            true -> step(buf, i, h),
+            _ -> h
+        }
+    }
+    machine step(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64
+    requires i < 65536 {
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let x: u64 in Wrapping = (h ^ (buf.bytes[i] as u64)) as +Wrapping;
+        transition { _ -> walk(buf, i + 1, (x * p) as u64) }
+    }
+}
+
+// --- Group 1: `.psi` Header & Lossless Round-Trip + Magic/Version Refusal ---
+
+machine test_group1_psi_header_roundtrip(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    |psi|::reset_psi_module(@mutable pm);
+    let prep: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 1;
+    let enc1: bool = prep && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let len1: u64 = buf.len;
+    let h1: u64 = hash_psi_buf(@buf);
+    let hdr_ok: bool = enc1 && len1 >= 12
+        && buf.bytes[0] == 80 && buf.bytes[1] == 83 && buf.bytes[2] == 73 && buf.bytes[3] == 84
+        && buf.bytes[4] == 69 && buf.bytes[5] == 82 && buf.bytes[6] == 77 && buf.bytes[7] == 0
+        && read_u16_le_arr(@buf.bytes[..], 8) == |psi|::PSI_FORMAT_MARKER
+        && read_u16_le_arr(@buf.bytes[..], 10) == |psi|::PSI_VOCAB_MARKER;
+    let dec_ok: bool = hdr_ok && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let enc2: bool = dec_ok && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let rt_ok: bool = enc2 && buf.len == len1 && hash_psi_buf(@buf) == h1;
+
+    // Negative twin A: corrupt magic byte ('M' -> 'X')
+    buf.bytes[6] = 88;
+    let neg_magic_ok: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_MAGIC;
+    buf.bytes[6] = 77;
+
+    // Negative twin B: stale FORMAT_MARKER = 314 (0x013A)
+    buf.bytes[8] = 58;
+    buf.bytes[9] = 1;
+    let neg_ver_ok: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_VERSION;
+
+    rt_ok && neg_magic_ok && neg_ver_ok
+}
+
+// --- Group 2: `.psi` Multi-Block Tag & Trailing Validation + Retired Tag Refusal ---
+
+machine test_group2_psi_tags_trailing(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
+    |psi|::reset_psi_module(@mutable pm);
+    let ok1: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm)
+        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let pos_ok: bool = ok1
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && pm.machine_count == 2
+        && pm.blk_count >= 3;
+
+    // Negative twin A: append 1 trailing byte -> PSI_ERR_TRAILING
+    let orig_len: u64 = buf.len;
+    buf.len = match orig_len < 65536 { true -> orig_len + 1, _ -> orig_len };
+    let neg_trail: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_TRAILING;
+    buf.len = orig_len;
+
+    // Negative twin B: retired op tags (51, 80) & retired terminator tags (1, 10) always reject
+    let neg_retired: bool = !|psi|::is_valid_psi_op_tag(51)
+        && !|psi|::is_valid_psi_op_tag(80)
+        && !|psi|::is_valid_psi_op_tag(87)
+        && !|psi|::is_valid_psi_term_tag(1)
+        && !|psi|::is_valid_psi_term_tag(10);
+
+    // Also mutate an op tag inside wire stream to retired tag 51 and verify decode rejects with PSI_ERR_UNKNOWN_TAG:
+    // Re-encode a minimal 1-op module where op_tag offset is deterministic:
+    let src_min: [u8; 27] = "machine main() -> u8 { 42 }";
+    |psi|::reset_psi_module(@mutable pm);
+    let _m_ok: bool = |index|::scan_file(@src_min[..], ts, prog)
+        && |lower|::lower_machine(@src_min[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 1;
+    let enc_min: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    // Header(12) + entry(9) + 4*u32(16) + m_cnt(4) + mid(8)+nid(4)+rty(4)+pcnt(4)+bcnt(4) + bid(8)+bpcnt(4)+ocnt(4)
+    // = 81 bytes to op0; inside op0: oid(8)+reach(1)+rtag(1)+vid(8)+rty(4)+qset(8) = 30 => op_tag at offset 111!
+    let tag_was_1: bool = enc_min && buf.len > 111 && buf.bytes[111] == 1;
+    buf.bytes[111] = 51; // Retired tag 51
+    let neg_wire_tag: bool = tag_was_1
+        && !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_UNKNOWN_TAG;
+
+    pos_ok && neg_trail && neg_retired && neg_wire_tag
+}
+
+// --- Group 3: `.psi` Limit, Truncation & Oversized Count Refusal ---
+
+machine test_group3_psi_limits(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    |psi|::reset_psi_module(@mutable pm);
+    let ok0: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 1;
+    let enc: bool = ok0 && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let orig_len: u64 = buf.len;
+    let pos_ok: bool = enc && |psi|::decode_psi_module(@mutable buf, orig_len, @mutable pm);
+
+    // Negative twin A: exceeds max_input_bytes -> PSI_ERR_LIMIT
+    let neg_lim: bool = orig_len > 1
+        && !|psi|::decode_psi_module(@mutable buf, orig_len - 1, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_LIMIT;
+
+    // Negative twin B: truncated payload -> PSI_ERR_TRUNCATED
+    buf.len = match orig_len > 8 { true -> orig_len - 4, _ -> 0 };
+    let neg_trunc: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_TRUNCATED;
+    buf.len = orig_len;
+
+    // Negative twin C: oversized machines count (999999 at offset 37) -> PSI_ERR_TRUNCATED before loop
+    buf.bytes[37] = 63; buf.bytes[38] = 66; buf.bytes[39] = 15; buf.bytes[40] = 0; // 999999 LE
+    let neg_cnt: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
+        && buf.err_code == |psi|::PSI_ERR_TRUNCATED;
+
+    pos_ok && neg_lim && neg_trunc && neg_cnt
+}
+
+// --- Group 4: `run_psi_module` Execution Agreement & Work-Budget Pause ---
+
+machine test_group4_psi_interpreter(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+    let src: [u8; 106] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { add(20, 22) }";
+    let r_pos: |psi|::PsiExecResult = |cli|::cli_run_source_psi(@src[..], 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
+    let pos_ok: bool = r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42;
+
+    // Negative twin: tiny work budget (2 steps) pauses instead of returning 0 or hanging
+    let r_neg: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 2, @mutable st);
+    let neg_ok: bool = r_neg.outcome == |psi|::PSI_OUTCOME_PAUSED && r_neg.steps_used == 2;
+
+    pos_ok && neg_ok
+}
+
+// --- Group 5: AArch64 Instruction Encoding, Fixups, `x18` Safety & Refusal ---
+
+machine check_no_x18_in_prologue_and_body(out: @|emit|::OutputBuffer) -> bool {
+    walk(out, 0, false)
+    machine walk(out: @|emit|::OutputBuffer, off: u64, saw_ret: bool) -> bool {
+        transition off <= 65532 && off + 4 <= out.len {
+            true -> step(out, off, saw_ret),
+            _ -> saw_ret
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, off: u64, saw_ret: bool) -> bool
+    requires off <= 65532 {
+        let w: u32 = read_u32_le_arr(@out.bytes[..], off);
+        let is_ret: bool = w == |a64|::enc_ret();
+        // Verify no movz/ldr/str/add/sub uses Rd == 18 (0x12) — x18 strictly reserved!
+        let op_top: u32 = (w >> 24) & 255;
+        let uses_x18_rd: bool = (op_top == 210 || op_top == 249 || op_top == 139 || op_top == 203) && ((w & 31) == 18);
+        transition uses_x18_rd {
+            true -> false,
+            _ -> walk(out, off + 4, saw_ret || is_ret)
+        }
+    }
+}
+
+machine test_group5_arm64_emit_fixups(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
+    let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
+    let pos_ok: bool = main_id == 2
+        && out.ok
+        && out.len >= 16
+        && (out.len & 3) == 0
+        && read_u32_le_arr(@out.bytes[..], 0) == |a64|::enc_stp_fp_lr_pre()
+        && check_no_x18_in_prologue_and_body(out);
+
+    // Negative twin A: `!cs.ok` refuses emission
+    cs.ok = false;
+    let neg_cs: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
+
+    // Negative twin B: unaligned / unemitted fixup fails closed in patch_arm64_fixups
+    |emit|::reset_output(out);
+    let _pf: bool = |a64|::push_a64_fixup(out, |a64|::FIXUP_A64_B19, 1, 1); // unaligned patch_pos = 1
+    let neg_fix: bool = !|a64|::patch_arm64_fixups(out);
+
+    pos_ok && neg_cs && neg_fix
+}
+
+// --- Group 6: `linux_arm64` ELF64 Emitter & Refusal ---
+
+machine test_group6_linux_arm64_elf(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable img: |elf_a64|::Elf64Arm64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_LINUX_ARM64, ts, prog, ir, cs, out);
+    let pos_ok: bool = main_id == 1
+        && |elf_a64|::emit_elf64_arm64(out, main_id, @mutable img)
+        && img.ok
+        && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[2] == 76 && img.bytes[3] == 70
+        && read_u16_le_arr(@img.bytes[..], 18) == |elf_a64|::EM_AARCH64
+        && read_u32_le_arr(@img.bytes[..], 112) == 65536
+        && read_u32_le_arr(@img.bytes[..], 124) == |a64|::enc_movz(|a64|::REG_X8, 94, 0)
+        && read_u32_le_arr(@img.bytes[..], 128) == |a64|::enc_svc(0);
+
+    // Negative twin A: unemitted decl_id -> false
+    let neg_decl: bool = !|elf_a64|::emit_elf64_arm64(out, 99, @mutable img) && !img.ok;
+
+    // Negative twin B: unaligned out.len -> false
+    let saved_len: u64 = out.len;
+    out.len = match saved_len > 1 { true -> saved_len - 1, _ -> 1 };
+    let neg_align: bool = !|elf_a64|::emit_elf64_arm64(out, main_id, @mutable img) && !img.ok;
+    out.len = saved_len;
+
+    pos_ok && neg_decl && neg_align
+}
+
+// --- Group 7: `macos_arm64` Mach-O 64-bit Emitter & Refusal ---
+
+machine test_group7_macos_arm64_macho(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable img: |macho_a64|::MachO64Arm64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_MACOS_ARM64, ts, prog, ir, cs, out);
+    let pos_ok: bool = main_id == 1
+        && |macho_a64|::emit_macho64_arm64(out, main_id, @mutable img)
+        && img.ok
+        && read_u32_le_arr(@img.bytes[..], 0) == |macho_a64|::MACHO_MAGIC_64
+        && read_u32_le_arr(@img.bytes[..], 4) == |macho_a64|::CPU_TYPE_ARM64
+        && read_u32_le_arr(@img.bytes[..], 488) == 2147483688 // LC_MAIN
+        && read_u32_le_arr(@img.bytes[..], 512) == 29         // LC_CODE_SIGNATURE
+        && read_u32_be_arr(@img.bytes[..], 65536) == 4208856256 // CS_SuperBlob 0xFADE0CC0
+        && read_u32_be_arr(@img.bytes[..], 65556) == 4208856066 // CS_CodeDirectory 0xFADE0C02
+        && read_u32_be_arr(@img.bytes[..], 65656) != 0;         // SHA-256 page 0 digest populated
+
+    // Negative twin: oversized code buffer (> 49136) -> false
+    let saved_len: u64 = out.len;
+    out.len = 50000;
+    let neg_big: bool = !|macho_a64|::emit_macho64_arm64(out, main_id, @mutable img) && !img.ok;
+    out.len = saved_len;
+
+    pos_ok && neg_big
+}
+
+// --- Group 8: `windows_arm64` PE32+ Emitter & Refusal ---
+
+machine test_group8_windows_arm64_pe(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable img: |pe_a64|::Pe64Arm64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
+    let pos_ok: bool = main_id == 1
+        && |pe_a64|::emit_pe64_arm64(out, main_id, @mutable img)
+        && img.ok
+        && img.bytes[0] == 77 && img.bytes[1] == 90           // "MZ"
+        && img.bytes[128] == 80 && img.bytes[129] == 69       // "PE"
+        && read_u16_le_arr(@img.bytes[..], 132) == |pe_a64|::IMAGE_FILE_MACHINE_ARM64
+        && read_u32_le_arr(@img.bytes[..], 520) == |a64|::enc_adrp(|a64|::REG_X16, 16)
+        && read_u32_le_arr(@img.bytes[..], 524) == |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, 88)
+        && read_u32_le_arr(@img.bytes[..], 528) == |a64|::enc_blr(|a64|::REG_X16)
+        && img.bytes[66184] == 75 && img.bytes[66185] == 69;  // "KE" of KERNEL32.dll
+
+    // Negative twin: missing main_decl_id -> false
+    let neg_decl: bool = !|pe_a64|::emit_pe64_arm64(out, 99, @mutable img) && !img.ok;
+
+    pos_ok && neg_decl
+}
+
+// --- Group 9: `build.omg` All-5-Target Parsing & CLI Dispatch + Refusals ---
+
+machine test_group9_build_and_cli(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable cfg: |cli|::BuildConfig;
+    let mutable prov: |arena|::ProviderTable;
+
+    // Positive: build.omg with all 5 hosted targets
+    let b_all: [u8; 353] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, entry); Build::bind(builder, linux_arm64::ProgramEntry, entry); Build::bind(builder, macos_arm64::ProgramEntry, entry); Build::bind(builder, windows_x86_64::ProgramEntry, entry); Build::bind(builder, windows_arm64::ProgramEntry, entry); }";
+    let p_all: bool = |cli|::parse_build_file(@b_all[..], ts, @mutable cfg, @mutable prov)
+        && cfg.ok
+        && cfg.bound_targets == 62
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_LINUX_X86_64) == 0
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_LINUX_ARM64) == 0
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_MACOS_ARM64) == 0
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_X86_64) == 0
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == 0;
+
+    // CLI parsing & dispatch positive checks
+    let cmd1: [u8; 13] = "check app.omg";
+    let cmd2: [u8; 32] = "run --target linux_arm64 app.omg";
+    let cmd3: [u8; 57] = "build --target windows_arm64 --emit-psi out.psi build.omg";
+    let r1: |cli|::CliRequest = |cli|::parse_cli_line(@cmd1[..], |cli|::TGT_WINDOWS_X86_64);
+    let r2: |cli|::CliRequest = |cli|::parse_cli_line(@cmd2[..], |cli|::TGT_WINDOWS_X86_64);
+    let r3: |cli|::CliRequest = |cli|::parse_cli_line(@cmd3[..], |cli|::TGT_WINDOWS_X86_64);
+    let src_ok: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let cli_pos: bool = r1.ok && r1.cmd == |cli|::CMD_CHECK
+        && r2.ok && r2.cmd == |cli|::CMD_RUN && r2.target == |cli|::TGT_LINUX_ARM64
+        && r3.ok && r3.cmd == |cli|::CMD_BUILD && r3.target == |cli|::TGT_WINDOWS_ARM64 && r3.emit_psi
+        && |cli|::cli_check_source(@src_ok[..], ts, prog, ir, cs)
+        && |cli|::cli_build_emit_code(@src_ok[..], r3.target, ts, prog, ir, cs, out) == 1;
+
+    // Negative twin A: unknown `--target solaris_sparc` -> CHK_BUILD_UNKNOWN_TARGET
+    let cmd_bad: [u8; 34] = "run --target solaris_sparc app.omg";
+    let r_bad: |cli|::CliRequest = |cli|::parse_cli_line(@cmd_bad[..], |cli|::TGT_WINDOWS_X86_64);
+    let neg_tgt: bool = !r_bad.ok && r_bad.err_code == |cli|::CHK_BUILD_UNKNOWN_TARGET;
+
+    // Negative twin B: duplicate ProgramEntry bind -> CHK_BUILD_DUP_ENTRY
+    let b_dup: [u8; 150] = "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_arm64::ProgramEntry, a); Build::bind(builder, linux_arm64::ProgramEntry, b); }";
+    let neg_dup: bool = !|cli|::parse_build_file(@b_dup[..], ts, @mutable cfg, @mutable prov)
+        && cfg.err_code == |cli|::CHK_BUILD_DUP_ENTRY;
+
+    // Negative twin C: missing ProgramEntry for selected target -> CHK_BUILD_MISSING_ENTRY
+    let b_one: [u8; 99] = "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, a); }";
+    let neg_miss: bool = |cli|::parse_build_file(@b_one[..], ts, @mutable cfg, @mutable prov)
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == |cli|::CHK_BUILD_MISSING_ENTRY;
+
+    p_all && cli_pos && neg_tgt && neg_dup && neg_miss
+}
+
+public machine run_all(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    test_group1_psi_header_roundtrip(ts, prog, ir, cs)
+        && test_group2_psi_tags_trailing(ts, prog, ir, cs)
+        && test_group3_psi_limits(ts, prog, ir, cs)
+        && test_group4_psi_interpreter(ts, prog, ir, cs)
+        && test_group5_arm64_emit_fixups(ts, prog, ir, cs, out)
+        && test_group6_linux_arm64_elf(ts, prog, ir, cs, out)
+        && test_group7_macos_arm64_macho(ts, prog, ir, cs, out)
+        && test_group8_windows_arm64_pe(ts, prog, ir, cs, out)
+        && test_group9_build_and_cli(ts, prog, ir, cs, out)
+}

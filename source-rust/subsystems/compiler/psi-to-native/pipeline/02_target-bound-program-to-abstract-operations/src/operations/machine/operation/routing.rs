@@ -691,10 +691,48 @@ pub(super) fn lower(
                         operation: operation.id,
                         reason: "owned transfer has no structural result",
                     })?;
+            let package_storage_type =
+                if let Some(field) = packages.projected_field(machine.id, operation.id) {
+                    if packages
+                        .field_type(machine.id, operation.id, field)
+                        .and_then(terminal_psi::StructuralFieldType::as_structural)
+                        != Some(result.structural_type)
+                    {
+                        return Err(LoweringError::InvalidOwnedValueTransfer {
+                            machine: machine.id,
+                            operation: operation.id,
+                            reason: "move result differs from its checked package projection",
+                        });
+                    }
+                    let signature = crate::operations::storage::borrowed_windows::source_signature(
+                        machine,
+                        source.place,
+                    )
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "move source has no retained signature",
+                    })?;
+                    let selected_type = terminal_semantics::runtime_structural_copy_type(
+                        structural_types.iter(),
+                        signature.structural_type,
+                        &source.path,
+                        Some(result.structural_type),
+                    )
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "move path does not select a readable declared field",
+                    })?;
+                    (selected_type != result.structural_type).then_some(selected_type)
+                } else {
+                    None
+                };
             Ok(AbstractOperation::MoveStructuralValue {
                 psi_operation: operation.id,
                 result: result.clone(),
                 source: source.clone(),
+                package_storage_type,
             })
         }
         OperationKind::DecomposeStructuralValue { subject } => {

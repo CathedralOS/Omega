@@ -1,6 +1,6 @@
 # Resolving names in parsed Omega source
 
-Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
+Start at [lib.rs](src/lib.rs) (`resolve`) and [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
 Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
 
@@ -11,8 +11,8 @@ Each dependent arrow declares a local symbol whose scope is its codomain. Mathem
 | What does a domain head test? | A qualified path retains its carrier and domain declarations. [Match resolution](src/names/bodies/expressions.rs) and [transition resolution](src/names/bodies/statements.rs) attach the same membership test to the saved subject before evaluating field tests or an authored guard. |
 | Why does this resolved body contain an extra local? | [Statement lowering](src/lowering/bodies/statement.rs) saves evaluations that source order requires to run once. Typing derives the type of each compiler-created temporary from the expression it stores. |
 | Who can supply this bodyless machine? | [Machine supply](src/lowering/machines/machine_supply.rs) authenticates compiler-provided signatures. [Machine token bindings](src/selections/machine_token_bindings.rs) checks the resolved operand shapes for token-bearing declarations. |
-| What runs, and in what order? | [Resolve declarations](src/resolver.rs), then [complete the requested machine bodies](src/deferred_bodies.rs). An appended source forest follows the same two operations. |
-| What does a build pay for up front? | [`resolve_deferred`](src/resolver.rs) indexes declarations. [`complete_machine_bodies`](src/deferred_bodies.rs) completes the requested owners and the dependencies they need. |
+| What runs, and in what order? | [`resolve`](src/lib.rs) indexes declarations (accepting `ResolutionRequest`, `EntryFileResolution`, or `ExtensionRequest`), then [complete the requested machine bodies](src/deferred_bodies.rs). An appended source forest follows the same two operations. |
+| What does a build pay for up front? | [`resolve`](src/lib.rs) indexes declarations. [`complete_machine_bodies`](src/deferred_bodies.rs) completes the requested owners and the dependencies they need. |
 | When does resolution run more than once? | Only when a call omits arguments that the callee's `requires` equations recover, such as `CompactBinary::packed_field` without `Element` and `N`. Both operations above go through [`resolve_completing_calls`](src/declarations/machine_equations.rs): the ordinary pass runs first and is kept when completion has nothing to rewrite or refuse. Otherwise the provisional loop resolves leniently, writes the recovered arguments into the syntax, and resolves again. |
 | Which declarations come from the toolchain library? | The [bundled declaration catalog](../../representations/source-files/bundled-declarations/src/lib.rs) supplies exact library bytes to the resolver after source admission establishes ownership. |
 | Which names are visible at this use? | [Lexical scopes](src/names/namespaces/scopes.rs), [qualified paths](src/names/namespaces/paths.rs), and [name resolution](src/names/namespaces/lookup.rs) query the [source symbol table](../../representations/symbol-resolved-trees/symbol-table/source_symbols.rs) against the captured package and file. |

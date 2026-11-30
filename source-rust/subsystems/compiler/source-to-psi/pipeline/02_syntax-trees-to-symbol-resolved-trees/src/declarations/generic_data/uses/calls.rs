@@ -3,16 +3,16 @@ use super::super::{
     ExpressionHandle, ExpressionNode, HashMap, HashSet, StatementNode, SyntaxTrees,
     TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::uses::{
+use crate::declarations::generic_data::uses::{
     ConstructorFrontier, collect_statement_expression_handles, named_type_name,
     relabel_data_literal_for_expected_type,
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 
-use crate::resolution::declarations::generic_data::Instantiation;
+use crate::declarations::generic_data::Instantiation;
 
-use crate::resolution::declarations::declaration_selection;
+use crate::declarations::declaration_selection;
 
 /*
     Closed callable signatures provide exact contextual types without inferring
@@ -22,7 +22,7 @@ use crate::resolution::declarations::declaration_selection;
     binding receiver names one exact nominal owner. Computed, chained, and
     dynamic receiver selection remains resolver-owned and fails closed here.
 */
-pub(in crate::resolution::declarations::generic_data) fn relabel_closed_data_uses_in_exact_calls_and_returns(
+pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_calls_and_returns(
     syntax: &mut SyntaxTrees,
     instances: &[Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -185,7 +185,7 @@ pub(in crate::resolution::declarations::generic_data) fn relabel_closed_data_use
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn exact_expression_receiver_owner(
+pub(in crate::declarations::generic_data) fn exact_expression_receiver_owner(
     syntax: &SyntaxTrees,
     receiver: ExpressionHandle,
     local_owner_types: &HashMap<String, String>,
@@ -211,7 +211,7 @@ pub(in crate::resolution::declarations::generic_data) fn exact_expression_receiv
     overload signatures look different. Unsupported or expression-bearing
     details fail closed rather than broadening contextual inference.
 */
-pub(in crate::resolution::declarations::generic_data) fn call_context_parameter_types_agree(
+pub(in crate::declarations::generic_data) fn call_context_parameter_types_agree(
     syntax: &SyntaxTrees,
     left: &[TypeReferenceHandle],
     right: &[TypeReferenceHandle],
@@ -223,7 +223,7 @@ pub(in crate::resolution::declarations::generic_data) fn call_context_parameter_
             .all(|(left, right)| call_context_types_agree(syntax, *left, *right))
 }
 
-pub(in crate::resolution::declarations::generic_data) fn call_context_types_agree(
+pub(in crate::declarations::generic_data) fn call_context_types_agree(
     syntax: &SyntaxTrees,
     left: TypeReferenceHandle,
     right: TypeReferenceHandle,

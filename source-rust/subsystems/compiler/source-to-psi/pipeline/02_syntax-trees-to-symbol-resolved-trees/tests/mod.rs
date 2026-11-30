@@ -30,7 +30,7 @@ let zero(x: u8): bool = observed(x);
 proposition required(x: u8) = zero(x);
 machine caller(x: u8) requires required(x) {}
 machine unused(x: u8) -> bool { x == 1u8 }";
-    let frontier = super::resolve_deferred(source_request(source)).unwrap();
+    let frontier = crate::resolver::resolve_deferred(source_request(source)).unwrap();
     let trees = frontier.trees();
     let symbol = |name| {
         trees
@@ -58,7 +58,7 @@ fn computed_measures_require_one_subject_and_a_result_type() {
         "measure Counter::Rank lexicographic { value }",
     ] {
         let source = format!("{owner} {declaration}");
-        let trees = super::resolve(source_request(&source))
+        let trees = crate::resolver::resolve_complete(source_request(&source))
             .unwrap_or_else(|diagnostics| panic!("{declaration}: {diagnostics:?}"));
         assert_eq!(trees.roots.measures.len(), 1);
     }
@@ -69,16 +69,23 @@ fn computed_measures_require_one_subject_and_a_result_type() {
         "measure Counter::Rank(subject: Counter) { 0 }",
     ] {
         let source = format!("{owner} {declaration}");
-        let diagnostics = match super::resolve(source_request(&source)) {
+        let diagnostics = match crate::resolver::resolve_complete(source_request(&source)) {
             Err(diagnostics) => diagnostics,
             Ok(_) => panic!("resolver accepted {declaration}"),
         };
-        assert!(
-            diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.message.contains("computed measure")),
-            "{declaration}: {diagnostics:?}"
-        );
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::InvalidComputedMeasure,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!("{declaration}: expected InvalidComputedMeasure, got {diagnostics:?}")
+            });
+        let span = diagnostic.source_span.expect("measure name span").span;
+        assert_eq!(&source[span.start..span.end], "Rank");
     }
 }
 
@@ -89,7 +96,7 @@ fn definition_result_arguments(
 ) -> (Vec<symbols::SymbolHandle>, Vec<symbols::SymbolHandle>) {
     use crate::source_resolved::mathematical::MathematicalType;
     use crate::source_resolved::types::TypeReference;
-    let trees = super::resolve(source_request(source))
+    let trees = crate::resolver::resolve_complete(source_request(source))
         .unwrap_or_else(|diagnostics| panic!("{source}: {diagnostics:?}"));
     let declarations = &trees.tables.declarations;
     let definition = trees

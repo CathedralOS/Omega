@@ -2,10 +2,10 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::SymbolKind;
 
-use crate::resolution::names::top_level::next_child_of_kind;
+use crate::names::top_level::next_child_of_kind;
 use crate::source_resolved::proposition::PropositionBinderKind;
 
-pub(in crate::resolution::names) fn assign_proposition_symbols(
+pub(in crate::names) fn assign_proposition_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {

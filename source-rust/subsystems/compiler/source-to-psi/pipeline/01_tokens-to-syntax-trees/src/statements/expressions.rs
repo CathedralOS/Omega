@@ -15,7 +15,8 @@ pub(crate) fn reject_retired_root_receiver(
         && matches!(syntax_trees.expressions.expression(call.receiver),
             ExpressionNode::Member(member) if member.member.as_str(syntax_trees) == "roots")
     {
-        return Err(crate::ParseError::at_source_span(
+        return Err(crate::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
             "receiver-style root binding is retired; use Build::bind(builder, slot, entry)",
             call.target.source_span(),
         ));

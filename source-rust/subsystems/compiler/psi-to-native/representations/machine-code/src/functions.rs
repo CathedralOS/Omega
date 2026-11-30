@@ -29,17 +29,6 @@ use crate::{
     TargetFrameProtocolEncodingPlan,
 };
 
-pub mod exit_contract {
-    pub use super::{
-        WholeFunctionCrashEvidence, WholeFunctionEntryAssumption, WholeFunctionExitContract,
-        WholeFunctionExitEvidence, WholeFunctionExitLayoutCustody, WholeFunctionExitPolicy,
-        WholeFunctionFrameDisposition, WholeFunctionHardeningPolicy,
-        WholeFunctionProcessExitEvidence, WholeFunctionReturnEvidence,
-        WholeFunctionReturnFragmentEvidence, WholeFunctionReturnMechanism,
-        WholeFunctionReturnValueEvidence,
-    };
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WholeFunctionExitPolicy {
     SystemVAMD64FramelessLeafV1,

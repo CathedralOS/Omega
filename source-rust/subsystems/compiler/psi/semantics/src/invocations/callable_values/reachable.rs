@@ -1,0 +1,545 @@
+//! Bind symbolic code inputs through actual invocations reached from entry.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use super::*;
+
+/// Admitted callback/interrupt entries bound to their exact registrar occurrence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableInvocationRoot {
+    pub caller: MachineId,
+    pub operation: OperationId,
+    pub entries: Vec<MachineId>,
+}
+
+pub type CallableInvocationRoots = Vec<CallableInvocationRoot>;
+
+impl CallableValueProgram<'_> {
+    /// A missing summary row is allowed only for an authenticated source
+    /// occurrence whose control-flow position cannot be reached from entry.
+    pub fn checked_operation<'summary>(
+        &self,
+        summary: &'summary ReachableCallableInvocations,
+        caller: MachineId,
+        operation: OperationId,
+    ) -> CallableValueResult<Option<&'summary ReachableCallableInvocation>> {
+        self.view().checked_operation(summary, caller, operation)
+    }
+}
+
+impl CallableValueView<'_> {
+    /// `CallableValueProgram::checked_operation` with this view's bindings.
+    pub fn checked_operation<'summary>(
+        &self,
+        summary: &'summary ReachableCallableInvocations,
+        caller: MachineId,
+        operation: OperationId,
+    ) -> CallableValueResult<Option<&'summary ReachableCallableInvocation>> {
+        let site = CallableInvocationSite::Invocation(InvocationSite::Operation(operation));
+        let source = self.bound(self.body(caller)?.invocation(site)?)?;
+        self.validate_occurrence(caller, &source)?;
+        if summary.reached_machines.binary_search(&caller).is_err() {
+            return Err("callable summary has no established caller entry");
+        }
+        if let Some(reached) = summary.site(caller, site) {
+            if reached.invocation != *source {
+                return Err("callable summary changed its exact source occurrence");
+            }
+            return Ok(Some(reached));
+        }
+        let flow = self.flow(caller)?;
+        let reach = crate::descriptors::descriptor_results::payload_reachability::predecessors(
+            flow,
+            source.position,
+        )
+        .ok_or("callable source occurrence has unresolved control flow")?;
+        if reach.contains(flow.entry) {
+            return Err("callable summary lost a reached source occurrence");
+        }
+        Ok(None)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ReachedEdge {
+    caller: MachineId,
+    site: CallableInvocationSite,
+    callee: MachineId,
+}
+
+struct ReachedSolver<'a, 'program> {
+    program: CallableValueView<'program>,
+    invocations: Vec<ReachableCallableInvocation>,
+    invocation_index: BTreeMap<(MachineId, CallableInvocationSite), usize>,
+    dynamic_sites: Vec<usize>,
+    incoming_edges: Vec<Vec<(MachineId, CallableInvocationSite)>>,
+    seen_edges: BTreeSet<ReachedEdge>,
+    reached_mask: Vec<bool>,
+    roots_mask: Vec<bool>,
+    machine_queue: VecDeque<MachineId>,
+    inputs: Vec<(CallableFormalInput, CallableValuePossibilities)>,
+    queries: BTreeMap<CallableValueQuery, CallableValuePossibilities>,
+    bound_roots: &'a CallableInvocationRoots,
+}
+
+impl ReachedSolver<'_, '_> {
+    fn machine_index(&self, machine: MachineId) -> CallableValueResult<usize> {
+        self.program
+            .bodies
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .map_err(|_| "callable provenance has no exact machine body")
+    }
+
+    fn mark_reached(&mut self, machine: MachineId) -> CallableValueResult<bool> {
+        let index = self.machine_index(machine)?;
+        if self.reached_mask[index] {
+            return Ok(false);
+        }
+        self.reached_mask[index] = true;
+        self.machine_queue.push_back(machine);
+        Ok(true)
+    }
+
+    fn mark_root(&mut self, machine: MachineId) -> CallableValueResult<bool> {
+        let index = self.machine_index(machine)?;
+        if self.roots_mask[index] {
+            return Ok(false);
+        }
+        self.roots_mask[index] = true;
+        Ok(true)
+    }
+
+    fn raw(
+        &mut self,
+        query: CallableValueQuery,
+    ) -> CallableValueResult<CallableValuePossibilities> {
+        if let Some(cached) = self.queries.get(&query) {
+            return Ok(cached.clone());
+        }
+        let (mut value, inputs) = resolve_reached_value(self.program, query.clone(), &self.inputs)?;
+        for input in inputs {
+            let values = self.input(input.clone())?;
+            if input_position(&self.inputs, &input).is_err()
+                && !values.unresolved_ceilings.is_empty()
+            {
+                value.join(CallableValuePossibilities::ceiling(query.contract()));
+            }
+        }
+        self.queries.insert(query, value.clone());
+        Ok(value)
+    }
+
+    fn input(
+        &mut self,
+        input: CallableFormalInput,
+    ) -> CallableValueResult<CallableValuePossibilities> {
+        let position = match input_position(&self.inputs, &input) {
+            Ok(position) => return Ok(self.inputs[position].1.clone()),
+            Err(position) => position,
+        };
+        if let CallableParameter::Structural { position, path } = &input.parameter
+            && self.inputs.iter().any(|(previous, _)| {
+                matches!(&previous.parameter,
+                    CallableParameter::Structural { position: p, path: previous_path }
+                    if previous.machine == input.machine && previous.contract == input.contract
+                        && p == position && previous_path.len() < path.len()
+                        && path.ends_with(previous_path))
+            })
+        {
+            // An unbounded recursive projection does not create an eligible
+            // target roster. Its authored callable contract remains the ceiling.
+            return Ok(CallableValuePossibilities::ceiling(input.contract));
+        }
+        let mut value = CallableValuePossibilities::default();
+        let machine_idx = self.machine_index(input.machine)?;
+        if self.roots_mask[machine_idx] {
+            insert_ordered(&mut value.inputs, input.clone());
+        }
+        self.inputs.insert(position, (input, value.clone()));
+        Ok(value)
+    }
+
+    fn expand(
+        &mut self,
+        mut values: CallableValuePossibilities,
+    ) -> CallableValueResult<CallableValuePossibilities> {
+        let inputs = std::mem::take(&mut values.inputs);
+        for input in inputs {
+            values.join(self.input(input)?);
+        }
+        Ok(values)
+    }
+
+    fn call_sites(&self, machine: MachineId) -> CallableValueResult<Vec<CallableInvocation>> {
+        let body = self.program.body(machine)?;
+        let flow = self.program.flow(machine)?;
+        let mut sites = Vec::new();
+        let mut operations = Vec::new();
+        let mut incoming = None;
+        for occurrence in &body.invocations {
+            let site = occurrence.site;
+            let position = occurrence.position;
+            if !flow.flow.contains_key(&position) {
+                return Err("reached callable invocation has a stale control-flow position");
+            }
+            let incoming_flow = match &mut incoming {
+                Some(built) => built,
+                None => {
+                    let built =
+                        crate::descriptors::descriptor_results::payload_reachability::incoming_flow(
+                            &flow.flow,
+                        )
+                        .ok_or("reached callable invocation has unresolved incoming control flow")?;
+                    incoming.insert(built)
+                }
+            };
+            let reach = crate::descriptors::descriptor_results::payload_reachability::predecessors_with_incoming(
+                flow,
+                incoming_flow,
+                position,
+            )
+            .ok_or("reached callable invocation has unresolved incoming control flow")?;
+            if !reach.contains(flow.entry) {
+                continue;
+            }
+            let invocation = self.program.bound(body.invocation(site)?)?.into_owned();
+            if let Some(ordinal) = invocation.successor {
+                let successor = flow
+                    .flow
+                    .get(&position)
+                    .and_then(|step| step.successors.get(ordinal))
+                    .ok_or("callable cleanup lost its exact successor edge")?;
+                let edge_reach =
+                    crate::descriptors::descriptor_results::payload_reachability::predecessors_with_incoming(
+                        flow,
+                        incoming_flow,
+                        successor.target,
+                    )
+                    .ok_or("callable cleanup edge has unresolved control flow")?;
+                if !edge_reach.includes_edge(position, ordinal) {
+                    continue;
+                }
+            }
+            if let Some(operation) = invocation.operation
+                && !insert_ordered(&mut operations, operation)
+            {
+                return Err("reached callable invocations have ambiguous operation identities");
+            }
+            self.program.validate_occurrence(machine, &invocation)?;
+            sites.push(invocation);
+        }
+        Ok(sites)
+    }
+
+    fn evaluate_site(
+        &mut self,
+        caller: MachineId,
+        invocation: &CallableInvocation,
+    ) -> CallableValueResult<ReachedCallableTarget> {
+        match invocation.target {
+            CallableInvocationTarget::Machine(machine) => {
+                self.program.validate_actuals(caller, machine, invocation)?;
+                Ok(ReachedCallableTarget::Declaration(machine))
+            }
+            CallableInvocationTarget::Value(value, contract) => {
+                let query = self.program.scalar_query(caller, value, contract)?;
+                let values = self.raw(query)?;
+                Ok(ReachedCallableTarget::Callable(self.expand(values)?))
+            }
+            CallableInvocationTarget::Opaque => Ok(ReachedCallableTarget::Opaque),
+        }
+    }
+
+    fn selected_machines(
+        &self,
+        caller: MachineId,
+        invocation: &CallableInvocation,
+        target: &ReachedCallableTarget,
+    ) -> CallableValueResult<Vec<MachineId>> {
+        match target {
+            ReachedCallableTarget::Declaration(machine) => Ok(vec![*machine]),
+            ReachedCallableTarget::Callable(values) => {
+                let CallableInvocationTarget::Value(_, contract) = invocation.target else {
+                    return Err("reached callable selection lost its evaluated callee contract");
+                };
+                let mut machines = Vec::with_capacity(values.descriptors.len());
+                for id in &values.descriptors {
+                    let descriptor = self
+                        .program
+                        .catalog
+                        .descriptor(*id)
+                        .ok_or("reached callable descriptor is absent or stale")?;
+                    if descriptor.contract != contract
+                        && !self
+                            .program
+                            .body(caller)?
+                            .package_sites
+                            .admits_descriptor(invocation, descriptor.contract)
+                    {
+                        return Err("reached callable descriptor changes its evaluated contract");
+                    }
+                    self.program
+                        .validate_actuals(caller, descriptor.machine, invocation)?;
+                    insert_ordered(&mut machines, descriptor.machine);
+                }
+                Ok(machines)
+            }
+            ReachedCallableTarget::Opaque => Ok(Vec::new()),
+        }
+    }
+
+    fn retain_site(
+        &mut self,
+        caller: MachineId,
+        invocation: CallableInvocation,
+        target: ReachedCallableTarget,
+    ) -> CallableValueResult<(usize, bool)> {
+        let key = (caller, invocation.site);
+        let (position, is_new, mut changed) =
+            if let Some(&position) = self.invocation_index.get(&key) {
+                let row = &mut self.invocations[position];
+                if row.invocation != invocation {
+                    return Err("reached callable occurrence changed during its fixed point");
+                }
+                let changed = match (&mut row.target, target) {
+                    (
+                        ReachedCallableTarget::Callable(previous),
+                        ReachedCallableTarget::Callable(values),
+                    ) => previous.join(values),
+                    (previous, current) if *previous == current => false,
+                    _ => return Err("reached callable occurrence changed its target kind"),
+                };
+                (position, false, changed)
+            } else {
+                let position = self.invocations.len();
+                self.invocations.push(ReachableCallableInvocation {
+                    caller,
+                    invocation: invocation.clone(),
+                    target,
+                    selected_machines: Vec::new(),
+                });
+                self.invocation_index.insert(key, position);
+                (position, true, true)
+            };
+        if !is_new && !changed {
+            return Ok((position, false));
+        }
+        let machines =
+            self.selected_machines(caller, &invocation, &self.invocations[position].target)?;
+        for callee in machines {
+            changed |= insert_ordered(&mut self.invocations[position].selected_machines, callee);
+            if self.seen_edges.insert(ReachedEdge {
+                caller,
+                site: invocation.site,
+                callee,
+            }) {
+                let callee_idx = self.machine_index(callee)?;
+                self.incoming_edges[callee_idx].push((caller, invocation.site));
+                changed = true;
+            }
+            changed |= self.mark_reached(callee)?;
+        }
+        if let Some(operation) = invocation.operation
+            && let Ok(index) = self
+                .bound_roots
+                .binary_search_by_key(&(caller, operation), |row| (row.caller, row.operation))
+        {
+            for root in &self.bound_roots[index].entries {
+                changed |= self.mark_root(*root)?;
+                changed |= self.mark_reached(*root)?;
+            }
+        }
+        Ok((position, changed))
+    }
+
+    fn update_input(&mut self, input: &CallableFormalInput) -> CallableValueResult<bool> {
+        let mut result = CallableValuePossibilities::default();
+        let callee_idx = self.machine_index(input.machine)?;
+        if self.roots_mask[callee_idx] {
+            insert_ordered(&mut result.inputs, input.clone());
+        }
+        let incoming = self.incoming_edges[callee_idx].clone();
+        for (caller, site) in incoming {
+            let &inv_idx = self
+                .invocation_index
+                .get(&(caller, site))
+                .ok_or("reached callable input lost its actual invocation")?;
+            let invocation = self.invocations[inv_idx].invocation.clone();
+            self.program
+                .validate_actuals(caller, input.machine, &invocation)?;
+            let actual = self.program.input_actual(input, caller, &invocation)?;
+            let values = match actual {
+                CallableActualValue::Value(query) => self.raw(query)?,
+                CallableActualValue::Ceiling(contract) => {
+                    CallableValuePossibilities::ceiling(contract)
+                }
+            };
+            result.join(self.expand(values)?);
+        }
+        let position = input_position(&self.inputs, input)
+            .map_err(|_| "reached callable input lost its fixed-point row")?;
+        Ok(self.inputs[position].1.join(result))
+    }
+}
+
+/// Summarize calls executable from the supplied authoritative entry roots.
+/// Constructed descriptors retain code but never add invocation roots.
+pub fn reachable_callable_invocations<'p>(
+    program: impl Into<CallableValueView<'p>>,
+    roots: impl IntoIterator<Item = MachineId>,
+) -> CallableValueResult<ReachableCallableInvocations> {
+    reachable_callable_invocations_with_roots(program, roots, &CallableInvocationRoots::new())
+}
+
+pub fn reachable_callable_invocations_with_roots<'p>(
+    program: impl Into<CallableValueView<'p>>,
+    roots: impl IntoIterator<Item = MachineId>,
+    bound_roots: &CallableInvocationRoots,
+) -> CallableValueResult<ReachableCallableInvocations> {
+    let program = program.into();
+    let mut roots = roots.into_iter().collect::<Vec<_>>();
+    roots.sort_unstable();
+    roots.dedup();
+    if roots.is_empty() {
+        return Err("reachable callable analysis requires an authoritative entry root");
+    }
+    for root in &roots {
+        program.body(*root)?;
+        program.flow(*root)?;
+    }
+    if bound_roots
+        .windows(2)
+        .any(|pair| (pair[0].caller, pair[0].operation) >= (pair[1].caller, pair[1].operation))
+    {
+        return Err("callable entry roots have repeated or unordered registrar occurrences");
+    }
+    for root in bound_roots {
+        let (owner, operation, entries) = (root.caller, root.operation, &root.entries);
+        if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err("callable entry roots repeat or reorder selected entries");
+        }
+        let body = program.body(owner)?;
+        let mut occurrences = body
+            .invocations
+            .iter()
+            .filter_map(|row| row.value.as_ref().ok())
+            .filter(|call| call.operation == Some(operation));
+        let occurrence = occurrences
+            .next()
+            .ok_or("callable entry root has no exact registrar invocation")?;
+        if occurrences.next().is_some() || occurrence.boundary.is_none() {
+            return Err("callable entry root has an ambiguous or non-boundary registrar");
+        }
+        let occurrence = program.bound(occurrence)?;
+        program.validate_occurrence(owner, &occurrence)?;
+        for entry in entries {
+            program.body(*entry)?;
+            program.flow(*entry)?;
+        }
+    }
+    let body_count = program.bodies.len();
+    let mut solver = ReachedSolver {
+        program,
+        invocations: Vec::new(),
+        invocation_index: BTreeMap::new(),
+        dynamic_sites: Vec::new(),
+        incoming_edges: vec![Vec::new(); body_count],
+        seen_edges: BTreeSet::new(),
+        reached_mask: vec![false; body_count],
+        roots_mask: vec![false; body_count],
+        machine_queue: VecDeque::new(),
+        inputs: Vec::new(),
+        queries: BTreeMap::new(),
+        bound_roots,
+    };
+    for root in roots {
+        solver.mark_root(root)?;
+        solver.mark_reached(root)?;
+    }
+    loop {
+        solver.queries.clear();
+        let input_count = solver.inputs.len();
+        let mut changed = false;
+        while let Some(machine) = solver.machine_queue.pop_front() {
+            for invocation in solver.call_sites(machine)? {
+                let is_dynamic = matches!(invocation.target, CallableInvocationTarget::Value(_, _));
+                let target = solver.evaluate_site(machine, &invocation)?;
+                let (inv_idx, site_changed) = solver.retain_site(machine, invocation, target)?;
+                changed |= site_changed;
+                if is_dynamic {
+                    solver.dynamic_sites.push(inv_idx);
+                }
+            }
+        }
+        if !solver.dynamic_sites.is_empty() && !solver.inputs.is_empty() {
+            for idx in 0..solver.dynamic_sites.len() {
+                let inv_idx = solver.dynamic_sites[idx];
+                let caller = solver.invocations[inv_idx].caller;
+                let invocation = solver.invocations[inv_idx].invocation.clone();
+                let target = solver.evaluate_site(caller, &invocation)?;
+                let (_, site_changed) = solver.retain_site(caller, invocation, target)?;
+                changed |= site_changed;
+            }
+        }
+        if !solver.inputs.is_empty() {
+            let inputs = solver
+                .inputs
+                .iter()
+                .map(|(input, _)| input.clone())
+                .collect::<Vec<_>>();
+            for input in inputs {
+                changed |= solver.update_input(&input)?;
+            }
+        }
+        if changed || input_count != solver.inputs.len() || !solver.machine_queue.is_empty() {
+            continue;
+        }
+        let bottoms = solver
+            .inputs
+            .iter()
+            .filter(|(_, value)| value.is_bottom())
+            .map(|(input, _)| input.clone())
+            .collect::<Vec<_>>();
+        if !bottoms.is_empty() {
+            for input in bottoms {
+                let position = input_position(&solver.inputs, &input)
+                    .map_err(|_| "reached callable cycle lost its input row")?;
+                solver.inputs[position]
+                    .1
+                    .join(CallableValuePossibilities::ceiling(input.contract));
+            }
+            continue;
+        }
+        break;
+    }
+    let mut invocations = solver.invocations;
+    invocations.sort_unstable_by_key(|row| (row.caller, row.invocation.site));
+    for row in invocations.iter_mut() {
+        if let ReachedCallableTarget::Callable(values) = &mut row.target {
+            let CallableInvocationTarget::Value(_, contract) = row.invocation.target else {
+                return Err("reached callable result lost its exact contract");
+            };
+            if values.is_bottom() || !values.inputs.is_empty() {
+                insert_ordered(&mut values.unresolved_ceilings, contract);
+            }
+        }
+    }
+    let reached_machines = program
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (id, _))| solver.reached_mask[idx].then_some(*id))
+        .collect();
+    let roots = program
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (id, _))| solver.roots_mask[idx].then_some(*id))
+        .collect();
+    Ok(ReachableCallableInvocations {
+        roots,
+        reached_machines,
+        invocations,
+        inputs: solver.inputs,
+    })
+}

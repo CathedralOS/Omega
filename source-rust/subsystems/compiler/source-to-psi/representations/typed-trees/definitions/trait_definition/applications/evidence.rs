@@ -216,10 +216,9 @@ impl TypedTrees {
                 return Err("static record receiver has stale actual operand custody".into());
             }
             let operand = self.static_operand_from_type_reference(reference)?;
-            let actual = self
-                .conformance_by_symbol(operand.symbol)
-                .and_then(|value| AppliedTraitScope::from_conformance(self, value))
-                .ok_or("static record receiver has no exact supplying record schema")?;
+            let (_, actual, _) = self
+                .resolve_static_record_target(operand.symbol, &root, true)
+                .map_err(|_| "static record receiver has no exact supplying record schema")?;
             if !root.same_application(self, &actual)
                 || !declared.application.declaration.symbol.is_valid()
             {

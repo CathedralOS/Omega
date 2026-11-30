@@ -34,9 +34,9 @@
     declaration selections even when their tokens came from the same default.
 */
 
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use std::collections::{HashMap, HashSet};

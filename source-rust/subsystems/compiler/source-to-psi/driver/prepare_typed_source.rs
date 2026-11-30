@@ -5,11 +5,10 @@
 use crate::driver::judge_lowered_source::{FrozenSource, JudgedSource, SettledSource};
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
 use diagnostics::Diagnostic;
+use prepared_source::EntryApplication;
 use provider_choice_inputs::ProviderSelection;
 use std::sync::Arc;
-use typed_trees_to_prepared_typed_trees::{
-    EntryApplication, SelectedDeclaration, SelectedProvider,
-};
+use typed_trees_to_prepared_typed_trees::{SelectedDeclaration, SelectedProvider};
 
 /// The deployment rows, authored overrides and package defaults for an interpreted invocation.
 #[derive(Clone, Copy, Default)]

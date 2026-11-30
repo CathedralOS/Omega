@@ -1,14 +1,14 @@
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{JoinedPath, SymbolTable};
+use crate::tables::resolved_declarations;
 use arena::{Arena, Handle, HandleSpan};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::{
+use crate::names::lookup::{
     diagnostic_path_source_span, top_level_symbol_for_source, top_level_type_symbol_for_source,
 };
-use crate::resolution::names::scopes::evidence_type_parameters;
-use crate::resolution::names::targets::resolve_free_machine_entry_state_symbol;
+use crate::names::scopes::evidence_type_parameters;
+use crate::names::targets::resolve_free_machine_entry_state_symbol;
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::data::TypeParameterKind;
@@ -29,7 +29,7 @@ use std::mem::take;
     their identity. Completed bodies append these rows after header assignment;
     the retained prefix must not be rebound under an extension's namespace.
 */
-pub(in crate::resolution::names) fn assign_generic_application_origin_symbols(
+pub(in crate::names) fn assign_generic_application_origin_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     frontier: usize,
@@ -91,7 +91,7 @@ fn trait_parameter_slots(
 pub(crate) fn assign_nominal_machine_requirement_arguments(
     program: &mut SymbolResolvedTrees,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    use crate::resolution::names::scopes::{DeclarationTypeScopes, declaration_type_scope};
+    use crate::names::scopes::{DeclarationTypeScopes, declaration_type_scope};
     use crate::source_resolved::data::{
         MachineParameterContract, TypeParameter, TypeParameterKind,
     };
@@ -223,10 +223,10 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     Ok(())
 }
 
-pub(in crate::resolution::names) fn assign_type_reference_symbols(
+pub(in crate::names) fn assign_type_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
-    openings: &mut crate::resolution::names::runtime_callable_types::CallableOpenings,
+    openings: &mut crate::names::runtime_callable_types::CallableOpenings,
 ) {
     let cleanup_entries = program
         .machines
@@ -291,7 +291,7 @@ pub(in crate::resolution::names) fn assign_type_reference_symbols(
                     &type_parameters,
                     selection,
                 );
-                crate::resolution::names::targets::assign_static_argument_symbols(
+                crate::names::targets::assign_static_argument_symbols(
                     symbols,
                     declaration_symbol,
                     &type_parameters,
@@ -467,7 +467,7 @@ pub(in crate::resolution::names) fn assign_type_reference_symbols(
                 &type_parameters,
                 selection,
             );
-            crate::resolution::names::targets::assign_static_argument_symbols(
+            crate::names::targets::assign_static_argument_symbols(
                 symbols,
                 domain.symbol,
                 &type_parameters,
@@ -631,7 +631,7 @@ pub(in crate::resolution::names) fn assign_type_reference_symbols(
     conformance-bound argument list: look up the bound trait in the slot
     tables, then delegate each kind to its argument walker.
 */
-pub(in crate::resolution::names) fn assign_trait_bound_slot_argument_symbols(
+pub(in crate::names) fn assign_trait_bound_slot_argument_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
@@ -679,7 +679,7 @@ pub(in crate::resolution::names) fn assign_trait_bound_slot_argument_symbols(
     Lexical binders shadow global declarations even when their kind is wrong,
     so checking diagnoses the selected binder rather than admitting a fallback.
 */
-pub(in crate::resolution::names) fn assign_trait_implementation_argument_symbols(
+pub(in crate::names) fn assign_trait_implementation_argument_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
@@ -725,7 +725,7 @@ pub(in crate::resolution::names) fn assign_trait_implementation_argument_symbols
     }
 }
 
-pub(in crate::resolution::names) fn assign_machine_declaration_identity_argument_symbols(
+pub(in crate::names) fn assign_machine_declaration_identity_argument_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
@@ -773,7 +773,7 @@ pub(in crate::resolution::names) fn assign_machine_declaration_identity_argument
     }
 }
 
-pub(in crate::resolution::names) fn assign_proposition_family_argument_symbols(
+pub(in crate::names) fn assign_proposition_family_argument_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
@@ -794,7 +794,7 @@ pub(in crate::resolution::names) fn assign_proposition_family_argument_symbols(
         if let TypeReference::Generic(generic) = argument {
             let storage = &mut generic.storage;
             if !storage.base_symbol.is_valid() {
-                storage.base_symbol = crate::resolution::names::lookup::top_level_symbol_for_source(
+                storage.base_symbol = crate::names::lookup::top_level_symbol_for_source(
                     symbols,
                     SymbolKind::Proposition,
                     &storage.base_name,
@@ -813,7 +813,7 @@ pub(in crate::resolution::names) fn assign_proposition_family_argument_symbols(
         *symbol = if local.is_valid() {
             local
         } else {
-            crate::resolution::names::lookup::top_level_symbol_for_source(
+            crate::names::lookup::top_level_symbol_for_source(
                 symbols,
                 SymbolKind::Proposition,
                 name,
@@ -822,7 +822,7 @@ pub(in crate::resolution::names) fn assign_proposition_family_argument_symbols(
     }
 }
 
-pub(in crate::resolution::names) fn assign_type_reference_symbol_with_locals_and_constraints(
+pub(in crate::names) fn assign_type_reference_symbol_with_locals_and_constraints(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<TypeConstraint>,
@@ -855,7 +855,7 @@ fn assign_type_reference_symbol_with_context(
     );
 }
 
-pub(in crate::resolution::names) fn assign_type_reference_with_definitions(
+pub(in crate::names) fn assign_type_reference_with_definitions(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
@@ -888,12 +888,12 @@ pub(in crate::resolution::names) fn assign_type_reference_with_definitions(
                     continue;
                 };
                 if domain.receiving_application.is_valid() {
-                    let selected = crate::resolution::names::lookup::top_level_symbol_for_source(
+                    let selected = crate::names::lookup::top_level_symbol_for_source(
                         symbols,
                         SymbolKind::Domain,
                         &domain.name,
                     );
-                    crate::resolution::constants::bind_receiving_application(
+                    crate::constants::bind_receiving_application(
                         child_type_references,
                         domain.receiving_application,
                         &domain.name,
@@ -959,7 +959,7 @@ pub(in crate::resolution::names) fn assign_type_reference_with_definitions(
                     resolve_type_symbol(symbols, local_type_parameters, &generic.base_name)
                 };
             if !generic.supplied_operand_owner.is_valid() {
-                crate::resolution::constants::bind_receiving_application(
+                crate::constants::bind_receiving_application(
                     child_type_references,
                     generic.receiving_application,
                     &generic.base_name,
@@ -1125,7 +1125,7 @@ fn assign_type_arguments_with_definitions(
     }
 }
 
-pub(in crate::resolution::names) fn assign_type_reference_argument_symbols_with_constraints(
+pub(in crate::names) fn assign_type_reference_argument_symbols_with_constraints(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<TypeConstraint>,
@@ -1152,7 +1152,7 @@ pub(crate) fn bind_service_application_arguments(
     first_service: usize,
     first_trait: usize,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    use crate::resolution::names::{runtime_callable_types, scopes};
+    use crate::names::{runtime_callable_types, scopes};
     let applications = program
         .service_reaches
         .definitions()
@@ -1267,10 +1267,7 @@ fn resolve_type_symbol(
         .unwrap_or_else(|| top_level_type_symbol_for_source(symbols, name))
 }
 
-pub(in crate::resolution::names) fn introduces_type(
-    symbols: &SymbolTable,
-    kind: &TypeParameterKind,
-) -> bool {
+pub(in crate::names) fn introduces_type(symbols: &SymbolTable, kind: &TypeParameterKind) -> bool {
     match kind {
         TypeParameterKind::Type | TypeParameterKind::SomeType => true,
         TypeParameterKind::Value {
@@ -1295,7 +1292,7 @@ pub(in crate::resolution::names) fn introduces_type(
     machine's complete lexical scope, so a parameter or local still hides a
     same-spelled constant.
 */
-pub(in crate::resolution::names) fn resolve_value_in_type_symbol(
+pub(in crate::names) fn resolve_value_in_type_symbol(
     symbols: &SymbolTable,
     local_type_parameters: &[TypeParameter],
     name: &DiagnosticName,
@@ -1309,7 +1306,7 @@ pub(in crate::resolution::names) fn resolve_value_in_type_symbol(
         .unwrap_or_else(|| top_level_symbol_for_source(symbols, SymbolKind::Const, name))
 }
 
-pub(in crate::resolution::names) fn introduces_value(kind: &TypeParameterKind) -> bool {
+pub(in crate::names) fn introduces_value(kind: &TypeParameterKind) -> bool {
     matches!(
         kind,
         TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }

@@ -826,7 +826,22 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
         .map_err(Diagnostic::error)?;
     typed
         .check_refined_service_ceilings()
-        .map_err(Diagnostic::error)
+        .map_err(Diagnostic::error)?;
+    for declaration in typed.traits() {
+        if declaration.is_boundary
+            && let Err(reason) = typed.check_boundary_trait_inherited_contracts(declaration)
+        {
+            let mut diagnostic = Diagnostic::error(reason);
+            if let Some(span) = typed
+                .symbols
+                .symbol_provenance_source_span(declaration.symbol)
+            {
+                diagnostic = diagnostic.with_source_span(span);
+            }
+            return Err(diagnostic);
+        }
+    }
+    Ok(())
 }
 
 fn lower_authored_service_reach_row(

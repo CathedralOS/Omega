@@ -133,6 +133,10 @@ impl<T: Clone> ValueRows<T> {
         self.family.rows(default)
     }
 
+    pub(crate) fn family(&self) -> &ValueFamily {
+        &self.family
+    }
+
     /// How many rows this table holds: one per family member, and one per
     /// other value a query wrote.
     #[cfg(test)]

@@ -72,8 +72,8 @@ fn transport(goal: Proposition, equalities: Vec<ProofNode>) -> ProofNode {
     ProofNode {
         conclusion: goal,
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(truth()),
-            equalities,
+            premise: std::sync::Arc::new(truth()),
+            equalities: equalities.into_iter().map(std::sync::Arc::new).collect(),
         },
     }
 }
@@ -113,9 +113,15 @@ fn ambient_equations_cannot_replace_missing_or_unproved_children() {
                 equalities.remove(0);
             }
             1 => equalities.clear(),
-            2 => equalities[0].rule = ProofRule::SemanticAxiom { index: 2 },
-            3 => equalities[0].rule = ProofRule::Primitive(PrimitiveJudgment::Truth),
-            4 => premise.conclusion = Proposition::Falsehood,
+            2 => {
+                std::sync::Arc::make_mut(&mut equalities[0]).rule =
+                    ProofRule::SemanticAxiom { index: 2 }
+            }
+            3 => {
+                std::sync::Arc::make_mut(&mut equalities[0]).rule =
+                    ProofRule::Primitive(PrimitiveJudgment::Truth)
+            }
+            4 => std::sync::Arc::make_mut(premise).conclusion = Proposition::Falsehood,
             _ => unreachable!(),
         }
         assert!(
@@ -277,7 +283,7 @@ mod float_fields {
         else {
             unreachable!()
         };
-        **supplied = premise;
+        *std::sync::Arc::make_mut(supplied) = premise;
         proof
     }
 

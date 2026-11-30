@@ -7,6 +7,16 @@
 //! `handoff` moves admitted analysis records across `SelectedBody`, while
 //! `recovery_reanalysis` reuses unchanged per-function rows across rewrites and
 //! iterative spill/split recovery.
+//!
+//! Wire codec helpers live in `wire` and are not re-exported from this crate:
+//!
+//! ```compile_fail,E0432
+//! use selected_instruction_analyses::codec_bytes;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use selected_instruction_analyses::cursor;
+//! ```
 #![forbid(unsafe_code)]
 
 #[macro_use]
@@ -29,12 +39,6 @@ pub(crate) use dataflow::tied_registers;
 pub(crate) use inputs::{handoff, optimization_input, selected_input};
 pub(crate) use precolored::fixed_precolored_segment_homes;
 pub(crate) use recovery::{allocation_recovery_catalog, recovery_reanalysis};
-
-pub mod codec_bytes {
-    pub use ::wire::codec_bytes::push_encoded;
-    pub use ::wire::codec_bytes::{decode_header, encode_header};
-}
-pub use ::wire::cursor;
 
 pub use allocation_legality::{
     AllocationLegalityError, AllocationLegalityValidationReceipt, ValidatedAllocationLegality,

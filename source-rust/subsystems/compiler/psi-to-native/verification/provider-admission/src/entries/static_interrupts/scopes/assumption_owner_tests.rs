@@ -350,12 +350,15 @@ fn post_publication_enablement_requires_interrupt_control_authority_while_masked
         boundaries: Default::default(),
     };
 
+    let scope_service = ServiceId::new(2).unwrap();
+
     // Masked work needs no InterruptControl authority on Work or installer.
     assert!(
         require_authorized_post_publication_enablement(
             &module,
             masked_id,
             &installer_without_ic,
+            scope_service,
             &closure_of(masked_id),
         )
         .is_ok()
@@ -366,6 +369,7 @@ fn post_publication_enablement_requires_interrupt_control_authority_while_masked
             &module,
             auth_id,
             &installer_with_ic,
+            scope_service,
             &closure_of(auth_id),
         )
         .is_ok()
@@ -376,6 +380,7 @@ fn post_publication_enablement_requires_interrupt_control_authority_while_masked
             &module,
             unauth_id,
             &installer_with_ic,
+            scope_service,
             &closure_of(unauth_id),
         )
         .is_err()
@@ -386,6 +391,7 @@ fn post_publication_enablement_requires_interrupt_control_authority_while_masked
             &module,
             auth_id,
             &installer_without_ic,
+            scope_service,
             &closure_of(auth_id),
         )
         .is_err()

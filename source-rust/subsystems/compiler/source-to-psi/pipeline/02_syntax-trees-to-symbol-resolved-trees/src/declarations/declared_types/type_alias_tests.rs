@@ -3,15 +3,14 @@
 use super::*;
 
 fn normalized(text: &str) -> Result<SyntaxTrees, Vec<Diagnostic>> {
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+    let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
     let mut sources = crate::source_inputs::SourceMap::default();
     let id = sources
         .add("alias/main.omg".into(), text.to_owned())
         .source_id;
-    let mut syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
     let selection =
         ConstantSelection::new(&syntax, Some(std::sync::Arc::new(sources)), Vec::new())?;
     normalize(&mut syntax, &selection)?;
@@ -19,15 +18,14 @@ fn normalized(text: &str) -> Result<SyntaxTrees, Vec<Diagnostic>> {
 }
 
 fn parsed(text: &str) -> (SyntaxTrees, crate::source_inputs::SourceMap) {
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+    let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
     let mut sources = crate::source_inputs::SourceMap::default();
     let id = sources
         .add("headers/main.omg".into(), text.to_owned())
         .source_id;
-    let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
     (syntax, sources)
 }
 
@@ -217,7 +215,7 @@ fn alias_typed_proofs_keep_the_contract_without_selecting_code() {
 
 #[test]
 fn proof_header_resolution_retains_distinct_formal_namespaces() {
-    use crate::resolution::resolve;
+    use crate::resolver::resolve_complete as resolve;
     use crate::source_resolved::data::TypeParameterKind as ResolvedKind;
     use crate::source_resolved::domain::ProofFact;
     use crate::source_resolved::expression::ExpressionNode as ResolvedExpression;
@@ -225,7 +223,7 @@ fn proof_header_resolution_retains_distinct_formal_namespaces() {
         machine positive(n: u8) requires n != 0u8 ensures n > 0u8 {}
         machine accepts<First: Positive, Second: Positive>(n: u8) { First(n); Second(n); }
         machine entry() -> u8 { accepts::<positive, positive>(7u8); 0u8 }";
-    let program = resolve(crate::resolution::tests::source_request(source)).unwrap();
+    let program = resolve(crate::tests::source_request(source)).unwrap();
     let machine = program
         .machines
         .iter()
@@ -381,14 +379,12 @@ fn aliases_expand_supplied_arguments_before_rhs_cycles_and_keep_obligations() {
     )
     .unwrap();
     let new_source = "data Other<T> { value: Wrap<T>; }";
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(new_source)
+    let tokens = crate::frontend_fixture::Lexer::new(new_source)
         .tokenize()
         .unwrap();
-    let later = crate::resolution::frontend_fixture::parse_syntax_trees_with_id(
-        source_text::SourceId(77),
-        &tokens,
-    )
-    .unwrap();
+    let later =
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_text::SourceId(77), &tokens)
+            .unwrap();
     repeated.extend_from(&later);
     let selection = ConstantSelection::new(&repeated, None, Vec::new()).unwrap();
     normalize(&mut repeated, &selection).unwrap();
@@ -419,15 +415,12 @@ fn aliases_expand_supplied_arguments_before_rhs_cycles_and_keep_obligations() {
     );
 
     let mut global = normalized("data Real { value: u8; } data Global<X> = Real; data Outer<Real> = Global<u8>; data View { value: Outer<bool>; }").unwrap();
-    let tokens =
-        crate::resolution::frontend_fixture::Lexer::new("data Later { value: Outer<bool>; }")
-            .tokenize()
+    let tokens = crate::frontend_fixture::Lexer::new("data Later { value: Outer<bool>; }")
+        .tokenize()
+        .unwrap();
+    let later =
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_text::SourceId(78), &tokens)
             .unwrap();
-    let later = crate::resolution::frontend_fixture::parse_syntax_trees_with_id(
-        source_text::SourceId(78),
-        &tokens,
-    )
-    .unwrap();
     global.extend_from(&later);
     let selection = ConstantSelection::new(&global, None, Vec::new()).unwrap();
     normalize(&mut global, &selection).unwrap();
@@ -467,7 +460,7 @@ fn aliases_expand_supplied_arguments_before_rhs_cycles_and_keep_obligations() {
 
 #[test]
 fn callable_signature_inner_type_binder_shadows_enclosing_same_spelled_binder() {
-    use crate::resolution::resolve;
+    use crate::resolver::resolve_complete as resolve;
     use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind as Kind};
     use crate::source_resolved::types::TypeReference;
 
@@ -475,7 +468,7 @@ fn callable_signature_inner_type_binder_shadows_enclosing_same_spelled_binder() 
         machine combine<T, const V: Visitor>(outer: T) -> T reaches none crashes none {
             V::<T>(outer)
         }";
-    let program = resolve(crate::resolution::tests::source_request(source)).unwrap();
+    let program = resolve(crate::tests::source_request(source)).unwrap();
     let combine = program
         .machines
         .iter()

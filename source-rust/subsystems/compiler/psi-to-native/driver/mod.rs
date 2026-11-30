@@ -12,15 +12,13 @@ pub(crate) mod runtime;
 use self::inputs::PreparedNativeCompilation;
 use self::observations::{NativePipelineObservation, NativePipelineStage, NativePipelineUnit};
 use self::request::NativeCompileRequest;
-use artifact_lowering::{
-    AdmittedNativeRealization, RetainedNativeProviderInputs, admit_prepared_native_realization,
-};
+use artifact_lowering::{AdmittedNativeRealization, RetainedNativeProviderInputs};
 use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
 use provider_admission::ExecutionEngine;
-use provider_realization::native_execution::PreparedNativeExecution;
 use published_object_verification::NativeStageReplay;
+use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{
     RetainedTerminalArtifact, TerminalNativeRealizationProposal,
     ValidatedNativeProgramEntrySettlement,
@@ -117,19 +115,19 @@ fn produce(
     let (input, prepared) = clock.measure(
         StageMeta::new("Native 02 lowering", "BoundProgram", "AbstractOperations"),
         || {
-            artifact_lowering::lower_native_root(
+            artifact_lowering::lower(artifact_lowering::NativeRootLowering {
                 proposal,
-                RetainedNativeProviderInputs {
+                inputs: RetainedNativeProviderInputs {
                     execution: &execution,
                     optimization_selections: optimizations,
                     accepted_package_permissions: &request
                         .accepted_package_terminal_authority_permission_policy,
                 },
-                &private_entry_ram,
-                scalars
+                private_entry_ram: &private_entry_ram,
+                scalars: scalars
                     .as_ref()
                     .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-            )
+            })
         },
     )?;
     let mut native_settlements = prepared.program_settlements();
@@ -227,7 +225,11 @@ fn admit_realization<'execution>(
     execution: &PreparedNativeExecution,
     admission: &artifact_lowering::NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedRealization<'execution>, Vec<Diagnostic>> {
-    let admitted = admit_prepared_native_realization(input, artifact, admission)?;
+    let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
+        input,
+        artifact,
+        request: admission,
+    })?;
     let AdmittedNativeRealization {
         input, providers, ..
     } = &admitted;
@@ -239,12 +241,12 @@ fn admit_realization<'execution>(
             )]
         })?
         .as_settlement();
-    let entry_settlement = artifact_lowering::admit_executable_entry(
+    let entry_settlement = artifact_lowering::lower(artifact_lowering::ExecutableEntryAdmission {
         input,
         artifact,
-        entry,
-        admission.providers.target(),
-    )?;
+        program_entry: entry,
+        native_target: admission.providers.target(),
+    })?;
     let runtime_provisions = entry
         .checked_entry
         .map(|_| {

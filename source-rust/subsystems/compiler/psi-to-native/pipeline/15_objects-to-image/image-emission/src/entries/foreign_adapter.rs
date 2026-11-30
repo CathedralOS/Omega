@@ -1,7 +1,7 @@
-use crate::NativeForeignBridge;
 use crate::object::component_shared_image::emit_shared_function_container;
 use diagnostics::Diagnostic;
 use image::FinalImageInput;
+use published_object::NativeForeignBridge;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
@@ -79,7 +79,7 @@ pub struct NativeForeignAdapterEmissionError {
 ///
 /// An issued bridge alone has no bound import program.
 /// ```compile_fail,E0308
-/// fn publish(bridge: image_emission::NativeForeignBridge) {
+/// fn publish(bridge: published_object::NativeForeignBridge) {
 ///     let _ = image_emission::emit_native_foreign_adapter(bridge);
 /// }
 /// ```

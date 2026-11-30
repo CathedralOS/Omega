@@ -1,4 +1,43 @@
-//! Lower selected, authorized Psi bodies to abstract operations and admit their providers and entry.
+//! Stage 02 of the native pipeline: lower selected, authorized Psi bodies to
+//! abstract operations and admit their providers and executable entry.
+//!
+//! All production callers enter through the single sealed [`lower`] entry point.
+//!
+//! Only stage 01 imports the target-binding issuer:
+//! ```compile_fail,E0432
+//! use target_bound_program_issuer::BINDER;
+//! ```
+//!
+//! Internal stage modules stay private:
+//! ```compile_fail,E0603
+//! use target_bound_program_to_abstract_operations::admit_providers;
+//! ```
+//! ```compile_fail,E0603
+//! use target_bound_program_to_abstract_operations::entry_receiver;
+//! ```
+//! ```compile_fail,E0603
+//! use target_bound_program_to_abstract_operations::operations;
+//! ```
+//! ```compile_fail,E0603
+//! use target_bound_program_to_abstract_operations::selected_execution;
+//! ```
+//! ```compile_fail,E0603
+//! use target_bound_program_to_abstract_operations::selected_input;
+//! ```
+//!
+//! Retired direct entry functions are not exported:
+//! ```compile_fail,E0432
+//! use target_bound_program_to_abstract_operations::lower_native_root;
+//! ```
+//! ```compile_fail,E0432
+//! use target_bound_program_to_abstract_operations::lower_native_callable;
+//! ```
+//! ```compile_fail,E0432
+//! use target_bound_program_to_abstract_operations::admit_prepared_native_realization;
+//! ```
+//! ```compile_fail,E0432
+//! use target_bound_program_to_abstract_operations::admit_executable_entry;
+//! ```
 //!
 //! Module layout:
 //! - `admit_providers`: prepare retained provider bindings and admit providers against the authorized artifact.
@@ -15,21 +54,123 @@ mod selected_execution;
 mod selected_input;
 
 pub use admit_providers::{
-    AdmittedNativeRealization, NativeAdmissionRequest, RetainedNativeProviderInputs,
-    admit_prepared_native_realization, lower_native_root,
+    AdmittedNativeRealization, NativeAdmissionRequest, PreparedRetainedNativeProviders,
+    RetainedNativeProviderInputs,
 };
-pub use entry_receiver::admit_executable_entry;
-pub use selected_execution::lower_native_callable;
 pub use selected_input::{NativeScalarApplications, VerifiedNativeArtifactInput};
 
+use diagnostics::Diagnostic;
 use provider_admission::NativeCallbackArgumentProposal;
 use selected_input::{
     ArtifactLoweringError, NativeExecutionSelection, TerminalAccessViewEstablishment,
 };
 use target_bound_program::entry_settlement::{
-    SelectedProgramEntryCall, validate_native_program_entry_settlement,
+    NativeProgramEntrySettlement, SelectedProgramEntryCall, ValidatedNativeProgramEntrySettlement,
+    validate_native_program_entry_settlement,
 };
-use target_bound_program::{NativeExecutionScope, SelectedProviderAdapter};
+use target_bound_program::{BoundNativeCallable, NativeExecutionScope, SelectedProviderAdapter};
+use target_bound_proposal::TerminalNativeRealizationProposal;
+
+mod sealed {
+    pub trait LoweringRequestSealed {
+        type Output;
+
+        fn execute(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>>;
+    }
+}
+
+/// Sealed Stage 02 lowering and admission requests accepted by [`lower`].
+pub trait LoweringRequest: sealed::LoweringRequestSealed {}
+
+/// Execute one Stage 02 target-bound lowering or admission request.
+pub fn lower<R: LoweringRequest>(request: R) -> Result<R::Output, Vec<Diagnostic>> {
+    request.execute()
+}
+
+/// Lower a native compilation root and prepare retained providers from that execution.
+pub struct NativeRootLowering<'input, 'ram, 'scalars> {
+    pub proposal: &'input TerminalNativeRealizationProposal,
+    pub inputs: RetainedNativeProviderInputs<'input>,
+    pub private_entry_ram: &'ram [psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    pub scalars: Option<NativeScalarApplications<'scalars>>,
+}
+
+impl<'input> sealed::LoweringRequestSealed for NativeRootLowering<'input, '_, '_> {
+    type Output = (
+        VerifiedNativeArtifactInput,
+        PreparedRetainedNativeProviders<'input>,
+    );
+
+    fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        admit_providers::lower_native_root(
+            self.proposal,
+            self.inputs,
+            self.private_entry_ram,
+            self.scalars,
+        )
+    }
+}
+
+impl LoweringRequest for NativeRootLowering<'_, '_, '_> {}
+
+/// Lower one independently bound callable to abstract operations.
+pub struct NativeCallableLowering<'a, 'scalars> {
+    pub callable: BoundNativeCallable<'a, TerminalNativeRealizationProposal>,
+    pub scalars: Option<NativeScalarApplications<'scalars>>,
+}
+
+impl sealed::LoweringRequestSealed for NativeCallableLowering<'_, '_> {
+    type Output = (
+        VerifiedNativeArtifactInput,
+        boundary_applications::TerminalBoundaryApplicationCoverage,
+    );
+
+    fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        selected_execution::lower_native_callable(self.callable, self.scalars)
+    }
+}
+
+impl LoweringRequest for NativeCallableLowering<'_, '_> {}
+
+/// Admit a lowered artifact input against its selected providers and behavior exclusions.
+pub struct NativeRealizationAdmission<'a, 'request, 'execution> {
+    pub input: VerifiedNativeArtifactInput,
+    pub artifact: &'a terminal_codec::CanonicalTerminalArtifact,
+    pub request: &'a NativeAdmissionRequest<'request, 'execution>,
+}
+
+impl<'execution> sealed::LoweringRequestSealed for NativeRealizationAdmission<'_, '_, 'execution> {
+    type Output = AdmittedNativeRealization<'execution>;
+
+    fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        admit_providers::admit_prepared_native_realization(self.input, self.artifact, self.request)
+    }
+}
+
+impl LoweringRequest for NativeRealizationAdmission<'_, '_, '_> {}
+
+/// Admit an executable `ProgramEntry` settlement against the lowered root input.
+pub struct ExecutableEntryAdmission<'a> {
+    pub input: &'a VerifiedNativeArtifactInput,
+    pub artifact: &'a terminal_codec::CanonicalTerminalArtifact,
+    pub program_entry: NativeProgramEntrySettlement<'a>,
+    pub native_target: target::NativeTarget,
+}
+
+impl sealed::LoweringRequestSealed for ExecutableEntryAdmission<'_> {
+    type Output = Option<ValidatedNativeProgramEntrySettlement>;
+
+    fn execute(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        entry_receiver::admit_executable_entry(
+            self.input,
+            self.artifact,
+            self.program_entry,
+            self.native_target,
+        )
+    }
+}
+
+impl LoweringRequest for ExecutableEntryAdmission<'_> {}
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

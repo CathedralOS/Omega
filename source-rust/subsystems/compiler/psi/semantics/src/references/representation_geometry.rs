@@ -64,6 +64,39 @@ pub fn reference_view_offset_is_zero(
         )
 }
 
+/// A shared scalar view of an 8-bit integer as `bool` is representation-compatible
+/// when the checker proves the stored byte holds `0` or `1` at the view's formation
+/// (`wiki/spec/layouts/recasts.md#shared-and-mutable-views`).
+pub fn is_proof_gated_boolean_view(
+    module: &TerminalModule,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Option<ScalarType> {
+    let Some(StructuralTypeShape::Reference {
+        referent,
+        access: terminal_psi::StructuralAccess::SharedBorrow,
+    }) = module.structural_type(reference).map(|row| &row.shape)
+    else {
+        return None;
+    };
+    let stored = stored?;
+    let referent = module.structural_type(*referent)?;
+    if referent.owns_linear_claim
+        || referent.scalar_restriction.is_some()
+        || !referent.requires.is_empty()
+    {
+        return None;
+    }
+    let StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean) = referent.shape else {
+        return None;
+    };
+    matches!(
+        crate::ScalarRepresentationViewPair::classify(stored, ScalarType::Boolean),
+        Some(crate::ScalarRepresentationViewPair::ByteBoolean { .. })
+    )
+    .then_some(stored)
+}
+
 pub fn reference_view_compatible(
     module: &TerminalModule,
     source: StructuralTypeId,
@@ -98,7 +131,8 @@ pub fn reference_view_compatible(
             ty,
         )
     };
-    if !total(*referent)? {
+    let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
+    if !proof_gated_boolean && !total(*referent)? {
         return Err("reference view requires target validity not established by its source bits");
     }
     if *access != terminal_psi::StructuralAccess::SharedBorrow && !total(source)? {

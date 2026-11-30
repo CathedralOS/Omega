@@ -31,61 +31,141 @@ impl TypedTrees {
 
     /*
         The value identity of an implementation about to join the table.
-        Only selection rows leave the constructor's binders out of the
-        fields, so only then can a binder be unused or two names construct
-        one value; every form this walk does not read counts as a use.
+        Selection rows and instantiated trait defaults depend only on the
+        schema application and the selected operations, so unused binders
+        drop out and constructors of the same schema application and rows
+        share one canonical representative (with binders reordered into
+        schema first-appearance order). Every form this walk does not read
+        counts as a use, and inline or synthesized rows keep their own
+        declaration identity.
     */
     pub fn implementation_value_identity(
         &self,
         conformance: &trait_definition::Conformance,
     ) -> trait_definition::ImplementationValueIdentity {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::trait_definition::ConformanceRowSource;
         use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+        let row_is_value_transparent = |source: ConformanceRowSource| {
+            matches!(
+                source,
+                ConformanceRowSource::Reference | ConformanceRowSource::TraitDefault
+            )
+        };
         if conformance
             .rows
             .iter()
-            .any(|row| row.source != trait_definition::ConformanceRowSource::Reference)
+            .any(|row| !row_is_value_transparent(row.source))
+            || self
+                .trait_definition_by_symbol(conformance.trait_symbol)
+                .is_some_and(|trait_def| trait_def.has_value_fields(self))
         {
             return Default::default();
         }
         /*
-            One entry per node of the schema arguments in written order, so
-            two argument lists are the same application exactly when their
-            shapes are equal. A primitive has no declaration and is told
-            apart by its name.
+            One entry per node of the schema application in written order,
+            with the conformance's own lifetime and type/const binders
+            alpha-renamed by their first appearance in the schema. Two
+            constructors share a canonical value shape iff their shapes are
+            equal.
         */
         #[derive(PartialEq, Eq)]
         enum Shape {
             Declared(symbols::SymbolHandle),
+            Parameter(usize),
+            Lifetime(usize),
             Primitive(String),
+            Integer(String),
+            Reference(language_core::ReferenceAccess),
+            Generic(symbols::SymbolHandle, usize, usize),
             Slice,
             Unit,
         }
         struct Uses<'program> {
             program: &'program TypedTrees,
+            conformance_lifetimes: &'program [crate::source_state::name::Identifier],
+            conformance_parameter_symbols: Vec<symbols::SymbolHandle>,
+            seen_lifetimes: Vec<u32>,
+            seen_parameters: Vec<u32>,
             shape: Vec<Shape>,
-            lifetimes: Vec<String>,
             closed: bool,
         }
         impl Uses<'_> {
+            fn record_lifetime(&mut self, ordinal: u32) -> usize {
+                if let Some(position) = self.seen_lifetimes.iter().position(|seen| *seen == ordinal)
+                {
+                    position
+                } else {
+                    let position = self.seen_lifetimes.len();
+                    self.seen_lifetimes.push(ordinal);
+                    position
+                }
+            }
+
+            fn record_lifetime_name(&mut self, name: &str) {
+                if let Some(ordinal) = self
+                    .conformance_lifetimes
+                    .iter()
+                    .position(|lifetime| lifetime.as_str() == name)
+                {
+                    let canonical = self.record_lifetime(ordinal as u32);
+                    self.shape.push(Shape::Lifetime(canonical));
+                } else {
+                    self.closed = false;
+                }
+            }
+
+            fn record_parameter(&mut self, ordinal: u32) -> usize {
+                if let Some(position) = self
+                    .seen_parameters
+                    .iter()
+                    .position(|seen| *seen == ordinal)
+                {
+                    position
+                } else {
+                    let position = self.seen_parameters.len();
+                    self.seen_parameters.push(ordinal);
+                    position
+                }
+            }
+
+            fn read_symbol(&mut self, symbol: symbols::SymbolHandle, name: &str) {
+                if symbol.is_valid() {
+                    if let Some(ordinal) = self
+                        .conformance_parameter_symbols
+                        .iter()
+                        .position(|parameter| *parameter == symbol)
+                    {
+                        let canonical = self.record_parameter(ordinal as u32);
+                        self.shape.push(Shape::Parameter(canonical));
+                    } else {
+                        self.shape.push(Shape::Declared(symbol));
+                    }
+                } else {
+                    self.shape.push(Shape::Primitive(name.to_owned()));
+                }
+            }
+
             fn read(&mut self, reference: TypeReferenceHandle) {
                 match self.program.type_reference_table.type_reference(reference) {
                     TypeReferenceNode::Named { symbol, name } => {
-                        self.shape.push(if symbol.is_valid() {
-                            Shape::Declared(*symbol)
-                        } else {
-                            Shape::Primitive(name.as_str().to_owned())
-                        })
+                        self.read_symbol(*symbol, name.as_str());
                     }
                     TypeReferenceNode::Slice { element_type } => {
                         self.shape.push(Shape::Slice);
                         self.read(*element_type);
                     }
                     TypeReferenceNode::Reference {
-                        referee, lifetime, ..
+                        referee,
+                        access,
+                        lifetime,
                     } => {
-                        self.lifetimes
-                            .extend(lifetime.iter().map(|name| name.as_str().to_owned()));
-                        self.closed &= lifetime.is_some();
+                        self.shape.push(Shape::Reference(*access));
+                        if let Some(name) = lifetime {
+                            self.record_lifetime_name(name.as_str());
+                        } else {
+                            self.closed = false;
+                        }
                         self.read(*referee);
                     }
                     TypeReferenceNode::Generic {
@@ -94,104 +174,145 @@ impl TypedTrees {
                         arguments,
                         ..
                     } => {
-                        self.shape.push(Shape::Declared(*base_symbol));
-                        self.lifetimes.extend(
-                            lifetime_arguments
-                                .iter()
-                                .map(|name| name.as_str().to_owned()),
-                        );
-                        for argument in self.program.type_reference_handles(*arguments) {
+                        let handles = self.program.type_reference_handles(*arguments);
+                        self.shape.push(Shape::Generic(
+                            *base_symbol,
+                            lifetime_arguments.len(),
+                            handles.len(),
+                        ));
+                        for lifetime in lifetime_arguments {
+                            self.record_lifetime_name(lifetime.as_str());
+                        }
+                        for argument in handles {
                             self.read(*argument);
+                        }
+                    }
+                    TypeReferenceNode::ConstExpression(expression) => {
+                        if !self
+                            .program
+                            .expression_table
+                            .expression_is_valid(*expression)
+                        {
+                            self.closed = false;
+                            return;
+                        }
+                        match self.program.expression_table.expression(*expression) {
+                            ExpressionNode::Integer(literal) => {
+                                if let Some(value) = literal.value_bignum() {
+                                    self.shape.push(Shape::Integer(value.to_string()));
+                                } else {
+                                    self.closed = false;
+                                }
+                            }
+                            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                                self.read_symbol(path.symbol, "");
+                            }
+                            _ => self.closed = false,
                         }
                     }
                     TypeReferenceNode::Unit => self.shape.push(Shape::Unit),
                     TypeReferenceNode::Constrained { .. }
                     | TypeReferenceNode::FixedArray { .. }
-                    | TypeReferenceNode::ConstExpression(_)
                     | TypeReferenceNode::Callable { .. } => self.closed = false,
                 }
             }
         }
-        let uses = |conformance: &trait_definition::Conformance| {
+        struct UsesResult {
+            seen_lifetimes: Vec<u32>,
+            seen_parameters: Vec<u32>,
+            shape: Vec<Shape>,
+            closed: bool,
+        }
+        let uses = |conformance: &trait_definition::Conformance| -> UsesResult {
             let mut uses = Uses {
                 program: self,
+                conformance_lifetimes: &conformance.lifetime_parameters,
+                conformance_parameter_symbols: self
+                    .data_type_parameters
+                    .span_or_empty(conformance.type_parameters)
+                    .iter()
+                    .map(|parameter| parameter.symbol)
+                    .collect(),
+                seen_lifetimes: Vec::new(),
+                seen_parameters: Vec::new(),
                 shape: Vec::new(),
-                lifetimes: Vec::new(),
                 closed: true,
             };
+            for &ordinal in &conformance.trait_lifetime_arguments {
+                if (ordinal as usize) < conformance.lifetime_parameters.len() {
+                    let canonical = uses.record_lifetime(ordinal);
+                    uses.shape.push(Shape::Lifetime(canonical));
+                } else {
+                    uses.closed = false;
+                }
+            }
             for argument in self.type_reference_handles(conformance.arguments) {
                 uses.read(*argument);
             }
-            uses
+            UsesResult {
+                seen_lifetimes: uses.seen_lifetimes,
+                seen_parameters: uses.seen_parameters,
+                shape: uses.shape,
+                closed: uses.closed,
+            }
         };
         let own = uses(conformance);
         if !own.closed {
             return Default::default();
         }
-        let unused_lifetimes = conformance
-            .lifetime_parameters
-            .iter()
-            .enumerate()
-            .map(|(ordinal, lifetime)| {
-                !conformance
-                    .trait_lifetime_arguments
-                    .iter()
-                    .any(|argument| *argument as usize == ordinal)
-                    && !own.lifetimes.iter().any(|name| name == lifetime.as_str())
-            })
+        let unused_lifetimes = (0..conformance.lifetime_parameters.len())
+            .map(|ordinal| !own.seen_lifetimes.contains(&(ordinal as u32)))
             .collect::<Vec<_>>();
-        let unused_parameters = self
+        let unused_parameters = (0..self
             .data_type_parameters
             .span_or_empty(conformance.type_parameters)
-            .iter()
-            .map(|parameter| !own.shape.contains(&Shape::Declared(parameter.symbol)))
+            .len())
+            .map(|ordinal| !own.seen_parameters.contains(&(ordinal as u32)))
             .collect::<Vec<_>>();
-        let all_unused = |identity: &trait_definition::ImplementationValueIdentity| {
-            identity
-                .unused_lifetimes
-                .iter()
-                .chain(&identity.unused_parameters)
-                .all(|unused| *unused)
+        let rows_match = |left: &trait_definition::ConformanceRow,
+                          right: &trait_definition::ConformanceRow| {
+            left.source == right.source
+                && left.declaring_trait == right.declaring_trait
+                && left.requirement == right.requirement
+                && match left.source {
+                    ConformanceRowSource::Reference => {
+                        left.realization_machine == right.realization_machine
+                            && left.realization_state == right.realization_state
+                    }
+                    ConformanceRowSource::TraitDefault => true,
+                    ConformanceRowSource::Inline | ConformanceRowSource::Synthesized => false,
+                }
         };
-        let mut identity = trait_definition::ImplementationValueIdentity {
-            representative: symbols::SymbolHandle::invalid(),
-            unused_lifetimes,
-            unused_parameters,
-        };
-        if all_unused(&identity) && own.lifetimes.is_empty() {
-            identity.representative = self
-                .conformances()
+        let representative =
+            self.conformances()
                 .iter()
                 .find(|earlier| {
                     let known = &earlier.value_identity;
                     !known.representative.is_valid()
-                        && known.unused_parameters.len()
-                            == self.conformance_type_parameters(earlier).len()
-                        && known.unused_lifetimes.len() == earlier.lifetime_parameters.len()
-                        && all_unused(known)
+                        && known.canonicalized
                         && earlier.trait_symbol == conformance.trait_symbol
                         && earlier.rows.len() == conformance.rows.len()
-                        && earlier
+                        && conformance
                             .rows
                             .iter()
-                            .zip(&conformance.rows)
-                            .all(|(left, right)| {
-                                left.source == trait_definition::ConformanceRowSource::Reference
-                                    && left.declaring_trait == right.declaring_trait
-                                    && left.requirement == right.requirement
-                                    && left.realization_machine == right.realization_machine
-                                    && left.realization_state == right.realization_state
-                            })
+                            .all(|right| earlier.rows.iter().any(|left| rows_match(left, right)))
+                        && earlier.rows.iter().all(|left| {
+                            conformance.rows.iter().any(|right| rows_match(left, right))
+                        })
                         && {
                             let earlier = uses(earlier);
-                            earlier.closed
-                                && earlier.lifetimes.is_empty()
-                                && earlier.shape == own.shape
+                            earlier.closed && earlier.shape == own.shape
                         }
                 })
                 .map_or_else(symbols::SymbolHandle::invalid, |earlier| earlier.symbol);
+        trait_definition::ImplementationValueIdentity {
+            representative,
+            canonicalized: true,
+            unused_lifetimes,
+            unused_parameters,
+            canonical_lifetime_order: own.seen_lifetimes,
+            canonical_parameter_order: own.seen_parameters,
         }
-        identity
     }
 
     /* The declaration whose name stands for the value `symbol` constructs. */
@@ -226,6 +347,39 @@ impl TypedTrees {
             .implementation_value_identity_of(symbol)
             .and_then(|identity| identity.unused_parameters.get(ordinal))
             .is_some_and(|unused| *unused)
+    }
+
+    /// For a canonicalized implementation, the ordinals of its lifetime binders
+    /// in schema first-appearance order.
+    pub fn implementation_canonical_lifetime_order(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<&[u32]> {
+        self.implementation_value_identity_of(symbol)
+            .filter(|identity| identity.canonicalized)
+            .map(|identity| identity.canonical_lifetime_order.as_slice())
+    }
+
+    /// For a canonicalized implementation, the ordinals of its type/const
+    /// binders in schema first-appearance order.
+    pub fn implementation_canonical_parameter_order(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<&[u32]> {
+        self.implementation_value_identity_of(symbol)
+            .filter(|identity| identity.canonicalized)
+            .map(|identity| identity.canonical_parameter_order.as_slice())
+    }
+
+    /// True when `symbol` is a canonicalized implementation whose resulting
+    /// value does not depend on any of its own constructor binders.
+    pub fn implementation_is_closed_value(&self, symbol: symbols::SymbolHandle) -> bool {
+        self.implementation_value_identity_of(symbol)
+            .is_some_and(|identity| {
+                identity.canonicalized
+                    && identity.canonical_lifetime_order.is_empty()
+                    && identity.canonical_parameter_order.is_empty()
+            })
     }
 
     fn implementation_value_identity_of(

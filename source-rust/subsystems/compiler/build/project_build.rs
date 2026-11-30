@@ -1,29 +1,21 @@
 //! Run the admitted Build entry and retain its original activation through source settlement.
 
-#[path = "planning/native_entry.rs"]
-mod native_entry;
-pub use native_entry::NativeEntryLimits;
-#[path = "planning/observations.rs"]
-pub mod observations;
-#[path = "planning/product/mod.rs"]
-mod product;
-#[path = "planning/registered_tests/mod.rs"]
-mod registered_tests;
-pub use product::{CheckedProduct, ProductStage, PublishedDeployment, PublishedProduct};
-pub use registered_tests::{RegisteredTestPlan, TestExecution};
-#[path = "planning/package_review/mod.rs"]
-mod package_review;
-pub use package_review::{
+mod planning;
+pub use planning::native_entry::NativeEntryLimits;
+pub use planning::observations;
+pub use planning::package_review::{
     CheckedPackagePolicy, ReviewedPreparation, ReviewedUnsafeAdmission, ReviewedUnsafeAuthority,
     ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
 };
-#[path = "planning/source.rs"]
-mod source;
-pub use source::{
+pub use planning::product::{CheckedProduct, ProductStage, PublishedDeployment, PublishedProduct};
+pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
+pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
     PreparedPlanningStage, prepare, rechecks_outlive_caller, with_build_rechecks,
 };
 pub use source_compiler::{AutomaticDischargeMode, SourcePreparation};
+
+use planning::source;
 
 use build_declarations::BuildRequest;
 use build_execution::host::bindings::BuildProductQuery;

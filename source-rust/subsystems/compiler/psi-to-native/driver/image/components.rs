@@ -5,9 +5,7 @@ pub(crate) use settlement::ComponentCall;
 use crate::driver::inputs::components::VerifiedSuppliers;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
-use provider_realization::published_application::{
-    NativeApplicationSettings, bind_component_export,
-};
+use provider_realization::NativeApplicationSettings;
 use std::sync::Arc;
 use target_bound_proposal::{
     ComponentImport, RetainedTerminalArtifact, TerminalNativeRealizationProposal,
@@ -24,7 +22,7 @@ pub(crate) struct Export<'a> {
 pub(crate) fn bind<'a>(
     receiver: &'a TerminalNativeRealizationProposal,
     receiver_module: &terminal_psi::TerminalModule,
-    execution: &provider_realization::native_execution::PreparedNativeExecution,
+    execution: &target_bound_program::PreparedNativeExecution,
     suppliers: &VerifiedSuppliers,
 ) -> Result<Vec<Export<'a>>, Vec<Diagnostic>> {
     let mut exports = Vec::new();
@@ -74,16 +72,17 @@ pub(crate) fn bind<'a>(
             {
                 continue;
             }
-            let (retained, permissions) = bind_component_export(
-                &supplier.selection,
-                selected,
-                NativeApplicationSettings {
-                    application: Default::default(),
-                    optimizations: &supplier.optimizations,
-                    x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
-                },
-                &effective_exclusions,
-            )?;
+            let (retained, permissions) =
+                provider_realization::bind(provider_realization::ComponentExportBinding {
+                    selection: &supplier.selection,
+                    selected,
+                    settings: NativeApplicationSettings {
+                        application: Default::default(),
+                        optimizations: &supplier.optimizations,
+                        x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
+                    },
+                    behavior_exclusions: &effective_exclusions,
+                })?;
             exports.push(Export {
                 import,
                 index,
@@ -189,10 +188,11 @@ pub(crate) fn emit<'a>(
             )?);
             continue;
         }
-        let execution = provider_realization::native_execution::prepare_program(
-            proposal,
-            retained.authorization(),
-        )?;
+        let execution =
+            provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+                proposal,
+                authorization: retained.authorization(),
+            })?;
         let scalars = crate::driver::inputs::scalars::complete(
             artifact,
             proposal,
@@ -200,18 +200,19 @@ pub(crate) fn emit<'a>(
             emission.scalar_receipts,
         )?;
         let selected = proposal.post_terminal_optimizations().selections();
-        let (abstract_input, prepared) = artifact_lowering::lower_native_root(
-            proposal,
-            artifact_lowering::RetainedNativeProviderInputs {
-                execution: &execution,
-                optimization_selections: selected,
-                accepted_package_permissions: &export.permissions,
-            },
-            &[],
-            scalars
-                .as_ref()
-                .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-        )?;
+        let (abstract_input, prepared) =
+            artifact_lowering::lower(artifact_lowering::NativeRootLowering {
+                proposal,
+                inputs: artifact_lowering::RetainedNativeProviderInputs {
+                    execution: &execution,
+                    optimization_selections: selected,
+                    accepted_package_permissions: &export.permissions,
+                },
+                private_entry_ram: &[],
+                scalars: scalars
+                    .as_ref()
+                    .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
+            })?;
         let dependencies = bind(
             proposal,
             artifact.semantic_module(),
@@ -233,11 +234,11 @@ pub(crate) fn emit<'a>(
             &[],
         );
         admission.verified_component_exclusions = &child_exclusions;
-        let admitted = artifact_lowering::admit_prepared_native_realization(
-            abstract_input,
+        let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
+            input: abstract_input,
             artifact,
-            &admission,
-        )?;
+            request: &admission,
+        })?;
         let exclusion_receipt = admitted.behavior_exclusion_receipt.clone();
         let (target, evidence) = super::plan_callables::plan_callable(
             admitted,
@@ -257,14 +258,14 @@ pub(crate) fn emit<'a>(
             ));
         }
         let inbound = export_ordinals(&call)?;
-        let entry = entry_planning::callable_entry::plan_callable_entry_transport(
-            &physical.body.stage.program().frame,
-            physical.body.stage.installations().for_entry_planning(),
-            call.application().plan.plan(),
-            &inbound,
-        )
+        let entry = entry_planning::plan(entry_planning::CallableEntryTransportPlanning {
+            frame: &physical.body.stage.program().frame,
+            installations: physical.body.stage.installations().for_entry_planning(),
+            inbound: call.application().plan.plan(),
+            inbound_ordinals: &inbound,
+        })
         .map_err(|reason| realization_error("component entry ABI", reason))?;
-        let entry = entry_planning::installation_binding::entries::bind_callable_entry(entry);
+        let entry = entry_planning::plan(entry_planning::CallableEntryBinding(entry));
         let entry = native_encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
         let entry = placement::resolve(entry)

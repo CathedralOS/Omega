@@ -1,4 +1,6 @@
+use calling.omg as abi;
 use clock.omg as clock;
+use posix_byte_view_calling.omg as byte_views;
 
 // Linux x86-64 timed waiting uses poll with no descriptors. Its timeout is
 // an integer millisecond count; nanosleep instead needs a timespec pointer,
@@ -12,7 +14,7 @@ use clock.omg as clock;
 
 // The raw poll wait is its own boundary trait. Selecting `Clock` does not
 // grant this seam; the requirement names `Clock` as its explicit reach.
-boundary trait LinuxClockWait {
+boundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)
     reaches
         |clock|::Clock

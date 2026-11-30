@@ -18,7 +18,6 @@ use diagnostics::Diagnostic;
 use source_admission::SourceFile;
 use source_admission::SourceOrigin;
 
-#[path = "source_consumption_checked_sources.rs"]
 mod checked_sources;
 pub use checked_sources::{BuildSourceCustody, CheckedSourceCustody};
 
@@ -102,7 +101,9 @@ pub fn derive_source_consumption_commitment(
         append_canonical_consumed_unit(&mut row_bytes, unit);
         digest.bytes(&row_bytes);
     }
-    Ok(PackageSourceConsumptionCommitment::from_retained_digest(digest.finish()))
+    Ok(PackageSourceConsumptionCommitment::from_retained_digest(
+        digest.finish(),
+    ))
 }
 
 fn canonical_root_role(role: crate::BuildDeclarationKind) -> u8 {

@@ -1,0 +1,883 @@
+//! Bind a supplied static callback to its declared requirement and source occurrence.
+//! A generic checking frame may inspect a selection authored by a different machine.
+use crate::read::refuse_at;
+
+use super::{
+    AuthoredDeclarationSelectionOccurrenceId, CallTarget, Checked, Expression, ExpressionKind,
+    MachineId, Program, Signature, StaticMachineArgument, StaticMachineTarget, SymbolHandle,
+    SymbolKind, Unserved,
+};
+
+struct RequiredCallback<'a> {
+    parameter: SymbolHandle,
+    source: &'a crate::source_state::signature::StateSignature,
+    signature: Signature,
+}
+
+struct AppliedCallback {
+    machine: MachineId,
+    callbacks: Vec<terminal_psi::static_reach::StaticReachArgument>,
+    captured: Vec<semantic_vocabulary::ScalarType>,
+}
+
+struct CallbackConformance {
+    selected: MachineId,
+    arguments: Vec<terminal_psi::static_reach::StaticReachArgument>,
+    ordinal: u32,
+}
+
+impl Program<'_> {
+    /// A call through a callable parameter is selected by the enclosing
+    /// specialization. The authored call still names the parameter itself.
+    pub(in crate::read) fn static_machine_target(
+        &self,
+        id: MachineId,
+        target: SymbolHandle,
+        binder: SymbolHandle,
+    ) -> Checked<(SymbolHandle, Option<StaticMachineTarget>)> {
+        if !binder.is_valid() {
+            return Ok((target, None));
+        }
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let owner = self
+            .symbols
+            .get(id)
+            .ok_or_else(|| unserved("static call has no owner"))?;
+        let (position, argument) = self
+            .typed
+            .static_machine_binding(*owner, binder, target)
+            .map_err(unserved)?
+            .ok_or_else(|| unserved("static call target is not selected by its binder"))?;
+        let occurrence = self.static_argument_selection(id, argument)?;
+        Ok((
+            binder,
+            Some(StaticMachineTarget {
+                binder,
+                position,
+                target,
+                occurrence,
+            }),
+        ))
+    }
+
+    pub(in crate::read) fn static_argument_selections(
+        &self,
+        id: MachineId,
+        argument: &StaticMachineArgument,
+    ) -> Checked<()> {
+        if self
+            .typed
+            .symbols
+            .symbols()
+            .nodes()
+            .is_valid(argument.symbol)
+            && matches!(
+                self.typed.symbols.get(argument.symbol).kind,
+                SymbolKind::Machine | SymbolKind::State
+            )
+        {
+            self.static_argument_selection(id, argument)?;
+        }
+        if let Some(application) = &argument.application {
+            for argument in &application.arguments {
+                self.static_argument_selections(id, argument)?;
+            }
+            if application.member.is_valid() {
+                let member = self
+                    .typed
+                    .expression_table
+                    .static_member(application.member)
+                    .ok_or_else(|| {
+                        refuse_at(
+                            id,
+                            Unserved::Call("static argument lost its selected member"),
+                        )
+                    })?;
+                self.static_argument_selections(id, member)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn static_argument_selection(
+        &self,
+        id: MachineId,
+        argument: &StaticMachineArgument,
+    ) -> Checked<AuthoredDeclarationSelectionOccurrenceId> {
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let selection = argument
+            .authored_selection
+            .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
+            .ok_or_else(|| unserved("static call argument lost its authored selection"))?;
+        use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
+        if !matches!(
+            selection.kind(),
+            Kind::StaticArgument | Kind::InstalledStaticArgument
+        ) || selection.target().as_resolved().is_none_or(|selected| {
+            let selected = selected.selected_symbol();
+            !self.typed.symbols.symbols().nodes().is_valid(selected)
+                || (selected != argument.symbol
+                    && !self.instantiates_callable(argument.symbol, selected)
+                    && self.entered_machine(selected) != self.entered_machine(argument.symbol))
+        }) {
+            return Err(unserved(
+                "static call argument changed its authored selection",
+            ));
+        }
+        let selection_source = selection.source_span();
+        let file = self
+            .typed
+            .symbols
+            .source_file(selection_source)
+            .ok_or_else(|| unserved("static call selection has no source file"))?;
+        if selection_source.span.start >= selection_source.span.end
+            || file
+                .source
+                .get(selection_source.span.start..selection_source.span.end)
+                .is_none()
+        {
+            return Err(unserved(
+                "static call selection has no authored source coordinate",
+            ));
+        }
+        let target = if self
+            .typed
+            .trait_machine_signature(argument.symbol)
+            .is_some()
+        {
+            argument.symbol
+        } else {
+            self.call_target_symbol(id, argument.symbol)?
+        };
+        self.visible_to_from(id, target, Some(*selection))?;
+        Ok(selection.occurrence_id())
+    }
+
+    pub(in crate::read) fn forwarded_machine_binders(
+        &self,
+        id: MachineId,
+        target: SymbolHandle,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    ) -> Checked<Vec<(u32, u32)>> {
+        let Some(&owner) = self.symbols.get(id) else {
+            return Ok(Vec::new());
+        };
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        if application.is_valid() {
+            let forwarded = &self
+                .typed
+                .expression_table
+                .static_machine_application(application)
+                .forwarded_machine_binders;
+            if !forwarded.is_empty() {
+                let arguments = self
+                    .typed
+                    .expression_table
+                    .static_machine_application_arguments(application);
+                let mut pairs = Vec::with_capacity(forwarded.len());
+                for &(callee_position, binder) in forwarded.iter() {
+                    let Some(argument) = arguments.get(callee_position as usize) else {
+                        continue;
+                    };
+                    if let Some(caller_position) = self
+                        .typed
+                        .static_machine_binding_position(owner, binder, argument.symbol)
+                        .map_err(unserved)?
+                    {
+                        pairs.push((callee_position, caller_position));
+                    }
+                }
+                pairs.sort_unstable_by_key(|&(callee_pos, _)| callee_pos);
+                pairs.dedup_by_key(|(callee_pos, _)| *callee_pos);
+                return Ok(pairs);
+            }
+        }
+        if !target.is_valid() {
+            return Ok(Vec::new());
+        }
+        let target_machine = self
+            .typed
+            .machine_by_own_or_state_symbol(target)
+            .map_or(target, |machine| machine.symbol);
+        let (Ok(Some(caller_instance)), Ok(Some(callee_instance))) = (
+            self.typed.machine_instantiation(owner),
+            self.typed.machine_instantiation(target_machine),
+        ) else {
+            return Ok(Vec::new());
+        };
+        if caller_instance.binding_application() != callee_instance.binding_application() {
+            return Ok(Vec::new());
+        }
+        let bindings = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(caller_instance.binding_application());
+        let pairs = bindings
+            .iter()
+            .enumerate()
+            .filter_map(|(position, binding)| {
+                matches!(
+                    binding.value,
+                    crate::source_state::static_applications::StaticMachineBindingValue::Machine(_)
+                )
+                .then(|| u32::try_from(position).ok().map(|pos| (pos, pos)))
+                .flatten()
+            })
+            .collect();
+        Ok(pairs)
+    }
+
+    pub(in crate::read) fn retain_static_reach(
+        &self,
+        id: MachineId,
+        mut call: Expression,
+        binding: Option<StaticMachineTarget>,
+    ) -> Checked<Expression> {
+        if let Some(binding) = binding {
+            let ExpressionKind::Call {
+                callee: CallTarget::Machine(_),
+                static_reach_binding,
+                ..
+            } = &mut call.kind
+            else {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call("static callback did not retain its exact machine invocation"),
+                ));
+            };
+            *static_reach_binding = Some(binding.position);
+        }
+        Ok(call)
+    }
+
+    pub(in crate::read) fn retain_forwarded_binders(
+        &self,
+        id: MachineId,
+        mut call: Expression,
+        forwarded: Vec<(u32, u32)>,
+    ) -> Checked<Expression> {
+        if !forwarded.is_empty() {
+            match &mut call.kind {
+                ExpressionKind::Call {
+                    callee: CallTarget::Machine(_),
+                    forwarded_binders,
+                    ..
+                } => {
+                    *forwarded_binders = forwarded;
+                }
+                ExpressionKind::Call {
+                    callee: CallTarget::Boundary { .. },
+                    ..
+                } => {}
+                _ => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call(
+                            "forwarded callback did not retain its exact machine invocation",
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(call)
+    }
+
+    pub(super) fn callable_application_arguments(
+        &mut self,
+        caller: MachineId,
+        callee: MachineId,
+        lexical_owner: SymbolHandle,
+        arguments: &[(SymbolHandle, &StaticMachineArgument)],
+    ) -> Checked<Vec<terminal_psi::static_reach::StaticReachArgument>> {
+        let mut bindings = Vec::with_capacity(arguments.len());
+        for &(parameter, argument) in arguments {
+            let required = self
+                .typed
+                .retained_static_machine_contract(parameter)
+                .ok_or_else(|| {
+                    refuse_at(
+                        caller,
+                        Unserved::Call("callable argument lost its originating contract"),
+                    )
+                })?
+                .signature();
+            let row = self.machine_context(callee).ok_or_else(|| {
+                refuse_at(
+                    caller,
+                    Unserved::Call("callable argument lost its receiving type scope"),
+                )
+            })?;
+            let scope = row.scope.clone();
+            let source_scope = row.source_scope.clone();
+            let outer = std::mem::replace(&mut self.scope, scope);
+            let outer_source = std::mem::replace(&mut self.source_scope, source_scope);
+            let read = self.binder_requirement(parameter, required, &[]);
+            self.source_scope = outer_source;
+            self.scope = outer;
+            let requirement = read?;
+            let signature = self.machine_signature(requirement)?.clone();
+            let checked = self.callback_conformance(
+                caller,
+                RequiredCallback {
+                    parameter,
+                    source: required,
+                    signature,
+                },
+                argument,
+                lexical_owner,
+            )?;
+            let position = self.static_reach_parameter(callee, parameter, requirement)?;
+            bindings.push(terminal_psi::static_reach::StaticReachArgument {
+                parameter: position,
+                requirement,
+                selected: checked.selected,
+                arguments: checked.arguments,
+                conformance: checked.ordinal,
+            });
+        }
+        Ok(bindings)
+    }
+
+    /// Closing a generic application does not discharge its callback contracts.
+    /// Read their full applied headers and ask the ordinary refinement checker.
+    pub(in crate::read) fn closed_callback_requirements(
+        &mut self,
+        caller: MachineId,
+        symbol: SymbolHandle,
+    ) -> Checked<()> {
+        let unavailable = |what| refuse_at(caller, Unserved::Call(what));
+        let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) = self
+            .typed
+            .machine_instantiation(symbol)
+            .map_err(unavailable)?
+        else {
+            return Ok(());
+        };
+        self.typed
+            .specialization_binding_declaration(receipt)
+            .map_err(unavailable)?;
+        let application = receipt.binding_application;
+        let invocation = self
+            .typed
+            .expression_table
+            .static_machine_application(application);
+        let lexical_owner = invocation.lexical_owner;
+        let contracts = self
+            .typed
+            .static_callback_requirements(application)
+            .map_err(unavailable)?;
+        for contract in contracts {
+            let has_own_type_parameters = self
+                .typed
+                .state_signature_type_parameters(contract.required)
+                .iter()
+                .any(|parameter| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        && !self
+                            .scope
+                            .iter()
+                            .any(|(binder, _)| *binder == parameter.symbol)
+                });
+            if has_own_type_parameters {
+                self.static_argument_selection(caller, contract.argument)?;
+                let witness = crate::CallbackWitness {
+                    parameter: contract.parameter,
+                    application,
+                    lexical_owner,
+                };
+                if !self.callback_witnesses.contains(&witness) {
+                    self.callback_witnesses.push(witness);
+                }
+                continue;
+            }
+            let signature = self.callback_requirement_signature(caller, contract.required)?;
+            self.callback_conformance(
+                caller,
+                RequiredCallback {
+                    parameter: contract.parameter,
+                    source: contract.required,
+                    signature,
+                },
+                contract.argument,
+                lexical_owner,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Check a polymorphic callback (`Visitor = machine<T>(item: T) -> T`)
+    /// supplied with a generic machine (`id<U>(item: U) -> U`) in its own
+    /// rigid check form, so every type parameter gets a shared rigid storage
+    /// carrier without introducing type-parameter storage into a closed
+    /// executable closure.
+    pub(crate) fn polymorphic_callback_witness(
+        &mut self,
+        witness: crate::CallbackWitness,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        let caller = MachineId::new(1).expect("1 is nonzero");
+        let unavailable = |what| refuse_at(caller, Unserved::Call(what));
+        let contracts = self
+            .typed
+            .static_callback_requirements(witness.application)
+            .map_err(unavailable)?;
+        let contract = contracts
+            .into_iter()
+            .find(|contract| contract.parameter == witness.parameter)
+            .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?;
+        let required_parameters = self
+            .typed
+            .state_signature_type_parameters(contract.required);
+        let required_type_positions: Vec<(u32, SymbolHandle)> = required_parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| parameter.kind == TypeParameterKind::Type)
+            .map(|(position, parameter)| (position as u32, parameter.symbol))
+            .collect();
+        if required_type_positions.is_empty() {
+            let signature = self.callback_requirement_signature(caller, contract.required)?;
+            self.callback_conformance(
+                caller,
+                RequiredCallback {
+                    parameter: contract.parameter,
+                    source: contract.required,
+                    signature,
+                },
+                contract.argument,
+                witness.lexical_owner,
+            )?;
+            return Ok(());
+        }
+        self.scope = crate::read::type_parameters::rigid_type_scope(required_parameters.iter());
+        self.generic_binders
+            .extend(required_parameters.iter().map(|parameter| parameter.symbol));
+        std::sync::Arc::make_mut(&mut self.source_scope)
+            .rigid_parameters
+            .extend(required_parameters.iter().map(|parameter| parameter.symbol));
+        let signature = self.callback_requirement_signature(caller, contract.required)?;
+        self.polymorphic_callback_conformance(
+            caller,
+            RequiredCallback {
+                parameter: contract.parameter,
+                source: contract.required,
+                signature,
+            },
+            contract.argument,
+            witness.lexical_owner,
+            &required_type_positions,
+        )?;
+        Ok(())
+    }
+
+    fn polymorphic_callback_conformance(
+        &mut self,
+        caller: MachineId,
+        required: RequiredCallback<'_>,
+        argument: &StaticMachineArgument,
+        lexical_owner: SymbolHandle,
+        required_type_positions: &[(u32, SymbolHandle)],
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        let RequiredCallback {
+            parameter,
+            source: required,
+            signature,
+        } = required;
+        let unavailable = |reason| refuse_at(caller, Unserved::Call(reason));
+        let supplier = self
+            .typed
+            .static_operand_region_supplier(argument, lexical_owner)
+            .map_err(unavailable)?;
+        self.static_argument_selection(caller, argument)?;
+        let target = self
+            .entered_machine(argument.symbol)
+            .ok_or_else(|| unavailable("supplied callable has no declared machine body"))?;
+        let machine = self
+            .typed
+            .machine_by_symbol(target)
+            .ok_or_else(|| unavailable("supplied callable has no machine declaration"))?;
+        let supplied_type_parameters: Vec<SymbolHandle> = self
+            .typed
+            .machine_type_parameters(machine)
+            .iter()
+            .filter(|parameter| parameter.kind == TypeParameterKind::Type)
+            .map(|parameter| parameter.symbol)
+            .collect();
+        if supplied_type_parameters.len() != required_type_positions.len() {
+            return Err(unavailable(
+                "supplied polymorphic callable has a different type parameter count",
+            ));
+        }
+        let mut types = Vec::with_capacity(required_type_positions.len());
+        let mut type_sources = Vec::with_capacity(required_type_positions.len());
+        for (&(ordinal, _), &supplied_param) in required_type_positions
+            .iter()
+            .zip(&supplied_type_parameters)
+        {
+            if let Some(known) = self
+                .rigid_storage
+                .get(ordinal as usize)
+                .and_then(Option::as_ref)
+            {
+                types.push(crate::body::ValueType::record(known.storage));
+                type_sources.push((supplied_param, known.reference));
+            } else {
+                types.push(crate::body::ValueType::Rigid(
+                    terminal_check_tables::values::RigidType(ordinal),
+                ));
+            }
+        }
+        let body = self.application(
+            caller,
+            target,
+            super::ApplicationTypes::Machine(types, type_sources),
+        )?;
+        self.fixed_contracts
+            .push(crate::read::FixedContract::Interface(body));
+        let application = self
+            .typed
+            .static_operand_identity(
+                crate::source_state::type_identity::StaticOperandIdentityRequest {
+                    operand:
+                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                            argument,
+                        ),
+                    lexical_owner: supplier,
+                    substitutions: &[],
+                },
+            )
+            .and_then(|identity| self.typed.type_identity_text(identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| unavailable("callable argument lost its exact application identity"))?;
+        let envelope = self.static_envelope(caller, required, false)?;
+        self.static_contracts.conformances.push(
+            crate::callables::static_contracts::SourceConformance {
+                declaration: parameter,
+                requirement: required.symbol,
+                application,
+                implementation: crate::callables::static_contracts::SourceImplementation::Machine(
+                    body,
+                ),
+                captured_scalars: Vec::new(),
+                signature,
+                envelope,
+                provider: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// An authentic task start needs activation admission for both a closed
+    /// call and an open forwarding wrapper.
+    pub(super) fn require_ordinary_boundary_call(
+        &self,
+        caller: MachineId,
+        requirement: SymbolHandle,
+    ) -> Checked<()> {
+        if matches!(
+            self.typed.symbols.sealed_intrinsic(requirement),
+            Some(
+                language_core::sealed_intrinsics::SealedIntrinsic::TaskRuntimeStart
+                    | language_core::sealed_intrinsics::SealedIntrinsic::TaskRuntimeTryStart
+            )
+        ) {
+            return Err(refuse_at(
+                caller,
+                Unserved::Call(
+                    "task start has no checked runtime authority, storage plan and transfer of execution custody",
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The selected requirement owns the substituted callback headers. Every
+    /// invocation supplies its own callback selection, even when another call
+    /// interned the same closed requirement first.
+    pub(super) fn requirement_callbacks(
+        &mut self,
+        caller: MachineId,
+        target: SymbolHandle,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    ) -> Checked<()> {
+        use crate::source_state::{
+            data::TypeParameterKind, static_applications::StaticMachineBindingValue,
+        };
+        let Some(closed) = self.typed.closed_requirement_application(target) else {
+            return Ok(());
+        };
+        self.require_ordinary_boundary_call(caller, closed.template)?;
+        if !closed
+            .invocation_contract_parameters
+            .iter()
+            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Machine { .. }))
+        {
+            return Ok(());
+        }
+        let unavailable = |detail| refuse_at(caller, Unserved::Call(detail));
+        self.typed
+            .require_closed_requirement_call_application(target, application)
+            .map_err(unavailable)?;
+        let lexical_owner = self
+            .typed
+            .expression_table
+            .static_machine_application(application)
+            .lexical_owner;
+        let actuals = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(application);
+        for (formal, argument) in closed.invocation_contract_parameters.iter().zip(actuals) {
+            let TypeParameterKind::Machine { contract } = &formal.kind else {
+                continue;
+            };
+            let StaticMachineBindingValue::Machine(selected) = &argument.value else {
+                return Err(unavailable("requirement callback has no selected machine"));
+            };
+            let required = self
+                .typed
+                .machine_parameter_contract_view(contract)
+                .ok_or_else(|| unavailable("requirement callback lost its applied contract"))?
+                .signature();
+            let signature = self.callback_requirement_signature(caller, required)?;
+            self.callback_conformance(
+                caller,
+                RequiredCallback {
+                    parameter: argument.parameter,
+                    source: required,
+                    signature,
+                },
+                selected,
+                lexical_owner,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn callback_conformance(
+        &mut self,
+        caller: MachineId,
+        required: RequiredCallback<'_>,
+        argument: &StaticMachineArgument,
+        lexical_owner: SymbolHandle,
+    ) -> Checked<CallbackConformance> {
+        let RequiredCallback {
+            parameter,
+            source: required,
+            signature,
+        } = required;
+        let unavailable = |reason| refuse_at(caller, Unserved::Call(reason));
+        let supplier = self
+            .typed
+            .static_operand_region_supplier(argument, lexical_owner)
+            .map_err(unavailable)?;
+        let (implementation, selection) = if self
+            .typed
+            .symbols
+            .symbols()
+            .nodes()
+            .is_valid(argument.symbol)
+            && self.typed.symbols.get(argument.symbol).kind == SymbolKind::MachineParameter
+        {
+            if argument.application.is_some() {
+                return Err(unavailable(
+                    "a forwarded callback parameter carries another application",
+                ));
+            }
+            let supplied = self
+                .symbols
+                .get(caller)
+                .and_then(|owner| self.typed.machine_by_symbol(*owner))
+                .and_then(|owner| {
+                    self.typed
+                        .machine_parameter_signature_in(owner, argument.symbol)
+                })
+                .ok_or_else(|| {
+                    unavailable("forwarded callback is outside its caller's lexical context")
+                })?;
+            let projection = self.binder_requirement(argument.symbol, supplied, &[])?;
+            let position = self.static_reach_parameter(caller, argument.symbol, projection)?;
+            let parameter = terminal_psi::static_reach::StaticReachParameter {
+                owner: caller,
+                parameter: position,
+                requirement: projection,
+            };
+            (
+                crate::callables::static_contracts::SourceImplementation::Parameter(parameter),
+                AppliedCallback {
+                    machine: projection,
+                    callbacks: Vec::new(),
+                    captured: Vec::new(),
+                },
+            )
+        } else {
+            self.static_argument_selection(caller, argument)?;
+            let selection =
+                self.selected_callback_body(caller, required.symbol, argument, supplier)?;
+            (
+                crate::callables::static_contracts::SourceImplementation::Machine(
+                    selection.machine,
+                ),
+                selection,
+            )
+        };
+        let application = self
+            .typed
+            .static_operand_identity(
+                crate::source_state::type_identity::StaticOperandIdentityRequest {
+                    operand:
+                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                            argument,
+                        ),
+                    lexical_owner: supplier,
+                    substitutions: &[],
+                },
+            )
+            .and_then(|identity| self.typed.type_identity_text(identity))
+            .filter(|identity| !identity.is_empty())
+            .ok_or_else(|| {
+                refuse_at(
+                    caller,
+                    Unserved::Call("callable argument lost its exact application identity"),
+                )
+            })?;
+        let is_boundary = self
+            .typed
+            .trait_machine_signature(required.symbol)
+            .is_some_and(|(owner, _)| owner.is_boundary);
+        let envelope = self.static_envelope(caller, required, is_boundary)?;
+        let conformance =
+            u32::try_from(self.static_contracts.conformances.len()).map_err(|_| {
+                refuse_at(
+                    caller,
+                    Unserved::Call("too many callback conformance questions"),
+                )
+            })?;
+        self.static_contracts.conformances.push(
+            crate::callables::static_contracts::SourceConformance {
+                declaration: parameter,
+                requirement: required.symbol,
+                application,
+                implementation,
+                captured_scalars: selection.captured,
+                signature,
+                envelope,
+                provider: None,
+            },
+        );
+        Ok(CallbackConformance {
+            selected: selection.machine,
+            arguments: selection.callbacks,
+            ordinal: conformance,
+        })
+    }
+
+    fn selected_callback_body(
+        &mut self,
+        caller: MachineId,
+        required_symbol: SymbolHandle,
+        argument: &StaticMachineArgument,
+        supplier: SymbolHandle,
+    ) -> Checked<AppliedCallback> {
+        let target = self.entered_machine(argument.symbol).ok_or_else(|| {
+            refuse_at(
+                caller,
+                Unserved::Call("supplied callable has no declared machine body"),
+            )
+        })?;
+        let actual = if let Some(applied) = &argument.application {
+            if applied.member.is_valid() || !applied.lifetime_arguments.is_empty() {
+                return Err(refuse_at(
+                    caller,
+                    Unserved::Call(
+                        "supplied callable has an unsupported member or lifetime application",
+                    ),
+                ));
+            }
+            Some(self.application_arguments(
+                caller,
+                supplier,
+                target,
+                argument.authored_machine_application,
+                &applied.arguments,
+            )?)
+        } else {
+            self.inherited_application_arguments(caller, target)?
+        };
+        let selection = if let Some(actual) = actual {
+            let body = self.application(
+                caller,
+                target,
+                super::ApplicationTypes::Machine(actual.types, actual.type_sources),
+            )?;
+            let nested = self.callable_application_arguments(
+                caller,
+                body,
+                actual.lexical_owner,
+                &actual.callables,
+            )?;
+            let captured = actual
+                .values
+                .iter()
+                .map(|value| match value {
+                    crate::read::applications::ValueArgument::Scalar(term) => {
+                        Ok(term.scalar_type())
+                    }
+                    crate::read::applications::ValueArgument::Structural { .. } => Err(refuse_at(
+                        caller,
+                        Unserved::Call("supplied callable has a structural static input"),
+                    )),
+                })
+                .collect::<Checked<_>>()?;
+            AppliedCallback {
+                machine: body,
+                callbacks: nested,
+                captured,
+            }
+        } else {
+            let machine = if let Some((declaring_trait, _)) =
+                self.typed.trait_machine_signature(required_symbol)
+                && declaring_trait.is_boundary
+            {
+                self.provider(target, declaring_trait.symbol, required_symbol)?
+            } else {
+                self.machine(target)?
+            };
+            AppliedCallback {
+                machine,
+                callbacks: Vec::new(),
+                captured: Vec::new(),
+            }
+        };
+        self.fixed_contracts
+            .push(crate::read::FixedContract::Interface(selection.machine));
+        Ok(selection)
+    }
+
+    /// The source binder and its full applied requirement travel together.
+    /// A shared body can then substitute each call's actual callback without
+    /// learning an effect from the current set of callers.
+    pub(super) fn static_reach_parameter(
+        &mut self,
+        owner: MachineId,
+        parameter: SymbolHandle,
+        requirement: MachineId,
+    ) -> Checked<u32> {
+        let unavailable = |what| refuse_at(owner, Unserved::Call(what));
+        let source = self.machine_symbol(owner)?;
+        let position = self
+            .static_parameter_position(source, parameter)
+            .and_then(|position| u32::try_from(position).ok())
+            .ok_or_else(|| unavailable("static callback lost its exact parameter position"))?;
+        let row = terminal_psi::static_reach::StaticReachParameter {
+            owner,
+            parameter: position,
+            requirement,
+        };
+        match self.static_reach_parameters.binary_search(&row) {
+            Ok(_) => {}
+            Err(position) => self.static_reach_parameters.insert(position, row),
+        }
+        Ok(position)
+    }
+}

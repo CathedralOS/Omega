@@ -1,0 +1,315 @@
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralFieldId};
+use terminal_psi::{
+    ByteSequenceCarrier, Operation, OperationKind, OperationResult, StructuralAccess,
+    StructuralPathSegment, StructuralTypeShape, live_field_by_id,
+};
+
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::{
+    StructuralByteSequenceRuntimeField, StructuralRuntimePlace, TerminalScalarValue,
+};
+use crate::engine::custody::{literal_fixed_array, project_structural_value};
+use crate::engine::execution::{TerminalExecution, operation_kind};
+use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn byte_field_length_home(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+    ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
+        let (cell, carrier) = self.resolve_byte_field_carrier(root, path, field, false, true)?;
+        let capacity = match carrier {
+            ByteSequenceCarrier::BorrowedView { .. } => None,
+            ByteSequenceCarrier::BoundedView { capacity, .. }
+            | ByteSequenceCarrier::BoundedOwned { capacity } => Some(capacity),
+        };
+        Ok((cell, capacity))
+    }
+
+    pub(crate) fn execute_structural_byte_sequence_field_store(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        operation_kind!(operation => StructuralByteSequenceFieldStore {
+            destination, path, field, source, length, ..
+        });
+        if operation.result != OperationResult::Unit || destination == source {
+            return Err(malformed());
+        }
+        let (destination_field, capacity) =
+            self.resolve_structural_byte_sequence_field(*destination, path, *field, true)?;
+        if crate::engine::custody::place_is_claimed(&self.live_claims, *source) {
+            return Err(malformed());
+        }
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(length),
+        } = self.values.get(length).ok_or(malformed())?
+        else {
+            return Err(malformed());
+        };
+        if *scalar_type != IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| malformed())?
+            || *length > u128::from(capacity)
+        {
+            return Err(malformed());
+        }
+        let source_value = self.structural_value(*source)?;
+        if !source_value.projected_qualifications.is_empty()
+            || !matches!(self.structural_types().get(&source_value.structural_type), Some(declaration)
+                    if declaration.shape.is_borrowed_byte_view()
+                        || declaration.shape.is_bounded_owned_byte_sequence())
+        {
+            return Err(malformed());
+        }
+        let binding = self.byte_sequence_values.require(source)?;
+        let bytes = binding.snapshot(self)?;
+        if !binding.matches_shared_home(source_value) || bytes.len() as u128 != *length {
+            return Err(malformed());
+        }
+        self.structural_byte_sequence_fields.insert(
+            destination_field.clone(),
+            ByteSequenceBinding::Immutable(bytes),
+        )?;
+        self.invalidate_stored_provenance(&destination_field.parent);
+        Ok(())
+    }
+
+    pub(crate) fn resolve_structural_byte_sequence_field(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+        requires_mutation: bool,
+    ) -> Result<(StructuralByteSequenceRuntimeField, u64), TerminalInterpretError> {
+        let (cell, carrier) =
+            self.resolve_structural_byte_field_carrier(root, path, field, requires_mutation)?;
+        let ByteSequenceCarrier::BoundedOwned { capacity } = carrier else {
+            return Err(malformed());
+        };
+        Ok((cell, capacity))
+    }
+
+    pub(crate) fn readable_byte_field(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+        path: &[terminal_psi::StructuralPathSegment],
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Result<(StructuralByteSequenceRuntimeField, Option<u64>), TerminalInterpretError> {
+        let (cell, carrier) =
+            self.resolve_structural_byte_field_carrier(root, path, field, false)?;
+        match carrier {
+            ByteSequenceCarrier::BoundedOwned { capacity } => Ok((cell, Some(capacity))),
+            ByteSequenceCarrier::BorrowedView {
+                access:
+                    None | Some(StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
+            } => Ok((cell, None)),
+            ByteSequenceCarrier::BoundedView { access, capacity }
+                if access != Some(StructuralAccess::WriteOnlyBorrow) =>
+            {
+                Ok((cell, Some(capacity)))
+            }
+            _ => Err(malformed()),
+        }
+    }
+
+    pub(crate) fn execute_structural_byte_view_field_store(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        operation_kind!(operation => StructuralByteViewFieldStore {
+            destination, path, field, source, ..
+        });
+        if operation.result != OperationResult::Unit || destination == source {
+            return Err(malformed());
+        }
+        let shared_view = ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        };
+        let destination_field = match field {
+            Some(field) => {
+                let (destination_field, carrier) =
+                    self.resolve_structural_byte_field_carrier(*destination, path, *field, true)?;
+                if carrier != shared_view {
+                    return Err(malformed());
+                }
+                Some(destination_field)
+            }
+            None => {
+                let home = self.structural_value(*destination)?;
+                if !path.is_empty()
+                    || !home.path.is_empty()
+                    || !matches!(self.structural_types().get(&home.structural_type),
+            Some(declaration) if declaration.shape.is_shared_readable_byte_view())
+                {
+                    return Err(malformed());
+                }
+                None
+            }
+        };
+        let source_value = self.structural_value(*source)?;
+        if !source_value.path.is_empty()
+            || !matches!(self.structural_types().get(&source_value.structural_type),
+        Some(declaration) if declaration.shape.is_borrowed_byte_view())
+        {
+            return Err(malformed());
+        }
+        let view = self.byte_sequence_values.require(source)?.clone();
+        if !view.matches_shared_home(source_value) {
+            return Err(malformed());
+        }
+        match destination_field {
+            Some(destination_field) => {
+                let types = self.structural_types();
+                let selected = terminal_semantics::projected_field_declaration(
+                    types.values(),
+                    self.live_structural_type(*destination)?,
+                    path,
+                    destination_field.field,
+                )
+                .ok_or_else(malformed)?;
+                let restored = if let Some(carrier) =
+                    terminal_semantics::inline_carrier_declaration(types.values(), selected)
+                {
+                    // The resolved receiver still owns its physical field path.
+                    let mut hole = destination_field.parent.clone();
+                    if let Some(StructuralPathSegment::Case(case)) = path.last() {
+                        hole.path.push(StructuralPathSegment::Case(*case));
+                    }
+                    hole.path
+                        .push(StructuralPathSegment::Field(selected.identity));
+                    let mut frontier = self.live_affine_frontier.clone();
+                    self.restore_store_frontier(
+                        &mut frontier,
+                        *destination,
+                        path,
+                        &hole,
+                        carrier.id,
+                    )?;
+                    Some(frontier)
+                } else {
+                    None
+                };
+                self.structural_byte_sequence_fields
+                    .insert(destination_field, view)?;
+                if let Some(frontier) = restored {
+                    self.live_affine_frontier = frontier;
+                }
+            }
+            None => {
+                let home = self.structural_value(*destination)?;
+                self.byte_sequence_values
+                    .insert(*destination, view.with_descriptor_home(home.clone()))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_structural_byte_field_carrier(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+        requires_mutation: bool,
+    ) -> Result<(StructuralByteSequenceRuntimeField, ByteSequenceCarrier), TerminalInterpretError>
+    {
+        self.resolve_byte_field_carrier(root, path, field, requires_mutation, false)
+    }
+
+    fn resolve_byte_field_carrier(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: StructuralFieldId,
+        requires_mutation: bool,
+        length_metadata: bool,
+    ) -> Result<(StructuralByteSequenceRuntimeField, ByteSequenceCarrier), TerminalInterpretError>
+    {
+        let machine = self.program.machine(self.current_machine)?;
+        if crate::engine::custody::place_is_claimed(&self.live_claims, root) {
+            return Err(malformed());
+        }
+        let (access, parameter_root) = if let Some(parameter) = machine.structural_parameter(root) {
+            (parameter.access, true)
+        } else {
+            let declaration = machine.structural_place(root).ok_or(malformed())?;
+            let semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                structural_type, ..
+            } = declaration.kind
+            else {
+                return Err(malformed());
+            };
+            if !self
+                .structural_values
+                .get(&root)
+                .is_some_and(|value| value.structural_type == structural_type)
+            {
+                return Err(malformed());
+            }
+            (StructuralAccess::Owned, false)
+        };
+        if length_metadata
+            && access == StructuralAccess::WriteOnlyBorrow
+            && path.contains(&StructuralPathSegment::Referent)
+        {
+            return Err(malformed());
+        }
+        let (carrier_path, selected_case) = match path.split_last() {
+            Some((StructuralPathSegment::Case(case), prefix)) => (prefix, Some(*case)),
+            _ => (path, None),
+        };
+        let parent = if let Some(view) = self.element_view_values.get(&root) {
+            if parameter_root && requires_mutation && access != StructuralAccess::MutableBorrow {
+                return Err(malformed());
+            }
+            let descriptor_type = self.live_structural_type(root)?;
+            let StructuralTypeShape::ElementView { element, .. } =
+                self.structural_declaration(descriptor_type)?.shape
+            else {
+                return Err(malformed());
+            };
+            let (collection, selected_path) = view.structural_projection(
+                &self.structural_types(),
+                carrier_path,
+                requires_mutation,
+            )?;
+            let (backing_element, _) =
+                literal_fixed_array(&self.structural_types(), collection.structural_type)?;
+            if element != backing_element {
+                return Err(malformed());
+            }
+            project_structural_value(&self.structural_types(), &collection, &selected_path)?
+        } else {
+            let requested = if requires_mutation
+                || (length_metadata && access == StructuralAccess::WriteOnlyBorrow)
+            {
+                StructuralAccess::WriteOnlyBorrow
+            } else {
+                StructuralAccess::SharedBorrow
+            };
+            if !crate::storage::reference::access_covers(access, requested) {
+                return Err(malformed());
+            }
+            self.resolve_live_projection(root, carrier_path, requested)?
+        };
+        let (fields, namespace) = self.active_field_declarations(
+            parent.structural_type,
+            &StructuralRuntimePlace::from(&parent),
+            selected_case,
+        )?;
+        let field_declaration = live_field_by_id(fields, field).ok_or(malformed())?;
+        let carrier = field_declaration
+            .field_type
+            .byte_sequence_carrier()
+            .ok_or(malformed())?;
+        Ok((
+            StructuralByteSequenceRuntimeField {
+                parent: StructuralRuntimePlace::from(&parent),
+                namespace,
+                field,
+            },
+            carrier,
+        ))
+    }
+}

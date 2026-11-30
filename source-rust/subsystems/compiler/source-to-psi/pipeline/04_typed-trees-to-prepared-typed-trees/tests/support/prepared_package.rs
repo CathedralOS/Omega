@@ -11,13 +11,11 @@ mod frontend;
 
 use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
 use build_model::values::BuildTimeValue;
+use prepared_source::{PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::constant::ConstDeclaration;
-use source_compiler::test_support::preparation::{
-    PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs,
-};
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,
@@ -103,9 +101,9 @@ fn typed_with_imports(files: &[(&str, &str)], imports: &[(&str, &str, &str)]) ->
         }
     }
     let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
-    request.top_level_bindings = resolution::fixture_file_bindings(&sources, imports);
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(&sources, imports);
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request)
+    let resolved = resolution::test_support::resolve_complete(request)
         .unwrap_or_else(|refusal| panic!("resolution refused: {refusal:?}"));
     typing::lower_symbol_resolved_trees(&resolved)
         .unwrap_or_else(|refusal| panic!("typing refused: {refusal:?}"))

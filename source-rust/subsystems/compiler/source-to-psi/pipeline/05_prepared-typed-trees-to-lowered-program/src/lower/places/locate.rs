@@ -1,0 +1,1170 @@
+use super::*;
+
+impl<'a> Lowering<'a> {
+    /// The multiplicity the root `value` was declared with, which a cast
+    /// passes on unchanged: a freshly formed reference owns its loan and is
+    /// affine although its type permits copies
+    /// (`required_result_multiplicity`). A root this machine declared
+    /// nowhere has its type's.
+    pub(super) fn held_multiplicity(
+        &self,
+        value: PlaceId,
+        record: StructuralTypeId,
+    ) -> Checked<StructuralMultiplicity> {
+        for (_, draft) in self.blocks.iter() {
+            if let Some(parameter) = draft
+                .structural_parameters
+                .iter()
+                .find(|parameter| parameter.place == value)
+            {
+                return Ok(parameter.multiplicity);
+            }
+            if let Some(result) = draft
+                .operations
+                .iter()
+                .filter_map(|operation| operation.result.structural())
+                .find(|result| result.place == value)
+            {
+                return Ok(result.multiplicity);
+            }
+        }
+        self.records.multiplicity(record, self.id)
+    }
+
+    /// The memberships of a root holding a value of `record` in
+    /// `qualification`: the type's own domains and its fields'.
+    pub(in crate::lower) fn memberships(
+        &self,
+        record: StructuralTypeId,
+        qualification: Qualification,
+    ) -> Checked<Memberships> {
+        self.records
+            .value_memberships(record, qualification, self.qualifications, self.id)
+    }
+
+    /// Emits an operation whose result is a fresh record root.
+    pub(in crate::lower) fn produce(
+        &mut self,
+        operation: OperationId,
+        value_type: ValueType,
+        kind: OperationKind,
+    ) -> Checked<(PlaceId, ExactPlaceId)> {
+        let ValueType::Record(record, qualification, _) = value_type else {
+            return Err(self.internal("a structural result has no complete record type"));
+        };
+        let memberships = self.memberships(record, qualification)?;
+        let (place, exact) = self.root(
+            StructuralPlaceKind::OperationResult {
+                producer: operation,
+                structural_type: record,
+            },
+            record,
+        )?;
+        let type_multiplicity = self.records.multiplicity(record, self.id)?;
+        // The operation can create an owned permission independently of
+        // the type's copy permission. Keep that creation contract while
+        // ordinary value producers retain their type's multiplicity.
+        let multiplicity = terminal_semantics::StructuralEffectSemanticRow::for_tag(
+            terminal_semantics::OperationSemanticTag::for_operation(&kind),
+        )
+        .and_then(|row| row.schema().required_result_multiplicity())
+        .unwrap_or(type_multiplicity);
+        self.draft()?.operations.push(Operation::unsuspended(
+            operation,
+            OperationResult::Structural(owned_result(place, record, multiplicity, memberships)),
+            kind,
+        ));
+        self.point = Some(ProgramPoint::AfterOperation(operation));
+        Ok((place, exact))
+    }
+
+    /// The value a join parameter of `multiplicity` receives from `place`.
+    /// A fresh `EstablishReference` result is an affine loan carrier even
+    /// though its reference type is copyable, while the join of a value
+    /// `match` holds the type's unrestricted copy. Such an arrival passes a
+    /// copy, just as an arm naming a reference local does, and ordinary
+    /// affine cleanup ends the arm's own root. A view's descriptor already
+    /// crosses the join as its affine root and keeps doing so.
+    pub(in crate::lower) fn join_arrival(
+        &mut self,
+        place: PlaceId,
+        record: StructuralTypeId,
+        qualification: Qualification,
+        multiplicity: StructuralMultiplicity,
+        source: SourceOrigin,
+    ) -> Checked<PlaceId> {
+        if !matches!(
+            self.record_type(record)?.shape,
+            StorageShape::Reference { .. }
+        ) {
+            return Ok(place);
+        }
+        let Some((StructuralPlaceKind::OperationResult { producer, .. }, _)) =
+            self.roots.get(place).copied()
+        else {
+            return Ok(place);
+        };
+        // A fresh formation is produced in the arm's own block, where the
+        // arrival jumps from; a value made earlier is found in its block.
+        let arm = self.current()?;
+        let produced = self
+            .blocks
+            .get(arm)
+            .into_iter()
+            .chain(self.blocks.values())
+            .flat_map(|draft| &draft.operations)
+            .find(|operation| operation.id == producer)
+            .and_then(|operation| match &operation.result {
+                OperationResult::Structural(result) if result.place == place => {
+                    Some(result.multiplicity)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| self.internal("a match arrival has no producing operation"))?;
+        if produced == multiplicity || multiplicity != StructuralMultiplicity::Unrestricted {
+            return Ok(place);
+        }
+        let operation = self.operation_identity(source);
+        let value_type = ValueType::Record(record, qualification, crate::body::Regions::NONE);
+        let (copy, exact) = self.produce(
+            operation,
+            value_type,
+            OperationKind::StructuralLeafCopy {
+                source: place,
+                path: Vec::new(),
+            },
+        )?;
+        self.write(
+            exact,
+            ProgramPoint::AfterOperation(operation),
+            Content::Overwritten,
+        )?;
+        Ok(copy)
+    }
+
+    /// A call's record result holds values this machine cannot name.
+    pub(in crate::lower) fn unknown_contents(
+        &mut self,
+        root: ExactPlaceId,
+        operation: OperationId,
+    ) -> Checked<()> {
+        self.write(
+            root,
+            ProgramPoint::AfterOperation(operation),
+            Content::Overwritten,
+        )
+    }
+
+    pub(in crate::lower) fn observe(
+        &mut self,
+        slot: usize,
+        expression: &Expression,
+    ) -> Evaluation<()> {
+        let at = continuing!(self.located(expression));
+        let index = self.observed.len();
+        self.observed.push(at);
+        *self.slot_mut(slot)? = Some(Bound::Observed(index));
+        Ok(Reached::Value(()))
+    }
+
+    pub(super) fn located(&mut self, expression: &Expression) -> Evaluation<Located> {
+        let Some(value_type @ ValueType::Record(record, qualification, _)) = expression.result
+        else {
+            return Err(self.internal("a scalar expression is used as a record"));
+        };
+        match &expression.kind {
+            ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {
+                Err(self.internal("a logical application is used as storage"))
+            }
+            ExpressionKind::Atomic(crate::body::AtomicOperation::Access(access)) => {
+                let Value::Record(root) =
+                    continuing!(self.atomic_access(access, Some(value_type), expression.source))
+                else {
+                    return Err(self.internal("a structural atomic operation produced no outcome"));
+                };
+                Ok(Reached::Value(Located {
+                    root,
+                    place: self.exact_root(root)?,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
+                Err(self.internal("an atomic fence has no result"))
+            }
+            ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
+                Err(self.internal("a scalar hardware control operation is used as storage"))
+            }
+            ExpressionKind::Block { statements, value } => {
+                for statement in statements {
+                    continuing!(self.statement(statement));
+                }
+                let value = value
+                    .as_deref()
+                    .ok_or_else(|| self.internal("a structural block has no final value"))?;
+                self.located(value)
+            }
+            ExpressionKind::OwnedTemporary { .. } => {
+                let (root, path, place, _) = continuing!(self.capture_place(expression));
+                // A reference into this copy can outlive the call that borrows it.
+                // Normal owned-root cleanup retires its storage.
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path,
+                    record,
+                    fresh: false,
+                }))
+            }
+            ExpressionKind::Zero => {
+                let (root, place) = self.establish_zeroed(value_type, expression.source)?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::TestMembership {
+                subject,
+                domain,
+                predicate,
+            } => {
+                continuing!(self.observe_membership(subject, *domain, expression.source));
+                self.located(predicate)
+            }
+            ExpressionKind::SavedSubject(capture) => {
+                let mut at = self
+                    .selected
+                    .iter()
+                    .rev()
+                    .filter_map(|chosen| chosen.capture.as_ref())
+                    .find(|(id, _)| id == capture)
+                    .map(|(_, place)| place.clone())
+                    .ok_or_else(|| self.internal("a saved subject is outside its match capture"))?;
+                if at.record != record {
+                    return Err(self.internal("a saved subject has another type than its capture"));
+                }
+                at.fresh = false;
+                Ok(Reached::Value(at))
+            }
+            ExpressionKind::Slot(slot) => {
+                let bound = *self.slot_mut(*slot)?;
+                match bound {
+                    Some(Bound::Observed(index)) => {
+                        Ok(Reached::Value(self.observed[index].clone()))
+                    }
+                    Some(Bound::Record(root)) => Ok(Reached::Value(Located {
+                        root,
+                        place: self.exact_root(root)?,
+                        path: Vec::new(),
+                        record,
+                        fresh: false,
+                    })),
+                    Some(
+                        Bound::Scalar(_)
+                        | Bound::UninitializedRegister
+                        | Bound::Home(_)
+                        | Bound::Erased(_),
+                    ) => Err(self.internal("a scalar slot is used as a record")),
+                    None => Err(self.internal("a slot is read before it is bound")),
+                }
+            }
+            ExpressionKind::Field { base, field } => {
+                let mut at = continuing!(self.located(base));
+                let step = Step::Field {
+                    owner: at.record,
+                    field: *field,
+                };
+                at.place = self.step(at.place, step)?;
+                at.path.push(step);
+                at.record = record;
+                Ok(Reached::Value(at))
+            }
+            ExpressionKind::Payload { base, case, field } => {
+                let mut at = continuing!(self.located(base));
+                let step = Step::Payload {
+                    owner: at.record,
+                    case: *case,
+                    field: *field,
+                };
+                at.place = self.step(at.place, step)?;
+                at.path.push(step);
+                at.record = record;
+                Ok(Reached::Value(at))
+            }
+            ExpressionKind::Index { base, index } => {
+                let mut at = continuing!(self.located(base));
+                let (element, _, _) = self.array_element(at.record)?;
+                if element != record {
+                    return Err(self.internal("an indexed value has another element storage type"));
+                }
+                let step = continuing!(self.index_step(at.record, element, index));
+                at.place = self.step(at.place, step)?;
+                at.path.push(step);
+                at.record = record;
+                Ok(Reached::Value(at))
+            }
+            ExpressionKind::Array { elements } => {
+                let (root, place) =
+                    continuing!(self.establish_array(record, elements, expression.source));
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::ByteLiteral(bytes) => {
+                if !matches!(self.record_type(record)?.shape,
+                    crate::StorageShape::ByteSequence(carrier) if carrier.is_shared_readable_view())
+                {
+                    return Err(self.internal("a byte literal requires a shared byte view"));
+                }
+                let operation = self.operation_identity(expression.source);
+                let (root, place) = self.root(
+                    StructuralPlaceKind::ByteSequenceLiteral {
+                        declaration_ordinal: self.position(self.roots.len())?,
+                        structural_type: record,
+                    },
+                    record,
+                )?;
+                self.emit(
+                    operation,
+                    None,
+                    OperationKind::EstablishByteSequenceLiteral {
+                        destination: root,
+                        bytes: bytes.clone(),
+                        qualifications: self.qualifications.structural(
+                            self.id,
+                            record,
+                            value_type.qualification(),
+                        )?,
+                    },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::CollectionView {
+                base,
+                access,
+                element,
+            } => {
+                let captured = continuing!(self.capture_place(base));
+                let ValueType::Record(backing, _, _) = captured.3 else {
+                    return Err(self.internal("a collection view has no collection backing"));
+                };
+                let representation = match self.record_type(backing)?.shape {
+                    StorageShape::FixedArray {
+                        element: stored, ..
+                    }
+                    | StorageShape::ElementView {
+                        element: stored, ..
+                    } => stored != *element,
+                    StorageShape::ByteSequence(_) => false,
+                    _ => return Err(self.internal("a collection view has another backing shape")),
+                };
+                // Measure the captured descriptor, not a later read of its
+                // source expression. The separate safety obligation checks
+                // that scaling this exact count fits the result's u64 count.
+                let source_length = if representation {
+                    let at = Located {
+                        root: captured.0,
+                        path: captured.1.clone(),
+                        place: captured.2,
+                        record: backing,
+                        fresh: false,
+                    };
+                    Some(self.collection_length_at(&at, expression.source)?.2)
+                } else {
+                    None
+                };
+                let lent_access = borrowed_access(*access);
+                let lent = self.captured_loan(base, lent_access, captured, None)?;
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                let region = if let Some(source_length) = source_length {
+                    let obligation = self.obligation(
+                        ObligationKind::OperationSafety {
+                            site: ExecutionSite::Operation(operation),
+                        },
+                        before,
+                        expression.source,
+                    );
+                    terminal_psi::ElementViewRegion::WholeRepresentation {
+                        source_length,
+                        obligation,
+                    }
+                } else {
+                    terminal_psi::ElementViewRegion::WholeCollection
+                };
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured: lent.place,
+                        access: *access,
+                        lender: lent.lender,
+                    },
+                    before,
+                    expression.source,
+                );
+                let source = StructuralArgument {
+                    place: lent.argument.0,
+                    path: self.storage_path(
+                        &lent.argument.1,
+                        ExecutionSite::Operation(operation),
+                        expression.source,
+                    )?,
+                    access: lent.argument.2,
+                };
+                let (root, place) = self.root(
+                    StructuralPlaceKind::OperationResult {
+                        producer: operation,
+                        structural_type: record,
+                    },
+                    record,
+                )?;
+                let kind = match access {
+                    language_core::ReferenceAccess::Shared => OperationKind::EstablishElementView {
+                        destination: root,
+                        source,
+                        element: *element,
+                        region,
+                    },
+                    language_core::ReferenceAccess::Mutable => {
+                        OperationKind::EstablishMutableElementView {
+                            destination: root,
+                            source,
+                            element: *element,
+                            region,
+                        }
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        return Err(self.internal("write-only array view"));
+                    }
+                };
+                let multiplicity = self.records.multiplicity(record, self.id)?;
+                let memberships = self.memberships(record, value_type.qualification())?;
+                self.draft()?.operations.push(Operation::unsuspended(
+                    operation,
+                    OperationResult::Structural(owned_result(
+                        root,
+                        record,
+                        multiplicity,
+                        memberships,
+                    )),
+                    kind,
+                ));
+                self.point = Some(ProgramPoint::AfterOperation(operation));
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::CollectionFixedArray { base, extent } => {
+                // The reference covers the captured view's whole window, and
+                // owes that window's measured length equal to its extent.
+                let captured = continuing!(self.record(base));
+                let Some(ValueType::Record(view, _, _)) = base.result else {
+                    return Err(self.internal("a fixed-array cast lost its view"));
+                };
+                // The reference lends the view's own access.
+                let shape = &self.record_type(view)?.shape;
+                let access = match shape {
+                    StorageShape::ElementView {
+                        access:
+                            Some(
+                                access @ (StructuralAccess::SharedBorrow
+                                | StructuralAccess::MutableBorrow),
+                            ),
+                        ..
+                    }
+                    | StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView {
+                            access:
+                                Some(
+                                    access @ (StructuralAccess::SharedBorrow
+                                    | StructuralAccess::MutableBorrow),
+                                ),
+                        },
+                    ) => *access,
+                    _ => {
+                        return Err(self.internal(
+                            "a fixed-array cast of a view that is neither shared nor mutable",
+                        ));
+                    }
+                };
+                let reads_length = shape
+                    .descriptor_length_operation()
+                    .ok_or_else(|| self.internal("a fixed-array cast has no readable view"))?;
+                let source = StructuralArgument {
+                    place: captured,
+                    path: Vec::new(),
+                    access,
+                };
+                let exact = self.exact_root(captured)?;
+                self.name_contents(exact, ValueType::record(view))?;
+                self.project(exact, Segment::Extent)?;
+                let count = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is valid"),
+                );
+                let measurement = self.operation_identity(expression.source);
+                let Value::Scalar(length) =
+                    self.emit(measurement, Some(count), reads_length(source.clone()))?
+                else {
+                    return Err(self.internal("a view length is not scalar"));
+                };
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                let obligation = self.obligation(
+                    ObligationKind::OperationSafety {
+                        site: ExecutionSite::Operation(operation),
+                    },
+                    before,
+                    expression.source,
+                );
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::ElementViewFixedArray {
+                        source,
+                        length,
+                        extent: *extent,
+                        obligation,
+                    },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::CollectionSubslice { base, start, end } => {
+                // Capture the descriptor before evaluating either endpoint.
+                // A later call may replace the original descriptor home.
+                let captured = continuing!(self.record(base));
+                let count = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is valid"),
+                );
+                let start = if let Some(start) = start {
+                    continuing!(self.scalar(start))
+                } else {
+                    let operation = self.operation_identity(expression.source);
+                    let Value::Scalar(zero) = self.emit(
+                        operation,
+                        Some(count),
+                        OperationKind::IntegerConstant {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                        },
+                    )?
+                    else {
+                        return Err(self.internal("a range start is not scalar"));
+                    };
+                    zero
+                };
+                let end = if let Some(end) = end {
+                    Some(continuing!(self.scalar(end)))
+                } else {
+                    None
+                };
+                let source = StructuralArgument {
+                    place: captured,
+                    path: Vec::new(),
+                    // A window of a descriptor reads it as the descriptor
+                    // measurement does. A mutable byte formal has no access in
+                    // its carrier (its slot holds the permission), so its
+                    // window observes the bytes shared, like `collection_length_at`.
+                    access: match self.record_type(record)?.shape {
+                        StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(access),
+                            },
+                        )
+                        | StorageShape::ElementView {
+                            access: Some(access),
+                            ..
+                        } => access,
+                        StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { access: None },
+                        ) => StructuralAccess::SharedBorrow,
+                        _ => return Err(self.internal("a range lost its descriptor access")),
+                    },
+                };
+                let exact = self.exact_root(captured)?;
+                self.name_contents(exact, ValueType::record(record))?;
+                self.project(exact, Segment::Extent)?;
+                let shape = &self.record_type(record)?.shape;
+                let reads_length = shape
+                    .descriptor_length_operation()
+                    .ok_or_else(|| self.internal("a range has no readable descriptor"))?;
+                let reads_elements = matches!(shape, StorageShape::ElementView { .. });
+                let measurement = self.operation_identity(expression.source);
+                let Value::Scalar(length) =
+                    self.emit(measurement, Some(count), reads_length(source.clone()))?
+                else {
+                    return Err(self.internal("a range length is not scalar"));
+                };
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                let obligation = self.obligation(
+                    ObligationKind::OperationSafety {
+                        site: ExecutionSite::Operation(operation),
+                    },
+                    before,
+                    expression.source,
+                );
+                let end = end.unwrap_or(length);
+                let kind = if reads_elements {
+                    OperationKind::ElementViewSubslice {
+                        source,
+                        start,
+                        end,
+                        length,
+                        obligation,
+                    }
+                } else {
+                    OperationKind::ByteSequenceSubslice {
+                        source,
+                        start,
+                        end,
+                        length,
+                        obligation,
+                    }
+                };
+                let (root, place) = self.produce(operation, value_type, kind)?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Record {
+                fields,
+                erased,
+                package_witnesses,
+            } => {
+                let (root, place) = continuing!(self.establish(
+                    record,
+                    fields,
+                    erased,
+                    package_witnesses,
+                    expression.source
+                ));
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Case {
+                case,
+                fields,
+                erased,
+            } => {
+                let (root, place) = continuing!(self.establish_case(
+                    record,
+                    *case,
+                    fields,
+                    erased,
+                    expression.source
+                ));
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::PackedInteger {
+                operation: primitive,
+                operands,
+            } => {
+                let mut captured = Vec::with_capacity(operands.len());
+                let mut homes = Vec::new();
+                for (position, operand) in operands.iter().enumerate() {
+                    let ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Shared,
+                        place,
+                        ..
+                    } = &operand.kind
+                    else {
+                        return Err(self
+                            .internal("packed arithmetic requires a shared loan for each input"));
+                    };
+                    let lent = continuing!(self.lend(
+                        place,
+                        language_core::ReferenceAccess::Shared,
+                        position + 1 < operands.len()
+                    ));
+                    captured.push(lent.argument);
+                    homes.extend(lent.temporary);
+                }
+                let operation = self.operation_identity(expression.source);
+                let site = terminal_check_tables::obligations::ExecutionSite::Operation(operation);
+                let arguments = self.structural_arguments(captured, site, expression.source)?;
+                let kind = match primitive {
+                    crate::body::PackedIntegerOperation::Unary(primitive) => {
+                        let [source] = arguments.try_into().map_err(|_| {
+                            self.internal("packed unary operation requires one array")
+                        })?;
+                        OperationKind::PackedIntegerUnary {
+                            operation: *primitive,
+                            source,
+                        }
+                    }
+                    crate::body::PackedIntegerOperation::Binary(primitive) => {
+                        let [left, right] = arguments.try_into().map_err(|_| {
+                            self.internal("packed binary operation requires two arrays")
+                        })?;
+                        OperationKind::PackedIntegerBinary {
+                            operation: *primitive,
+                            left,
+                            right,
+                        }
+                    }
+                };
+                let (root, place) = self.produce(operation, value_type, kind)?;
+                self.unknown_contents(place, operation)?;
+                self.name_contents(place, value_type)?;
+                self.retire_homes(&homes, expression.source)?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Call {
+                callee,
+                required_contract,
+                static_reach_binding,
+                static_reach_arguments,
+                forwarded_binders,
+                proof_arguments,
+                arguments,
+                designated,
+            } => {
+                match continuing!(self.call(
+                    callee,
+                    *required_contract,
+                    arguments,
+                    *designated,
+                    expression.result,
+                    (
+                        expression.source,
+                        *static_reach_binding,
+                        static_reach_arguments,
+                        forwarded_binders,
+                        proof_arguments,
+                    ),
+                    expression.call_context.unwrap_or_default(),
+                )) {
+                    Value::Record(root) => Ok(Reached::Value(Located {
+                        root,
+                        place: self.exact_root(root)?,
+                        path: Vec::new(),
+                        record,
+                        fresh: true,
+                    })),
+                    Value::Scalar(_) | Value::Unit => {
+                        Err(self.internal("a record call produced no record"))
+                    }
+                }
+            }
+            ExpressionKind::Match {
+                subjects,
+                arms,
+                default,
+            } => {
+                let result_type = expression
+                    .result
+                    .ok_or_else(|| self.internal("a data match has no complete result type"))?;
+                let Value::Record(root) = continuing!(self.match_value(
+                    subjects,
+                    arms,
+                    default.as_deref(),
+                    Some(result_type),
+                    expression.source,
+                )) else {
+                    return Err(
+                        self.internal("a data match did not produce its structural parameter")
+                    );
+                };
+                Ok(Reached::Value(Located {
+                    root,
+                    place: self.exact_root(root)?,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::ByteElement { .. }
+            | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::CollectionMeasure { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::ErasedApplication(_)
+            | ExpressionKind::ScalarApplication { .. }
+            | ExpressionKind::Strict { .. }
+            | ExpressionKind::Not(_)
+            | ExpressionKind::BitwiseNot(_)
+            | ExpressionKind::Cast(_)
+            | ExpressionKind::ShortCircuit { .. } => {
+                Err(self.internal("a scalar operation has a record type"))
+            }
+            // The operand's value under another set of domains: nothing is
+            // computed (domains.md: "removing `D` with a cast changes no bits
+            // or geometry"), but the result is a distinct place of a distinct
+            // type, reached through the cast's own edge.
+            ExpressionKind::Requalify(operand) => self.requalify(operand, expression, &[], None),
+            ExpressionKind::Establish {
+                operand,
+                clauses,
+                stated,
+                ..
+            } => self.requalify(operand, expression, clauses, Some(stated)),
+            ExpressionKind::RequireValueIndices { operand, indices } => {
+                self.require_value_indices(operand, indices, expression)
+            }
+            ExpressionKind::Borrow { access, place, .. } => {
+                let StorageShape::Reference {
+                    referent,
+                    access: declared,
+                } = self.record_type(record)?.shape
+                else {
+                    return Err(self.internal("a persistent loan has no reference descriptor type"));
+                };
+                if declared != borrowed_access(*access) {
+                    return Err(self.internal("a reference formation changed its source access"));
+                }
+                let reinterpret = place.result.map(ValueType::erased)
+                    != Some(self.storage_value_type(referent, qualification)?.erased());
+                if reinterpret && *access != language_core::ReferenceAccess::Shared {
+                    return Err(refuse(
+                        self.id,
+                        Construct::Machine,
+                        Unserved::Expression(
+                            "exclusive reference view without restoration evidence",
+                        ),
+                    ));
+                }
+                // A persistent reference borrows the original storage. The
+                // descriptor snapshot used for a call argument expires with
+                // that call and cannot become this reference's backing.
+                let captured = continuing!(self.capture_loan_backing(place, *access));
+                let shared_descriptor = reinterpret
+                    && declared == StructuralAccess::SharedBorrow
+                    && captured.1.is_empty()
+                    && self.root_loan_access(captured.0) == Some(StructuralAccess::MutableBorrow)
+                    && if let ValueType::Record(actual, _, _) = captured.3 {
+                        match (
+                            &self.record_type(actual)?.shape,
+                            &self.record_type(referent)?.shape,
+                        ) {
+                            (
+                                StorageShape::ByteSequence(source),
+                                StorageShape::ByteSequence(referent),
+                            ) => terminal_semantics::shared_byte_descriptor_storage_matches(
+                                *source, *referent,
+                            ),
+                            _ => false,
+                        }
+                    } else {
+                        false
+                    };
+                let lent = self.captured_loan(place, declared, captured, None)?;
+                let storage = if reinterpret && !shared_descriptor {
+                    let byte_offset = self.zero(
+                        ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                64,
+                            )
+                            .expect("u64 is valid"),
+                        ),
+                        expression.source,
+                    )?;
+                    Some(terminal_psi::ReferenceStorageView {
+                        byte_offset,
+                        stored_scalar: match self.record_type(referent)?.shape {
+                            StorageShape::PrimitiveScalar { .. } => {
+                                place.result.and_then(ValueType::scalar)
+                            }
+                            _ => None,
+                        },
+                    })
+                } else {
+                    None
+                };
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured: lent.place,
+                        access: *access,
+                        lender: lent.lender,
+                    },
+                    before,
+                    expression.source,
+                );
+                let source = StructuralArgument {
+                    place: lent.argument.0,
+                    path: self.storage_path(
+                        &lent.argument.1,
+                        ExecutionSite::Operation(operation),
+                        expression.source,
+                    )?,
+                    access: lent.argument.2,
+                };
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishReference { source, storage },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::EstablishAccessReference {
+                access,
+                place,
+                resident,
+            } => {
+                let Some(value_type @ ValueType::Record(record, _, _)) = expression.result else {
+                    return Err(self.internal("placed access reference has no record result"));
+                };
+                let StorageShape::Reference {
+                    access: declared, ..
+                } = self.record_type(record)?.shape
+                else {
+                    return Err(
+                        self.internal("placed access reference has no reference descriptor type")
+                    );
+                };
+                if declared != borrowed_access(*access) {
+                    return Err(self.internal("placed access reference changed its source access"));
+                }
+                let captured = continuing!(self.capture_loan_backing(place, *access));
+                let lent = self.captured_loan(place, declared, captured, None)?;
+                let resident = match resident {
+                    None => None,
+                    Some(info) => {
+                        let granted = self
+                            .qualifications
+                            .structural_domain_id(info.granted, info.extent_carrier)
+                            .ok_or_else(|| {
+                                self.internal(
+                                    "resident access reference lost its Granted domain identity",
+                                )
+                            })?;
+                        let resident = self
+                            .qualifications
+                            .structural_domain_id(info.resident, info.extent_carrier)
+                            .ok_or_else(|| {
+                                self.internal(
+                                    "resident access reference lost its Resident domain identity",
+                                )
+                            })?;
+                        Some(terminal_psi::ResidentReferenceSource {
+                            base: info.base,
+                            length: info.length,
+                            granted,
+                            resident,
+                        })
+                    }
+                };
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured: lent.place,
+                        access: *access,
+                        lender: lent.lender,
+                    },
+                    before,
+                    expression.source,
+                );
+                let source = StructuralArgument {
+                    place: lent.argument.0,
+                    path: self.storage_path(
+                        &lent.argument.1,
+                        ExecutionSite::Operation(operation),
+                        expression.source,
+                    )?,
+                    access: lent.argument.2,
+                };
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishAccessReference { source, resident },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::NativeBorrow {
+                operation: form,
+                operand,
+                ..
+            } => {
+                use language_core::sealed_intrinsics::NativeBorrow;
+                let (operation, kind, backing) = match form {
+                    NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
+                        let address = continuing!(self.scalar(operand));
+                        (
+                            self.operation_identity(expression.source),
+                            OperationKind::BorrowAt { address },
+                            None,
+                        )
+                    }
+                    NativeBorrow::Upgrade => {
+                        let at = continuing!(self.located(operand));
+                        let operation = self.operation_identity(expression.source);
+                        let path = self.storage_path(
+                            &at.path,
+                            ExecutionSite::Operation(operation),
+                            expression.source,
+                        )?;
+                        let captured = match self.record_type(at.record)?.shape {
+                            StorageShape::Reference { .. } => {
+                                self.step(at.place, Step::Referent { owner: at.record })?
+                            }
+                            StorageShape::ByteSequence(_) | StorageShape::ElementView { .. } => {
+                                at.place
+                            }
+                            _ => {
+                                return Err(self.internal(
+                                    "upgrade operand has no reference or view descriptor",
+                                ));
+                            }
+                        };
+                        let lender = if self.root_loan_access(at.root).is_some() {
+                            Lender::Incoming
+                        } else {
+                            Lender::Owner
+                        };
+                        (
+                            operation,
+                            OperationKind::UpgradeMutability {
+                                source: StructuralArgument {
+                                    place: at.root,
+                                    path,
+                                    access: StructuralAccess::SharedBorrow,
+                                },
+                            },
+                            Some((captured, lender)),
+                        )
+                    }
+                };
+                let before = self.here()?;
+                let (root, place) = self.produce(operation, value_type, kind)?;
+                let (captured, lender) = backing.unwrap_or((place, Lender::NativeAddress));
+                let access = if *form == NativeBorrow::SharedAt {
+                    language_core::ReferenceAccess::Shared
+                } else {
+                    language_core::ReferenceAccess::Mutable
+                };
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured,
+                        access,
+                        lender,
+                    },
+                    before,
+                    expression.source,
+                );
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::Referent(_) => {
+                let (root, path, place, _) = continuing!(self.capture_place(expression));
+                Ok(Reached::Value(Located {
+                    root,
+                    path,
+                    place,
+                    record,
+                    fresh: false,
+                }))
+            }
+        }
+    }
+}

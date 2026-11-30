@@ -1,6 +1,6 @@
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTableAppender;
+use crate::tables::resolved_declarations;
 use symbols::{SymbolHandle, SymbolKind};
 
 use super::super::names::{symbol_seed, type_parameter_seeds};
@@ -12,7 +12,7 @@ use super::super::names::{symbol_seed, type_parameter_seeds};
     non-machine binder — their carrier's resolved declaration is what makes
     them levels, a classification the elaboration leg owns.
 */
-pub(in crate::resolution::names) fn insert_mathematical_symbol_children(
+pub(in crate::names) fn insert_mathematical_symbol_children(
     builder: &mut impl SymbolTableAppender,
     program: &SymbolResolvedTrees,
     definition_symbol: SymbolHandle,
@@ -28,7 +28,7 @@ pub(in crate::resolution::names) fn insert_mathematical_symbol_children(
         _ => &[],
     };
     let declarations = resolved_declarations(program);
-    let local_arrows = crate::resolution::names::mathematical::local_arrow_binders(
+    let local_arrows = crate::names::mathematical::local_arrow_binders(
         definition,
         &declarations.mathematical_parameters,
         &declarations.mathematical_types,

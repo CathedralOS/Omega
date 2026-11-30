@@ -9,8 +9,8 @@
     target's body instead of its own target's.
 */
 
-use crate::resolution::names::lookup::child_symbol_by_kinds;
-use crate::resolution::selections::body_calls::{CallSite, retarget_machine_calls};
+use crate::names::lookup::child_symbol_by_kinds;
+use crate::selections::body_calls::{CallSite, retarget_machine_calls};
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::{SymbolHandle, SymbolKind};
@@ -32,7 +32,7 @@ pub(crate) fn bind_sibling_calls(
     headers_rewalked: bool,
 ) {
     if !headers_rewalked {
-        let work_set = crate::resolution::SelectedMachines::new(work);
+        let work_set = crate::resolver::SelectedMachines::new(work);
         let has_target_body = !work.is_empty()
             && program.machines.iter().any(|machine| {
                 if !work_set.contains(machine.symbol) {
@@ -64,7 +64,7 @@ fn bind_sibling_calls_with(
     work: &[SymbolHandle],
     headers_rewalked: bool,
 ) {
-    let work_set = crate::resolution::SelectedMachines::new(work);
+    let work_set = crate::resolver::SelectedMachines::new(work);
     let machine_families = program
         .machines
         .iter()
@@ -169,7 +169,7 @@ fn bind_sibling_calls_with(
             {
                 return None;
             }
-            crate::resolution::names::select_machine_entry(leaf, |name| {
+            crate::names::select_machine_entry(leaf, |name| {
                 let state = child_symbol_by_kinds(symbols, candidate, &[SymbolKind::State], name);
                 state.is_valid().then_some(state)
             })

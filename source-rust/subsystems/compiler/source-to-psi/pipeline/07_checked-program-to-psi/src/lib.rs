@@ -16,13 +16,34 @@
 //! ```compile_fail,E0432
 //! use checked_program_to_psi::TerminalSourceCompilation;
 //! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::ClosedLogicalProviderReach;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::SourceNativeBinding;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::SourcePackageReviewRequirements;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::issue_target_provider_demand;
+//! ```
+//!
+//! Internal Stage 07 modules stay private:
+//! ```compile_fail,E0603
+//! use checked_program_to_psi::provider_supply;
+//! ```
 
 #![forbid(unsafe_code)]
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 mod build;
 mod production;
-pub mod provider_supply;
+mod provider_supply;
 mod source;
 #[cfg(test)]
 use lowered_program_to_checked_program as checking;
@@ -40,7 +61,7 @@ use source_symbol_table::{source_inputs, source_symbols};
 #[cfg(test)]
 use symbol_resolved_trees_to_typed_trees as typing;
 #[cfg(test)]
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 use typed_trees::source_state;
 #[cfg(test)]
 use typed_trees_to_prepared_typed_trees as preparation;
@@ -98,13 +119,13 @@ fn fixture_trees(
     let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
     request.sources = Some(std::sync::Arc::new(sources));
     request.top_level_bindings = bindings(&ids);
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     (typing::lower_symbol_resolved_trees(&resolved).unwrap(), ids)
 }
 
 #[cfg(test)]
 fn judge_fixture(
-    source: lowering::PreparedTypedTrees,
+    source: prepared_source::PreparedTypedTrees,
     compilation: lowering::Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<AcceptedTerminalSource, Vec<diagnostics::Diagnostic>> {
@@ -121,7 +142,7 @@ fn judge_fixture(
 /// Judge a prepared program whose only entry is the realized machine `entry`.
 #[cfg(test)]
 fn judge_entry(
-    program: lowering::PreparedTypedTrees,
+    program: prepared_source::PreparedTypedTrees,
     entry: &str,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
     purpose: source_provenance::DependencyScope,
@@ -177,3 +198,8 @@ pub use build_requests::{
     BuildCallSite, TerminalBuildRequestCall, TerminalBuildRequestOperation, TerminalBuildRequests,
 };
 pub use production::custody::{ProducedTerminalProgram, TerminalProductionCustody};
+pub use provider_supply::{
+    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceProviderDemand,
+    SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
+    UnchosenSupply, choose_supply,
+};

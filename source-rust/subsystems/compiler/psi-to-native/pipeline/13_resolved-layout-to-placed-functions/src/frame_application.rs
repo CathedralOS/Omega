@@ -202,6 +202,7 @@ mod writer;
 pub(crate) use branch_patching::patch_branches;
 use branch_patching::required_widening;
 use validate::advance;
+#[cfg(test)]
 pub(crate) use validate::unique_protocol;
 pub(crate) use validate::validate_frame_protocol_application;
 pub(crate) use writer::FrameWriter;

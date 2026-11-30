@@ -1,10 +1,10 @@
-use crate::NativeEntryBridge;
 use crate::entries::callable_entry_transport::native_entry_request;
 use diagnostics::Diagnostic;
 use image::{
     FinalImage, FinalImageInput, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
 };
 use native_object::SymbolKind;
+use published_object::NativeEntryBridge;
 
 pub struct ComponentFunctionImage {
     pub(crate) body: crate::ObjectArtifact,
@@ -25,7 +25,7 @@ impl ComponentFunctionImage {
 
 pub fn prepare_component_function_image(
     body: crate::ObjectArtifact,
-    transport: crate::CallableEntryTransport,
+    transport: published_object::CallableEntryTransport,
     slot_commitment: [u8; 32],
 ) -> Result<ComponentFunctionImage, Diagnostic> {
     let invalid = |reason: &str| Diagnostic::error(format!("component function image: {reason}"));

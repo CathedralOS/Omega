@@ -6,7 +6,7 @@ fn repeated_constant_uses_name_one_declaration_and_keep_their_own_source_selecti
     let source = "data Block [copy] { before: u64; bytes: [u8; 3]; after: u64; }
         const FILL: Block = Block { before: 17u64, bytes: [1u8, 2u8, 3u8], after: 91u64 };
         machine main() { let first: Block = FILL; let second: Block = FILL; }";
-    let trees = crate::resolution::resolve(source_request(source)).unwrap();
+    let trees = crate::resolver::resolve_complete(source_request(source)).unwrap();
     let declaration = trees.roots.const_declarations.iter().next().unwrap();
     let table = &trees.tables.bodies.expressions;
     let ExpressionNode::StructLiteral(_) = table.expression(declaration.initializer) else {
@@ -55,7 +55,7 @@ fn a_nested_use_of_a_type_scoped_constant_retains_its_carrier() {
     let source = "data Paint [copy] { value: u32; }
         const Paint::TOP: Paint = Paint { value: 9 };
         machine make() -> Paint { selected() machine selected() -> Paint { Paint::TOP } }";
-    let trees = crate::resolution::resolve(super::source_request(source)).unwrap();
+    let trees = crate::resolver::resolve_complete(super::source_request(source)).unwrap();
     let carrier = trees
         .data_definitions
         .iter()

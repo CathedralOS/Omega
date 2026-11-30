@@ -10,6 +10,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: @mutable Receipt) {}
 
@@ -20,8 +21,8 @@ machine settle(pair: Pair) -> i32 {
     let left: Receipt = pair.left;
     let right: Receipt = pair.right;
     let total: i32 = ((left.code as i32 +Wrapping) + (right.code as i32 +Wrapping)) as i32;
-    drop(left);
-    drop(right);
+    |drop|::drop(left);
+    |drop|::drop(right);
     total
 }
 

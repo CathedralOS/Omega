@@ -26,3 +26,5 @@ pub(crate) mod reference_origins;
 pub(crate) mod reference_storage_geometry;
 pub(crate) mod reference_views;
 pub(crate) mod resident_references;
+
+pub mod reference_ends;

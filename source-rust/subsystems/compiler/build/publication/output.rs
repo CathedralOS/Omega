@@ -539,5 +539,4 @@ impl CompletedProduct {
 }
 
 #[cfg(test)]
-#[path = "package_path_tests.rs"]
 mod package_path_tests;

@@ -1,0 +1,450 @@
+use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
+use super::super::{
+    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
+    invalid, memory, place_pointer, provenance, transport_at_byte_offset, transport_register,
+};
+use crate::instruction_selection::SelectedInstructionError;
+
+pub(crate) fn establish(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let address =
+        crate::instruction_selection::selection::reference_input::establishment(source, row)
+            .ok_or(invalid())?;
+    let result = match &row.kind {
+        LegalizedScalarInstructionKind::EstablishReference { result, .. }
+        | LegalizedScalarInstructionKind::UpgradeMutability { result, .. }
+        | LegalizedScalarInstructionKind::EstablishAccessReference { result, .. } => result,
+        _ => return Err(invalid()),
+    };
+    if builder
+        .transport
+        .pointers
+        .iter()
+        .any(|(place, _)| *place == result.place)
+        || builder
+            .transport
+            .local_slots
+            .iter()
+            .any(|slot| slot.id.structural_place() == Some(result.place))
+    {
+        return Err(invalid());
+    }
+    let (input, slots) = if address.pointer_slots.is_empty() {
+        (
+            place_pointer(builder, row, address.place, 0)?,
+            address.pointer_slots.as_slice(),
+        )
+    } else {
+        let (input, slots) = projection_origin(
+            source,
+            builder,
+            row,
+            address.place,
+            address.byte_offset,
+            &address.pointer_slots,
+        )?;
+        (input.ok_or_else(invalid)?, slots)
+    };
+    let (mut input, leaf_index) =
+        cross_references(builder, row, address.place, input, &address.indices, slots)?;
+    input = scale(
+        builder,
+        row,
+        address.place,
+        address.byte_offset,
+        input,
+        &address.indices[leaf_index..],
+    )?;
+    if address.byte_offset != 0 {
+        let projected = transport_register(builder, result.place, address.byte_offset)?;
+        builder.emit_address_offset(address.byte_offset, input, projected, provenance(row))?;
+        input = projected;
+    }
+    if let Some(storage) = address.storage {
+        let (_, offset, _, scalar) = builder.resolve(storage.byte_offset).ok_or(invalid())?;
+        if !matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == 64)
+        {
+            return Err(invalid());
+        }
+        let projected = transport_register(builder, result.place, 0)?;
+        builder.emit_byte_view_address(input, offset, projected, provenance(row))?;
+        input = projected;
+    }
+    let value = if address.load_pointer {
+        let value = transport_register(builder, result.place, 0)?;
+        memory(
+            builder,
+            row,
+            address.place,
+            address.byte_offset,
+            8,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        builder.emit_load64(0, input, value, provenance(row))?;
+        value
+    } else {
+        input
+    };
+    let codec = if address.load_codec {
+        let codec = transport_register(builder, result.place, 8)?;
+        memory(
+            builder,
+            row,
+            address.place,
+            address.byte_offset.checked_add(8).ok_or(invalid())?,
+            8,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        builder.emit_load64(8, input, codec, provenance(row))?;
+        Some(codec)
+    } else if let Some(codec) = address.codec {
+        let register = transport_register(builder, result.place, 8)?;
+        builder.emit_materialize_i64(
+            semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                codec.encode().ok_or(invalid())?,
+            )),
+            register,
+            provenance(row),
+        )?;
+        Some(register)
+    } else {
+        None
+    };
+    write_descriptor(builder, row, result, value, codec)
+}
+
+pub(crate) fn borrow_at(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let (result, address, codec) =
+        crate::instruction_selection::selection::reference_input::native_address(source, row)
+            .ok_or_else(invalid)?;
+    let (_, value, _, address_type) = builder.resolve(address).ok_or_else(invalid)?;
+    if !matches!(address_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.is_address() && integer.bits() == 64)
+    {
+        return Err(invalid());
+    }
+    let codec = codec
+        .map(|codec| {
+            let bits = codec.encode().ok_or_else(invalid)?;
+            let register = transport_register(builder, result.place, 8)?;
+            builder.emit_materialize_i64(
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
+                register,
+                provenance(row),
+            )?;
+            Ok(register)
+        })
+        .transpose()?;
+    write_descriptor(builder, row, result, value, codec)
+}
+
+pub(in super::super) fn write_descriptor(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    result: &terminal_psi::StructuralOperationResult,
+    value: super::super::VirtualRegisterId,
+    second_word: Option<super::super::VirtualRegisterId>,
+) -> Result<(), SelectedInstructionError> {
+    let byte_size = if second_word.is_some() { 16 } else { 8 };
+    let slot =
+        builder
+            .transport
+            .push_structural_local_slot(row.operation, result.place, byte_size, 8);
+    let home = super::super::local_storage::address(builder, row, slot, 0, byte_size, true)?;
+    if let Some(second_word) = second_word {
+        memory(
+            builder,
+            row,
+            result.place,
+            8,
+            8,
+            SelectedMemoryAccessRole::WritePlace,
+        )?;
+        builder.emit_store(8, 8, home, second_word, provenance(row))?;
+    }
+    memory(
+        builder,
+        row,
+        result.place,
+        0,
+        8,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
+    builder.emit_store(0, 8, home, value, provenance(row))?;
+    builder.transport.pointers.push((result.place, home));
+    Ok(())
+}
+
+/// `view as @[T; N]`: the reference holds the address of the view's
+/// first element. An established view offsets into its backing; an
+/// incoming view's backing already starts at its first element.
+pub(crate) fn establish_view_window(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ElementViewFixedArray {
+        result,
+        source: view,
+        indices,
+        ..
+    } = &row.kind
+    else {
+        return Err(invalid());
+    };
+    if row.result.is_some()
+        || builder
+            .transport
+            .pointers
+            .iter()
+            .any(|(place, _)| *place == result.place)
+        || builder
+            .transport
+            .local_slots
+            .iter()
+            .any(|slot| slot.id.structural_place() == Some(result.place))
+    {
+        return Err(invalid());
+    }
+    let parent = if !view.path.is_empty() {
+        None
+    } else if let Some(parent) = builder.transport.element_view(view.place) {
+        Some((parent.backing_pointer, parent.byte_offset))
+    } else {
+        builder
+            .transport
+            .views
+            .iter()
+            .find(|parent| parent.place == view.place)
+            .map(|parent| (parent.backing_pointer, parent.byte_offset))
+    };
+    let address = match parent {
+        Some((backing, byte_offset)) => {
+            let address = transport_register(builder, result.place, 0)?;
+            builder.emit_byte_view_address(backing, byte_offset, address, provenance(row))?;
+            address
+        }
+        None => super::super::descriptor_operands::backing(source, builder, row, view, indices)?,
+    };
+    let slot = builder
+        .transport
+        .push_structural_local_slot(row.operation, result.place, 8, 8);
+    let home = super::super::local_storage::address(builder, row, slot, 0, 8, true)?;
+    memory(
+        builder,
+        row,
+        result.place,
+        0,
+        8,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
+    builder.emit_store(0, 8, home, address, provenance(row))?;
+    builder.transport.pointers.push((result.place, home));
+    Ok(())
+}
+
+pub(crate) fn load(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: semantic_vocabulary::PlaceId,
+    home: selected_instructions::VirtualRegisterId,
+) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    load_pointer_word(
+        builder,
+        place,
+        home,
+        0,
+        crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(
+            row,
+        ),
+        provenance(row),
+    )
+}
+
+pub(crate) fn load_pointer_word(
+    builder: &mut Builder<'_>,
+    place: semantic_vocabulary::PlaceId,
+    home: selected_instructions::VirtualRegisterId,
+    byte_offset: u32,
+    origin: selected_instructions::SelectedMemoryAccessOrigin,
+    provenance: selected_instructions::SelectedInstructionProvenance,
+) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    let (address, displacement) = super::super::displaced_memory_pointer(
+        builder,
+        place,
+        home,
+        byte_offset,
+        8,
+        provenance.clone(),
+    )?;
+    let pointer = transport_register(builder, place, byte_offset)?;
+    super::super::memory_at_origin(
+        builder,
+        origin,
+        place,
+        byte_offset,
+        8,
+        SelectedMemoryAccessRole::ReadPlace,
+    )?;
+    builder.emit_load64(displacement, address, pointer, provenance)?;
+    Ok(pointer)
+}
+
+pub(crate) fn load_scalar_referent(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: semantic_vocabulary::PlaceId,
+    descriptor: selected_instructions::VirtualRegisterId,
+    reference: Option<
+        &crate::instruction_selection::selection::reference_input::BorrowedReferenceAddress,
+    >,
+) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    let (byte_offset, indices) = match reference {
+        Some(reference) => {
+            let slot = reference
+                .pointer_slots
+                .last()
+                .filter(|slot| slot.scalar_descriptor)
+                .ok_or_else(invalid)?;
+            (
+                slot.byte_offset,
+                reference
+                    .indices
+                    .get(slot.indices.clone())
+                    .ok_or_else(invalid)?,
+            )
+        }
+        None => (0, &[][..]),
+    };
+    let pointer = transport_register(builder, place, byte_offset)?;
+    footprint(
+        builder,
+        row,
+        place,
+        byte_offset,
+        8,
+        indices,
+        super::super::runtime_address::Written::None,
+    )?;
+    builder.emit_load64(0, descriptor, pointer, provenance(row))?;
+    Ok(pointer)
+}
+
+pub(crate) fn borrowed_argument(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: semantic_vocabulary::PlaceId,
+    address: &crate::instruction_selection::selection::reference_input::BorrowedReferenceAddress,
+) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    let pointer = super::super::place_pointer(builder, row, place, 0)?;
+    let (slots, descriptor_slot) = match address.pointer_slots.split_last() {
+        Some((last, preceding)) if last.scalar_descriptor || address.opened_package => {
+            (preceding, Some(last))
+        }
+        _ => (address.pointer_slots.as_slice(), None),
+    };
+    let (pointer, leaf_index) =
+        cross_references(builder, row, place, pointer, &address.indices, slots)?;
+    let (pointer, offset) = if let Some(slot) = descriptor_slot {
+        if address.referent_offset != 0 || slot.indices.end != address.indices.len() {
+            return Err(invalid());
+        }
+        (
+            scale(
+                builder,
+                row,
+                place,
+                slot.byte_offset,
+                pointer,
+                address.indices.get(slot.indices.clone()).ok_or(invalid())?,
+            )?,
+            slot.byte_offset,
+        )
+    } else {
+        (
+            scale(
+                builder,
+                row,
+                place,
+                address.referent_offset,
+                pointer,
+                address.indices.get(leaf_index..).ok_or(invalid())?,
+            )?,
+            address.referent_offset,
+        )
+    };
+    let output = transport_register(builder, place, offset)?;
+    transport_at_byte_offset(builder, pointer, output, offset, provenance(row))?;
+    if address.opened_package {
+        let slot = descriptor_slot.ok_or_else(invalid)?;
+        return opened_argument(
+            builder,
+            row,
+            place,
+            output,
+            offset,
+            address
+                .indices
+                .get(slot.indices.clone())
+                .ok_or_else(invalid)?,
+        );
+    }
+    Ok(output)
+}
+
+fn opened_argument(
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: semantic_vocabulary::PlaceId,
+    descriptor: selected_instructions::VirtualRegisterId,
+    offset: u32,
+    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    use super::super::fragmented_scalar::{binary, constant};
+    use selected_instructions::SelectedInstructionKind as I;
+
+    // The ordinary scalar callee receives the descriptor's address. A record
+    // callee receives the backing address stored in its first word.
+    let layout = runtime_abi::ScalarReferenceLayout::NATIVE;
+    let mut word = |displacement: u32| {
+        let byte_offset = offset.checked_add(displacement).ok_or_else(invalid)?;
+        footprint(
+            builder,
+            row,
+            place,
+            byte_offset,
+            8,
+            indices,
+            super::super::runtime_address::Written::None,
+        )?;
+        let value = transport_register(builder, place, byte_offset)?;
+        builder.emit_load64(displacement, descriptor, value, provenance(row))?;
+        Ok::<_, SelectedInstructionError>(value)
+    };
+    let backing = word(layout.address_byte_offset)?;
+    let codec = word(layout.codec_byte_offset)?;
+    let zero = constant(builder, row, place, 0)?;
+    let direct = transport_register(builder, place, 0)?;
+    builder.emit(
+        I::CompareI64Zero,
+        builder.constraints.keys.compare_i64_zero,
+        &[codec],
+        provenance(row),
+    )?;
+    builder.emit(
+        I::MaterializeBooleanEqual,
+        builder.constraints.keys.materialize_boolean,
+        &[direct],
+        provenance(row),
+    )?;
+    let direct_mask = binary(builder, row, place, I::WrappingSubtractI64, zero, direct)?;
+    let changed = binary(builder, row, place, I::BitwiseXorI64, descriptor, backing)?;
+    let changed = binary(builder, row, place, I::BitwiseAndI64, changed, direct_mask)?;
+    binary(builder, row, place, I::BitwiseXorI64, descriptor, changed)
+}

@@ -304,7 +304,9 @@ pub(crate) mod relationships {
                         self.trait_machine_signature(symbol)
                             .is_some_and(|(owner, _)| {
                                 self.symbols.get(symbol).parent == owner.symbol
-                                    && self.data_definition_by_symbol(owner.symbol).is_some()
+                                    && !self.with_data_members(|index| {
+                                        index.fields.get(symbol).is_empty()
+                                    })
                             })
                     }
                     _ => false,
@@ -320,6 +322,9 @@ pub(crate) mod relationships {
 
         /// Borrow the sole declaration of an exact field, including case
         /// payloads. Duplicate rows cannot select a constructor's type.
+        /// An inherited trait requirement may appear in both its declaring
+        /// trait's operation record and a child trait's operation record with
+        /// the exact same field declaration; return that shared declaration.
         pub fn unique_declared_field_by_symbol(
             &self,
             symbol: SymbolHandle,
@@ -327,29 +332,45 @@ pub(crate) mod relationships {
             if !self.is_record_field_declaration(symbol) {
                 return None;
             }
-            let (data, member, payload) = self.with_data_members(|index| {
-                let [position] = index.fields.get(symbol) else {
-                    return None;
-                };
-                Some(*position)
-            })?;
-            let definition = self
-                .tables
-                .data_definitions
-                .span(self.roots.data_definitions)?
-                .get(data as usize)?;
-            let member = self
-                .tables
-                .data_members
-                .span(definition.members)?
-                .get(member as usize)?;
-            if payload == u32::MAX {
-                member.as_field()
-            } else {
-                self.tables
-                    .data_payload_fields
-                    .span(member.as_variant()?.payload)?
-                    .get(payload as usize)
+            let positions = self.with_data_members(|index| index.fields.get(symbol).to_vec());
+            let field_at = |(data, member, payload): (u32, u32, u32)| {
+                let definition = self
+                    .tables
+                    .data_definitions
+                    .span(self.roots.data_definitions)?
+                    .get(data as usize)?;
+                let member = self
+                    .tables
+                    .data_members
+                    .span(definition.members)?
+                    .get(member as usize)?;
+                if payload == u32::MAX {
+                    member.as_field()
+                } else {
+                    self.tables
+                        .data_payload_fields
+                        .span(member.as_variant()?.payload)?
+                        .get(payload as usize)
+                }
+            };
+            match positions.as_slice() {
+                [only] => field_at(*only),
+                [first, rest @ ..]
+                    if self.symbols.get(symbol).kind == symbols::SymbolKind::State =>
+                {
+                    let canonical = field_at(*first)?;
+                    for position in rest {
+                        let other = field_at(*position)?;
+                        if other.symbol != canonical.symbol
+                            || other.identity != canonical.identity
+                            || other.relevance != canonical.relevance
+                        {
+                            return None;
+                        }
+                    }
+                    Some(canonical)
+                }
+                _ => None,
             }
         }
 

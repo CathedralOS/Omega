@@ -4,7 +4,12 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 operation-operands = { path = "../../representations/operation-operands" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 machine-body = { path = "../../representations/post-allocation-machine/published" }

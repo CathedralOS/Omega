@@ -6,7 +6,7 @@ and [structural ownership](../../../wiki/spec/terminal-psi/ownership.md) rules.
 
 The crate also owns the live storage ledgers under `memory/`: the
 [extent ledger](memory/extents/) (`extents`), the
-[live access checks](memory/storage-access/) (`storage_access`) and the
+[live access checks](memory/storage_access/) (`storage_access`) and the
 [layout materializer](memory/materialization/mod.rs) (`storage_materialization`).
 The host runtime reaches the first two as `terminal_interpreter::extents` and
 `terminal_interpreter::storage_access`.

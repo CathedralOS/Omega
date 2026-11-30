@@ -22,18 +22,22 @@
 //     no import thunk.
 //   * `utf16"..."` is the CHAR16 text UEFI expects.
 
+use {omega}/language/core/extent.omg as storage;
+use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/uefi_x86_64_handoff.omg as boot;
+use {system}/uefi_x86_64_integrity.omg as integrity;
+
 public boundary trait TextOutput {
-    machine output_string(this: address, text: @[u16; 19]) reaches none crashes none;
+    machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none crashes none;
 }
-data EfiTextOutputProtocol {
+public data EfiTextOutputProtocol {
     reset: address;
     output_string: address;
 }
-uefi_x86_64 machine EfiTextOutputProtocol::text_output_leaf(this: address, text: @[u16; 19]) satisfies TextOutput::output_string via ForeignBinding::VtableField(output_string);
 
 // The fields of the EFI System Table we care about; con_out lands at +64 under
 // the C layout (sequential placement with natural alignment).
-public data EfiSystemTable {
+public data EfiSystemTable<'firmware> {
     hdr_signature: u64;
     hdr_revision: u32;
     hdr_header_size: u32;
@@ -45,21 +49,46 @@ public data EfiSystemTable {
     console_in_handle: address;
     con_in: address;
     console_out_handle: address;
-    con_out: address;
+    con_out: @'firmware EfiTextOutputProtocol;
 }
 
-public data Main {
-    // "Hello from Omega\r\n\0" as UTF-16 CHAR16 code units.
-    msg: [u16; 19];
-}
-
-boundary machine Main::run(main: @mutable Main, handle: address, table: @EfiSystemTable) -> i32
+machine run<'firmware>(handle: address, table: @'firmware EfiSystemTable<'firmware>) -> i32
 invokes TextOutput
 {
-    main.msg = utf16"Hello from Omega\r\n\0";
+    let msg: [u16; 19] = utf16"Hello from Omega\r\n\0";
     // Project con_out through a frame local (the reference-param deref), then
     // dispatch OutputString(con_out, @msg) through the firmware's vtable.
-    let con_out: address = table.con_out;
-    TextOutput::output_string(con_out, @main.msg);
+    let con_out: @'firmware EfiTextOutputProtocol = table.con_out;
+    TextOutput::output_string(con_out, @msg);
     transition { _ -> (0) }
+}
+
+public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
+    machine enter(
+        image_handle: |firmware|::EfiImageHandle,
+        system_table: @|firmware|::EfiSystemTable
+    ) -> |firmware|::EfiStatus
+    reaches |boot|::UefiBootServices
+    invokes |storage|::ProgramStorageEntry
+    crashes none {
+        match |integrity|::validate_system_table(system_table, 0x00020000u32)
+            && system_table.boot_services != 0u64
+            && system_table.console_out != 0u64 {
+            true -> |firmware|::EfiStatus { code: 0u64 },
+            false -> |firmware|::EfiStatus { code: 0x8000000000000002u64 },
+        }
+    }
+}
+
+machine entry(
+    image: |storage|::Extent in |storage|::Extent::Granted,
+    initial_storage: |storage|::Extent in |storage|::Extent::Granted
+) crashes none {
+    transition { _ -> retain(image, initial_storage) }
+    machine retain(
+        image: |storage|::Extent in |storage|::Extent::Granted,
+        initial_storage: |storage|::Extent in |storage|::Extent::Granted
+    ) {
+        transition { _ -> retain(image, initial_storage) }
+    }
 }

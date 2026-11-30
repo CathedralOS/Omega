@@ -30,6 +30,42 @@ pub fn for_emission(
     })
 }
 
+pub(crate) fn verify_emission_facts(
+    program: &post_allocation_machine::PostAllocationMachineProgram,
+    layout: &machine_code::TargetFrameLayoutPlan,
+    semantic: &target_vocabulary::publication::EmissionProgramFacts,
+    physical: &physical_program::PhysicalEmissionFacts,
+    artifact_calls: &machine_code::call_origins::PhysicalCallOrigins,
+    artifact_foreign: &machine_code::foreign_call_plans::PhysicalForeignCallPlans,
+) -> Result<(), &'static str> {
+    let calls = crate::call_origins::capture(program);
+    if &calls != physical.calls.as_ref() || &calls != artifact_calls {
+        return Err("object call origins differ from retained physical instructions");
+    }
+    let foreign = crate::foreign_call_plans::capture(program, layout);
+    if foreign.as_ref() != physical.foreign_calls.as_ref().map(std::sync::Arc::as_ref)
+        || foreign.as_ref().ok() != Some(artifact_foreign)
+    {
+        return Err("object foreign call plans differ from retained physical instructions");
+    }
+    if crate::image_origins::capture(program.functions.iter()) != physical.image_origins {
+        return Err("image address origins differ from retained physical instructions");
+    }
+    if temporary_stack_bounds(program) != physical.temporary_stack {
+        return Err("temporary stack demands differ from retained physical instructions");
+    }
+    if port_writes(program) != physical.port_writes {
+        return Err("port event origins differ from retained physical instructions");
+    }
+    if crate::boundary_settlements::capture(program) != physical.boundary_settlements {
+        return Err("boundary settlements differ from retained physical instructions");
+    }
+    if crate::internal_call_plans::capture(program, layout, semantic) != physical.internal_calls {
+        return Err("internal call plans differ from retained physical instructions");
+    }
+    Ok(())
+}
+
 pub fn temporary_stack_bounds(
     program: &post_allocation_machine::PostAllocationMachineProgram,
 ) -> Vec<machine_code::function_metadata::FunctionTemporaryStack> {

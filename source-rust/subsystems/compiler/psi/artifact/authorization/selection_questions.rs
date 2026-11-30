@@ -238,6 +238,20 @@ type CarrierSource<'module> = (
     &'module terminal_psi::StructuralTypeDeclaration,
 );
 
+fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
 fn actual_calls(module: &TerminalModule) -> Result<Vec<(CallCoordinate, ActualCall<'_>)>, String> {
     let mut calls = Vec::new();
     for machine in &module.machines {
@@ -273,6 +287,9 @@ fn actual_calls(module: &TerminalModule) -> Result<Vec<(CallCoordinate, ActualCa
             ));
         }
         for call in machine.boundary_invocations() {
+            if is_generated_accessor_boundary(module, call.boundary) {
+                continue;
+            }
             calls.push((
                 (machine.id, CallableInvocationSite::Invocation(call.site)),
                 ActualCall {
@@ -571,9 +588,11 @@ pub fn validate_selection_questions(
                 storage_identity,
             } => {
                 declaration(packet, *source)?;
-                let row =
-                    terminal_psi::find_structural_type(&module.types.structural_types, *structural_type)
-                        .ok_or("source selection structure has no emitted carrier")?;
+                let row = terminal_psi::find_structural_type(
+                    &module.types.structural_types,
+                    *structural_type,
+                )
+                .ok_or("source selection structure has no emitted carrier")?;
                 if module.identities.text(row.identity) != Some(storage_identity.as_str()) {
                     return Err(
                         "source selection structure differs from its applied storage identity"
@@ -632,11 +651,10 @@ pub fn validate_selection_questions(
             return Err("published machine origins omit its checked semantic declaration".into());
         }
     }
-    if module
-        .interfaces.boundary_machines
-        .iter()
-        .any(|row| lookup(&boundary_origins, row.id).is_none())
-    {
+    if module.interfaces.boundary_machines.iter().any(|row| {
+        !is_generated_accessor_boundary(module, row.id)
+            && lookup(&boundary_origins, row.id).is_none()
+    }) {
         return Err("published boundary has no source selection origin".into());
     }
     let mut covered_calls = vec![false; calls.len()];
@@ -686,7 +704,8 @@ pub fn validate_selection_questions(
                             lookup(&boundary_origins, *target) == Some(selected)
                         }
                         SelectionCallTarget::Selected { contract, .. } => module
-                            .execution.callables
+                            .execution
+                            .callables
                             .contract(*contract)
                             .is_some_and(|contract| {
                                 packet
@@ -708,7 +727,8 @@ pub fn validate_selection_questions(
                 if let SelectionReference::RuntimeContract { identity } = &row.selected {
                     let same = match target {
                         SelectionCallTarget::Selected { contract, .. } => module
-                            .execution.callables
+                            .execution
+                            .callables
                             .contract(*contract)
                             .is_some_and(|contract| {
                                 module.identities.text(contract.identity) == Some(identity.as_str())
@@ -749,7 +769,8 @@ pub fn validate_selection_questions(
                     return Err("descriptor selection differs from its actual construction".into());
                 }
                 let value = module
-                    .execution.callables
+                    .execution
+                    .callables
                     .descriptor(*descriptor)
                     .ok_or("descriptor selection names no descriptor")?;
                 if origin(&origins, value.machine, *selected).is_none() {

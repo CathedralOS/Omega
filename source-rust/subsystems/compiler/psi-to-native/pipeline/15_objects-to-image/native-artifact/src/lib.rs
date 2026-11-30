@@ -1,3 +1,12 @@
+//! Stage 15 native artifact handoff: fragment object publication, executable
+//! image assembly, physical evidence derivation, and publication receipts.
+//!
+//! Boundary execution records are imported directly from `machine-code` rather
+//! than re-exported through `native-artifact`:
+//!
+//! ```compile_fail,E0432
+//! use native_artifact::BoundaryExecutionRecord;
+//! ```
 /*
 We own the source-free native artifact handoff from canonical Terminal Psi
 through fragment object publication, executable receiver admission, Direct and
@@ -44,7 +53,6 @@ pub use fragment_object_publication::{
     FragmentObjectProjection, FragmentObjectPublicationRequest, PublishedFragmentObject,
     emit_fragment_object, publish_fragment_object,
 };
-pub use image_emission::BoundaryExecutionRecord;
 pub use image_emission::NativeForeignAdapterImage;
 pub use native_artifact::{
     DynamicElfNativeArtifact, DynamicElfNativeArtifactIdentity, FinishedNativeImage,

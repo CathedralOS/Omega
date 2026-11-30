@@ -3,18 +3,18 @@
     proof facts a domain body declares.
 */
 
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::expression::lower_static_machine_argument;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::operator::lower_operator_definition;
-use crate::resolution::lowering::type_reference::lower_child_type_references;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
-use crate::resolution::tables::syntax_items;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::expression::lower_static_machine_argument;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_name;
+use crate::lowering::operator::lower_operator_definition;
+use crate::lowering::type_reference::lower_child_type_references;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::domain::{
     DomainAliasConstituent, DomainAliasDefinition, DomainDefinition, ProofFact, ProofMembershipFact,
 };
+use crate::tables::syntax_items;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
 use syntax_trees::identifier::JoinedSyntaxPath;
@@ -245,7 +245,7 @@ pub(crate) fn lower_proof_facts_excluding(
                     source_span.unwrap_or_default(),
                 );
                 let (domain_arguments, receiving_application) =
-                    crate::resolution::lowering::type_reference::lower_indexed_application_arguments(
+                    crate::lowering::type_reference::lower_indexed_application_arguments(
                         lowerer,
                         syntax_trees,
                         domain_name,
@@ -275,12 +275,9 @@ pub(crate) fn lower_proof_facts_excluding(
                 .set_proof_fact_source_span(fact, source_span);
         }
         if is_membership && let Some(exposure) = lowerer.current_authored_expression_exposure {
-            lowerer.pending_authored_proof_memberships.push(
-                crate::resolution::lowering::lowerer::PendingAuthoredProofMembership {
-                    fact,
-                    exposure,
-                },
-            );
+            lowerer
+                .pending_authored_proof_memberships
+                .push(crate::lowering::lowerer::PendingAuthoredProofMembership { fact, exposure });
         }
     }
 

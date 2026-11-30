@@ -16,6 +16,12 @@ use terminal_psi::{
 use crate::{Outcome, Signature};
 
 #[derive(Debug, Clone)]
+pub(crate) struct GeneratedAccessorBoundary {
+    pub identity: String,
+    pub owner_identity: String,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct BoundarySource {
     pub source: SymbolHandle,
     pub kind: semantic_vocabulary::BoundaryRequirementKind,
@@ -25,6 +31,7 @@ pub(crate) struct BoundarySource {
     pub completion: BoundaryCompletion,
     pub owning_service: Option<semantic_vocabulary::ServiceId>,
     pub declaration: crate::declare::BoundaryDeclarationSource,
+    pub accessor: Option<GeneratedAccessorBoundary>,
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
@@ -104,17 +111,14 @@ impl BoundaryNamespace {
             {
                 return Err(refusal("boundary needs retained erased actual lanes"));
             }
+            let mut has_result_reference_sources = false;
             let result = match header.result {
                 TerminalMachineResult::Unit => BoundaryMachineResult::Unit,
                 TerminalMachineResult::Scalar(result) => {
                     BoundaryMachineResult::Scalar(result.value_type())
                 }
                 TerminalMachineResult::Structural(result) => {
-                    if !result.reference_sources.is_empty() {
-                        return Err(refusal(
-                            "boundary reference results need retained public region declarations",
-                        ));
-                    }
+                    has_result_reference_sources = !result.reference_sources.is_empty();
                     BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
                         structural_type: result.structural_type,
                         multiplicity: result.multiplicity,
@@ -123,6 +127,54 @@ impl BoundaryNamespace {
                     })
                 }
             };
+            if let Some(accessor) = &source.accessor {
+                let identity = qualifications.identities.intern(&accessor.identity);
+                let owner = terminal_psi::NominalDeclarationIdentity::new(
+                    qualifications.identities.intern(&accessor.owner_identity),
+                );
+                module
+                    .interfaces
+                    .boundary_machines
+                    .push(BoundaryMachineDeclaration {
+                        id,
+                        identity,
+                        owner,
+                        declaration: None,
+                        numeric_intrinsic: None,
+                        role: BoundaryDeclarationRole::Callable,
+                        kind: source.kind,
+                        completion: source.completion,
+                        unconditional_termination: true,
+                        attachment: None,
+                        parameter_order: header.parameter_order,
+                        scalar_parameters: header
+                            .scalar_parameters
+                            .iter()
+                            .map(|parameter| parameter.scalar_type)
+                            .collect(),
+                        crash_routes: Vec::new(),
+                        structural_parameters: header.structural_parameters,
+                        result,
+                        result_reference_regions: Vec::new(),
+                        result_lifetimes: Some(Vec::new()),
+                        requires: Vec::new(),
+                        normal_qualifications: Vec::new(),
+                        scalar_domain_requirements: Vec::new(),
+                        membership_requires: Vec::new(),
+                        membership_ensures: Vec::new(),
+                        scalar_requires: Vec::new(),
+                        scalar_ensures: Vec::new(),
+                        reference_outputs: Vec::new(),
+                        program_local_root_introductions: Vec::new(),
+                        content_guarantees: Vec::new(),
+                        service_reach_is_installation_bound: false,
+                        fixed_service_reach: Vec::new(),
+                        owning_service: None,
+                        published_service_ceiling: Vec::new(),
+                        published_synchronous_entries: Vec::new(),
+                    });
+                continue;
+            }
             let declaration = crate::declare::provider_declaration(
                 declarations.map(|source| source.typed),
                 &source.declaration,
@@ -151,6 +203,9 @@ impl BoundaryNamespace {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease) => {
                     CheckedBoundaryExecution::EmptyRunRelease
                 }
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(operation),
+                )) => CheckedBoundaryExecution::RunPartition(operation),
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                     operation,
                 )) => CheckedBoundaryExecution::OwnedActivation(operation),
@@ -206,8 +261,32 @@ impl BoundaryNamespace {
                         requirement,
                     }
                 }
+                Some(language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
+                    operation,
+                    content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                }) if reader.typed.access_borrow_factory(source.source).is_none() => {
+                    match operation {
+                        language_core::sealed_intrinsics::PlacementOperation::Initialize => {
+                            CheckedBoundaryExecution::AccessInitialize
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::MoveOut => {
+                            CheckedBoundaryExecution::AccessMoveOut
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::Relocate => {
+                            CheckedBoundaryExecution::AccessRelocate
+                        }
+                        language_core::sealed_intrinsics::PlacementOperation::View => {
+                            CheckedBoundaryExecution::AccessView
+                        }
+                    }
+                }
                 _ => CheckedBoundaryExecution::Provider,
             };
+            if has_result_reference_sources && execution != CheckedBoundaryExecution::AccessView {
+                return Err(refusal(
+                    "boundary reference results need retained public region declarations",
+                ));
+            }
             let result_lifetimes =
                 if terminal_semantics::calls::owned_activation::transfers_owner(execution) {
                     // The checked case transfer preserves the original backing. A
@@ -284,9 +363,16 @@ impl BoundaryNamespace {
                             .ok_or_else(|| refusal("native boundary lost its required source row"))?
                             .source
                     };
-                    let (owner, _) = reader
+                    let owner = reader
                         .typed
-                        .trait_machine_signature(required)
+                        .trait_definition_by_symbol(source.owner)
+                        .filter(|trait_| trait_.is_boundary)
+                        .or_else(|| {
+                            reader
+                                .typed
+                                .trait_machine_signature(required)
+                                .map(|(owner, _)| owner)
+                        })
                         .ok_or_else(|| refusal("boundary lost its exact service declaration"))?;
                     let service_declaration =
                         crate::source_state::service_declarations::service_declaration_commitment(
@@ -344,8 +430,22 @@ impl BoundaryNamespace {
                 membership_requires: header.proof.membership_requires,
                 membership_ensures: header.proof.membership_ensures,
                 scalar_requires: header.proof.requires,
-                scalar_ensures: header.proof.ensures.into_iter().map(|clause| clause.proposition)
-                    .filter(|clause| !matches!(clause, semantic_vocabulary::Proposition::ContentConservation(_))).collect(),
+                scalar_ensures: crate::canonical::clauses(
+                    header
+                        .proof
+                        .ensures
+                        .into_iter()
+                        .map(|clause| clause.proposition)
+                        .filter(|clause| {
+                            !matches!(
+                                clause,
+                                semantic_vocabulary::Proposition::ContentConservation(_)
+                            )
+                        })
+                        .collect(),
+                    crate::canonical::Repeated::Merge,
+                    context,
+                )?,
                 reference_outputs,
                 program_local_root_introductions: Vec::new(),
                 content_guarantees,

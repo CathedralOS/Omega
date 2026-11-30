@@ -260,6 +260,30 @@ pub fn is_descriptor<'a>(
     declarations.next().is_none() && declaration.shape.is_view_descriptor()
 }
 
+/// True when `source` names a borrowed view descriptor (an explicit borrowed
+/// view type, a borrowed byte view, or a direct borrowed slice formal) rather
+/// than an owned sequence `[T]`.
+pub fn is_borrowed_view_source<'a>(
+    machine: &terminal_psi::TerminalMachine,
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    source: &terminal_psi::StructuralArgument,
+) -> bool {
+    let Some(root) = machine.structural_place_type(source.place) else {
+        return false;
+    };
+    let Some(tip) = crate::runtime_structural_path_tip(types, root, &source.path) else {
+        return false;
+    };
+    match tip.shape {
+        StructuralTypeShape::ElementView { access: None, .. } => {
+            source.path.is_empty()
+                && crate::arrival_parameter(machine, source.place)
+                    .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+        }
+        _ => tip.shape.is_view_descriptor(),
+    }
+}
+
 pub fn descriptor_value_access<'a>(
     types: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
     structural_type: StructuralTypeId,

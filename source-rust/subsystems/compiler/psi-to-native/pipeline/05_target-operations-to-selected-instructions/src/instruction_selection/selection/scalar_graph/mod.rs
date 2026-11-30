@@ -67,7 +67,7 @@ impl ValueSequence<'_, '_> {
         )
     }
 
-    pub(super) fn word_binary(
+    pub(in crate::instruction_selection::selection::scalar_graph) fn word_binary(
         &mut self,
         kind: SelectedInstructionKind,
         left: VirtualRegisterId,
@@ -81,7 +81,7 @@ impl ValueSequence<'_, '_> {
         Ok(output)
     }
 
-    pub(super) fn constant(
+    pub(in crate::instruction_selection::selection::scalar_graph) fn constant(
         &mut self,
         bits: u64,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -126,32 +126,26 @@ impl ValueSequence<'_, '_> {
     }
 }
 
-pub(crate) mod accessor_scalar_access;
-pub(crate) mod aggregate_argument;
-pub(crate) mod aggregate_memory;
-pub(crate) mod aggregate_return;
-pub(crate) mod atomic_access;
-pub(crate) mod boolean_value;
-pub(crate) mod byte_input;
-pub(crate) mod byte_output;
-pub(crate) mod call_arguments;
-pub(crate) mod cleanup_call;
-pub(crate) mod control;
-pub(crate) mod float_result_policy;
-pub(crate) mod ieee_comparison;
-pub(crate) mod ieee_float_arithmetic;
-pub(crate) mod integer_arithmetic;
-pub(crate) mod integer_conversion;
-pub(crate) mod no_normal;
-pub(crate) mod normalized_foreign;
-pub(crate) mod operation_control;
-pub(crate) mod process_exit;
-pub(crate) mod register_access;
-pub(crate) mod scalar_call;
-pub(crate) mod scalar_stack;
-pub(in crate::instruction_selection) use crate::instruction_selection::selection_structural as structural;
-pub(crate) mod structural_case;
-pub(crate) mod unit_call;
+pub(crate) mod aggregates;
+pub(crate) mod arithmetic;
+pub(crate) mod calls;
+pub(crate) mod control_flow;
+pub(crate) mod memory;
+pub(crate) mod wide_integer;
+
+pub(crate) use crate::instruction_selection::selection::structural;
+pub(crate) use aggregates::{aggregate_argument, aggregate_memory, aggregate_return, scalar_stack};
+pub(crate) use arithmetic::{
+    boolean_value, float_result_policy, ieee_comparison, ieee_float_arithmetic, integer_arithmetic,
+    integer_conversion,
+};
+pub(crate) use calls::{call_arguments, cleanup_call, normalized_foreign, scalar_call, unit_call};
+pub(crate) use control_flow::{
+    control, no_normal, operation_control, process_exit, structural_case,
+};
+pub(crate) use memory::{
+    accessor_scalar_access, atomic_access, byte_input, byte_output, register_access,
+};
 
 pub(crate) fn block_containing_operation(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -257,6 +251,7 @@ pub(crate) fn select_function(
         block_body_end: None,
         edge_work: Vec::new(),
         definitions: Vec::new(),
+        wide_definitions: Vec::new(),
         transport: structural::Transport::default(),
     };
     structural::indirect_results::entry(source, environment, &mut builder)?;
@@ -269,6 +264,9 @@ pub(crate) fn select_function(
     }
     structural::entry(function, source, environment, &mut builder)?;
     for (index, parameter) in source.parameters.iter().enumerate() {
+        if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
+            continue;
+        }
         if scalar_stack_placement(&parameter.placement).is_some() {
             continue;
         }
@@ -354,11 +352,22 @@ pub(crate) fn select_function(
         builder.definitions[index].1 = output;
     }
     scalar_stack::entry(source, &mut builder)?;
+    wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
         for (parameter_index, parameter) in block.parameters.iter().enumerate() {
             if !builder.required_values.contains(&parameter.value) {
+                continue;
+            }
+            if let Some(integer) = wide_integer::is_wide_integer(parameter.scalar_type) {
+                let slot = wide_integer::ensure_wide_slot(&mut builder, parameter.value, integer);
+                builder.wide_definitions.push((
+                    parameter.value,
+                    slot,
+                    parameter.definition_site,
+                    integer,
+                ));
                 continue;
             }
             let id =
@@ -467,6 +476,9 @@ pub(crate) fn select_function(
                 continue;
             }
             if atomic_access::emit(function, source, operation, &mut builder)? {
+                continue;
+            }
+            if wide_integer::try_emit(function, source, operation, environment, &mut builder)? {
                 continue;
             }
             if structural::operation(
@@ -626,6 +638,8 @@ pub(crate) fn select_function(
                     LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
                     | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
                     | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitRun { .. }
+                    | LegalizedScalarInstructionKind::MergeRun { .. }
                     | LegalizedScalarInstructionKind::StaticInterrupt { .. }
                     | LegalizedScalarInstructionKind::AccessLifecycle { .. }
                     | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
@@ -875,6 +889,12 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
+    pub(crate) wide_definitions: Vec<(
+        ValueId,
+        LocalStorageSlotId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedIntegerType,
+    )>,
 }
 
 impl Builder<'_> {
@@ -952,6 +972,16 @@ impl Builder<'_> {
             .iter()
             .find(|(source, ..)| *source == value)
             .copied()
+    }
+
+    pub(crate) fn resolve_wide(
+        &self,
+        value: ValueId,
+    ) -> Option<(LocalStorageSlotId, semantic_vocabulary::ClosedIntegerType)> {
+        self.wide_definitions
+            .iter()
+            .find(|(source, ..)| *source == value)
+            .map(|(_, slot, _, integer)| (*slot, *integer))
     }
 
     pub(crate) fn register(

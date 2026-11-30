@@ -4,10 +4,7 @@ We keep those contracts independent of target calling plans, retaining each exac
 typed declaration and application for later provider selection.
 */
 
-#[path = "service_declarations/inventory_records.rs"]
 mod inventory_records;
-
-#[path = "service_declarations/memberships.rs"]
 mod memberships;
 
 pub fn service_declaration_scope(

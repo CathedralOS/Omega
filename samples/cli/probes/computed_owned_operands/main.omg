@@ -23,6 +23,7 @@
 // A wrong result crashes with `Trap`; no standard-library dependency.
 
 
+use {omega}/language/core/drop.omg;
 data Ticket { value: i32 in Wrapping; }
 data Wrap { inner: Ticket; }
 
@@ -64,7 +65,7 @@ machine absorb(note: Note) -> i32 in Wrapping {
 machine issue(code: i32 in Wrapping) -> Receipt { Receipt { code: code } }
 machine settle(receipt: Receipt) -> i32 in Wrapping {
     let code: i32 in Wrapping = receipt.code;
-    drop(receipt);
+    |drop|::drop(receipt);
     code
 }
 

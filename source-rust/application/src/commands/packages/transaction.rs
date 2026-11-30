@@ -53,6 +53,7 @@ pub(super) fn inspect_packages(
                     snapshot: inspection.build_snapshot().cloned(),
                     programs,
                     network,
+                    ..Default::default()
                 },
             )?;
             inspection.complete_source_resolution(sources)

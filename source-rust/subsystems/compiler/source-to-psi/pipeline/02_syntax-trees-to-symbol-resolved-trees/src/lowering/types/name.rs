@@ -3,7 +3,7 @@
 use crate::source_resolved::name::DiagnosticName;
 use syntax_trees::{self as syntax, SyntaxTrees};
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use arena::HandleSpan;
 use syntax::identifier::Identifier;
 

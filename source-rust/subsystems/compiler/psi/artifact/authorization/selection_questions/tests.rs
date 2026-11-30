@@ -546,7 +546,8 @@ fn authority_walks_follow_the_evaluated_machine_and_leave_unused_code_out() {
     for ordinal in 1..=2 {
         let descriptor = MachineDescriptorId::new(ordinal).unwrap();
         module
-            .execution.callables
+            .execution
+            .callables
             .descriptors
             .push(TerminalMachineDescriptor {
                 id: descriptor,

@@ -323,7 +323,10 @@ fn an_unreaped_provider_keeps_its_homes_retained_until_it_is_reaped() {
     let quarantine = native_provider_quarantine();
     assert_eq!(quarantine.incarnations, 1);
     assert_eq!(quarantine.retained_bytes, 4096);
-    assert!(directory.exists(), "an unreaped provider's homes stay in place");
+    assert!(
+        directory.exists(),
+        "an unreaped provider's homes stay in place"
+    );
     assert_eq!(settle_native_provider_quarantine(), quarantine);
 
     REFUSE_REAPING.with(|refuse| refuse.set(false));

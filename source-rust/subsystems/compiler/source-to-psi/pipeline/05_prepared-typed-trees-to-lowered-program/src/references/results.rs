@@ -952,9 +952,10 @@ fn publish_parents(
                     ) {
                         tip.shape.is_view_descriptor()
                     } else {
-                        terminal_semantics::descriptor_results::is_descriptor(
+                        terminal_semantics::descriptor_results::is_borrowed_view_source(
+                            machine,
                             module.types.structural_types.iter(),
-                            tip.id,
+                            source,
                         )
                     }
                 {
@@ -1101,6 +1102,7 @@ fn publish_parents(
                 use terminal_psi::OperationKind as Op;
                 let formation = match &operation.kind {
                     Op::EstablishReference { source, .. }
+                    | Op::EstablishAccessReference { source, .. }
                     | Op::EstablishElementView { source, .. }
                     | Op::EstablishMutableElementView { source, .. }
                     | Op::UpgradeMutability { source } => {

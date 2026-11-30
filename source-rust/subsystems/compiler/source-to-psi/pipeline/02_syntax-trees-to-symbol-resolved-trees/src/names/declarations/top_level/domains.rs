@@ -2,10 +2,10 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::SymbolKind;
 
-use crate::resolution::names::top_level::next_child_of_kind;
-use crate::resolution::names::top_level::operators::assign_operator_symbols;
+use crate::names::top_level::next_child_of_kind;
+use crate::names::top_level::operators::assign_operator_symbols;
 
-pub(in crate::resolution::names) fn assign_domain_symbols(
+pub(in crate::names) fn assign_domain_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {

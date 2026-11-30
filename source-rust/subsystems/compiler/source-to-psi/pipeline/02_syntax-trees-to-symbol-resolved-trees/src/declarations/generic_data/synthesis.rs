@@ -1,37 +1,37 @@
 use bignum::BigInt;
 /* Closed-instance discovery, fixed-point synthesis and the ordered rewrite. */
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::ConstFactValue;
-use crate::resolution::declarations::generic_data::ConstScalarValue;
-use crate::resolution::declarations::generic_data::GenericData;
-use crate::resolution::declarations::generic_data::Instantiation;
-use crate::resolution::declarations::generic_data::PendingRewrite;
-use crate::resolution::declarations::generic_data::canonicalize_closed_domain_indices;
-use crate::resolution::declarations::generic_data::capture_machine_runtime_template_names;
-use crate::resolution::declarations::generic_data::uses::{
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::ConstFactValue;
+use crate::declarations::generic_data::ConstScalarValue;
+use crate::declarations::generic_data::GenericData;
+use crate::declarations::generic_data::Instantiation;
+use crate::declarations::generic_data::PendingRewrite;
+use crate::declarations::generic_data::canonicalize_closed_domain_indices;
+use crate::declarations::generic_data::capture_machine_runtime_template_names;
+use crate::declarations::generic_data::uses::{
     closed_constructor_carrier, relabel_closed_data_uses_in_constants,
     relabel_closed_data_uses_in_exact_assignments,
     relabel_closed_data_uses_in_exact_calls_and_returns,
     relabel_closed_sum_memberships_from_local_types,
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 
 use super::substitution::substitute_copied_type_names;
 use super::work_domain::{GenericDataWorkDomain, SynthesisWork, TypePositionPurpose};
-use crate::resolution::declarations::generic_data::evaluate_const_fact_expression;
-use crate::resolution::declarations::generic_data::evaluate_const_membership_fact;
-use crate::resolution::declarations::generic_data::normalize_domain_head_positions;
-use crate::resolution::declarations::generic_data::normalize_generic_template_const_expressions;
-use crate::resolution::declarations::generic_data::prepare_closed_application;
+use crate::declarations::generic_data::evaluate_const_fact_expression;
+use crate::declarations::generic_data::evaluate_const_membership_fact;
+use crate::declarations::generic_data::normalize_domain_head_positions;
+use crate::declarations::generic_data::normalize_generic_template_const_expressions;
+use crate::declarations::generic_data::prepare_closed_application;
 
 use super::substitution::fold_impossible_case_memberships;
 use super::substitution::variant_fact_verdict;
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::declarations::generic_data::replace_const_expression_names_from;
-use crate::resolution::declarations::generic_data::replace_machine_const_expression_names_from;
-use crate::resolution::declarations::generic_data::substitute_member;
-use crate::resolution::declarations::type_equations::normalized_boolean_argument;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::generic_data::replace_const_expression_names_from;
+use crate::declarations::generic_data::replace_machine_const_expression_names_from;
+use crate::declarations::generic_data::substitute_member;
+use crate::declarations::type_equations::normalized_boolean_argument;
 use arena::Handle;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
@@ -79,8 +79,7 @@ pub(crate) fn materialize_authored_equations(
     if templates.is_empty() {
         return Ok(());
     }
-    let declarations =
-        crate::resolution::declarations::declaration_selection::RootDeclarations::of(syntax);
+    let declarations = crate::declarations::declaration_selection::RootDeclarations::of(syntax);
     let type_roots = super::const_evaluation::collect_selected_type_reference_positions(
         syntax,
         syntax.root_item_handles(),
@@ -132,8 +131,7 @@ fn desugar_generic_data_instances_in(
     }
     let work = SynthesisWork::new(syntax, domain);
     let mut attached_machines: HashMap<syntax_trees::item::ItemHandle, Vec<usize>> = HashMap::new();
-    let roots =
-        crate::resolution::declarations::declaration_selection::RootDeclarations::of(syntax);
+    let roots = crate::declarations::declaration_selection::RootDeclarations::of(syntax);
     for (item_index, item) in syntax.root_items().enumerate() {
         if let Some(machine) = item.as_machine()
             && let Some(attached) = &machine.attached_data
@@ -483,7 +481,7 @@ fn synthesize_instance(
         .iter()
         .zip(&base_info.const_parameter_types)
         .filter_map(|(name, parameter_type)| {
-            let carrier = crate::resolution::declarations::generic_data::const_integer_type(
+            let carrier = crate::declarations::generic_data::const_integer_type(
                 syntax,
                 (*parameter_type)?,
                 selection,

@@ -28,7 +28,7 @@ pub(super) fn symbol_seed<'name>(
     declaration kind seeds its parameter children, in order, from the same
     declared names.
 */
-pub(in crate::resolution::names::symbol_table) fn parameter_seeds<'name>(
+pub(in crate::names::symbol_table) fn parameter_seeds<'name>(
     parameters: impl IntoIterator<Item = &'name crate::source_resolved::signature::StateParameter>,
     has_sources: bool,
 ) -> impl Iterator<Item = SymbolSeed<'name>> {
@@ -42,7 +42,7 @@ pub(in crate::resolution::names::symbol_table) fn parameter_seeds<'name>(
     `proposition_parameters` is true only where the declaring family admits
     proposition binders.
 */
-pub(in crate::resolution::names::symbol_table) fn type_parameter_seeds<'name>(
+pub(in crate::names::symbol_table) fn type_parameter_seeds<'name>(
     parameters: impl IntoIterator<Item = &'name crate::source_resolved::data::TypeParameter>,
     proposition_parameters: bool,
     has_sources: bool,
@@ -57,7 +57,7 @@ pub(in crate::resolution::names::symbol_table) fn type_parameter_seeds<'name>(
     own kind; `Proposition` binders get theirs only where the declaring family
     admits proposition parameters.
 */
-pub(in crate::resolution::names::symbol_table) fn type_parameter_seed<'name>(
+pub(in crate::names::symbol_table) fn type_parameter_seed<'name>(
     parameter: &'name crate::source_resolved::data::TypeParameter,
     proposition_parameters: bool,
     has_sources: bool,

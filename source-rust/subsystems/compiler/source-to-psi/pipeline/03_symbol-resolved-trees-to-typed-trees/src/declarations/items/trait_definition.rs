@@ -8,7 +8,7 @@ use crate::source_resolved::signature::StateSignature;
 use crate::source_state as typed;
 use crate::types::type_reference::retain_type_reference_selection;
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use typed::trait_definition::TraitRefinementClause;
 
 pub(crate) fn lower_trait_definition(
@@ -88,7 +88,8 @@ pub(crate) fn lower_trait_definition(
                 "transparent refinement `{}` base `{}` does not name a trait",
                 trait_definition.name.as_str(),
                 base.name.as_str(),
-            )));
+            ))
+            .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
         };
         retain_type_reference_selection(
             lowerer.source_trees,
@@ -135,7 +136,8 @@ pub(crate) fn lower_trait_definition(
                             base.name.as_str(),
                             requirement.as_str(),
                             base.name.as_str(),
-                        )));
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
                     }
                     if matching.len() > 1 {
                         return Err(Diagnostic::error(format!(
@@ -144,13 +146,15 @@ pub(crate) fn lower_trait_definition(
                             requirement.as_str(),
                             matching.len(),
                             base.name.as_str(),
-                        )));
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
                     }
                     if !seen_named.insert(requirement.as_str().to_owned()) {
                         return Err(Diagnostic::error(format!(
                             "duplicate refinement clause for `{}`",
                             requirement.as_str(),
-                        )));
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
                     }
                     matching
                 }
@@ -163,7 +167,8 @@ pub(crate) fn lower_trait_definition(
                     "refinement clause asserts `suspends` on `{}`, but base trait `{}` does not declare it — a refinement narrows, it cannot add an axis",
                     machine.name.as_str(),
                     base.name.as_str(),
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
             }
             if clause.signature.blocks
                 && let Some(machine) = covered.iter().find(|machine| !machine.blocks)
@@ -172,7 +177,8 @@ pub(crate) fn lower_trait_definition(
                     "refinement clause asserts `blocks` on `{}`, but base trait `{}` does not declare it — a refinement narrows, it cannot add an axis",
                     machine.name.as_str(),
                     base.name.as_str(),
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
             }
             if !clause.service_reaches.is_empty()
                 && let Some(machine) = covered.iter().find(|machine| {
@@ -186,7 +192,8 @@ pub(crate) fn lower_trait_definition(
                     "refinement clause narrows `reaches` on `{}`, but base trait `{}` declares no reach set to narrow",
                     machine.name.as_str(),
                     base.name.as_str(),
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
             }
             let wildcard = clause
                 .service_reaches
@@ -195,7 +202,8 @@ pub(crate) fn lower_trait_definition(
             if wildcard && clause.service_reaches.len() > 1 {
                 return Err(Diagnostic::error(
                     "refinement clause `reaches _;` is an independent abstract row and does not combine with named services",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::InvalidTraitRefinement));
             }
             let service_reach = if clause.service_reach_keyword_source_spans.is_empty() {
                 typed::trait_definition::TraitRefinementReach::Inherited

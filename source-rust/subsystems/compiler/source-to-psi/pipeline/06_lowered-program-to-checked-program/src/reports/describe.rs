@@ -743,7 +743,8 @@ pub(crate) fn counterexample(
                                         }
                                         terminal_check_tables::bindings::Segment::RuntimeIndex {
                                             ..
-                                        } => {
+                                        }
+                                        | terminal_check_tables::bindings::Segment::AnyElement => {
                                             rendered.push_str("[*]");
                                         }
                                         terminal_check_tables::bindings::Segment::Case(case) => {

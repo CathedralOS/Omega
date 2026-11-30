@@ -514,14 +514,19 @@ mod tests {
         .expect("empty ordinary signature")
         .plan()
         .clone();
-        validate_calling_policy_result(BoundaryPlanResult::Accepted(plan.clone()), &signature, None)
-            .expect("a signature with no callback obligations remains valid");
+        validate_calling_policy_result(
+            BoundaryPlanResult::Accepted(plan.clone()),
+            &signature,
+            None,
+        )
+        .expect("a signature with no callback obligations remains valid");
         signature.callbacks.binders.push(CallbackBinderRequirement {
             binder,
             requirement,
         });
-        let error = validate_calling_policy_result(BoundaryPlanResult::Accepted(plan), &signature, None)
-            .expect_err("a nominal binder requires its materialization even with no demands");
+        let error =
+            validate_calling_policy_result(BoundaryPlanResult::Accepted(plan), &signature, None)
+                .expect_err("a nominal binder requires its materialization even with no demands");
         assert!(error.contains("omits a nominal callback binder"), "{error}");
     }
 
@@ -648,8 +653,12 @@ mod tests {
                 binder,
                 destination,
             });
-        validate_calling_policy_result(BoundaryPlanResult::Accepted(plan.clone()), &signature, None)
-            .expect("native-only callback remains placed");
+        validate_calling_policy_result(
+            BoundaryPlanResult::Accepted(plan.clone()),
+            &signature,
+            None,
+        )
+        .expect("native-only callback remains placed");
 
         for invalid in [callback, NativeParameterId::new(15).unwrap()] {
             let error = validate_calling_policy_result(

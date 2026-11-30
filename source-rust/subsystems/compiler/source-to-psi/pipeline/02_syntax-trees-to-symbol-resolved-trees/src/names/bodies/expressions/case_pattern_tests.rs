@@ -12,12 +12,11 @@ fn resolved(text: &str) -> crate::source_resolved::SymbolResolvedTrees {
             source_admission::SourceOrigin::User,
         )
         .source_id;
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+    let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-    crate::resolution::resolve(crate::resolution::ResolutionRequest {
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    crate::resolver::resolve_complete(crate::ResolutionRequest {
         syntax,
         sources: Some(Arc::new(sources)),
         top_level_bindings: Vec::new(),

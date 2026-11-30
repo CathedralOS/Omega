@@ -1,12 +1,13 @@
 // The existing Window owner carries the platform resource set. Windows uses
 // only window (HWND); its unused Cocoa handles are zero, never invoked there.
-use {omega}/language/core/integer/integer.omg;
+use main.omg as app;
 use {omega}/language/core/process_authority.omg;
 use {system}/macos_gui.omg;
 use {system}/macos_image.omg;
+use {system}/targets/windows_x86_64/windows_gui_impl.omg;
 use {system}/windows_gui_host.omg;
 
-public WindowsGuiProvider satisfies Gui {
+public WindowsGuiProvider satisfies |app|::Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
@@ -14,8 +15,8 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost {
-        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name, @title, style, x, y, width, height);
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        let handle: u64 = |windows_gui_host|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], style, x, y, width, height);
         |macos_gui|::Window { window: handle, view: 0, app: 0, space: 0, date: 0, mode: 0,
             psel: 0, mask: 0, evt: 0, relsel: 0, dsel: 0, vsel: 0, ksel: 0, pool: 0 }
     }
@@ -27,7 +28,7 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost {
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         transition device != 0 { true -> release(window, device), _ -> destroy(window, true) }
         machine release(window: |macos_gui|::Window, device: u64) -> bool {
             let released: i32 = |windows_gui_host|::WindowsGuiHost::release_dc(window.window, device);
@@ -47,7 +48,7 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost { |windows_gui_host|::WindowsGuiHost::get_dc(window) }
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo { |windows_gui_host|::WindowsGuiHost::get_dc(window) }
 
     machine pump_message(window_state: @mutable |macos_gui|::Window, message: @mutable |windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32
     reaches
@@ -56,7 +57,7 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost {
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         let present: bool = |windows_gui_host|::WindowsGuiHost::pump_message(message);
         transition present { true -> inspect(window_state, message, close_requested), _ -> (0) }
         machine inspect(window_state: @|macos_gui|::Window, message: @|windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32 {
@@ -83,7 +84,7 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost {
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
         let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition alive { true -> (1), _ -> (0) }
     }
@@ -95,14 +96,14 @@ public WindowsGuiProvider satisfies Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost {
-        transition dest_width <= (|integer|::max::<i32>() as u32) && dest_height <= (|integer|::max::<i32>() as u32)
-            && source_width <= (|integer|::max::<i32>() as u32) && source_height <= (|integer|::max::<i32>() as u32) {
+        |process_authority|::StandardOutput + ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo {
+        transition dest_width <= 2147483647u32 && dest_height <= 2147483647u32
+            && source_width <= 2147483647u32 && source_height <= 2147483647u32 {
             true -> copy(device, dest_width, dest_height, source_width, source_height, pixels, info),
             _ -> (0)
         }
         machine copy(device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
-        requires dest_width <= (|integer|::max::<i32>() as u32) && dest_height <= (|integer|::max::<i32>() as u32) && source_width <= (|integer|::max::<i32>() as u32) && source_height <= (|integer|::max::<i32>() as u32) {
+        requires dest_width <= 2147483647u32 && dest_height <= 2147483647u32 && source_width <= 2147483647u32 && source_height <= 2147483647u32 {
             let copied: i32 = |windows_gui_host|::WindowsGuiHost::stretch_dibits(device, 0, 0, dest_width as i32, dest_height as i32,
                 0, 0, source_width as i32, source_height as i32, @pixels[0], @info[0], 0, 0x00CC0020);
             transition copied > 0 { true -> result(copied), _ -> (0) }
@@ -111,7 +112,7 @@ public WindowsGuiProvider satisfies Gui {
     }
 }
 
-public MacosGuiProvider satisfies Gui {
+public MacosGuiProvider satisfies |app|::Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     requires title[10] == 0
     reaches
@@ -125,12 +126,12 @@ public MacosGuiProvider satisfies Gui {
         // imposing fixed dimensions on the shared target facade.
         let outer_width: i64 = (width as i64) + 16;
         let outer_height: i64 = (height as i64) + 39;
-        transition width > 0 && height > 0 && outer_width <= (|integer|::max::<i32>() as i64) && outer_height <= (|integer|::max::<i32>() as i64) {
+        transition width > 0 && height > 0 && outer_width <= 2147483647i64 && outer_height <= 2147483647i64 {
             true -> create(class_name, title, style, x, y, outer_width, outer_height),
             _ -> empty_window()
         }
         machine create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i64, height: i64) -> |macos_gui|::Window
-        requires width > 0 && width <= (|integer|::max::<i32>() as i64) && height > 0 && height <= (|integer|::max::<i32>() as i64)
+        requires width > 0 && width <= 2147483647i64 && height > 0 && height <= 2147483647i64
         requires title[10] == 0 {
             |macos_gui|::macos_window_create::<11>(class_name, @title, style, x, y, width as i32, height as i32)
         }
@@ -191,6 +192,13 @@ public MacosGuiProvider satisfies Gui {
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
         |process_authority|::StandardOutput + ProcessExit invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects {
         |macos_gui|::macos_window_blit(window_state, device, dest_width, dest_height, source_width, source_height, pixels, info)
+    }
+}
+
+public MacosClockProvider satisfies |app|::Clock {
+    machine sleep(milliseconds: u32)
+    reaches ClockObservation + ExecutionDelay invokes |macos_gui|::DarwinClock {
+        |macos_gui|::macos_sleep(milliseconds);
     }
 }
 

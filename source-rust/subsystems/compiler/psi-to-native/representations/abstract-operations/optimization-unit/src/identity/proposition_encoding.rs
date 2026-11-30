@@ -33,6 +33,16 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
             bytes.id(*binder);
             encode_proposition(bytes, body);
         }
+        Proposition::PortWritten { port, byte } => {
+            bytes.u8(28);
+            encode_scalar_term(bytes, port);
+            encode_scalar_term(bytes, byte);
+        }
+        Proposition::ModelSpecificWritten { index, value } => {
+            bytes.u8(29);
+            encode_scalar_term(bytes, index);
+            encode_scalar_term(bytes, value);
+        }
         Proposition::Atom(id) => {
             bytes.u8(3);
             bytes.id(*id);

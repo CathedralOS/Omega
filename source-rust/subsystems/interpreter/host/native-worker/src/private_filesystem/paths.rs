@@ -1,0 +1,374 @@
+use super::*;
+
+impl PrivateLinuxFilesystem {
+    /// Canonicalize `path` within this private namespace, following symbolic
+    /// links and resolving `.` and `..` components from `/`.
+    pub fn realpath(&self, path: &[u8]) -> Result<Vec<u8>, i64> {
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if path.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        let mut depth = 0usize;
+        let mut current = ROOT;
+        let mut resolved = Vec::new();
+        self.resolve_canonical(path, &mut current, &mut resolved, &mut depth)?;
+        let mut canonical = Vec::new();
+        if resolved.is_empty() {
+            canonical.push(b'/');
+        } else {
+            for part in &resolved {
+                canonical.push(b'/');
+                canonical.extend_from_slice(part);
+            }
+        }
+        if canonical.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        Ok(canonical)
+    }
+
+    pub(super) fn resolve_canonical(
+        &self,
+        path: &[u8],
+        current: &mut NodeId,
+        resolved: &mut Vec<Vec<u8>>,
+        depth: &mut usize,
+    ) -> Result<(), i64> {
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if path.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        if path[0] == b'/' {
+            *current = ROOT;
+            resolved.clear();
+        }
+        let trailing_slash = path.ends_with(b"/");
+        for component in path.split(|byte| *byte == b'/').filter(|p| !p.is_empty()) {
+            if component.len() > NAME_MAX {
+                return Err(ENAMETOOLONG);
+            }
+            if !self.is_directory(*current) {
+                return Err(ENOTDIR);
+            }
+            if !self.permits(*current, 1) {
+                return Err(EACCES);
+            }
+            match component {
+                b"." => {}
+                b".." => {
+                    if let Contents::Directory { parent, .. } = &self.node(*current)?.contents {
+                        *current = *parent;
+                        resolved.pop();
+                    } else {
+                        return Err(ENOTDIR);
+                    }
+                }
+                name => {
+                    let found = self.entry(*current, name).ok_or(ENOENT)?;
+                    if let Contents::Symlink(target) = &self.node(found)?.contents {
+                        *depth += 1;
+                        if *depth > SYMLINK_DEPTH {
+                            return Err(ELOOP);
+                        }
+                        self.resolve_canonical(target, current, resolved, depth)?;
+                    } else {
+                        *current = found;
+                        resolved.push(name.to_vec());
+                    }
+                }
+            }
+        }
+        if trailing_slash && !self.is_directory(*current) {
+            return Err(ENOTDIR);
+        }
+        Ok(())
+    }
+
+    pub(super) fn node(&self, node: NodeId) -> Result<&Node, i64> {
+        self.nodes.get(node).and_then(Option::as_ref).ok_or(EBADF)
+    }
+
+    pub(super) fn node_mut(&mut self, node: NodeId) -> Result<&mut Node, i64> {
+        self.nodes
+            .get_mut(node)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)
+    }
+
+    pub(super) fn description_mut(&mut self, description: usize) -> Result<&mut Description, i64> {
+        self.descriptions
+            .get_mut(description)
+            .and_then(Option::as_mut)
+            .ok_or(EBADF)
+    }
+
+    pub(super) fn description_of(&self, guest: i32) -> Result<usize, i64> {
+        match usize::try_from(guest)
+            .ok()
+            .and_then(|index| self.guests.get(index))
+        {
+            Some(Guest::Open(description)) => Ok(*description),
+            _ => Err(EBADF),
+        }
+    }
+
+    pub(super) fn node_of(&self, guest: i32) -> Result<NodeId, i64> {
+        let description = self.description_of(guest)?;
+        Ok(self.descriptions[description].as_ref().ok_or(EBADF)?.node)
+    }
+
+    pub(super) fn is_directory(&self, node: NodeId) -> bool {
+        self.node(node)
+            .is_ok_and(|node| matches!(node.contents, Contents::Directory { .. }))
+    }
+
+    // Whether the owner bit `bit` (4 read, 2 write, 1 search) is set. The
+    // process owns every node, and without capabilities owner bits decide.
+    pub(super) fn permits(&self, node: NodeId, bit: u32) -> bool {
+        self.node(node)
+            .is_ok_and(|node| node.permissions & (bit << 6) != 0)
+    }
+
+    pub(super) fn directory_operand_node(&self, at: i32) -> Result<NodeId, i64> {
+        if at == LINUX_AT_FDCWD {
+            // The working directory is the namespace root.
+            Ok(ROOT)
+        } else {
+            self.node_of(at)
+        }
+    }
+
+    pub(super) fn entry(&self, directory: NodeId, name: &[u8]) -> Option<NodeId> {
+        let Ok(Node {
+            contents: Contents::Directory { entries, .. },
+            ..
+        }) = self.node(directory)
+        else {
+            return None;
+        };
+        entries
+            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
+            .ok()
+            .map(|index| entries[index].1)
+    }
+
+    /*
+        Resolve `path` relative to `at`. Every intermediate component must be a
+        searchable directory, following symlinks; the final component follows a
+        symlink only when `follow` is set. A trailing slash requires a directory
+        and therefore always follows.
+    */
+    pub(super) fn lookup(&self, at: i32, path: &[u8], follow: bool) -> Result<Lookup, i64> {
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if path.len() >= PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        let start = if path.first() == Some(&b'/') {
+            ROOT
+        } else {
+            let start = self.directory_operand_node(at)?;
+            if !self.is_directory(start) {
+                return Err(ENOTDIR);
+            }
+            start
+        };
+        let mut depth = 0;
+        self.walk(start, path, follow, &mut depth)
+    }
+
+    pub(super) fn walk(
+        &self,
+        start: NodeId,
+        path: &[u8],
+        follow: bool,
+        depth: &mut usize,
+    ) -> Result<Lookup, i64> {
+        let mut directory = if path.first() == Some(&b'/') {
+            ROOT
+        } else {
+            start
+        };
+        let trailing_slash = path.last() == Some(&b'/');
+        let components: Vec<&[u8]> = path
+            .split(|byte| *byte == b'/')
+            .filter(|component| !component.is_empty())
+            .collect();
+        if components.is_empty() {
+            return Ok(Lookup {
+                parent: directory,
+                name: Vec::new(),
+                node: Some(directory),
+                trailing_slash,
+            });
+        }
+        for (index, component) in components.iter().enumerate() {
+            if component.len() > NAME_MAX {
+                return Err(ENAMETOOLONG);
+            }
+            if !self.is_directory(directory) {
+                return Err(ENOTDIR);
+            }
+            if !self.permits(directory, 1) {
+                return Err(EACCES);
+            }
+            let last = index + 1 == components.len();
+            let next = match *component {
+                b"." => Some(directory),
+                b".." => match &self.node(directory)?.contents {
+                    Contents::Directory { parent, .. } => Some(*parent),
+                    _ => return Err(ENOTDIR),
+                },
+                name => self.entry(directory, name),
+            };
+            let dotted = matches!(*component, b"." | b"..");
+            if last {
+                let mut node = next;
+                if let Some(found) = node
+                    && (follow || trailing_slash)
+                    && let Contents::Symlink(target) = &self.node(found)?.contents
+                {
+                    *depth += 1;
+                    if *depth > SYMLINK_DEPTH {
+                        return Err(ELOOP);
+                    }
+                    let resolved = self.walk(directory, target, true, depth)?;
+                    node = resolved.node;
+                    if node.is_none() {
+                        return Ok(resolved);
+                    }
+                }
+                if trailing_slash && node.is_some_and(|node| !self.is_directory(node)) {
+                    return Err(ENOTDIR);
+                }
+                return Ok(Lookup {
+                    parent: directory,
+                    name: if dotted {
+                        Vec::new()
+                    } else {
+                        component.to_vec()
+                    },
+                    node,
+                    trailing_slash,
+                });
+            }
+            let Some(mut found) = next else {
+                return Err(ENOENT);
+            };
+            if let Contents::Symlink(target) = &self.node(found)?.contents {
+                *depth += 1;
+                if *depth > SYMLINK_DEPTH {
+                    return Err(ELOOP);
+                }
+                found = self
+                    .walk(directory, target, true, depth)?
+                    .node
+                    .ok_or(ENOENT)?;
+            }
+            directory = found;
+        }
+        unreachable!("the final component returns")
+    }
+
+    pub(super) fn existing(&self, at: i32, path: &[u8], follow: bool) -> Result<NodeId, i64> {
+        self.lookup(at, path, follow)?.node.ok_or(ENOENT)
+    }
+
+    // The parent of a component this call creates or removes, which must be a
+    // writable, searchable directory; `.`/`..` and the root name no entry.
+    pub(super) fn creatable(&self, lookup: &Lookup) -> Result<(), i64> {
+        if lookup.name.is_empty() {
+            return Err(if lookup.node.is_some() {
+                EEXIST
+            } else {
+                ENOENT
+            });
+        }
+        if !self.permits(lookup.parent, 2) || !self.permits(lookup.parent, 1) {
+            return Err(EACCES);
+        }
+        Ok(())
+    }
+
+    pub(super) fn insert_node(&mut self, contents: Contents, permissions: u32) -> NodeId {
+        let now = now();
+        let node = Node {
+            contents,
+            permissions,
+            uid: 0,
+            gid: 0,
+            links: 1,
+            descriptions: 0,
+            accessed: now,
+            modified: now,
+            changed: now,
+            flock: None,
+        };
+        if let Some(free) = self.nodes.iter().position(Option::is_none) {
+            self.nodes[free] = Some(node);
+            free
+        } else {
+            self.nodes.push(Some(node));
+            self.nodes.len() - 1
+        }
+    }
+
+    pub(super) fn link_entry(
+        &mut self,
+        directory: NodeId,
+        name: &[u8],
+        node: NodeId,
+    ) -> Result<(), i64> {
+        let now = now();
+        let parent = self.node_mut(directory)?;
+        let Contents::Directory { entries, .. } = &mut parent.contents else {
+            return Err(ENOTDIR);
+        };
+        let index = entries
+            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
+            .err()
+            .ok_or(EEXIST)?;
+        entries.insert(index, (name.to_vec(), node));
+        parent.modified = now;
+        parent.changed = now;
+        Ok(())
+    }
+
+    pub(super) fn unlink_entry(&mut self, directory: NodeId, name: &[u8]) -> Result<NodeId, i64> {
+        let now = now();
+        let parent = self.node_mut(directory)?;
+        let Contents::Directory { entries, .. } = &mut parent.contents else {
+            return Err(ENOTDIR);
+        };
+        let index = entries
+            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
+            .map_err(|_| ENOENT)?;
+        let (_, node) = entries.remove(index);
+        parent.modified = now;
+        parent.changed = now;
+        Ok(node)
+    }
+
+    // Drop one name or description; the node's storage goes with the last.
+    pub(super) fn release(&mut self, node: NodeId) {
+        let Some(entry) = self.nodes.get(node).and_then(Option::as_ref) else {
+            return;
+        };
+        // A directory, like a file, lives while a name or description holds it.
+        if entry.links == 0
+            && entry.descriptions == 0
+            && node != ROOT
+            && let Some(Node {
+                contents: Contents::File(bytes),
+                ..
+            }) = self.nodes[node].take()
+        {
+            self.stored -= bytes.len();
+        }
+    }
+}

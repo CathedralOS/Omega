@@ -4,9 +4,9 @@
 // a repeated completion violation.
 
 use calling_conventions::{
-    CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
+    CallSignature, CallingPolicy, NativeForeignBridgeRequest, ValueShape,
+    evaluate_ordinary_boundary_entry_plan,
 };
-use entry_planning::native_foreign_bridge::NativeForeignBridgeRequest;
 use native_compiler::test_support::compile_runtime_foreign_adapter;
 use std::{path::PathBuf, process::Command};
 use target::{ForeignLocatorCandidate, ObjectFormat, TargetProfile, normalize_foreign_locator};
@@ -40,7 +40,7 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         .ancestors()
         .nth(4)
         .unwrap()
-        .join("samples/cli/facts/foreign_retained_shared_borrow/fixture");
+        .join("samples/cli/facts/extended/foreign_retained_shared_borrow/fixture");
     let compiler = std::env::var_os("CC").unwrap_or_else(|| {
         if cfg!(windows) {
             "clang".into()

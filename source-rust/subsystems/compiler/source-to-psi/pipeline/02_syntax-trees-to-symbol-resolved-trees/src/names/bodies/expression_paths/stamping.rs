@@ -1,7 +1,7 @@
 use crate::source_resolved::expression::ExpressionNode;
 use symbols::SymbolHandle;
 
-pub(in crate::resolution::names) fn stamp_receiver_path_symbols_in_table(
+pub(in crate::names) fn stamp_receiver_path_symbols_in_table(
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     expression: crate::source_resolved::expression::ExpressionHandle,
     head_symbol: SymbolHandle,

@@ -12,7 +12,6 @@ use crate::declaration_selection::{
     AuthoredDeclarationSelectionExposure as Exposure,
     AuthoredDeclarationSelectionKind as SelectionKind,
 };
-use crate::resolution::tables::body_expressions;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::domain::ProofFact;
 use crate::source_resolved::expression::ExpressionNode;
@@ -20,12 +19,13 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::{SignatureContract, SignatureContractKind};
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::JoinedPath;
+use crate::tables::body_expressions;
 use diagnostics::Diagnostic;
 use source_declarations::DomainEstablishmentRoute;
 use source_text::{SourceSpan, Span};
 use symbols::SymbolHandle;
 
-use crate::resolution::selections::signature_free_requirements::{
+use crate::selections::signature_free_requirements::{
     SignatureFreeMachineResolutionError, SignatureFreeRequirementResolutionError,
     resolve_signature_free_machine, resolve_signature_free_requirement,
 };
@@ -567,7 +567,7 @@ fn collect_type_reference_domain_symbols<'program>(
                 program
                     .symbols
                     .source_reference_can_see_symbol(name.name.source_span(), domain.symbol)
-                    && crate::resolution::names::domain_name_reaches(
+                    && crate::names::domain_name_reaches(
                         &program.symbols,
                         domain.symbol,
                         domain.name.as_str(),

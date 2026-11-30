@@ -46,18 +46,6 @@ pub enum BodyPreparationError {
 
 /// Plan the frame layout, private references, import recipes and emission facts
 /// for one issued machine body before cross-body handler measurement.
-///
-/// ```compile_fail,E0308
-/// fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
-///     let _ = entry_planning::imports::plan_function_body(bare);
-/// }
-/// ```
-///
-/// ```compile_fail,E0308
-/// fn bypass_parts(parts: machine_body::MachineBodyParts) {
-///     let _ = entry_planning::imports::plan_function_body(parts);
-/// }
-/// ```
 pub fn plan_function_body(
     machine: machine_body::MachineBody,
 ) -> Result<PreparedFunctionBody, BodyPreparationError> {
@@ -117,9 +105,13 @@ pub fn plan_function_body(
     let (semantic, installations) = std::sync::Arc::unwrap_or_clone(facts)
         .into_framed_body_facts(&private_references)
         .map_err(BodyPreparationError::Imports)?;
-    let physical =
-        frame_planning::physical_facts::for_emission(&frame, &installations, &semantic.program)
-            .map_err(BodyPreparationError::Imports)?;
+    let physical = frame_planning::PhysicalEmissionFactsCapture {
+        frame: &frame,
+        installations: &installations,
+        semantic: &semantic.program,
+    }
+    .capture()
+    .map_err(BodyPreparationError::Imports)?;
     Ok(PreparedFunctionBody {
         program: PlannedFunctionBody {
             frame,

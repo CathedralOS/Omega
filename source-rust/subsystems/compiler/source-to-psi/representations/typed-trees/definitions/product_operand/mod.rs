@@ -364,7 +364,13 @@ pub fn product_candidates(
                 machine.body_is_present
                     && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody
             })
-            .map(|machine| (machine.symbol, machine.is_public))
+            .map(|machine| {
+                let is_public = machine.is_public
+                    || program
+                        .owned_conformance_realization(machine.symbol)
+                        .is_some_and(|(conformance, _)| conformance.is_public);
+                (machine.symbol, is_public)
+            })
             .collect(),
         ProductOperandKind::TestRequirement => program
             .traits()
@@ -548,6 +554,7 @@ impl ProductSourceLookups {
                 ProductOperandKind::Requirement,
                 ProductOperandKind::TestRequirement,
                 ProductOperandKind::Domain,
+                ProductOperandKind::CheckedMachine,
             ]),
             types: program.product_declaration_names(
                 program

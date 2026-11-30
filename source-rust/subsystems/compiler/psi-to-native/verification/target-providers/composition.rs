@@ -1,0 +1,453 @@
+//! Provider realization inventories, composition validation, folded constants, and service schemas.
+
+use build_providers::plans::ProviderPlan;
+
+use crate::selections::selected_checked_candidates_for;
+use crate::synchronous_invocations::{
+    ProviderRowInvocationFacts, SynchronousBoundaryTarget, SynchronousEntryIdentity,
+    validate_selected_synchronous_composition,
+};
+
+/// Derived realization inventory for a checked provider body.
+///
+/// This is realization evidence kept outside portable requirement interfaces:
+/// composition follows `provider_slots` (`ProgramToProvider` calls) to check
+/// complete-graph acyclicity and propagates `synchronous_entries` to check
+/// reachable `invokes` entry ceilings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRealizationInventory {
+    pub provider_slots: Vec<String>,
+    pub synchronous_entries: Vec<SynchronousEntryIdentity>,
+}
+
+/// An independently compiled provider module supplying one selected plan.
+pub struct IndependentProviderModule<'a> {
+    pub plan_digest: build_providers::plans::ProviderPlanDigest,
+    pub module: &'a terminal_psi::TerminalModule,
+    pub candidates: Vec<(String, semantic_vocabulary::MachineId)>,
+    pub outgoing_requirements: Vec<String>,
+}
+
+/// Derive a checked provider candidate's realization inventory from its
+/// synchronous call closure: every reached `ProgramToProvider` slot and every
+/// published synchronous entry reachable within the module.
+pub fn derive_provider_realization_inventory(
+    module: &terminal_psi::TerminalModule,
+    calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
+    candidate: semantic_vocabulary::MachineId,
+) -> Result<ProviderRealizationInventory, String> {
+    let reached = calls.from_root(candidate)?;
+    let mut provider_slots = Vec::new();
+    let mut synchronous_entries = Vec::new();
+    for machine in &reached.machines {
+        for &service in &machine.contract.published_synchronous_entries {
+            synchronous_entries.push(service_entry_identity(module, service)?);
+        }
+    }
+    for boundary in reached.boundaries {
+        let declaration = module
+            .boundary_machine(boundary)
+            .ok_or_else(|| "invoked boundary has no canonical declaration".to_owned())?;
+        let requirement = module
+            .identities
+            .text(declaration.identity)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "invoked boundary has no canonical identity".to_owned())?;
+        provider_slots.push(requirement.to_owned());
+        for &service in &declaration.published_synchronous_entries {
+            synchronous_entries.push(service_entry_identity(module, service)?);
+        }
+    }
+    provider_slots.sort();
+    provider_slots.dedup();
+    synchronous_entries.sort();
+    synchronous_entries.dedup();
+    Ok(ProviderRealizationInventory {
+        provider_slots,
+        synchronous_entries,
+    })
+}
+
+fn service_entry_identity(
+    module: &terminal_psi::TerminalModule,
+    service: semantic_vocabulary::ServiceId,
+) -> Result<SynchronousEntryIdentity, String> {
+    let declaration = module
+        .service(service)
+        .ok_or_else(|| "published synchronous entry references an unknown service".to_owned())?;
+    let application = module
+        .identities
+        .text(declaration.identity)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "published synchronous entry has no canonical identity".to_owned())?;
+    let mut matched_declaration = None;
+    let mut matched_package = None;
+    for schema in &module.interfaces.service_schemas {
+        if let Some(receiver) = schema
+            .surface
+            .receiver_applications
+            .iter()
+            .find(|receiver| schema.surface.identity_text(receiver.application) == application)
+        {
+            if receiver.argument_identities.is_empty()
+                && receiver.lifetime_argument_identities.is_empty()
+            {
+                let trait_name = schema.surface.identity_text(receiver.trait_name);
+                if !trait_name.is_empty() && trait_name != application {
+                    matched_declaration = Some(trait_name.to_owned());
+                }
+            }
+            matched_package = receiver.trait_package_identity;
+            break;
+        }
+        if module.identities.text(schema.application) == Some(application) {
+            let unparameterized =
+                schema
+                    .surface
+                    .receiver_applications
+                    .first()
+                    .is_none_or(|receiver| {
+                        receiver.argument_identities.is_empty()
+                            && receiver.lifetime_argument_identities.is_empty()
+                    });
+            if unparameterized {
+                let trait_name = schema.surface.identity_text(schema.surface.trait_name);
+                if !trait_name.is_empty() && trait_name != application {
+                    matched_declaration = Some(trait_name.to_owned());
+                }
+            }
+            matched_package = schema.surface.trait_package_identity;
+            break;
+        }
+    }
+    Ok(SynchronousEntryIdentity {
+        application: application.to_owned(),
+        declaration: matched_declaration,
+        package: matched_package,
+    })
+}
+
+/// Validate complete-graph acyclicity and reachable `invokes` entry-ceiling
+/// coverage across every selected provider (both fused and independently
+/// compiled component providers).
+pub fn validate_provider_composition(
+    module: &terminal_psi::TerminalModule,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    independent: &[IndependentProviderModule<'_>],
+) -> Result<(), String> {
+    let independent_digests: Vec<_> = independent.iter().map(|entry| entry.plan_digest).collect();
+    let fused_plans = selected
+        .plans()
+        .iter()
+        .filter(|plan| !independent_digests.contains(&plan.identity_digest()));
+    let candidates = selected_checked_candidates_for(fused_plans, module)?;
+    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?;
+    let mut independent_graphs = Vec::with_capacity(independent.len());
+    for entry in independent {
+        independent_graphs.push(
+            terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module, None)?,
+        );
+    }
+
+    // Index each selected slot by its candidates' requirement text once, so a
+    // reached boundary looks up its slots instead of rescanning every candidate.
+    let mut requirement_slots = candidates
+        .iter()
+        .flat_map(|matched| {
+            matched.candidates.iter().filter_map(|candidate| {
+                let requirement = module.identities.text(candidate.requirement_identity)?;
+                Some((requirement, matched.selected))
+            })
+        })
+        .collect::<Vec<_>>();
+    for entry in independent {
+        if let Some(plan) = selected
+            .plans()
+            .iter()
+            .find(|plan| plan.identity_digest() == entry.plan_digest)
+        {
+            for (requirement, _) in &entry.candidates {
+                requirement_slots.push((requirement.as_str(), plan));
+            }
+        }
+    }
+    requirement_slots.sort_by_key(|(requirement, _)| *requirement);
+    requirement_slots.dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
+
+    let resolve_slot = |requirement: &str| -> Result<Option<SynchronousBoundaryTarget>, String> {
+        let first = requirement_slots.partition_point(|(text, _)| *text < requirement);
+        let mut slots = requirement_slots[first..]
+            .iter()
+            .take_while(|(text, _)| *text == requirement)
+            .map(|(_, plan)| *plan)
+            .collect::<Vec<_>>();
+        if let Some((plan, _)) = selected.selected_requirement_row(requirement) {
+            slots.push(plan);
+        }
+        slots.sort_by_key(|plan| *plan as *const ProviderPlan);
+        slots.dedup_by(|left, right| std::ptr::eq(*left, *right));
+        match slots.as_slice() {
+            [] => Ok(None),
+            [slot] => Ok(Some(slot_target(slot, requirement))),
+            _ => Err(format!(
+                "invoked requirement `{requirement}` has competing selected slots"
+            )),
+        }
+    };
+
+    validate_selected_synchronous_composition(selected.plans(), |plan, row| {
+        let failure = |reason: String| {
+            diagnostics::Diagnostic::error(format!(
+                "selected provider `{}` synchronous invocation admission failed: {reason}",
+                plan.name,
+            ))
+        };
+        let mut targets = Vec::new();
+        let mut direct_entries = Vec::new();
+        if let Some(position) = independent
+            .iter()
+            .position(|entry| entry.plan_digest == plan.identity_digest())
+        {
+            let entry = &independent[position];
+            let graph = &independent_graphs[position];
+            let req = plan.identities.text(row.requirement_identity);
+            let declared_req = plan.identities.text(row.declared_requirement_identity);
+            let matched: Vec<_> = entry
+                .candidates
+                .iter()
+                .filter(|(candidate_req, _)| {
+                    candidate_req == req || candidate_req == declared_req
+                })
+                .map(|(_, machine)| *machine)
+                .collect();
+            if matched.is_empty() {
+                return Err(failure(
+                    "independent checked row lost its canonical candidate association".into(),
+                ));
+            }
+            for machine in matched {
+                let inventory =
+                    derive_provider_realization_inventory(entry.module, graph, machine)
+                        .map_err(&failure)?;
+                for slot in &inventory.provider_slots {
+                    if !entry.outgoing_requirements.iter().any(|known| known == slot) {
+                        return Err(failure(format!(
+                            "independent provider realization inventory names requirement `{slot}` absent from the component's outgoing requirements"
+                        )));
+                    }
+                    if let Some(target) = resolve_slot(slot).map_err(&failure)? {
+                        targets.push(target);
+                    }
+                }
+                for invoked_entry in inventory.synchronous_entries {
+                    targets.push(invoked_entry.as_boundary_target());
+                    direct_entries.push(invoked_entry);
+                }
+            }
+            return Ok(ProviderRowInvocationFacts {
+                targets,
+                direct_entries,
+            });
+        }
+
+        // The composition check hands back references into `selected.plans()`,
+        // the same rows the candidates borrow, after rejecting repeated plans.
+        let matched = candidates
+            .iter()
+            .find(|candidate| {
+                std::ptr::eq(candidate.selected, plan) && std::ptr::eq(candidate.row, row)
+            })
+            .ok_or_else(|| {
+                failure("checked row lost its canonical selection association".into())
+            })?;
+        for candidate in &matched.candidates {
+            let inventory =
+                derive_provider_realization_inventory(module, &calls, candidate.candidate)
+                    .map_err(&failure)?;
+            for slot in &inventory.provider_slots {
+                if let Some(target) = resolve_slot(slot).map_err(&failure)? {
+                    targets.push(target);
+                }
+            }
+            for invoked_entry in inventory.synchronous_entries {
+                targets.push(invoked_entry.as_boundary_target());
+                direct_entries.push(invoked_entry);
+            }
+        }
+        Ok(ProviderRowInvocationFacts {
+            targets,
+            direct_entries,
+        })
+    })
+    .map_err(|diagnostics| {
+        diagnostics
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+pub(crate) fn validate_synchronous_calls(
+    artifact: terminal_codec::TerminalArtifactView<'_>,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+) -> Result<(), String> {
+    validate_provider_composition(artifact.module(), selected, &[])
+}
+
+fn slot_target(
+    plan: &build_providers::plans::ProviderPlan,
+    requirement: &str,
+) -> SynchronousBoundaryTarget {
+    SynchronousBoundaryTarget::Selected {
+        plan: plan.identity_digest(),
+        requirement: Some(requirement.to_owned()),
+        label: plan.name.clone(),
+    }
+}
+
+pub fn matching_folded_constant_dependencies<'plan>(
+    artifact: terminal_codec::TerminalArtifactView<'_>,
+    target: &str,
+    plans: impl IntoIterator<Item = &'plan build_providers::plans::ProviderPlan>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let module = artifact.module();
+    let closure = &module.scalars.folded_constants;
+    closure.validate(module).map_err(str::to_owned)?;
+    let Some(required_target) = &closure.target else {
+        return Ok(Vec::new());
+    };
+    if required_target != target {
+        return Err(format!(
+            "folded constant target closure is `{required_target}`, not `{target}`"
+        ));
+    }
+    let plans: Vec<_> = plans.into_iter().collect();
+    let mut matched = Vec::new();
+    for dependency in closure
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.target == target)
+    {
+        let requirement = module
+            .identities
+            .text(dependency.requirement)
+            .ok_or("folded constant requirement identity is absent")?;
+        let mut matches = 0;
+        let mut preimage = None;
+        for plan in plans.iter().copied().filter(|plan| {
+            plan.target == target && plan.identity_digest().as_bytes() == &dependency.plan
+        }) {
+            for row in plan
+                .rows
+                .iter()
+                .filter(|row| plan.identity_text(row.requirement_identity) == requirement)
+            {
+                let corresponds = match (&dependency.candidate, &row.binding) {
+                    (
+                        Some(association),
+                        build_providers::plans::ProviderBinding::CheckedAdapter {
+                            machine_identity,
+                            machine_package_identity,
+                        },
+                    ) => module
+                        .interfaces
+                        .provider_candidates
+                        .iter()
+                        .any(|candidate| {
+                            candidate.boundary == association.boundary
+                                && candidate.candidate == association.machine
+                                && candidate.provider_declaration == association.declaration
+                                && candidate.source_requirement_identity == dependency.requirement
+                                && module.identities.text(candidate.provider_identity)
+                                    == Some(plan.provider_type.as_str())
+                                && module.identities.text(candidate.source_candidate_identity)
+                                    == Some(plan.identity_text(*machine_identity))
+                                && candidate.source_candidate_package_identity
+                                    == *machine_package_identity
+                        }),
+                    (None, build_providers::plans::ProviderBinding::CompilerIntrinsic { .. }) => {
+                        true
+                    }
+                    _ => false,
+                };
+                if corresponds {
+                    matches += 1;
+                    preimage = Some(plan.identity_preimage());
+                }
+            }
+        }
+        if matches != 1 {
+            return Err(format!(
+                "folded constant realization `{requirement}` differs from the selected provider plan"
+            ));
+        }
+        matched.push(preimage.expect("one matching normalized plan"));
+    }
+    matched.sort();
+    matched.dedup();
+    Ok(matched)
+}
+
+/// A selected row uses the complete canonical service contract, rather than
+/// a same-shaped schema supplied beside genuine candidate coordinates.
+pub fn validate_selected_service_schemas(
+    plans: &[ProviderPlan],
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), String> {
+    for selected in plans {
+        let plan = selected;
+        let mut choices = module
+            .interfaces
+            .provider_selections
+            .iter()
+            .filter(|choice| {
+                choice.target == plan.target
+                    && module.identities.text(choice.provider_declaration)
+                        == selected.provider_declaration.as_deref()
+                    && module.identities.text(choice.provider_identity)
+                        == Some(plan.provider_type.as_str())
+                    && choice.provider_package == plan.provider_type_package_identity
+            });
+        let mut matched = None;
+        for choice in &mut choices {
+            let application = choice
+                .provider_application
+                .map(|identity| {
+                    module
+                        .identities
+                        .text(identity)
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| {
+                            "selected provider has an unresolved static value application"
+                                .to_owned()
+                        })
+                })
+                .transpose()?;
+            if application != plan.application_identity() {
+                continue;
+            }
+            let choice = module.provider_selection(
+                &choice.target,
+                choice.schema_declaration,
+                choice.schema_application,
+            )?;
+            let schema =
+                module.service_schema(choice.schema_declaration, choice.schema_application)?;
+            if schema.surface.as_ref() != plan.schema.declaration.as_ref() {
+                continue;
+            }
+            if matched.replace(choice).is_some() {
+                return Err(
+                    "provider plan has competing canonical selected schema applications".into(),
+                );
+            }
+        }
+        if matched.is_none() {
+            return Err(
+                "provider plan differs from its complete canonical chosen service contract".into(),
+            );
+        }
+    }
+    Ok(())
+}

@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn retained_control_and_payloads_end_before_the_aligned_worker_stack() {
     let layout = FixedActivationLayout::pack(
+        physical_recipes::fixed_activation::CONTROL_BYTES,
         Some(ValueShape::integer_aggregate(24, 16)),
         Some(ValueShape::integer(8, 8)),
         113,
@@ -25,6 +26,13 @@ fn retained_control_and_payloads_end_before_the_aligned_worker_stack() {
     assert!(layout.fits(0x1008, 360));
     assert!(!layout.fits(0x1000, u64::MAX));
     assert!(
-        FixedActivationLayout::pack(Some(ValueShape::integer(1, 1)), None, u64::MAX, 16).is_err()
+        FixedActivationLayout::pack(
+            physical_recipes::fixed_activation::CONTROL_BYTES,
+            Some(ValueShape::integer(1, 1)),
+            None,
+            u64::MAX,
+            16
+        )
+        .is_err()
     );
 }

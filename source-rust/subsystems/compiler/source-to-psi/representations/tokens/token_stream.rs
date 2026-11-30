@@ -1,6 +1,8 @@
 //! Token storage retains source spelling and owns decoded literal bytes.
 //! Start with `TokenStream`; its lexemes, spelling views and file batches follow below.
 
+#![forbid(unsafe_code)]
+
 pub use source_text::Span;
 pub use sources::LexedSource;
 pub use token::Token;
@@ -225,13 +227,8 @@ impl Deref for TokenStream<'_> {
     }
 }
 
-#[path = "lexemes/keywords.rs"]
-mod keywords;
-#[path = "lexemes/punctuation.rs"]
-mod punctuation;
-#[path = "files/lexed.rs"]
-pub mod sources;
-#[path = "lexemes/token.rs"]
-pub mod token;
-#[path = "lexemes/kinds.rs"]
-pub mod token_kind;
+mod files;
+mod lexemes;
+
+pub use files::lexed as sources;
+pub use lexemes::{kinds as token_kind, token};

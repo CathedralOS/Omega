@@ -576,5 +576,4 @@ impl TransitionTargetNode {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/statement_tests.rs"]
 mod tests;

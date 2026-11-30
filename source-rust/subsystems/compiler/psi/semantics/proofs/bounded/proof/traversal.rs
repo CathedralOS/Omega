@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use super::{
     AcceptanceBuilder, BTreeSet, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
     ValueId, check_node_locally, cites_validated_premise,
@@ -6,6 +9,7 @@ enum Action<'proof> {
     Enter(&'proof ProofNode),
     Post(&'proof ProofNode),
     Children(&'proof [ProofNode]),
+    SharedChildren(&'proof [Arc<ProofNode>]),
     Cases(&'proof ProofNode, &'proof [ProofNode]),
     Branches(&'proof [Proposition], &'proof [ProofNode]),
     PushAssumption(&'proof Proposition),
@@ -23,14 +27,33 @@ pub(super) fn check_node(
     let ambient_count = assumptions.len();
     let mut assumptions = assumptions.to_vec();
     let mut pending = vec![Action::Enter(proof)];
+    // Shared `Arc<ProofNode>` sub-DAGs that cite only ambient assumptions
+    // remain valid in every scope, even when first verified inside a branch.
+    // Nodes that depend on a local hypothesis stay keyed to their active scope.
+    // `AcceptanceBuilder` records deduplicated sets, so skipping verified nodes
+    // preserves both soundness and accepted-premise tracking.
+    let mut scope_stack: Vec<u64> = vec![0];
+    let mut next_scope: u64 = 1;
+    let mut verified_in_scope: HashSet<(u64, usize)> = HashSet::new();
+    let mut uses_local_stack: Vec<bool> = vec![false];
     while let Some(action) = pending.pop() {
         match action {
             Action::Enter(proof) => {
+                let ptr = proof as *const ProofNode as usize;
+                let scope = *scope_stack.last().expect("active scope");
+                if verified_in_scope.contains(&(0, ptr)) {
+                    continue;
+                }
+                if scope != 0 && verified_in_scope.contains(&(scope, ptr)) {
+                    *uses_local_stack.last_mut().expect("parent frame") = true;
+                    continue;
+                }
                 if !cites_validated_premise(proof, &assumptions, semantic_axioms) {
                     context
                         .validate(&proof.conclusion)
                         .map_err(ProofError::MalformedProposition)?;
                 }
+                uses_local_stack.push(false);
                 pending.push(Action::Post(proof));
                 schedule_children(proof, &mut pending)?;
             }
@@ -43,10 +66,34 @@ pub(super) fn check_node(
                     proof,
                     acceptance,
                 )?;
+                let mut node_uses_local = uses_local_stack.pop().expect("active node frame");
+                match &proof.rule {
+                    ProofRule::Assumption { index } if *index >= ambient_count => {
+                        node_uses_local = true;
+                    }
+                    ProofRule::ImplicationIntroduction { .. }
+                    | ProofRule::DisjunctionElimination { .. } => {
+                        node_uses_local = true;
+                    }
+                    _ => {}
+                }
+                *uses_local_stack.last_mut().expect("parent frame") |= node_uses_local;
+                let key_scope = if node_uses_local {
+                    *scope_stack.last().expect("active scope")
+                } else {
+                    0
+                };
+                verified_in_scope.insert((key_scope, proof as *const ProofNode as usize));
             }
             Action::Children(children) => {
                 if let Some((first, remaining)) = children.split_first() {
                     pending.push(Action::Children(remaining));
+                    pending.push(Action::Enter(first));
+                }
+            }
+            Action::SharedChildren(children) => {
+                if let Some((first, remaining)) = children.split_first() {
+                    pending.push(Action::SharedChildren(remaining));
                     pending.push(Action::Enter(first));
                 }
             }
@@ -69,10 +116,15 @@ pub(super) fn check_node(
                     pending.push(Action::PushAssumption(disjunct));
                 }
             }
-            Action::PushAssumption(proposition) => assumptions.push(proposition.clone()),
+            Action::PushAssumption(proposition) => {
+                assumptions.push(proposition.clone());
+                scope_stack.push(next_scope);
+                next_scope += 1;
+            }
             Action::PopAssumption => {
                 debug_assert!(assumptions.len() > ambient_count);
                 assumptions.pop().expect("scheduled local assumption");
+                scope_stack.pop().expect("scheduled scope");
             }
         }
     }
@@ -160,7 +212,7 @@ fn schedule_children<'proof>(
             premise,
             equalities,
         } => {
-            pending.push(Action::Children(equalities));
+            pending.push(Action::SharedChildren(equalities));
             pending.push(Action::Enter(premise));
         }
         ProofRule::IntegerOrderAntisymmetry { forward, backward } => {

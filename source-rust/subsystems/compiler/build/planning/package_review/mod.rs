@@ -1,27 +1,20 @@
 //! Collect the package findings established by one complete Product judgment and its selected target.
-mod authority;
-mod callables;
-mod calling;
-mod carried_types;
-mod contracts;
-mod declarations;
-mod domains;
-mod hosted_services;
+mod authority_review;
+mod declaration_review;
 mod input;
-mod native_bindings;
-mod numeric;
 mod policy;
 mod preparations;
-mod provider_grants;
-mod provider_rows;
-mod providers;
-mod semantic_bindings;
-mod services;
-mod telescope;
-mod terminal_permissions;
-mod traits;
-mod unsafe_authority;
-pub use unsafe_authority::{
+mod provider_review;
+
+use authority_review::{authority, hosted_services, terminal_permissions};
+use declaration_review::{
+    callables, carried_types, contracts, declarations, numeric, services, telescope,
+};
+use provider_review::{
+    calling, native_bindings, provider_grants, provider_rows, providers, semantic_bindings,
+};
+
+pub use authority_review::unsafe_authority::{
     ReviewedUnsafeAdmission, ReviewedUnsafeAuthority, ReviewedUnsafeDependency,
     ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
 };

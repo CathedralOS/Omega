@@ -1,52 +1,29 @@
 // Named table fields support both protocol receivers and dispatch-only tables.
 // QueryPerformanceCounter writes only the first i64; the function address follows it.
 // Expected exit: 0
-use {omega}/language/core/external_binding.omg;
 
-boundary trait ModuleSymbols {
+public boundary trait ModuleSymbols {
     machine module(name: @[u8; 13]) -> address reaches none crashes none;
     machine symbol(module: address, name: @[u8; 24]) -> address reaches none crashes none;
 }
-data CounterTable { value: i64; query: address; }
+public data CounterTable { value: i64; query: address; }
 data Observations { table: CounterTable; }
-data CounterFunctions { reserved: u64; query: address; }
+public data CounterFunctions { reserved: u64; query: address; }
 data FunctionHolder { functions: CounterFunctions; }
-data ProcessFunctions { current: address; }
-data ArithmeticFunctions { multiply_divide: address; }
-boundary trait Arithmetic {
+public data ProcessFunctions { current: address; }
+public data ArithmeticFunctions { multiply_divide: address; }
+public boundary trait Arithmetic {
     machine multiply_divide(table: @ArithmeticFunctions, numerator: i32, multiplier: i32, denominator: i32) -> i32 reaches none crashes none;
 }
-boundary trait ProcessIdentity {
+public boundary trait ProcessIdentity {
     machine current(table: @ProcessFunctions) -> u32 reaches none crashes none;
 }
-boundary trait CounterFunction {
+public boundary trait CounterFunction {
     machine query(table: @CounterFunctions, output: @mutable i64) -> i32 reaches none crashes none;
 }
-boundary trait Counter {
+public boundary trait Counter {
     machine query(table: @mutable CounterTable) -> i32 reaches none crashes none;
 }
-windows_x86_64 machine module_binding() -> |external_binding|::ForeignBinding<12, 16, 0> {
-    |external_binding|::ForeignBinding::DllImport { import: |external_binding|::DllImport::PeByName {
-        library: "kernel32.dll", export: "GetModuleHandleA"
-    } }
-}
-windows_x86_64 machine symbol_binding() -> |external_binding|::ForeignBinding<12, 14, 0> {
-    |external_binding|::ForeignBinding::DllImport { import: |external_binding|::DllImport::PeByName {
-        library: "kernel32.dll", export: "GetProcAddress"
-    } }
-}
-windows_x86_64 machine native_module(name: @[u8; 13]) -> address
-satisfies ModuleSymbols::module via module_binding();
-windows_x86_64 machine native_symbol(module: address, name: @[u8; 24]) -> address
-satisfies ModuleSymbols::symbol via symbol_binding();
-windows_x86_64 machine CounterTable::invoke(table: @mutable CounterTable) -> i32
-satisfies Counter::query via |external_binding|::ForeignBinding::VtableField(query);
-windows_x86_64 machine CounterFunctions::invoke(table: @CounterFunctions, output: @mutable i64) -> i32
-satisfies CounterFunction::query via |external_binding|::ForeignBinding::TableFunction(query);
-windows_x86_64 machine ProcessFunctions::invoke(table: @ProcessFunctions) -> u32
-satisfies ProcessIdentity::current via |external_binding|::ForeignBinding::TableFunction(current);
-windows_x86_64 machine ArithmeticFunctions::invoke(table: @ArithmeticFunctions, numerator: i32, multiplier: i32, denominator: i32) -> i32
-satisfies Arithmetic::multiply_divide via |external_binding|::ForeignBinding::TableFunction(multiply_divide);
 
 machine measure_function(table: @CounterFunctions, output: @mutable i64) -> i32
 reaches CounterFunction
@@ -62,7 +39,7 @@ invokes Counter
     Counter::query(table)
 }
 
-machine main()
+public machine main()
 reaches ModuleSymbols + Counter + CounterFunction + ProcessIdentity + Arithmetic
 crashes Trap
 invokes ModuleSymbols
@@ -75,14 +52,14 @@ invokes Arithmetic
     let symbol: [u8; 24] = "QueryPerformanceCounter\0";
     let module: address = ModuleSymbols::module(@library);
     let function: address = ModuleSymbols::symbol(module, @symbol);
-    let mutable table: CounterTable = CounterTable { query: function };
-    let mutable nested: Observations = Observations { table: CounterTable { query: function } };
+    let mutable table: CounterTable = CounterTable { value: 0, query: function };
+    let mutable nested: Observations = Observations { table: CounterTable { value: 0, query: function } };
     let success: i32 = Counter::query(@mutable table);
     let forwarded: i32 = measure(@mutable nested.table);
-    let functions: CounterFunctions = CounterFunctions { query: function };
+    let functions: CounterFunctions = CounterFunctions { reserved: 0, query: function };
     let mutable output: i64;
     let direct_function: i32 = CounterFunction::query(@functions, @mutable output);
-    let holder: FunctionHolder = FunctionHolder { functions: CounterFunctions { query: function } };
+    let holder: FunctionHolder = FunctionHolder { functions: CounterFunctions { reserved: 0, query: function } };
     let mutable forwarded_output: i64;
     let forwarded_function: i32 = measure_function(@holder.functions, @mutable forwarded_output);
     let process_symbol: [u8; 24] = "GetCurrentProcessId\0\0\0\0\0";

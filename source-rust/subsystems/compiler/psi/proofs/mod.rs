@@ -7,4 +7,4 @@ pub mod proof_application_scope;
 pub mod theorem_parameters;
 pub mod theorems;
 
-pub use declarations::ProgramProofs;
+pub use declarations::{AssemblyLinearDisposal, ProgramProofs};

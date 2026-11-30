@@ -41,19 +41,25 @@ fn derive_frame_layout(
     environment: &ValidatedTargetRegisterEnvironment,
     policy: TargetFrameLayoutPolicy,
 ) -> Result<TargetFrameLayoutPlan, TargetFrameLayoutError> {
+    fn eq_arc<T: PartialEq>(a: &Arc<T>, b: &Arc<T>) -> bool {
+        Arc::ptr_eq(a, b) || **a == **b
+    }
     let machine_plan = machine;
     let requirement_plan: &register_homes::AllocatedCalleeSavedRequirementPlan = requirements;
     let storage_plan = storage.plan();
     if machine_plan.target != environment.target()
         || machine_plan.register_environment != environment.identity()
         || machine_plan.physical_register_model != environment.physical().identity()
-        || requirement_plan.selected != machine_plan.selected
-        || requirement_plan.homes != machine_plan.homes
-        || requirement_plan.post_allocation_manifest != machine_plan.post_allocation_manifest
+        || !eq_arc(&requirement_plan.selected, &machine_plan.selected)
+        || !eq_arc(&requirement_plan.homes, &machine_plan.homes)
+        || !eq_arc(
+            &requirement_plan.post_allocation_manifest,
+            &machine_plan.post_allocation_manifest,
+        )
         || requirement_plan.register_environment != environment.identity()
         || requirement_plan.physical_register_model != environment.physical().identity()
         || requirement_plan.target != environment.target()
-        || storage_plan.callee_saved_requirements != *requirements
+        || !eq_arc(&storage_plan.callee_saved_requirements, requirements)
         || storage_plan.register_environment != environment.identity()
         || storage_plan.physical_register_model != environment.physical().identity()
         || storage_plan.target != environment.target()
@@ -68,47 +74,63 @@ fn derive_frame_layout(
         return Err(TargetFrameLayoutError::FunctionRosterMismatch);
     }
 
-    let functions = machine_plan
-        .functions
-        .iter()
-        .zip(&requirement_plan.functions)
-        .zip(&storage_plan.functions)
-        .map(
-            |((machine_function, requirement_function), storage_function)| {
-                if machine_function.machine != requirement_function.machine
-                    || machine_function.machine != storage_function.machine
-                {
-                    return Err(TargetFrameLayoutError::FunctionRosterMismatch);
-                }
-                let calls = contains_call(machine_function);
-                let loans = stable_address_loans(machine_function);
-                let callee_save_slots = storage_function
-                    .slots
-                    .iter()
-                    .map(|slot| CalleeSaveFrameSlot {
-                        abstract_slot: slot.id,
-                        storage_view: slot.storage_view,
-                        frame_offset_bytes: slot.abstract_offset_bytes,
-                        size_bytes: slot.size_bytes,
-                        alignment_bytes: slot.alignment_bytes,
-                    })
-                    .collect::<Vec<_>>();
-                function_layout(
-                    environment,
-                    requirement_plan.abi,
-                    policy,
-                    machine_function.machine,
-                    calls,
-                    body_writes_link_register(environment, machine_function)?,
-                    &machine_function.outgoing_arguments,
-                    &machine_function.local_storage_slots,
-                    loans,
-                    storage_function.abstract_area_bytes,
-                    callee_save_slots,
-                )
-            },
+    let layout_one = |((machine_function, requirement_function), storage_function): (
+        (
+            &post_allocation_machine::PostAllocationMachineFunction,
+            &FunctionAllocatedCalleeSavedRequirements,
+        ),
+        &FunctionNonAuthoritativeCalleeSaveStorage,
+    )| {
+        if machine_function.machine != requirement_function.machine
+            || machine_function.machine != storage_function.machine
+        {
+            return Err(TargetFrameLayoutError::FunctionRosterMismatch);
+        }
+        let calls = contains_call(machine_function);
+        let loans = stable_address_loans(machine_function);
+        let callee_save_slots = storage_function
+            .slots
+            .iter()
+            .map(|slot| CalleeSaveFrameSlot {
+                abstract_slot: slot.id,
+                storage_view: slot.storage_view,
+                frame_offset_bytes: slot.abstract_offset_bytes,
+                size_bytes: slot.size_bytes,
+                alignment_bytes: slot.alignment_bytes,
+            })
+            .collect::<Vec<_>>();
+        function_layout(
+            environment,
+            requirement_plan.abi,
+            policy,
+            machine_function.machine,
+            calls,
+            body_writes_link_register(environment, machine_function)?,
+            &machine_function.outgoing_arguments,
+            &machine_function.local_storage_slots,
+            loans,
+            storage_function.abstract_area_bytes,
+            callee_save_slots,
         )
-        .collect::<Result<Vec<_>, _>>()?;
+    };
+    let functions = if worker_budget::current_workers() > 1 && machine_plan.functions.len() >= 2 {
+        use rayon::prelude::*;
+        machine_plan
+            .functions
+            .par_iter()
+            .zip(requirement_plan.functions.par_iter())
+            .zip(storage_plan.functions.par_iter())
+            .map(layout_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        machine_plan
+            .functions
+            .iter()
+            .zip(&requirement_plan.functions)
+            .zip(&storage_plan.functions)
+            .map(layout_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
 
     Ok(TargetFrameLayoutPlan {
         post_allocation_machine: Arc::clone(machine),

@@ -3,13 +3,11 @@ use crate::source_symbols::SymbolTable;
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expressions::assign_expression_table_symbols;
-use crate::resolution::names::lookup::top_level_symbol_for_source;
-use crate::resolution::names::scopes::{LexicalRequirements, MachineScope};
-use crate::resolution::names::top_level::{
-    SignatureSymbolTables, next_child_of_kind, trait_parameter_tables,
-};
-use crate::resolution::names::type_references::{
+use crate::names::expressions::assign_expression_table_symbols;
+use crate::names::lookup::top_level_symbol_for_source;
+use crate::names::scopes::{LexicalRequirements, MachineScope};
+use crate::names::top_level::{SignatureSymbolTables, next_child_of_kind, trait_parameter_tables};
+use crate::names::type_references::{
     assign_machine_declaration_identity_argument_symbols,
     assign_proposition_family_argument_symbols,
     assign_type_reference_argument_symbols_with_constraints,
@@ -18,7 +16,7 @@ use crate::resolution::names::type_references::{
 use crate::source_resolved::data::TypeParameterKind;
 use source_declarations::MachineSupplyMode;
 
-pub(in crate::resolution::names) fn assign_machine_symbols(
+pub(in crate::names) fn assign_machine_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) -> Vec<Diagnostic> {
@@ -40,8 +38,8 @@ pub(in crate::resolution::names) fn assign_machine_symbols(
             .map(|attached| top_level_symbol_for_source(symbols, SymbolKind::Data, attached))
             .unwrap_or_else(SymbolHandle::invalid);
     });
-    let attached_machines = crate::resolution::names::scopes::attached_machines(program);
-    let binder_roles = crate::resolution::names::scopes::BinderRoles::of(program, symbols);
+    let attached_machines = crate::names::scopes::attached_machines(program);
+    let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
     {
         let parameters = &mut program.tables.declarations.data_type_parameters;
         program.roots.machines.for_each_mut(|machine| {
@@ -70,14 +68,13 @@ pub(in crate::resolution::names) fn assign_machine_symbols(
             }
         });
     }
-    let conformance_scopes =
-        match crate::resolution::names::scopes::DeclarationTypeScopes::of(program) {
-            Ok(scopes) => scopes,
-            Err(errors) => {
-                diagnostics.extend(errors);
-                return diagnostics;
-            }
-        };
+    let conformance_scopes = match crate::names::scopes::DeclarationTypeScopes::of(program) {
+        Ok(scopes) => scopes,
+        Err(errors) => {
+            diagnostics.extend(errors);
+            return diagnostics;
+        }
+    };
     let tables = &mut program.tables;
     let type_constraints = &tables.types.constraints;
     let declarations = &mut tables.declarations;
@@ -105,7 +102,7 @@ pub(in crate::resolution::names) fn assign_machine_symbols(
             .filter(|symbol| symbols.get(*symbol).kind != SymbolKind::Machine)
             .skip(machine.type_parameters.len() + machine.conformance_bounds.len());
 
-        let mut local_type_parameters = crate::resolution::names::scopes::declaration_type_scope(
+        let mut local_type_parameters = crate::names::scopes::declaration_type_scope(
             data_type_parameters.span_or_empty(machine.type_parameters),
             conformance_scopes.parameters(machine.symbol),
         );
@@ -158,13 +155,13 @@ pub(in crate::resolution::names) fn assign_machine_symbols(
         if let Some(owner) = data_definitions.iter().find(|definition| {
             definition.symbol == machine.attached_data_symbol
         }) {
-            local_type_parameters = crate::resolution::names::scopes::declaration_type_scope(
+            local_type_parameters = crate::names::scopes::declaration_type_scope(
                 &local_type_parameters,
                 data_type_parameters.span_or_empty(owner.type_parameters),
             );
         }
 
-        local_type_parameters.extend(crate::resolution::names::scopes::evidence_type_parameters(
+        local_type_parameters.extend(crate::names::scopes::evidence_type_parameters(
             &machine.conformance_bounds,
         ));
 
@@ -180,7 +177,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
         .resolve_type_parameter_kind_symbols(
             machine.type_parameters,
             &mut local_type_parameters,
-            crate::resolution::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
+            crate::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
             true,
         );
 
@@ -332,11 +329,11 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 &local_type_parameters,
                 conformance.arguments,
             );
-            crate::resolution::names::type_references::assign_trait_implementation_argument_symbols(
+            crate::names::type_references::assign_trait_implementation_argument_symbols(
                 symbols, child_type_references, &local_type_parameters,
                 conformance.symbol, conformance.arguments,
             );
-            crate::resolution::names::type_references::assign_type_argument_value_expression_symbols(
+            crate::names::type_references::assign_type_argument_value_expression_symbols(
                 symbols,
                 &expression_scope,
                 conformance.symbol,
@@ -383,7 +380,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
             }
         }
 
-        crate::resolution::names::top_level::assign_conformance_bound_symbols(
+        crate::names::top_level::assign_conformance_bound_symbols(
             symbols,
             child_type_references,
             type_constraints,

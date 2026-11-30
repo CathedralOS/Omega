@@ -1,0 +1,10 @@
+// Unused `Observe<T>` taking `@T` must reject mutation through its shared formal.
+machine Observe<T, machine Write>(value: @T)
+requires machine Write(value: @mutable T) reaches none crashes none;
+reaches none
+crashes none
+{
+    Write(value);
+}
+
+machine main() {}

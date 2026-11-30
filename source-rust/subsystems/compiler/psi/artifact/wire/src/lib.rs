@@ -30,41 +30,41 @@ host authorization of an exact producer and artifact remains separate from
 decoding, structural validation and carried proof data.
 */
 
-mod block_wire;
+mod codecs;
+pub mod contract_forms;
+mod foundation_validation;
 pub mod loading;
+mod observation_profile;
+mod sections;
+mod semantic_module;
+#[cfg(test)]
+mod spec_tag_tables;
+mod verification;
+
+pub(crate) use codecs::{
+    block_wire, module_wire, package_wire, service_schema_wire, structural_wire, term_wire,
+    wire_fields,
+};
 pub use loading::{DEFAULT_LOAD_WORK_UNITS, LoadAccount, PsiLoadLimits};
 pub use psi_declaration_encoding::invocations::{
     decode_callable_invocations, encode_callable_invocations,
 };
-mod closed_types;
-pub mod contract_forms;
+pub(crate) use psi_declaration_encoding::terms::table as term_table;
+pub(crate) use semantic_module::*;
+pub(crate) use verification::{
+    closed_types, identity_formations, mathematical_proof_actual, obligation_evidence,
+    theorem_citations,
+};
+
 pub use closed_types::ClosedTypeCatalog;
-mod foundation_validation;
-mod identity_formations;
-mod wire_fields;
 pub use identity_formations::{
     ExpectedIdentityFormation, ExpectedIdentityFormations, verify_identity_formations,
 };
-mod mathematical_proof_actual;
-mod theorem_citations;
 pub(crate) use mathematical_proof_actual::indexed_theorem_roots;
 pub use theorem_citations::{
     TheoremCitationContext, theorem_citation_actual, theorem_citation_context,
     validate_theorem_evidence, validate_theorem_parameters, validate_theorem_supply_sites,
 };
-mod module_wire;
-mod obligation_evidence;
-mod observation_profile;
-mod package_wire;
-mod sections;
-mod semantic_module;
-mod service_schema_wire;
-#[cfg(test)]
-mod spec_tag_tables;
-mod structural_wire;
-pub(crate) use psi_declaration_encoding::terms::table as term_table;
-mod term_wire;
-pub(crate) use semantic_module::*;
 
 pub(crate) use ::wire::codec_bytes;
 
@@ -123,7 +123,6 @@ pub use sections::artifact_manifest::{
     build_artifact_manifest, validate_artifact_manifest,
     validate_artifact_manifest_with_publication,
 };
-mod debug_map_records;
 pub use sections::debug_map::{
     DebugFileId, DebugMapError, DebugSite, DebugSourceDigest, DebugSourceFile, DebugSourceOrigin,
     DebugSourceSpan, DebugSubject, TerminalDebugMap, decode_debug_map, encode_debug_map,

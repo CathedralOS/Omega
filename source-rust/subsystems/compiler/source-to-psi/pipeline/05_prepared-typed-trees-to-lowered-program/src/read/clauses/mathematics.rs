@@ -1,0 +1,1359 @@
+//! Transparent source mathematics in callable premises. This only translates
+//! typed source expressions; the ordinary prover and kernel decide their truth.
+//! Address interpretation follows the ordinary program carrier or the binding's
+//! retained mathematical model, including through nested definitions.
+use crate::read::refuse_at;
+
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
+use crate::source_state::mathematical::{
+    MathematicalBody, MathematicalDefinition, MathematicalType,
+};
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use semantic_vocabulary::{MachineId, Proposition};
+use symbols::{BuiltinFunction, BuiltinTypeMember, FixedCoreDeclaration, SymbolHandle};
+use terminal_check_tables::Checked;
+use terminal_psi::MathematicalPredicateBody;
+
+use crate::Unserved;
+use crate::read::clause_terms::ClauseUse;
+use crate::read::{
+    Program,
+    contracts::{ClauseScope, ResultTerm},
+    logical::{MathematicalAddressContext, MathematicalInputs},
+};
+
+/// The place the outermost binder of a for-every definition is named by in
+/// a clause, each nested binder the place below it
+/// (`semantic_vocabulary::Proposition::Universal`). Formals and results take
+/// places from 1 up, so no formal reaches these.
+pub(crate) const UNIVERSAL_BINDER_PLACE: u64 = u64::MAX >> 1;
+
+/// A domain in a record telescope that cannot be named by an ordinary
+/// closed layout. The field symbol belongs to the preceding type witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::read) enum FieldDomain {
+    Universe(u32),
+    Witness(SymbolHandle),
+}
+
+pub(in crate::read) fn field_domain(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<(SymbolHandle, FieldDomain)> {
+    let types = &typed.type_reference_table;
+    if !types.contains_type_reference(reference) {
+        return None;
+    }
+    match types.type_reference(reference) {
+        TypeReferenceNode::Generic { base_symbol, .. } => Some((
+            *base_symbol,
+            FieldDomain::Universe(universe(typed, reference)?),
+        )),
+        TypeReferenceNode::Named { symbol, .. } => {
+            let declared = typed.unique_declared_field_by_symbol(*symbol)?;
+            universe(typed, declared.type_reference)?;
+            Some((*symbol, FieldDomain::Witness(*symbol)))
+        }
+        _ => None,
+    }
+}
+
+impl crate::read::Program<'_> {
+    /// A constructor cannot compare a dependent field to its open type before
+    /// the record's type witness is supplied. The kernel checks the whole
+    /// tuple against its dependent pair type, including any stored sampler.
+    pub(in crate::read) fn depends_on_type_field(&self, value: crate::body::ValueType) -> bool {
+        use crate::body::ValueType;
+        match value {
+            ValueType::Record(record, ..) => self
+                .mathematical_fields
+                .iter()
+                .any(|(domain, id)| *id == record && matches!(domain, FieldDomain::Witness(_))),
+            ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(contract), _) => {
+                self.callables.contracts.get(contract).is_some_and(|row| {
+                    row.signature
+                        .parameters
+                        .iter()
+                        .chain(&row.signature.result)
+                        .any(|&ty| self.depends_on_type_field(ty))
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+pub(in crate::read) enum DefinitionBinder {
+    Level(SymbolHandle),
+    Value(SymbolHandle, semantic_vocabulary::ScalarType),
+    Type(SymbolHandle),
+}
+
+pub(in crate::read) fn is_level_type_reference(
+    typed: &crate::source_state::TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> bool {
+    if !typed
+        .type_reference_table
+        .contains_type_reference(reference)
+    {
+        return false;
+    }
+    matches!(
+        typed.type_reference_table.type_reference(reference),
+        TypeReferenceNode::Named { symbol, .. }
+            if typed.symbols.fixed_core_declaration_for_symbol(*symbol)
+                == Some(FixedCoreDeclaration::Level)
+    )
+}
+
+pub(in crate::read) fn sort_level(
+    typed: &crate::source_state::TypedTrees,
+    argument: &TypeReferenceNode,
+    binders: &[SymbolHandle],
+) -> Option<mathematical_kernel::Level> {
+    use mathematical_kernel::Level;
+    let parameter = |symbol| {
+        binders
+            .iter()
+            .position(|&binder| binder == symbol)
+            .map(|index| Level::Parameter(index as u32))
+    };
+    fn expression_level(
+        typed: &crate::source_state::TypedTrees,
+        handle: ExpressionHandle,
+        parameter: &impl Fn(SymbolHandle) -> Option<Level>,
+    ) -> Option<Level> {
+        let expressions = &typed.expression_table;
+        if !expressions.expression_is_valid(handle) {
+            return None;
+        }
+        match expressions.expression(handle) {
+            ExpressionNode::Integer(n) => {
+                Some(Level::Constant(u32::try_from(n.value_u64()?).ok()?))
+            }
+            ExpressionNode::Name(path) => parameter(path.symbol),
+            ExpressionNode::Call(call) => {
+                let function = typed
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)?;
+                let arguments = expressions.expression_handles(call.arguments);
+                let level = |child| expression_level(typed, child, parameter);
+                match (function, arguments) {
+                    (BuiltinFunction::LevelMaximum, [a, b]) => Some(level(*a)?.maximum(level(*b)?)),
+                    (BuiltinFunction::LevelSuccessor, [a]) => level(*a)?.successor(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    match argument {
+        TypeReferenceNode::Named { symbol, .. } => parameter(*symbol),
+        TypeReferenceNode::ConstExpression(expression) => {
+            expression_level(typed, *expression, &parameter)
+        }
+        _ => None,
+    }
+}
+
+pub(in crate::read) fn closed_level(
+    typed: &crate::source_state::TypedTrees,
+    argument: &TypeReferenceNode,
+) -> Option<u32> {
+    match sort_level(typed, argument, &[])? {
+        mathematical_kernel::Level::Constant(level) => Some(level),
+        _ => None,
+    }
+}
+
+pub(in crate::read) fn universe(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<u32> {
+    let (FixedCoreDeclaration::Type, argument) = typed.mathematical_sort_argument(reference)?
+    else {
+        return None;
+    };
+    closed_level(typed, argument)
+}
+
+pub(in crate::read) fn type_reference_sort_with_levels(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+    level_binders: &[SymbolHandle],
+) -> Option<FixedCoreDeclaration> {
+    let (sort, argument) = typed.mathematical_sort_argument(reference)?;
+    let valid = match argument {
+        TypeReferenceNode::Named { symbol, .. } => level_binders.contains(symbol),
+        _ => closed_level(typed, argument) == Some(0),
+    };
+    valid.then_some(sort)
+}
+
+pub(in crate::read) fn mathematical_sort_with_levels(
+    typed: &crate::source_state::TypedTrees,
+    ty: crate::source_state::mathematical::MathematicalTypeHandle,
+    level_binders: &[SymbolHandle],
+) -> Option<FixedCoreDeclaration> {
+    if !typed.mathematical_types.is_valid(ty) {
+        return None;
+    }
+    let MathematicalType::Ordinary(reference) = typed.mathematical_type(ty) else {
+        return None;
+    };
+    type_reference_sort_with_levels(typed, *reference, level_binders)
+}
+
+impl<'t> Program<'t> {
+    pub(in crate::read) fn mathematical_definition(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(usize, &'t MathematicalDefinition)> {
+        if !self.typed.symbols.symbols().nodes().is_valid(symbol)
+            || self.typed.symbols.get(symbol).kind != symbols::SymbolKind::MathematicalDefinition
+        {
+            return None;
+        }
+        self.typed
+            .mathematical_definitions()
+            .iter()
+            .enumerate()
+            .find(|(_, definition)| definition.symbol == symbol)
+    }
+
+    pub(in crate::read) fn address_bound(&self, expression: ExpressionHandle) -> bool {
+        let symbol = match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Name(name) => name.symbol,
+            ExpressionNode::Member(member) => member.selection.field_symbol(),
+            _ => return false,
+        };
+        self.typed.symbols.builtin_type_member(symbol) == Some(BuiltinTypeMember::AddressBound)
+    }
+
+    pub(in crate::read) fn is_mathematical_term(&self, expression: ExpressionHandle) -> bool {
+        if !expression.is_valid() {
+            return false;
+        }
+        if self.address_bound(expression) {
+            return true;
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Call(call) => {
+                self.typed
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)
+                    == Some(BuiltinFunction::IntegerEmbed)
+                    || self.mathematical_definition(call.target_symbol).is_some()
+            }
+            ExpressionNode::Binary(binary) => {
+                self.is_mathematical_term(binary.left) || self.is_mathematical_term(binary.right)
+            }
+            ExpressionNode::Name(name) => self.mathematical_definition(name.symbol).is_some(),
+            _ => false,
+        }
+    }
+
+    pub(in crate::read) fn applied_definition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &TableCallExpression,
+    ) -> Checked<MathematicalPredicateBody> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let (definition_index, definition) = self
+            .mathematical_definition(call.target_symbol)
+            .ok_or_else(|| {
+                unserved("call in a premise without a transparent mathematical declaration")
+            })?;
+        if let Some((binders, body)) = self.universal_definition(definition) {
+            return self.universal_application(id, scope, call, definition, &binders, body);
+        }
+        // A definition typing could not finish holds a deferred request
+        // (`crate::source_state::deferred_refusals`); its body is never read through.
+        self.served(id, definition.symbol)?;
+        if call.receiver.is_valid() || !call.evidence_arguments.is_empty() {
+            return Err(unserved("open mathematical premise application"));
+        }
+        // Each binder stands for the static argument the call writes for it,
+        // which is bound before the ordinary formals.
+        let binders = self.definition_binders(id, definition)?;
+        let level_binders: Vec<SymbolHandle> = binders
+            .iter()
+            .filter_map(|binder| match binder {
+                DefinitionBinder::Level(symbol) => Some(*symbol),
+                _ => None,
+            })
+            .collect();
+        let mut actual_inputs = MathematicalInputs::empty();
+        let mut bound = if binders.is_empty() {
+            if !call.machine_arguments.is_empty() {
+                return Err(unserved("open mathematical premise application"));
+            }
+            self.applies_nothing(
+                id,
+                call.target_symbol,
+                call.authored_machine_application,
+                &call.machine_arguments,
+            )?;
+            Vec::new()
+        } else {
+            // Leading `|proof|::Level` binders may be elided at the call site
+            // (e.g. `IsMere(R(a, b))`). Every remaining binder receives an
+            // explicit static argument in written order.
+            let leading_levels = binders
+                .iter()
+                .take_while(|binder| matches!(binder, DefinitionBinder::Level(_)))
+                .count();
+            let elided = binders
+                .len()
+                .checked_sub(call.machine_arguments.len())
+                .filter(|&missing| missing <= leading_levels)
+                .ok_or_else(|| {
+                    unserved("mathematical premise without an argument for each binder")
+                })?;
+            let matched_binders = &binders[elided..];
+            let mut bound = Vec::with_capacity(matched_binders.len());
+            for (binder, argument) in matched_binders.iter().zip(&call.machine_arguments) {
+                match binder {
+                    DefinitionBinder::Level(_) => {
+                        let valid_level = argument
+                            .const_literal
+                            .as_ref()
+                            .is_some_and(|literal| literal.to_string() == "0")
+                            || (argument.symbol.is_valid()
+                                && self
+                                    .typed
+                                    .symbols
+                                    .symbols()
+                                    .nodes()
+                                    .is_valid(argument.symbol)
+                                && self.typed.symbols.get(argument.symbol).kind
+                                    == symbols::SymbolKind::TypeParameter);
+                        if !valid_level {
+                            return Err(unserved(
+                                "mathematical premise level binder without a level argument",
+                            ));
+                        }
+                    }
+                    DefinitionBinder::Value(symbol, scalar) => {
+                        bound.push((
+                            *symbol,
+                            self.bound_scalar_value(id, *scalar, argument, true)?,
+                        ));
+                    }
+                    DefinitionBinder::Type(symbol) => {
+                        if argument.const_literal.is_some()
+                            || (!argument.symbol.is_valid() && argument.application.is_none())
+                        {
+                            return Err(unserved(
+                                "mathematical premise type binder without a type argument",
+                            ));
+                        }
+                        if argument.symbol.is_valid()
+                            && let Some(logical) = scope.logical
+                            && let Some(body) = logical.type_argument(argument.symbol)
+                        {
+                            actual_inputs.bind_type(*symbol, body.clone());
+                        }
+                    }
+                }
+            }
+            bound
+        };
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        if call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.build_selection.is_valid()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+            || call.static_machine_parameter.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(unserved(
+                "mathematical premise has an unformed special application",
+            ));
+        }
+        let parameters = self.typed.mathematical_parameters(definition.parameters);
+        let arguments = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments);
+        if parameters.len() != definition.parameters.len()
+            || arguments.len() != call.arguments.len()
+            || parameters.len() != arguments.len()
+        {
+            return Err(unserved("mathematical premise argument correspondence"));
+        }
+        bound.reserve(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(arguments) {
+            if !self.typed.mathematical_types.is_valid(parameter.ty) {
+                return Err(unserved("mathematical premise input has no formed type"));
+            }
+            let MathematicalType::Ordinary(reference) = self.typed.mathematical_type(parameter.ty)
+            else {
+                return Err(unserved("higher-order mathematical premise input"));
+            };
+            if mathematical_sort_with_levels(self.typed, parameter.ty, &level_binders)
+                == Some(FixedCoreDeclaration::Type)
+            {
+                // Form both endpoints even if the callee discards this type.
+                let actual = self
+                    .clause_term(id, scope, *argument, ClauseUse::ProofRelevantType)?
+                    .type_body(id)?;
+                match &actual {
+                    MathematicalPredicateBody::TypeParameter(_) => {}
+                    MathematicalPredicateBody::Proposition(Proposition::DeclarationIdentity(
+                        identity,
+                    )) => {
+                        // Every scalar the Identity names, in a scalar operand
+                        // or as a float meaning's source.
+                        let scalars = identity
+                            .values
+                            .iter()
+                            .filter_map(|value| match &value.operand {
+                                semantic_vocabulary::ClauseOperand::Scalar(term) => Some(term),
+                                _ => None,
+                            })
+                            .chain(identity.float_sources())
+                            .cloned();
+                        self.retain_term_formation(id, scalars)?;
+                    }
+                    MathematicalPredicateBody::Proposition(_)
+                        if parameter.relevance == language_core::BindingRelevance::Relevant => {}
+                    MathematicalPredicateBody::Proposition(_) => {
+                        return Err(unserved("erased type argument has no type formation"));
+                    }
+                }
+                actual_inputs.bind_type(parameter.symbol, actual);
+                continue;
+            }
+            let scalar = crate::read::logical::scalar_type(
+                self.typed,
+                id,
+                *reference,
+                MathematicalAddressContext::of(scope),
+            )?;
+            let (term, actual) = self
+                .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
+                .scalar(id)?;
+            if actual != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE) {
+                return Err(unserved("mathematical premise input carrier differs"));
+            }
+            bound.push((parameter.symbol, term));
+        }
+        let address = MathematicalAddressContext::of(scope);
+        let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
+        let body =
+            self.mathematical_predicate_definition(id, definition_index, address, expanding)?;
+        let mut expanding = expanding.to_vec();
+        expanding.push(definition.symbol);
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: definition.symbol,
+            result: ResultTerm::Absent("result in a mathematical predicate"),
+            subject: None,
+            formal_fields: true,
+            logical: Some(actual_inputs.scope(id, address, &expanding)),
+        };
+        self.definition_body(id, &scope, definition, body)
+    }
+
+    fn definition_body(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        definition: &MathematicalDefinition,
+        body: MathematicalBody,
+    ) -> Checked<MathematicalPredicateBody> {
+        if let MathematicalBody::DependentArrow { binders, body } = body {
+            return self.dependent_arrow_body(id, scope, binders, body);
+        }
+        let MathematicalBody::Definition(expression) = body else {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("uninterpreted mathematical premise theory"),
+            ));
+        };
+        if self.predicate_result(definition) != Some(FixedCoreDeclaration::Type) {
+            return self
+                .clause(id, scope, expression)
+                .map(MathematicalPredicateBody::Proposition);
+        }
+        self.clause_term(id, scope, expression, ClauseUse::ProofRelevantType)?
+            .type_body(id)
+    }
+
+    /// Reads the dependent-arrow body `(p: P) -> (q: P) -> |proof|::Identity::<P>(p, q)`
+    /// of `IsMere`. When `P` is bound to a concrete proposition, produces
+    /// `Proposition::IsMere`; during declaration validation when `P` is a
+    /// type parameter slot, retains that slot.
+    fn dependent_arrow_body(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        binders: arena::HandleSpan<crate::source_state::mathematical::MathematicalParameter>,
+        body: ExpressionHandle,
+    ) -> Checked<MathematicalPredicateBody> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let arrow_binders = typed.mathematical_parameters(binders);
+        let mut arrow_iter = arrow_binders.iter();
+        let (Some(first), Some(second), None) =
+            (arrow_iter.next(), arrow_iter.next(), arrow_iter.next())
+        else {
+            return Err(unserved(
+                "dependent-arrow mathematical definition other than IsMere",
+            ));
+        };
+        let domain_symbol = |ty| match typed.mathematical_type(ty) {
+            MathematicalType::Ordinary(reference) => {
+                match typed.type_reference_table.type_reference(*reference) {
+                    TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (Some(first_domain), Some(second_domain)) =
+            (domain_symbol(first.ty), domain_symbol(second.ty))
+        else {
+            return Err(unserved(
+                "dependent-arrow mathematical definition with non-named domain",
+            ));
+        };
+        if first_domain != second_domain {
+            return Err(unserved(
+                "dependent-arrow mathematical definition with distinct domains",
+            ));
+        }
+        let ExpressionNode::Call(call) = typed.expression_table.expression(body) else {
+            return Err(unserved(
+                "dependent-arrow mathematical definition body is not core\\Identity",
+            ));
+        };
+        if typed
+            .symbols
+            .fixed_core_declaration_for_symbol(call.target_symbol)
+            != Some(FixedCoreDeclaration::Identity)
+            || call.receiver.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || call.machine_arguments.len() != 1
+            || call.machine_arguments[0].symbol != first_domain
+        {
+            return Err(unserved(
+                "dependent-arrow mathematical definition body is not core\\Identity::<P>(p, q)",
+            ));
+        }
+        let args = typed.expression_table.expression_handles(call.arguments);
+        let [left, right] = args else {
+            return Err(unserved(
+                "dependent-arrow core\\Identity must take two witnesses",
+            ));
+        };
+        let is_binder = |expr, expected| {
+            matches!(
+                typed.expression_table.expression(expr),
+                ExpressionNode::Name(name) if name.symbol == expected
+            )
+        };
+        if !is_binder(*left, first.symbol) || !is_binder(*right, second.symbol) {
+            return Err(unserved(
+                "dependent-arrow core\\Identity must equate its two binders",
+            ));
+        }
+        let bound_type = scope
+            .logical
+            .and_then(|logical| logical.type_argument(first_domain))
+            .ok_or_else(|| unserved("dependent-arrow domain is not a bound type parameter"))?;
+        match bound_type {
+            MathematicalPredicateBody::Proposition(proposition) => {
+                Ok(MathematicalPredicateBody::Proposition(Proposition::IsMere(
+                    Box::new(proposition.clone()),
+                )))
+            }
+            MathematicalPredicateBody::TypeParameter(slot) => {
+                Ok(MathematicalPredicateBody::TypeParameter(*slot))
+            }
+        }
+    }
+
+    pub(in crate::read) fn mathematical_definition_sort(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<FixedCoreDeclaration> {
+        self.mathematical_definition(symbol)
+            .and_then(|(_, definition)| self.predicate_result(definition))
+    }
+
+    /// Retain a transparent predicate under its own formals before unfolding
+    /// it at a caller. The checker judges these operands independently of
+    /// caller facts, including when the subject never uses the declaration.
+    pub(in crate::read) fn mathematical_predicate_definition(
+        &mut self,
+        id: MachineId,
+        definition_index: usize,
+        address: MathematicalAddressContext<'_>,
+        expanding: &[SymbolHandle],
+    ) -> Checked<MathematicalBody> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let definition = self
+            .typed
+            .mathematical_definitions()
+            .get(definition_index)
+            .ok_or_else(|| unserved("mathematical predicate has no source declaration"))?;
+        if !self
+            .typed
+            .symbols
+            .symbols()
+            .nodes()
+            .is_valid(definition.symbol)
+            || self.typed.symbols.get(definition.symbol).kind
+                != symbols::SymbolKind::MathematicalDefinition
+        {
+            return Err(unserved("mathematical predicate has no exact declaration"));
+        }
+        // A for-every definition is read where it is applied, with the
+        // written arguments for its formals (`universal_application`).
+        if self.universal_definition(definition).is_some() {
+            return Ok(definition.body.clone());
+        }
+        let binders = self.definition_binders(id, definition)?;
+        let parameters = self.typed.mathematical_parameters(definition.parameters);
+        if parameters.len() != definition.parameters.len() {
+            return Err(unserved("mathematical predicate formal correspondence"));
+        }
+        if self.predicate_result(definition).is_none() {
+            return Err(unserved(
+                "mathematical premise needs a formed Core Strict<0> or Type<0> result",
+            ));
+        }
+        let body = definition.body.clone();
+        if matches!(body, MathematicalBody::Assumption) {
+            return Err(unserved("uninterpreted mathematical premise theory"));
+        }
+        if expanding.contains(&definition.symbol) {
+            return Err(unserved("recursive mathematical premise theory"));
+        }
+        let mut expanding = expanding.to_vec();
+        expanding.push(definition.symbol);
+        // This environment has only the declaration's binders and formals.
+        // Actual argument terms enter later by exact symbol substitution,
+        // without caller assumptions.
+        let formal_inputs =
+            MathematicalInputs::with_binders(self.typed, id, &binders, parameters, address)?;
+        let declaration_scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: definition.symbol,
+            result: ResultTerm::Absent("result in a mathematical predicate"),
+            subject: None,
+            formal_fields: true,
+            logical: Some(formal_inputs.scope(id, address, &expanding)),
+        };
+        let formed = self.definition_body(id, &declaration_scope, definition, body.clone())?;
+        let parameters = formal_inputs.validate_body(id, &formed)?;
+        let type_parameters = formal_inputs.type_parameter_ordinals();
+        let output = self
+            .predicate_definitions
+            .get_mut(definition_index)
+            .ok_or_else(|| unserved("mathematical predicate has no declaration output slot"))?;
+        if let Some(retained) = output {
+            if retained.symbol != definition.symbol
+                || retained.parameters != parameters
+                || retained.type_parameters != type_parameters
+                || retained.body != formed
+            {
+                return Err(unserved(
+                    "mathematical definition has inconsistent formal meaning",
+                ));
+            }
+        } else {
+            *output = Some(crate::read::PredicateDefinition {
+                symbol: definition.symbol,
+                diagnostic: id,
+                parameters,
+                type_parameters,
+                body: formed,
+            });
+        }
+        Ok(body)
+    }
+
+    /// The binders and the body of a for-every definition: a definition with
+    /// no static binders whose body is a dependent arrow over values of
+    /// named data, `let agree(x: D, y: D): |proof|::Type<0> = (n: E) -> P`.
+    /// The dependent arrow of `IsMere` ranges over a type parameter instead.
+    pub(in crate::read) fn universal_definition(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> Option<(
+        Vec<crate::source_state::mathematical::MathematicalParameter>,
+        ExpressionHandle,
+    )> {
+        let typed = self.typed;
+        if !typed
+            .data_type_parameters
+            .span_or_empty(definition.binders)
+            .is_empty()
+            || self.predicate_result(definition) != Some(FixedCoreDeclaration::Type)
+        {
+            return None;
+        }
+        let MathematicalBody::DependentArrow { binders, body } = &definition.body else {
+            return None;
+        };
+        let arrow_binders: Vec<_> = typed
+            .mathematical_parameters(*binders)
+            .iter()
+            .cloned()
+            .collect();
+        let over_data = |binder: &crate::source_state::mathematical::MathematicalParameter| {
+            let MathematicalType::Ordinary(reference) = typed.mathematical_type(binder.ty) else {
+                return false;
+            };
+            let TypeReferenceNode::Named { symbol, .. } =
+                typed.type_reference_table.type_reference(*reference)
+            else {
+                return false;
+            };
+            typed.symbols.symbols().nodes().is_valid(*symbol)
+                && typed.symbols.get(*symbol).kind != symbols::SymbolKind::TypeParameter
+        };
+        (!arrow_binders.is_empty() && arrow_binders.iter().all(over_data))
+            .then_some((arrow_binders, *body))
+    }
+
+    /// A for-every definition applied in a clause: its body read with the
+    /// written arguments for its formals, as a named proposition's formula
+    /// is, and its binder named by a place no formal occupies.
+    fn universal_application(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &TableCallExpression,
+        definition: &MathematicalDefinition,
+        binders: &[crate::source_state::mathematical::MathematicalParameter],
+        body: ExpressionHandle,
+    ) -> Checked<MathematicalPredicateBody> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        if call.receiver.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+        {
+            return Err(unserved(
+                "for-every definition applied with a static argument",
+            ));
+        }
+        let parameters = typed.mathematical_parameters(definition.parameters);
+        let arguments = typed.expression_table.expression_handles(call.arguments);
+        if parameters.len() != definition.parameters.len() || parameters.len() != arguments.len() {
+            return Err(unserved(
+                "for-every definition applied to the wrong number of arguments",
+            ));
+        }
+        if self
+            .applied_propositions
+            .iter()
+            .any(|applied| applied.declaration == Some(definition.symbol))
+        {
+            return Err(unserved("recursive for-every definition"));
+        }
+        let mut bound = Vec::with_capacity(binders.len());
+        for (position, binder) in binders.iter().enumerate() {
+            let MathematicalType::Ordinary(reference) = typed.mathematical_type(binder.ty) else {
+                return Err(unserved("for-every definition over a higher-order value"));
+            };
+            let value_type = self.value_type(id, *reference)?;
+            let crate::body::ValueType::Record(carrier, _, _) = value_type else {
+                return Err(unserved(
+                    "for-every definition over a value other than data",
+                ));
+            };
+            let depth = u64::try_from(self.universal_binders.len() + position)
+                .map_err(|_| unserved("for-every binder depth"))?;
+            let place = semantic_vocabulary::PlaceId::new(UNIVERSAL_BINDER_PLACE - depth)
+                .ok_or_else(|| unserved("for-every binder place"))?;
+            bound.push((binder.symbol, place, value_type, carrier));
+        }
+        self.applied_propositions
+            .push(crate::read::contracts::AppliedProposition {
+                declaration: Some(definition.symbol),
+                arguments: parameters
+                    .iter()
+                    .zip(arguments)
+                    .map(|(parameter, &argument)| (parameter.symbol, argument))
+                    .collect(),
+            });
+        let depth = self.universal_binders.len();
+        self.universal_binders.extend(
+            bound
+                .iter()
+                .map(|&(symbol, place, value_type, _)| (symbol, place, value_type)),
+        );
+        let read = self.clause(id, scope, body);
+        self.universal_binders.truncate(depth);
+        self.applied_propositions.pop();
+        let body = bound
+            .iter()
+            .rev()
+            .fold(read?, |body, &(_, place, _, carrier)| {
+                Proposition::Universal {
+                    carrier,
+                    binder: place,
+                    body: Box::new(body),
+                }
+            });
+        Ok(MathematicalPredicateBody::Proposition(body))
+    }
+
+    /// The place a clause names a binder of a for-every definition by.
+    pub(in crate::read) fn universal_binder(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(semantic_vocabulary::PlaceId, crate::body::ValueType)> {
+        self.universal_binders
+            .iter()
+            .rev()
+            .find(|(bound, _, _)| *bound == symbol)
+            .map(|&(_, place, value_type)| (place, value_type))
+    }
+
+    /// The level, value, and type binders of a definition, in declared order.
+    fn definition_binders(
+        &self,
+        id: MachineId,
+        definition: &MathematicalDefinition,
+    ) -> Checked<Vec<DefinitionBinder>> {
+        use crate::source_state::data::TypeParameterKind;
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let declared = typed.data_type_parameters.span_or_empty(definition.binders);
+        let mut binders = Vec::with_capacity(declared.len());
+        let mut level_binders = Vec::new();
+        for binder in declared.iter() {
+            match binder.kind {
+                TypeParameterKind::Type => binders.push(DefinitionBinder::Type(binder.symbol)),
+                TypeParameterKind::Value { type_reference }
+                | TypeParameterKind::Const { type_reference } => {
+                    if is_level_type_reference(typed, type_reference) {
+                        level_binders.push(binder.symbol);
+                        binders.push(DefinitionBinder::Level(binder.symbol));
+                    } else if type_reference_sort_with_levels(typed, type_reference, &level_binders)
+                        == Some(FixedCoreDeclaration::Type)
+                    {
+                        binders.push(DefinitionBinder::Type(binder.symbol));
+                    } else {
+                        binders.push(DefinitionBinder::Value(
+                            binder.symbol,
+                            self.scalar_type(id, type_reference)?,
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(unserved(
+                        "open mathematical predicate declaration over an unsupported binder",
+                    ));
+                }
+            }
+        }
+        Ok(binders)
+    }
+
+    pub(crate) fn predicate_result(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> Option<FixedCoreDeclaration> {
+        use crate::source_state::data::TypeParameterKind;
+        let level_binders: Vec<SymbolHandle> = self
+            .typed
+            .data_type_parameters
+            .span_or_empty(definition.binders)
+            .iter()
+            .filter_map(|binder| match binder.kind {
+                TypeParameterKind::Value { type_reference }
+                | TypeParameterKind::Const { type_reference }
+                    if is_level_type_reference(self.typed, type_reference) =>
+                {
+                    Some(binder.symbol)
+                }
+                _ => None,
+            })
+            .collect();
+        mathematical_sort_with_levels(self.typed, definition.result, &level_binders)
+    }
+}
+
+#[cfg(test)]
+mod address_context_tests {
+    use super::*;
+    use crate::body::ValueType;
+    use crate::read::Slot;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::BinaryOperator;
+    use crate::source_state::expression::{TableBinaryExpression, TableNamePath};
+    use crate::source_state::mathematical::{MathematicalParameter, MathematicalType};
+    use crate::source_symbols::{
+        SymbolTableBuilder, builtin_function_symbols, builtin_type_member_symbols,
+        builtin_type_symbols, fixed_core_declaration_symbols,
+    };
+    use numeric_literals::IntegerLiteral;
+    use numeric_literals::{IntegerLanding, IntegerRadix, LandedIntegerType};
+    use semantic_vocabulary::{ClosedIntegerType, IntegerSign, ScalarAddressModel, ValueId};
+    use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm, IntegerValue, ScalarType};
+    use symbols::{
+        BuiltinFunction, BuiltinTypeAtom, FixedCoreDeclaration, SymbolKind, SymbolNameRef,
+    };
+
+    fn fixture() -> (
+        TypedTrees,
+        [SymbolHandle; 2],
+        ExpressionHandle,
+        ExpressionHandle,
+    ) {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain(builtin_function_symbols())
+                .chain(fixed_core_declaration_symbols())
+                .chain([
+                    (
+                        SymbolKind::MathematicalDefinition,
+                        SymbolNameRef::Static("within"),
+                    ),
+                    (
+                        SymbolKind::MathematicalDefinition,
+                        SymbolNameRef::Static("outer"),
+                    ),
+                    (SymbolKind::Machine, SymbolNameRef::Static("caller")),
+                ]),
+        );
+        let first = u32::try_from(
+            symbols::BUILTIN_TYPE_COUNT + BuiltinFunction::COUNT + FixedCoreDeclaration::COUNT,
+        )
+        .unwrap();
+        let inner = children.handle_at(first);
+        let outer = children.handle_at(first + 1);
+        let caller = children.handle_at(first + 2);
+        let address_symbol =
+            children.handle_at(u32::try_from(BuiltinTypeAtom::Address.ordinal()).unwrap());
+        let bound = builder
+            .insert_children(
+                address_symbol,
+                builtin_type_member_symbols(BuiltinTypeAtom::Address),
+            )
+            .start();
+        let parameters = [inner, outer, caller].map(|owner| {
+            let rows = builder.insert_children(
+                owner,
+                [
+                    (SymbolKind::Parameter, SymbolNameRef::Static("base")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("length")),
+                ],
+            );
+            [rows.handle_at(0), rows.handle_at(1)]
+        });
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let address = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: address_symbol,
+            name: "address".into(),
+        });
+        let count_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::U64)
+            .unwrap();
+        let count = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: count_symbol,
+            name: "u64".into(),
+        });
+        let address_type = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(address));
+        let count_type = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(count));
+        let zero = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let zero_type = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(zero));
+        let arguments = typed
+            .type_reference_table
+            .insert_type_reference_handles([zero_type]);
+        let strict_symbol = typed
+            .symbols
+            .fixed_core_declaration_symbol(FixedCoreDeclaration::Strict)
+            .unwrap();
+        let strict = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: strict_symbol,
+                base_name: "core::Strict".into(),
+                lifetime_arguments: Vec::new(),
+                arguments,
+            });
+        let result = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(strict));
+        fn name(typed: &mut TypedTrees, symbol: SymbolHandle, spelling: &str) -> ExpressionHandle {
+            let mut members = Default::default();
+            typed
+                .expression_table
+                .push_name_path_member(&mut members, spelling.into());
+            typed
+                .expression_table
+                .insert(ExpressionNode::Name(TableNamePath {
+                    symbol,
+                    head_symbol: symbol,
+                    members,
+                    ..Default::default()
+                }))
+        }
+        fn call(
+            typed: &mut TypedTrees,
+            target: SymbolHandle,
+            actuals: &[ExpressionHandle],
+        ) -> ExpressionHandle {
+            let arguments = typed
+                .expression_table
+                .insert_expression_handles(actuals.iter().copied());
+            let target_name = typed.symbols.name(target).into();
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    target_symbol: target,
+                    target: target_name,
+                    arguments,
+                    ..Default::default()
+                }))
+        }
+        let bound = name(&mut typed, bound, "Bound");
+        let embed = typed
+            .symbols
+            .builtin_function_symbol(BuiltinFunction::IntegerEmbed)
+            .unwrap();
+        let base = name(&mut typed, parameters[0][0], "base");
+        let length = name(&mut typed, parameters[0][1], "length");
+        let base = call(&mut typed, embed, &[base]);
+        let length = call(&mut typed, embed, &[length]);
+        let endpoint =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: base,
+                    operator: BinaryOperator::Add,
+                    right: length,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let body = typed
+            .expression_table
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: endpoint,
+                operator: BinaryOperator::LessOrEqual,
+                right: bound,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
+                negation: false,
+            }));
+        let base = name(&mut typed, parameters[1][0], "base");
+        let length = name(&mut typed, parameters[1][1], "length");
+        let outer_body = call(&mut typed, inner, &[base, length]);
+        for (symbol, inputs, expression) in [
+            (inner, parameters[0], body),
+            (outer, parameters[1], outer_body),
+        ] {
+            let parameters = typed.mathematical_parameters.insert_many([
+                MathematicalParameter {
+                    symbol: inputs[0],
+                    name: "base".into(),
+                    ty: address_type,
+                    ..Default::default()
+                },
+                MathematicalParameter {
+                    symbol: inputs[1],
+                    name: "length".into(),
+                    ty: count_type,
+                    ..Default::default()
+                },
+            ]);
+            typed.push_mathematical_definition(MathematicalDefinition {
+                symbol,
+                name: typed.symbols.name(symbol).into(),
+                parameters,
+                result,
+                body: MathematicalBody::Definition(expression),
+                ..Default::default()
+            });
+        }
+        let base = name(&mut typed, parameters[2][0], "base");
+        let length = name(&mut typed, parameters[2][1], "length");
+        let application = call(&mut typed, outer, &[base, length]);
+        (typed, parameters[2], application, bound)
+    }
+
+    fn expected_predicate(address: semantic_vocabulary::IntegerType) -> Proposition {
+        Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(
+                Box::new(IntegerMathTerm::MathValue {
+                    source_type: address,
+                    value: ValueId::new(1).unwrap(),
+                }),
+                Box::new(IntegerMathTerm::MathValue {
+                    source_type: semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64)
+                        .unwrap(),
+                    value: ValueId::new(2).unwrap(),
+                }),
+            ),
+            IntegerMathTerm::literal(IntegerValue::Unsigned(1_u128 << address.bits().unwrap())),
+        )
+    }
+
+    #[test]
+    fn ordinary_address_predicates_keep_their_context_through_nested_definitions() {
+        let (typed, inputs, application, _) = fixture();
+        let id = MachineId::new(1).unwrap();
+        let slots = inputs
+            .into_iter()
+            .zip([
+                ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::supported_address_representation(),
+                ),
+                ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+            ])
+            .map(|(symbol, scalar)| Slot {
+                symbol,
+                value_type: ValueType::plain(scalar),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            })
+            .collect::<Vec<_>>();
+        let values = [ValueId::new(1), ValueId::new(2)];
+        let scope = ClauseScope {
+            slots: &slots,
+            values: &values,
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("entry"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let mut program = Program::new(&typed, false);
+        let proposition = program.clause(id, &scope, application).unwrap();
+        assert_eq!(
+            proposition,
+            expected_predicate(
+                semantic_vocabulary::IntegerType::supported_address_representation()
+            )
+        );
+        assert_eq!(
+            program
+                .predicate_definitions
+                .iter()
+                .filter(|row| row.is_some())
+                .count(),
+            2
+        );
+        assert!(program.symbols.is_empty());
+    }
+
+    #[test]
+    fn callable_premises_preserve_the_exact_magnitude_of_proof_literals() {
+        let (mut typed, _, _, _) = fixture();
+        let term = |typed: &mut TypedTrees, literal| {
+            let expression = typed
+                .expression_table
+                .insert(ExpressionNode::Integer(literal));
+            let id = MachineId::new(1).unwrap();
+            let inputs = MathematicalInputs::empty();
+            let scope = ClauseScope {
+                slots: &[],
+                values: &[],
+                bound: &[],
+                owner: SymbolHandle::invalid(),
+                result: ResultTerm::Absent("entry"),
+                subject: None,
+                formal_fields: true,
+                logical: Some(inputs.scope(id, MathematicalAddressContext::Ordinary, &[])),
+            };
+            Program::new(typed, false)
+                .clause_term(id, &scope, expression, ClauseUse::Integer)
+                .and_then(|term| term.integer(id))
+        };
+        let bound =
+            IntegerLiteral::from_parts(false, IntegerRadix::Decimal, "18446744073709551616")
+                .unwrap();
+        assert_eq!(
+            term(&mut typed, bound).unwrap(),
+            IntegerMathTerm::literal(IntegerValue::Unsigned(1u128 << 64))
+        );
+
+        let maximum = IntegerLiteral::from_parts(
+            true,
+            IntegerRadix::Hexadecimal,
+            "ffffffffffffffffffffffffffffffff",
+        )
+        .unwrap();
+        assert_eq!(
+            term(&mut typed, maximum).unwrap(),
+            IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(true, u128::MAX).unwrap())
+        );
+        let too_wide = IntegerLiteral::from_parts(
+            false,
+            IntegerRadix::Hexadecimal,
+            "100000000000000000000000000000000",
+        )
+        .unwrap();
+        assert!(
+            term(&mut typed, too_wide)
+                .unwrap_err()
+                .detail
+                .contains("magnitude exceeds 128 bits")
+        );
+
+        let typed_literal = IntegerLiteral::from_value(1).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+        });
+        assert!(
+            term(&mut typed, typed_literal)
+                .unwrap_err()
+                .detail
+                .contains("typed literal in a mathematical term without embed")
+        );
+    }
+
+    #[test]
+    fn binding_address_scalars_and_bound_only_terms_require_the_actual_model() {
+        let (typed, caller_parameters, application, bound) = fixture();
+        let id = MachineId::new(1).unwrap();
+        let address_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Address)
+            .unwrap();
+        let mut typed = typed;
+        let reference = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: address_symbol,
+            name: "address".into(),
+        });
+        // Distinct 32-bit fixture facts make accidental use of the ordinary
+        // 64-bit carrier observable. They provide no native target authority.
+        let model = ScalarAddressModel {
+            target: "test-address-model".into(),
+            carrier: ClosedIntegerType::address(32).unwrap(),
+            semantics_version: 1,
+            commitment: [7; 32],
+        };
+        let mut malformed = Vec::new();
+        let mut invalid = model.clone();
+        invalid.carrier = ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        malformed.push(invalid);
+        let mut invalid = model.clone();
+        invalid.semantics_version = 0;
+        malformed.push(invalid);
+        let mut invalid = model.clone();
+        invalid.commitment = [0; 32];
+        malformed.push(invalid);
+        for supplied in std::iter::once(None).chain(malformed.iter().map(Some)) {
+            let context = MathematicalAddressContext::Binding(supplied);
+            assert!(crate::read::logical::scalar_type(&typed, id, reference, context).is_err());
+            let inputs = MathematicalInputs::empty();
+            let scope = ClauseScope {
+                slots: &[],
+                values: &[],
+                bound: &[],
+                owner: SymbolHandle::invalid(),
+                result: ResultTerm::Absent("entry"),
+                subject: None,
+                formal_fields: true,
+                logical: Some(inputs.scope(id, context, &[])),
+            };
+            let mut program = Program::new(&typed, false);
+            let refusal = program
+                .clause_term(id, &scope, bound, ClauseUse::Integer)
+                .and_then(|term| term.integer(id))
+                .unwrap_err();
+            assert!(
+                refusal
+                    .detail
+                    .contains("address without its binding's mathematical model")
+            );
+        }
+        let context = MathematicalAddressContext::Binding(Some(&model));
+        assert_eq!(
+            crate::read::logical::scalar_type(&typed, id, reference, context).unwrap(),
+            ScalarType::Integer(model.carrier.as_checking())
+        );
+        let inputs = MathematicalInputs::empty();
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("entry"),
+            subject: None,
+            formal_fields: true,
+            logical: Some(inputs.scope(id, context, &[])),
+        };
+        let mut program = Program::new(&typed, false);
+        assert_eq!(
+            program
+                .clause_term(id, &scope, bound, ClauseUse::Integer)
+                .and_then(|term| term.integer(id))
+                .unwrap(),
+            IntegerMathTerm::literal(IntegerValue::Unsigned(1_u128 << 32))
+        );
+        assert!(program.symbols.is_empty());
+
+        let source_parameters =
+            typed.mathematical_parameters(typed.mathematical_definitions()[0].parameters);
+        let parameters = source_parameters
+            .iter()
+            .zip(caller_parameters)
+            .map(|(formal, symbol)| MathematicalParameter {
+                symbol,
+                ..formal.clone()
+            })
+            .collect::<Vec<_>>();
+        let inputs =
+            MathematicalInputs::new(&typed, id, parameters.as_slice().into(), context).unwrap();
+        let scope = ClauseScope {
+            logical: Some(inputs.scope(id, context, &[])),
+            ..scope
+        };
+        let mut program = Program::new(&typed, false);
+        assert_eq!(
+            program.clause(id, &scope, application).unwrap(),
+            expected_predicate(model.carrier.as_checking())
+        );
+        assert!(program.symbols.is_empty());
+    }
+}

@@ -3,13 +3,13 @@
 use super::{
     MachineParameterArm, SignatureSymbolTables, next_child_of_kind, trait_parameter_tables,
 };
-use crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
+use crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_symbols::SymbolTable;
 use symbols::{SymbolHandle, SymbolKind};
 
-pub(in crate::resolution::names) fn assign_type_alias_symbols(
+pub(in crate::names) fn assign_type_alias_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {

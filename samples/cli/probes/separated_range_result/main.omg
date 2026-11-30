@@ -34,7 +34,7 @@ machine check(value: RangePair) -> Checked {
 machine accepted(value: RangePair) -> bool {
     let result: Checked = check(value);
     transition result {
-        Checked::Ready { value } -> (true),
+        Checked::Ready { value as _ } -> (true),
         Checked::Rejected -> (false)
     }
 }

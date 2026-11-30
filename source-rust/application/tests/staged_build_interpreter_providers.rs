@@ -265,40 +265,21 @@ fn a_shared_product_entry_cannot_use_the_builds_meter_dependency() {
     assert!(report.contains("configure.omg:1:5"), "{report}");
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn sandbox_standard_output_and_system_editor_guide() {
-    use package_manager::operations::begin_local_project_preparation;
+    use package_manager::project::{
+        DiagnosticSinkGrant, ProjectInput, RootBuildInputs, open_products,
+    };
     use target::TargetProfile;
 
-    let target = TargetProfile::LinuxX64;
+    let Some(target) = TargetProfile::host_if_supported() else {
+        return;
+    };
     let root = support::repository_root();
     package_compilation::toolchain_library::configure(&root.join("source/library")).unwrap();
     let work = TemporaryDirectory::create("stock-successor-console", false).unwrap();
     let project = work.path().join("editor");
-    let vendor = project.join("vendor/system");
-    fs::create_dir_all(&vendor).unwrap();
-    let system = begin_local_project_preparation(
-        &root.join("source/library/system/build.omg"),
-        &[target],
-        true,
-    )
-    .unwrap()
-    .acquire_root()
-    .unwrap();
-    let captured = system.source_capture().tree();
-    for (path, _) in captured
-        .entries()
-        .filter(|(p, _)| p.extension().is_some_and(|e| e == "omg"))
-    {
-        let destination = vendor.join(path);
-        fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        fs::write(
-            destination,
-            captured.read_to_string(path).unwrap().as_bytes(),
-        )
-        .unwrap();
-    }
+    fs::create_dir_all(&project).unwrap();
     let guide = fs::read_to_string(root.join("wiki/language_guide/packages.md")).unwrap();
     let (_, guide) = guide
         .split_once("## Using the same console in a Build and an application")
@@ -310,6 +291,14 @@ fn sandbox_standard_output_and_system_editor_guide() {
             .expect("the guide names its source file");
         let (_, source) = example.split_once('\n').unwrap();
         let (source, _) = source.split_once("\n```").unwrap();
+        let source = if filename == "build_0.omg" {
+            source.replace(
+                "linux_x86_64::ProgramEntry",
+                &format!("{}::ProgramEntry", target.target_name()),
+            )
+        } else {
+            source.to_owned()
+        };
         fs::write(project.join(filename), source).unwrap();
     }
 
@@ -346,13 +335,92 @@ fn sandbox_standard_output_and_system_editor_guide() {
     else {
         panic!("expected a native application");
     };
-    let file = work.path().join("editor.elf");
+    let file = work.path().join(if cfg!(windows) {
+        "editor.exe"
+    } else {
+        "editor-bin"
+    });
     let artifact = output.retained_native_artifact().unwrap();
     fs::write(&file, &artifact.image().output().bytes).unwrap();
     platform_custody::file_publication::make_executable(&file).unwrap();
     let execution = Command::new(file).output().unwrap();
     assert!(execution.status.success(), "{execution:?}");
     assert_eq!(execution.stdout, b"editor started\n");
+
+    // Pre-entry negative cases: poison build_0.omg before its announce call so
+    // any entry into build_0.omg would report the fabricated PackageBinding.
+    let original_build = fs::read_to_string(project.join("build.omg")).unwrap();
+    let original_stage = fs::read_to_string(project.join("build_0.omg")).unwrap();
+    let poisoned_stage = original_stage.replace(
+        "|generated|::announce(\"configuring editor\");",
+        "let fabricated: PackageBinding = PackageBinding {};\n    Build::validate(build, @fabricated);\n    |generated|::announce(\"configuring editor\");",
+    );
+    assert_ne!(poisoned_stage, original_stage);
+    fs::write(project.join("build_0.omg"), &poisoned_stage).unwrap();
+
+    // Negative 1: retain InterpreterConsole, withhold the diagnostic sink.
+    let withheld_dir = work.path().join("withheld");
+    fs::create_dir(&withheld_dir).unwrap();
+    let withheld = open_products(
+        ProjectInput::Staged(&project.join("build.omg")),
+        &[target],
+        true,
+        false,
+        &withheld_dir,
+        RootBuildInputs {
+            diagnostic_sink: DiagnosticSinkGrant::Withheld,
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("withholding the diagnostic sink must fail before build_0.omg enters");
+    let withheld_report = withheld
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        withheld_report.contains("before entry")
+            && withheld_report.contains("StandardOutput diagnostic sink"),
+        "{withheld_report}"
+    );
+    assert!(
+        !withheld_report.contains("requires a PackageBinding this activation issued"),
+        "{withheld_report}"
+    );
+
+    // Negative 2: remove interpreter provider supply for Console altogether.
+    let without_provider = original_build.replace(
+        "Build::select_provider::<|console|::Console, |console|::InterpreterConsole>(\n        build, interpreter\n    );",
+        "",
+    );
+    assert_ne!(without_provider, original_build);
+    fs::write(project.join("build.omg"), &without_provider).unwrap();
+    let missing_dir = work.path().join("missing-provider");
+    fs::create_dir(&missing_dir).unwrap();
+    let missing = package_manager::project::open_product(
+        &project.join("build.omg"),
+        target,
+        true,
+        &missing_dir,
+        None,
+    )
+    .err()
+    .expect("omitting the interpreter provider must fail before build_0.omg enters");
+    let missing_report = missing
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        missing_report
+            .contains("before entry; no interpreter provider or host binding was supplied"),
+        "{missing_report}"
+    );
+    assert!(
+        !missing_report.contains("requires a PackageBinding this activation issued"),
+        "{missing_report}"
+    );
 }
 
 #[test]

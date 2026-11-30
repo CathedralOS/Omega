@@ -453,7 +453,7 @@ pub(crate) fn publish(
             terminal_semantics::plain_affine::Error,
         >,
     }
-    crate::lower::machine_order::plan_then_apply_with_reusable(
+    crate::lower::machine_order::plan_then_apply_speculative(
         module,
         nominal_calls,
         parallel,

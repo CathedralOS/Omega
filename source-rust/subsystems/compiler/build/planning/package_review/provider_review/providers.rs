@@ -1,0 +1,377 @@
+//! Project the accepted boundary declarations and checked provider selections.
+//! A package may disclose its public requirement without installing a
+//! realization.
+
+mod crash_and_callables;
+mod preparation;
+mod projection;
+mod reference_outputs;
+mod requirements;
+mod structural_data;
+
+pub(in crate::planning::package_review) use crash_and_callables::service_method_policy;
+
+use super::super::declarations::unavailable;
+use super::super::provider_rows::ChoiceKey;
+use super::super::services::ReviewedService;
+use diagnostics::Diagnostic;
+use review_evidence::record::{
+    PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyProviderPlan,
+    PackagePolicyTraitShape, PackageReviewNominalIdentity, PackageReviewSynchronousInvocation,
+};
+use semantic_vocabulary::{BoundaryMachineId, PackageKeyIdentity, ServiceId};
+use source_compiler::representations::source_state::signature::StateSignature;
+use symbols::SymbolHandle;
+use terminal_psi::{BoundaryMachineDeclaration, TerminalMachine, UnoptimizedMachineBehavior};
+
+pub(in crate::planning::package_review) struct ReviewedProviders {
+    pub slots: Vec<SymbolHandle>,
+    pub callables: Vec<PackagePolicyCallable>,
+    pub plans: Vec<PackagePolicyProviderPlan>,
+    pub public_traits: Vec<PackagePolicyTraitShape>,
+    pub applications: Vec<review_evidence::record::PackagePolicyBoundaryApplicationRealization>,
+    pub semantic_dependencies: Vec<review_evidence::record::PackagePolicySemanticDependency>,
+    boundaries: Vec<BoundaryMachineId>,
+    services: Vec<ServiceId>,
+}
+
+impl ReviewedProviders {
+    /// A package may publish a foreign service ceiling without installing a
+    /// provider for it. Account for that declaration only when the completed
+    /// Product findings name its one exact checked application.
+    pub(in crate::planning::package_review) fn validate_service_inventory(
+        &self,
+        declarations: &AcceptedDeclarations<'_>,
+        callables: &[PackagePolicyCallable],
+        traits: &[PackagePolicyTraitShape],
+        unsafe_services: &[ServiceId],
+    ) -> Result<(), Vec<Diagnostic>> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let signatures = traits
+            .iter()
+            .chain(&self.public_traits)
+            .flat_map(|declaration| &declaration.requirements);
+        let mut referenced: BTreeSet<_> = callables
+            .iter()
+            .chain(&self.callables)
+            .filter(|callable| callable.role != PackagePolicyCallableRole::Build)
+            .flat_map(super::super::callables::referenced_services)
+            .collect();
+        for signature in signatures {
+            referenced.extend(signature.service_reach.iter().flatten());
+            referenced.extend(
+                signature
+                    .synchronous_invocations
+                    .iter()
+                    .filter_map(PackageReviewSynchronousInvocation::service),
+            );
+        }
+        let mut applications = BTreeMap::new();
+        for ReviewedService { id, identity, .. } in declarations.services {
+            if referenced.contains(identity) {
+                applications
+                    .entry(identity)
+                    .and_modify(|id| *id = None)
+                    .or_insert(Some(*id));
+            }
+        }
+        let cited: BTreeSet<_> = applications
+            .into_values()
+            .flatten()
+            .chain(unsafe_services.iter().copied())
+            .collect();
+        for ReviewedService {
+            id: service,
+            owner,
+            identity,
+        } in declarations.services
+        {
+            let declared_slot = identity.application.is_none()
+                && self
+                    .slots
+                    .binary_search_by_key(&symbol_key(*owner), |slot| symbol_key(*slot))
+                    .is_ok();
+            if self.services.binary_search(service).is_err()
+                && !declared_slot
+                && !cited.contains(service)
+            {
+                return Err(unavailable(format!(
+                    "the checked service inventory for {}",
+                    declarations
+                        .accepted
+                        .source()
+                        .symbols
+                        .display_path(*owner, "::")
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::planning::package_review) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+/// A pair from the complete publication roster; this includes default supplies
+/// that the checked target selected from a dependency's Build.
+#[derive(Clone)]
+struct AuthoredProvider {
+    subject: SymbolHandle,
+    provider: SymbolHandle,
+    subject_owner: Option<PackageKeyIdentity>,
+    provider_owner: Option<PackageKeyIdentity>,
+    subject_path: String,
+    subject_application: Option<String>,
+    provider_identity: String,
+    provider_application: Option<String>,
+    provider_application_handle: Option<
+        arena::Handle<
+            source_compiler::representations::source_state::product_operand::ProductOperandApplication,
+        >,
+    >,
+}
+
+impl AuthoredProvider {
+    fn key(&self) -> ChoiceKey<'_> {
+        ChoiceKey {
+            provider_package: self.provider_owner,
+            provider_identity: &self.provider_identity,
+            service_package: self.subject_owner,
+            service_declaration: &self.subject_path,
+            service_application: self.subject_application.as_deref(),
+        }
+    }
+}
+
+pub(in crate::planning::package_review) struct AcceptedDeclarations<'module> {
+    pub(in crate::planning::package_review) accepted:
+        &'module source_compiler::publication::AcceptedTerminalSource,
+    boundaries: Vec<&'module BoundaryMachineDeclaration>,
+    bodies: Vec<&'module TerminalMachine>,
+    behaviors: Vec<&'module UnoptimizedMachineBehavior>,
+    authored_reach_owners: Vec<SymbolHandle>,
+    services: &'module [ReviewedService],
+}
+
+impl<'module> AcceptedDeclarations<'module> {
+    pub(in crate::planning::package_review) fn new(
+        accepted: &'module source_compiler::publication::AcceptedTerminalSource,
+        services: &'module [ReviewedService],
+        has_providers: bool,
+    ) -> Self {
+        let module = accepted.module();
+        let mut boundaries = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .collect::<Vec<_>>();
+        boundaries.sort_unstable_by_key(|boundary| boundary.id);
+        let (bodies, behaviors) = if !has_providers {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut bodies = module.machines.iter().collect::<Vec<_>>();
+            bodies.sort_unstable_by_key(|body| body.id);
+            let mut behaviors = module
+                .execution
+                .unoptimized_behavior
+                .iter()
+                .collect::<Vec<_>>();
+            behaviors.sort_unstable_by_key(|body| body.machine);
+            (bodies, behaviors)
+        };
+        let mut authored_reach_owners = Vec::new();
+        if !boundaries.is_empty() {
+            authored_reach_owners.extend(
+                accepted
+                    .source()
+                    .authored_service_reach_rows
+                    .iter()
+                    .map(|row| row.owner),
+            );
+        }
+        authored_reach_owners.sort_unstable_by_key(|symbol| symbol_key(*symbol));
+        authored_reach_owners.dedup();
+        Self {
+            accepted,
+            boundaries,
+            bodies,
+            behaviors,
+            authored_reach_owners,
+            services,
+        }
+    }
+
+    fn validate_parameter_domains(
+        &self,
+        signature: &StateSignature,
+        requirement: &PackageReviewNominalIdentity,
+        boundary: &BoundaryMachineDeclaration,
+        contracts: &[review_evidence::record::PackageReviewCallableContract],
+        private_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        use terminal_psi::{BoundaryParameterKind, StructuralDomainRequirement};
+        use terminal_semantics::scalar_qualifications::{
+            matches_arithmetic_policy, primitive_qualifications, qualification_domains,
+            scalar_domain,
+        };
+        let mismatch = || {
+            unavailable(format!(
+                "the parameter domain applications of boundary requirement `{}`",
+                requirement.path()
+            ))
+        };
+        if !boundary.has_valid_parameter_order()
+            || !StructuralDomainRequirement::declared_roots(&boundary.structural_parameters)
+                .eq(boundary.requires.iter().cloned())
+        {
+            return Err(mismatch());
+        }
+        let module = self.accepted.module();
+        let origins = &self.accepted.closure().elaboration().domain_sources;
+        let scalar_positions: Vec<_> = boundary
+            .parameter_positions(BoundaryParameterKind::Scalar)
+            .collect();
+        let structural_positions: Vec<_> = boundary
+            .parameter_positions(BoundaryParameterKind::Structural)
+            .collect();
+        let mut actual = Vec::new();
+        let mut scalar_requirements = Vec::new();
+        for row in &boundary.scalar_domain_requirements {
+            let position = *scalar_positions
+                .get(row.argument_index as usize)
+                .ok_or_else(mismatch)?;
+            scalar_requirements.push((position, row.domain));
+        }
+        for formal in &boundary.structural_parameters {
+            let position = *structural_positions
+                .get(formal.position as usize)
+                .ok_or_else(mismatch)?;
+            let parameter = self
+                .accepted
+                .source()
+                .state_signature_parameters(signature)
+                .get(position)
+                .ok_or_else(mismatch)?;
+            if !structural_data::field_domains_retained(
+                self.accepted,
+                formal.structural_type,
+                &formal.projected_qualifications,
+                parameter.type_reference,
+                private_owner,
+            ) {
+                return Err(mismatch());
+            }
+            for &id in &formal.qualifications {
+                let domain = module
+                    .structural_domain(id)
+                    .and_then(|d| origins.get(d.semantic_domain))
+                    .ok_or_else(mismatch)?;
+                actual.push((position, domain.application));
+            }
+            // A borrowed scalar carries its domains on the referent's primitive storage.
+            let home = primitive_qualifications(module, formal.structural_type);
+            for &id in qualification_domains(module, home).ok_or_else(mismatch)? {
+                scalar_requirements.push((position, id));
+            }
+        }
+        // Core arithmetic policies have no source domain declaration. The checked
+        // formal carries the policy itself and its carrier.
+        let mut policies = Vec::new();
+        for (position, id) in scalar_requirements {
+            let domain = scalar_domain(module, id).ok_or_else(mismatch)?;
+            if let Some(source) = origins.get(domain.semantic_domain) {
+                actual.push((position, source.application));
+            } else {
+                policies.push((position, domain));
+            }
+        }
+        use review_evidence::record::{
+            PackageReviewContractExpression, PackageReviewContractFact, PackageReviewContractKind,
+        };
+        let declared_membership = contracts.iter().any(|clause| {
+            clause.kind == PackageReviewContractKind::Requires
+                && matches!(
+                    &clause.fact,
+                    PackageReviewContractFact::Membership {
+                        value: PackageReviewContractExpression::Parameter(_),
+                        ..
+                    }
+                )
+        });
+        // Typing records each domain-qualified formal as a required membership.
+        // If both sides have empty roots, unrelated unavailable metadata (for
+        // example a generic result) is outside this comparison.
+        let source = match self.accepted.requirement_review(signature.symbol) {
+            Ok(metadata) => metadata,
+            Err(_) if actual.is_empty() && policies.is_empty() && !declared_membership => {
+                return Ok(());
+            }
+            Err(reason) => return Err(unavailable(reason)),
+        };
+        actual.sort_unstable_by_key(|(position, domain)| (*position, domain.coordinates()));
+        policies.sort_unstable_by_key(|(position, _)| *position);
+        if boundary.parameter_order.len() != source.parameter_types.len()
+            || policies.len() != source.parameter_policies.len()
+            || !policies.iter().zip(&source.parameter_policies).all(
+                |(&(actual_position, domain), &(position, carrier, policy))| {
+                    actual_position == position as usize
+                        && matches_arithmetic_policy(module, domain, carrier, policy)
+                },
+            )
+            || !structural_positions.iter().copied().eq(source
+                .structural_parameter_positions
+                .iter()
+                .map(|&position| position as usize))
+            || !actual.into_iter().eq(source
+                .parameter_qualifications
+                .iter()
+                .map(|&(position, application)| (position as usize, application)))
+        {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+
+    fn validate_boundary_predicates(
+        &self,
+        signature: &StateSignature,
+        requirement: &PackageReviewNominalIdentity,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.accepted
+            .boundary_predicate_signature(boundary.id, signature.symbol)
+            .and_then(|source| source.validate_boundary_predicates(boundary))
+            .map_err(|part| {
+                unavailable(format!(
+                    "{part} of boundary requirement `{}`",
+                    requirement.path()
+                ))
+            })
+    }
+
+    fn has_authored_reach(&self, owner: SymbolHandle) -> bool {
+        self.authored_reach_owners
+            .binary_search_by_key(&symbol_key(owner), |symbol| symbol_key(*symbol))
+            .is_ok()
+    }
+
+    fn service(&self, id: ServiceId) -> Result<&ReviewedService, Vec<Diagnostic>> {
+        self.services
+            .binary_search_by_key(&id, |row| row.id)
+            .map(|index| &self.services[index])
+            .map_err(|_| unavailable("the checked source and application of a published service"))
+    }
+
+    fn surface_service_name(&self, id: ServiceId) -> Result<String, Vec<Diagnostic>> {
+        let service = self.service(id)?;
+        if let Some(application) = &service.identity.application {
+            return Ok(application.canonical.clone());
+        }
+        let source = self.accepted.source();
+        let declaration = source
+            .trait_definition_by_symbol(service.owner)
+            .ok_or_else(|| unavailable("the service's authored declaration"))?;
+        Ok(source.trait_declaration_path(declaration))
+    }
+}

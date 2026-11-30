@@ -334,13 +334,53 @@ pub(crate) fn plan_call(
             true,
         )?;
     }
-    for (argument, scalar) in arguments.iter().zip(&scalar_parameters) {
-        encoding.distribute_argument(
+    // Populate all outgoing stack slots and indirect copies before loading any
+    // outgoing argument registers so scratch registers (such as x86-64 r10/r11)
+    // can also carry authored policy arguments without being clobbered.
+    for argument in &arguments {
+        encoding.distribute_argument_memory(
             &mut bytes,
             &argument.placement,
             argument.snapshot,
             argument.extent,
         )?;
+    }
+    if let (Some(ValueStorage::Indirect { pointer, .. }), Some(output)) = (&result, output_pointer)
+        && let WordLocation::Stack(offset) = pointer.location
+    {
+        encoding.copy_word(&mut bytes, output, offset, 8)?;
+    }
+    if let (Some(ValueStorage::Indirect { pointer, .. }), Some(snapshot)) =
+        (&result, result_snapshot)
+        && matches!(pointer.location, WordLocation::Stack(_))
+    {
+        encoding.place_address(&mut bytes, pointer.location, snapshot)?;
+    }
+    for address_scratch_only in [false, true] {
+        for argument in &arguments {
+            encoding.distribute_argument_registers(
+                &mut bytes,
+                &argument.placement,
+                argument.snapshot,
+                address_scratch_only,
+            )?;
+        }
+        if let (Some(ValueStorage::Indirect { pointer, .. }), Some(output)) =
+            (&result, output_pointer)
+            && let WordLocation::Register(register) = pointer.location
+            && (register == encoding.address_scratch) == address_scratch_only
+        {
+            encoding.memory(&mut bytes, register, output, 8, true)?;
+        }
+        if let (Some(ValueStorage::Indirect { pointer, .. }), Some(snapshot)) =
+            (&result, result_snapshot)
+            && let WordLocation::Register(register) = pointer.location
+            && (register == encoding.address_scratch) == address_scratch_only
+        {
+            encoding.address_register(&mut bytes, register, snapshot)?;
+        }
+    }
+    for (argument, scalar) in arguments.iter().zip(&scalar_parameters) {
         if let Some(ClosedScalarType::Integer(integer)) = scalar
             && integer.sign() == IntegerSign::Signed
             && matches!(integer.bits(), 8 | 16)
@@ -351,20 +391,6 @@ pub(crate) fn plan_call(
                 }
             }
         }
-    }
-    if let (Some(ValueStorage::Indirect { pointer, .. }), Some(output)) = (&result, output_pointer)
-    {
-        match pointer.location {
-            WordLocation::Register(register) => {
-                encoding.memory(&mut bytes, register, output, 8, true)?
-            }
-            WordLocation::Stack(offset) => encoding.copy_word(&mut bytes, output, offset, 8)?,
-        }
-    }
-    if let (Some(ValueStorage::Indirect { pointer, .. }), Some(snapshot)) =
-        (&result, result_snapshot)
-    {
-        encoding.place_address(&mut bytes, pointer.location, snapshot)?;
     }
     bytes.push(AdapterOperation::Call);
     if let (Some(storage), Some(snapshot), Some(value)) =

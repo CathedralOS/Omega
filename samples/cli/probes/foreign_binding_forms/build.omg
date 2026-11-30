@@ -1,6 +1,37 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+
+machine import_binding() -> |native|::ForeignBinding<17, 5, 0> {
+    |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol {
+            install_name: "libSystem.B.dylib",
+            symbol: "_exit",
+        },
+    }
+}
+
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "foreign_binding_forms" };
+    Build::bind_native::<|app|::Mixed::via_syscall>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 1 },
+    );
+    Build::bind_native::<|app|::Mixed::via_import>(
+        builder,
+        macos_arm64,
+        import_binding(),
+    );
+    let table_binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Mixed::via_vtable::table),
+        field: |reflection|::field(|app|::NativeTable::via_vtable),
+    };
+    Build::bind_native::<|app|::Mixed::via_vtable>(
+        builder,
+        macos_arm64,
+        table_binding,
+    );
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);

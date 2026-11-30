@@ -454,6 +454,95 @@ impl Encoding {
         Ok(())
     }
 
+    pub(crate) fn distribute_argument_memory(
+        &self,
+        bytes: &mut AdapterInstructions,
+        storage: &ValueStorage,
+        snapshot: u32,
+        extent: u32,
+    ) -> Result<(), Error> {
+        match storage {
+            ValueStorage::Direct(pieces) => {
+                for piece in pieces {
+                    if let WordLocation::Stack(offset) = piece.location {
+                        self.copy_word(
+                            bytes,
+                            frame_offset(snapshot, piece.value_byte_offset)?,
+                            offset,
+                            piece.byte_size,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            ValueStorage::Indirect {
+                pointer,
+                copy_offset,
+            } => {
+                let destination = if let Some(destination) = copy_offset {
+                    let mut offset = 0;
+                    while offset < extent {
+                        let size = widest_word(extent - offset)?;
+                        self.copy_word(
+                            bytes,
+                            frame_offset(snapshot, offset)?,
+                            frame_offset(*destination, offset)?,
+                            size as u8,
+                        )?;
+                        offset = frame_offset(offset, size)?;
+                    }
+                    *destination
+                } else {
+                    snapshot
+                };
+                if matches!(pointer.location, WordLocation::Stack(_)) {
+                    self.place_address(bytes, pointer.location, destination)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn distribute_argument_registers(
+        &self,
+        bytes: &mut AdapterInstructions,
+        storage: &ValueStorage,
+        snapshot: u32,
+        address_scratch_only: bool,
+    ) -> Result<(), Error> {
+        match storage {
+            ValueStorage::Direct(pieces) => {
+                for piece in pieces {
+                    if let WordLocation::Register(register) = piece.location
+                        && (register == self.address_scratch) == address_scratch_only
+                    {
+                        self.memory(
+                            bytes,
+                            register,
+                            frame_offset(snapshot, piece.value_byte_offset)?,
+                            piece.byte_size,
+                            true,
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            ValueStorage::Indirect {
+                pointer,
+                copy_offset,
+            } => {
+                if let WordLocation::Register(register) = pointer.location
+                    && (register == self.address_scratch) == address_scratch_only
+                {
+                    let destination = copy_offset.unwrap_or(snapshot);
+                    self.address_register(bytes, register, destination)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn distribute_argument(
         &self,
         bytes: &mut AdapterInstructions,

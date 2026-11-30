@@ -13,7 +13,7 @@
 //!
 //! Only a body or entry with bound installation resources can reach encoding:
 //! ```compile_fail,E0277
-//! fn skip_binding(body: entry_planning::imports::PreparedFunctionBody) {
+//! fn skip_binding(body: entry_planning::PreparedFunctionBody) {
 //!     let _ = native_encoding::encode(body);
 //! }
 //! ```

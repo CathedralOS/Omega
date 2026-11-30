@@ -846,7 +846,11 @@ fn verify_sample_in_mode(
 
     let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
     if mode != GateMode::Full || source_only_role {
-        let check_entry = if source_only_role || project.native_rejection.is_some() {
+        let check_entry = if mode != GateMode::SourceOnly
+            && project.package_workflow == PackageWorkflow::Locked
+        {
+            product_entry
+        } else if source_only_role || project.native_rejection.is_some() {
             entry
         } else {
             product_entry
@@ -993,6 +997,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut filters: Vec<String> = Vec::new();
     let mut exact = false;
     let mut facts_only = false;
+    let mut facts_core_only = false;
     let mut programs_only = false;
     let available = std::thread::available_parallelism().map_or(1, usize::from);
     let available = std::env::var("MBX_HOST_CEILING_CPUS")
@@ -1010,7 +1015,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
@@ -1028,6 +1033,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
             "--exact" => exact = true,
             "--facts" => facts_only = true,
+            "--facts-core" => facts_core_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
                 i += 1;
@@ -1083,7 +1089,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         i += 1;
     }
 
-    let search_root = if facts_only {
+    let search_root = if facts_core_only {
+        repo.join("samples/cli/facts/core")
+    } else if facts_only {
         repo.join("samples/cli/facts")
     } else {
         repo.join("samples")

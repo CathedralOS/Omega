@@ -1,0 +1,510 @@
+//! Storage-effect, shared-read stability, and coverage-binding analysis for dispatch guards.
+
+use symbols::SymbolHandle;
+
+use super::DispatchScope;
+use super::subjects::{
+    builtin_index_element_type, coverage_member_symbol, declared_field_in, declared_member_field,
+    field_declared_type, live_symbol, subject_declared_type,
+};
+use crate::expressions::call_results::declared_call_return;
+use crate::source_resolved as resolved;
+use resolved::SymbolResolvedTrees;
+use resolved::data::DataDefinition;
+use resolved::expression::{BinaryOperator, ExpressionHandle, ExpressionNode};
+use resolved::types::TypeReference;
+
+pub(super) fn guard_may_change_storage(scope: &DispatchScope<'_>, root: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let expressions = &program.tables.bodies.expressions;
+    let mut pending = vec![root];
+    while let Some(expression) = pending.pop() {
+        match expressions.expression(expression) {
+            ExpressionNode::Call(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Match(_)
+            | ExpressionNode::Block(_) => {
+                return true;
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                pending.extend(expressions.expression_handles(*elements));
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                pending.extend(
+                    expressions
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .map(|field| field.value),
+                );
+            }
+            ExpressionNode::Binary(binary) => {
+                if binary.operator.is_comparison() {
+                    if !builtin_operand(scope, binary.left) || !builtin_operand(scope, binary.right)
+                    {
+                        return true;
+                    }
+                } else if !builtin_binary_subject(scope, binary) {
+                    return true;
+                }
+                pending.extend([binary.left, binary.right]);
+            }
+            ExpressionNode::Unary(unary) => pending.push(unary.operand),
+            ExpressionNode::Cast(cast) => {
+                if builtin_conversion_type(program, cast).is_none() {
+                    return true;
+                }
+                pending.push(cast.value);
+            }
+            ExpressionNode::Member(member) => {
+                if !live_symbol(program, coverage_member_symbol(scope, member)) {
+                    return true;
+                }
+                pending.push(member.receiver);
+            }
+            ExpressionNode::Indexed(indexed) => {
+                if builtin_index_element_type(scope, indexed).is_none() {
+                    return true;
+                }
+                pending.extend([indexed.collection, indexed.index]);
+            }
+            ExpressionNode::Membership(membership) => pending.push(membership.value),
+            ExpressionNode::Borrow(borrow) => pending.push(borrow.target),
+            ExpressionNode::Range(range) => pending.extend(
+                [range.start, range.end]
+                    .into_iter()
+                    .filter(|child| child.is_valid()),
+            ),
+            // Saved subjects were evaluated by their capture, not by this guard.
+            ExpressionNode::SavedSubject(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Name(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
+        }
+    }
+    false
+}
+
+/// Prepare binding evidence once for this scope. Storage versions can then
+/// retain copied scalars without rescanning declarations per guard.
+pub(super) struct CoverageBinding {
+    pub(super) symbol: (u32, u32),
+    primitive: bool,
+    pub(super) snapshot: bool,
+    pub(super) shared: bool,
+}
+
+pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBinding> {
+    let program = scope.program;
+    let parameters = program.state_parameters(scope.state.parameters);
+    let binding = |symbol, reference: &TypeReference, mutable: bool| CoverageBinding {
+        symbol: symbol_key(symbol),
+        primitive: comparison_primitive_type(program, reference).is_some(),
+        snapshot: live_symbol(program, symbol)
+            && !mutable
+            && scalar_value_type(program, reference).is_some(),
+        shared: live_symbol(program, symbol)
+            && !mutable
+            && shared_read_type(program, reference, false),
+    };
+    let mut bindings = parameters
+        .iter()
+        .map(|parameter| {
+            binding(
+                parameter.symbol,
+                &parameter.type_reference,
+                parameter.is_mutable,
+            )
+        })
+        .chain(
+            program
+                .state_locals(scope.state)
+                .map(|(local, declared_type)| {
+                    let inferred = (local.is_operand_capture || local.type_is_inferred)
+                        .then(|| subject_declared_type(scope, local.initial_value))
+                        .flatten();
+                    binding(
+                        local.symbol,
+                        inferred.as_ref().unwrap_or(declared_type),
+                        local.is_mutable,
+                    )
+                }),
+        )
+        .chain(
+            program
+                .machine_type_parameters(scope.machine)
+                .iter()
+                .filter_map(|parameter| match &parameter.kind {
+                    resolved::data::TypeParameterKind::Const { type_reference }
+                    | resolved::data::TypeParameterKind::Value { type_reference } => {
+                        Some(binding(parameter.symbol, type_reference, false))
+                    }
+                    _ => None,
+                }),
+        )
+        .collect::<Vec<_>>();
+    bindings.sort_unstable_by_key(|binding| binding.symbol);
+    let mut unique = Vec::with_capacity(bindings.len());
+    for group in bindings.chunk_by(|left, right| left.symbol == right.symbol) {
+        if let [binding] = group {
+            unique.push(CoverageBinding {
+                symbol: binding.symbol,
+                primitive: binding.primitive,
+                snapshot: binding.snapshot,
+                shared: binding.shared,
+            });
+        }
+    }
+    unique
+}
+
+pub(super) fn comparison_primitive_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+) -> Option<symbols::PrimitiveType> {
+    loop {
+        match reference {
+            TypeReference::Reference(reference_) => {
+                reference = program.child_type_reference(reference_.referee)
+            }
+            _ => return reference.primitive_type(&program.symbols),
+        }
+    }
+}
+
+pub(super) fn builtin_operand(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let bindings = &scope.bindings;
+    let expressions = &program.tables.bodies.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Boolean(_) | ExpressionNode::Integer(_) | ExpressionNode::Float(_) => true,
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && if let Ok(position) = bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                {
+                    (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                        && bindings[position].primitive
+                } else {
+                    live_symbol(program, path.symbol)
+                        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
+                        && program
+                            .const_declaration(path.symbol)
+                            .and_then(|declaration| declaration.declared_type.as_ref())
+                            .is_some_and(|declared_type| {
+                                declared_type.primitive_type(&program.symbols).is_some()
+                            })
+                }
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            builtin_operand(scope, expressions.match_subject(saved.capture).subject)
+        }
+        // Only a saved subject uses this signature query: the call has
+        // already run once before its capture, never while testing a guard.
+        ExpressionNode::Call(call) => declared_call_return(program, call.target_symbol)
+            .is_some_and(|reference| reference.primitive_type(&program.symbols).is_some()),
+        ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+            subject_declared_type(scope, expression)
+                .is_some_and(|reference| comparison_primitive_type(program, &reference).is_some())
+        }
+        ExpressionNode::Cast(cast) => builtin_conversion_type(program, cast).is_some(),
+        ExpressionNode::Unary(unary) => builtin_operand(scope, unary.operand),
+        ExpressionNode::Binary(binary) => {
+            builtin_binary_subject(scope, binary)
+                && builtin_operand(scope, binary.left)
+                && builtin_operand(scope, binary.right)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+pub(super) fn scalar_value_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+) -> Option<symbols::PrimitiveType> {
+    loop {
+        match reference {
+            TypeReference::Constrained(constrained) => {
+                reference = program.child_type_reference(constrained.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            _ => return reference.primitive_type(&program.symbols),
+        }
+    }
+}
+
+/// Copies and ordinary reads protected by an existing shared loan remain
+/// unchanged across calls. Exclusive and unknown storage retains its epoch.
+pub(super) fn unchanged_subject(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let bindings = &scope.bindings;
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::String(_) => true,
+        ExpressionNode::SavedSubject(saved) => {
+            saved.capture.is_valid()
+                && subject_declared_type(
+                    scope,
+                    program
+                        .tables
+                        .bodies
+                        .expressions
+                        .match_subject(saved.capture)
+                        .subject,
+                )
+                .is_some_and(|reference| scalar_value_type(program, &reference).is_some())
+                || shared_subject(scope, expression)
+        }
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && if let Ok(position) = bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                {
+                    (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                        && (bindings[position].snapshot || bindings[position].shared)
+                } else {
+                    live_symbol(program, path.symbol)
+                        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
+                        && program
+                            .const_declaration(path.symbol)
+                            .and_then(|declaration| declaration.declared_type.as_ref())
+                            .is_some_and(|declared_type| {
+                                scalar_value_type(program, declared_type).is_some()
+                            })
+                }
+        }
+        ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => shared_subject(scope, expression),
+        ExpressionNode::Cast(cast) => {
+            builtin_conversion_type(program, cast).is_some() && unchanged_subject(scope, cast.value)
+        }
+        ExpressionNode::Unary(unary) => unchanged_subject(scope, unary.operand),
+        ExpressionNode::Binary(binary) => {
+            builtin_binary_subject(scope, binary)
+                && unchanged_subject(scope, binary.left)
+                && unchanged_subject(scope, binary.right)
+        }
+        _ => false,
+    }
+}
+
+/// Follow the selected storage path, not every field reachable from its
+/// root. A stored exclusive reference cancels the outer shared guarantee;
+/// it does not invalidate an unrelated ordinary sibling field.
+pub(super) fn shared_subject(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                && scope
+                    .bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                    .ok()
+                    .is_some_and(|position| scope.bindings[position].shared)
+        }
+        ExpressionNode::Member(member) => {
+            shared_subject(scope, member.receiver)
+                && live_symbol(program, coverage_member_symbol(scope, member))
+                && selected_member_type(scope, member)
+                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+        }
+        ExpressionNode::Indexed(indexed) => {
+            shared_subject(scope, indexed.collection)
+                && unchanged_subject(scope, indexed.index)
+                && builtin_index_element_type(scope, indexed)
+                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            saved.capture.is_valid()
+                && shared_subject(
+                    scope,
+                    program
+                        .tables
+                        .bodies
+                        .expressions
+                        .match_subject(saved.capture)
+                        .subject,
+                )
+        }
+        // Forming a fresh borrow or reevaluating a call is not a loan that
+        // remains live between two alternatives. Opaque access stays unknown.
+        _ => false,
+    }
+}
+
+/// Reference access belongs to the resolved type. Preserve a shared path
+/// through ordinary inline storage, but never across an exclusive reference
+/// or an opaque/atomic/external storage carrier without stability evidence.
+pub(super) fn shared_read_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+    mut shared: bool,
+) -> bool {
+    loop {
+        match reference {
+            TypeReference::Reference(borrow) => {
+                if borrow.access.is_exclusive() {
+                    return false;
+                }
+                shared = true;
+                reference = program.child_type_reference(borrow.referee);
+            }
+            TypeReference::Constrained(constrained) => {
+                reference = program.child_type_reference(constrained.base_type);
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            TypeReference::Named { symbol, .. } if shared && live_symbol(program, *symbol) => {
+                if reference.primitive_type(&program.symbols).is_some() {
+                    return true;
+                }
+                return ordinary_data_owner(program, *symbol).is_some();
+            }
+            TypeReference::Generic(application) if shared => {
+                return ordinary_data_owner(program, application.base_symbol).is_some();
+            }
+            TypeReference::FixedArray(_) | TypeReference::Slice(_) => return shared,
+            _ => return false,
+        }
+    }
+}
+
+pub(super) fn ordinary_data_owner(
+    program: &SymbolResolvedTrees,
+    symbol: SymbolHandle,
+) -> Option<&DataDefinition> {
+    if !live_symbol(program, symbol) {
+        return None;
+    }
+    let position = program
+        .resolution_indexes
+        .data_definition_position(&program.data_definitions, symbol)?;
+    let data = &program.data_definitions[position as usize];
+    (data.symbol == symbol
+        && data.supply_mode == language_core::DataSupplyMode::CheckedShape
+        && data.quotient.is_none())
+    .then_some(data)
+}
+
+pub(super) fn selected_member_type(
+    scope: &DispatchScope<'_>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<TypeReference> {
+    let program = scope.program;
+    let field = field_declared_type(scope, member.member_symbol).or_else(|| {
+        nominal_member_field(scope, member).map(|field| field.type_reference.clone())
+    })?;
+    let TypeReference::Named { symbol, .. } = &field else {
+        return Some(field);
+    };
+    let Some(receiver) = subject_declared_type(scope, member.receiver) else {
+        return Some(field);
+    };
+    let mut carrier = &receiver;
+    loop {
+        match carrier {
+            TypeReference::Reference(borrow) => {
+                carrier = program.child_type_reference(borrow.referee)
+            }
+            TypeReference::Constrained(qualified) => {
+                carrier = program.child_type_reference(qualified.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => carrier = expansion,
+            TypeReference::Generic(application) => {
+                let Some(owner) = ordinary_data_owner(program, application.base_symbol) else {
+                    return Some(field);
+                };
+                let parameters = program.data_type_parameters(owner.type_parameters);
+                let arguments = program.child_type_references(application.arguments);
+                // A field declared as T has the type supplied for that
+                // exact parameter in this receiver's application.
+                if let Some(index) = parameters
+                    .iter()
+                    .position(|parameter| parameter.symbol == *symbol)
+                {
+                    if parameters.len() != arguments.len() {
+                        return None;
+                    }
+                    return arguments.get(index).cloned();
+                }
+                return Some(field);
+            }
+            _ => return Some(field),
+        }
+    }
+}
+
+pub(super) fn nominal_member_field<'program>(
+    scope: &DispatchScope<'program>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let receiver = subject_declared_type(scope, member.receiver)?;
+    let mut carrier = &receiver;
+    loop {
+        match carrier {
+            TypeReference::Reference(borrow) => {
+                carrier = scope.program.child_type_reference(borrow.referee)
+            }
+            TypeReference::Constrained(qualified) => {
+                carrier = scope.program.child_type_reference(qualified.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => carrier = expansion,
+            TypeReference::Generic(application) => {
+                // The base owns fixed fields regardless of unused arguments.
+                // A field depending on unresolved T supplies no access proof;
+                // do not recover polarity through the looser case lookup.
+                let owner = ordinary_data_owner(scope.program, application.base_symbol)?;
+                return declared_field_in(scope.program, owner, member);
+            }
+            _ => return declared_member_field(scope, member),
+        }
+    }
+}
+
+pub(super) fn builtin_binary_subject(
+    scope: &DispatchScope<'_>,
+    binary: &resolved::expression::TableBinaryExpression,
+) -> bool {
+    // A qualified operand may select an authored operation during typing;
+    // an unqualified builtin operand cannot acquire a foreign operator.
+    // Explicit policy/logical/bitwise operations also have builtin meaning.
+    binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+        || matches!(
+            binary.operator,
+            BinaryOperator::And
+                | BinaryOperator::Or
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight
+        )
+        || builtin_operand(scope, binary.left) && builtin_operand(scope, binary.right)
+}
+
+pub(super) fn builtin_conversion_type(
+    program: &SymbolResolvedTrees,
+    cast: &resolved::expression::TableCastExpression,
+) -> Option<symbols::PrimitiveType> {
+    if cast.form != language_core::cast_form::CastForm::Value
+        || !cast.semantic_domain.is_empty()
+        || cast.semantic_domain_symbol.is_valid()
+        || !cast.semantic_domain_arguments.is_empty()
+    {
+        return None;
+    }
+    let types = &program.tables.declarations.child_type_references;
+    types
+        .is_valid(cast.target_type)
+        .then(|| types.get(cast.target_type).primitive_type(&program.symbols))
+        .flatten()
+}

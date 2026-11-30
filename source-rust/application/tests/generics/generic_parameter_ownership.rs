@@ -25,3 +25,22 @@ fn an_unused_generic_declaration_cannot_discard_its_argument() {
         "{report}"
     );
 }
+
+#[test]
+fn unused_observe_declarations_check_and_closed_applications_agree_across_engines() {
+    let project = support::repository_root()
+        .join("source-rust/application/tests/fixtures/ownership/run/observe_shared_formal");
+    program::assert_fixture_silent_return(&project);
+}
+
+#[test]
+fn an_unused_observe_declaration_refuses_mutation_through_a_shared_formal() {
+    let project = support::repository_root()
+        .join("source-rust/application/tests/fixtures/ownership/fail/observe_shared_formal");
+    let (output, report) = program::check_fixture(&project);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("grants no mutation (conflicting loans)"),
+        "{report}"
+    );
+}

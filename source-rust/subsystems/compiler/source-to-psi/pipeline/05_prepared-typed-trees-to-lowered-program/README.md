@@ -66,10 +66,10 @@ still require an available value for a dispatch.
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is
-lowered, and [read/signature.rs](src/read/signature.rs) turns what was read
+lowered, and [read/typing/signature.rs](src/read/typing/signature.rs) turns what was read
 into the compilation's
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature).
-[read/proof_stratum.rs](src/read/proof_stratum.rs) decides which declarations
+[read/clauses/proof_stratum.rs](src/read/clauses/proof_stratum.rs) decides which declarations
 those are. A recursive proof family can use a static machine parameter. An
 ordinary field or case declaration cannot use that parameter to select a
 finite layout. An opaque boundary declaration can use it to identify the
@@ -103,7 +103,7 @@ statement names its result. A body read for its value may also dispatch on a
 computed value: the dispatch becomes a definition by cases of its own, over
 its subject and every variable in scope. A machine that calls itself anywhere
 but at a field of the case it dispatches on is defined by recursion on fuel
-taken from the formal it is ranked on (`by_fuel` in `read/signature.rs`), and
+taken from the formal it is ranked on (`by_fuel` in `read/typing/signature.rs`), and
 a law about its own result is read as an induction on that fuel. A call of a
 machine that has a `requires` owes it there: a premise of the defining
 machine is in hand, any other becomes a statement of its own, proved from
@@ -111,7 +111,7 @@ what the body has cited. A mathematical machine may be generic over other
 machines (`cauchy_at<machine Sequence, machine Modulus>`). Nothing
 instantiates it: it is read once, each machine parameter becomes one more
 formal of the definition or law, of that machine's function type, and a call
-of the parameter is an application of that formal (`read/templates.rs`). Its
+of the parameter is an application of that formal (`read/typing/templates.rs`). Its
 body is not lowered. A body of `let`s, citations and one value is read with
 the machine's contract, through the clause reader, each `let` standing for
 its value; any other body is refused. A clause that calls a machine with a
@@ -125,7 +125,7 @@ premises are then owed at those machines. A generic machine whose body
 dispatches is lowered instead, with every machine declared inside it: a call
 of a machine parameter, or of a generic machine at some machines, is an
 `ExpressionKind::Applied` the signature reader applies to the parameter's
-variable or to the passed definitions (`read/templates.rs`,
+variable or to the passed definitions (`read/typing/templates.rs`,
 `mathematical_application`). So is a generic machine that states nothing,
 which a law reads in place, and any other generic body the clause reader
 cannot read as terms. A generic machine's machine parameters are arguments
@@ -167,13 +167,13 @@ An operation on a quotient is a machine whose whole body is
 `Quotient::lift::<op, respects>(..)`, `Quotient::lift::<op, respects,
 transports>(..)` or `Quotient::define::<op, respects>(..)`, with the
 machine's formals, or values computed from them, as arguments. Its body is
-not lowered (`lifted_operation` in `read/quotients.rs`). Where the kernel's
+not lowered (`lifted_operation` in `read/typing/quotients.rs`). Where the kernel's
 `lift` gives a definition (one class in, a class or plain data out, and an
 operation on representatives that requires nothing) the signature defines
 the machine as that `lift`, so a clause may apply it; any other application
 is refused by name. The signature also states what makes the operation well
 defined and records each statement on the law that must have proved it
-(`lifted` in `read/signature.rs`):
+(`lifted` in `read/typing/signature.rs`):
 
 - **Congruence.** The theorem's formals are two representatives of every
   argument that is a class and one value of every other argument, in the
@@ -194,7 +194,7 @@ no transport theorem: it owes that statement itself, over its formals.
 Data that contains itself may hold other values beside itself, and may take
 types (`data Seq<T> { case Empty; case Cons(head: T, tail: Seq<T>); }`). The
 signature declares each such type as a native inductive declaration
-(`read/signature.rs`, `PlainData`): a field of the data itself is a recursive
+(`read/typing/signature.rs`, `PlainData`): a field of the data itself is a recursive
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
@@ -266,7 +266,7 @@ Data whose parameters are values and that holds itself at other values
 Cons(previous: u64, previous_total: u64, head: u64, tail [erased]:
 Vector<previous, previous_total>); }`) is a family of types, one per choice of
 its parameters, and mathematical data like any that contains itself
-(`read/families.rs`). The signature declares the integer vocabulary first, then
+(`read/typing/families.rs`). The signature declares the integer vocabulary first, then
 the family as a native inductive declaration (`IndexedData::declare`): its
 indices and payload values are integers, each case's constructor carries a
 proof of what the declaration's `requires` say of that case, and each recursive
@@ -309,7 +309,7 @@ the evidence with one arm per case, each arm ending or calling a machine
 declared inside the theorem with the case's own payload, and that machine's
 body a list of calls of the theorem at a child, each at the index the case
 declares for that child. The signature states the theorem for every index and
-every value of the family at it (`family_laws` in `read/signature.rs`), and
+every value of the family at it (`family_laws` in `read/typing/signature.rs`), and
 records per case what the data requires, what the step requires, and which
 children the step cites. A clause over indexed data is read as equalities and
 orders of integers, or as an Identity over data: an integer index or payload
@@ -344,7 +344,7 @@ and nothing reads it, so the two readers split the work:
   and stage 06 takes the signature's proof of the theorem as the proof of
   its guarantee (`Discharged::Law`). Because that machine does no work, the
   reader turns the call into a theorem application that names it
-  (`cite_theorem` in `read/statements.rs`), and lowering emits a jump that
+  (`cite_theorem` in `read/bodies/statements.rs`), and lowering emits a jump that
   owes the theorem's `requires` on its edge and has its `ensures` after it,
   as for a proof formal. The rule calls this erasing a fact-only call.
 - The mathematical reader checks every use of the evidence
@@ -389,13 +389,13 @@ next stage to judge.
 
 Both steps are split by construct family. `read.rs` holds the shared `Program`
 and `Slot`, and each family is a module beside it:
-[machine](src/read/machine.rs) (admission, signatures, the body driver),
-[types](src/read/types.rs), [contracts](src/read/contracts.rs),
-[clause terms](src/read/clause_terms.rs),
-[statements](src/read/statements.rs), [expressions](src/read/expressions.rs),
-[calls](src/read/calls.rs), [transitions](src/read/transitions.rs),
-[places](src/read/places.rs) (data declarations, record and case literals,
-member paths, case tests, case patterns and record patterns) and [subjects](src/read/subjects.rs)
+[machine](src/read/bodies/machine.rs) (admission, signatures, the body driver),
+[types](src/read/typing/types.rs), [contracts](src/read/clauses/contracts.rs),
+[clause terms](src/read/clauses/clause_terms.rs),
+[statements](src/read/bodies/statements.rs), [expressions](src/read/bodies/expressions.rs),
+[calls](src/read/invocations/calls.rs), [transitions](src/read/bodies/transitions.rs),
+[places](src/read/storage/places.rs) (data declarations, record and case literals,
+member paths, case tests, case patterns and record patterns) and [subjects](src/read/supply/subjects.rs)
 (which declarations a compilation must judge besides those its entries call). `lower.rs` holds the `Lowering` state, the per-machine entry point and
 `finish`, beside [control](src/lower/control.rs) (blocks, edges, arms, crashes,
 returns), [operations](src/lower/operations.rs), [calls](src/lower/calls.rs)
@@ -404,7 +404,7 @@ and case construction, field and payload reads, whole copies, the dispatch
 terminator).
 
 Every term a clause writes is read by one function, `clause_term` in
-[read/clause_terms.rs](src/read/clause_terms.rs): an operand of a comparison
+[read/clauses/clause_terms.rs](src/read/clauses/clause_terms.rs): an operand of a comparison
 in a `requires` or `ensures`, a data or domain predicate, the body of a
 transparent `let` definition, a logical invocation input, an argument of a
 clause call and an operand of Identity. The caller says which sort of term it
@@ -517,7 +517,7 @@ branch keeps whichever paths still reach its join. A real refusal stays an
 error, whatever its diagnostic text says.
 
 The reader also knows each supplied value's type. The shared
-[receiving-type diagnostics](src/read/rejections.rs) reject, at the supplied
+[receiving-type diagnostics](src/read/bodies/rejections.rs) reject, at the supplied
 expression, a different scalar carrier, an incompatible declared domain or an
 unrelated declared result lifetime. Match arms use the same code, so a known
 carrier mismatch is not reported as an unsupported construct. When exactly
@@ -566,7 +566,7 @@ their complete declared contracts; retaining one does not supply an executable
 implementation or prove its obligations. A
 refusal anywhere in the compilation refuses the whole compilation.
 For an [assembly-bodied machine](../../../../../../wiki/spec/language/assembly.md#explicit-control-flow),
-[the instruction reader](src/read/assembly.rs) tracks which working-register
+[the instruction reader](src/read/bodies/assembly.rs) tracks which working-register
 slots a reached move has initialized. An explicit `transition -> finish;`
 carries those values as scalar parameters of the next Psi block. A local
 `requires` becomes an ordinary block invariant. Every incoming edge must prove
@@ -727,11 +727,11 @@ actual record at the helper's parameter path; it does not charge its siblings.
 
 A machine that states `satisfies Trait::requirement` owes the same witness
 wherever it is judged, as a supply, a subject declaration or a callee
-(`read/machine.rs`, `satisfied_requirements`). A clause of a trait with
+(`read/bodies/machine.rs`, `satisfied_requirements`). A clause of a trait with
 parameters, of an operator or a top-level requirement, or one that carries a
 native binding or an alias, refuses the machine by name.
 
-`read/subjects.rs` decides which package a declaration belongs to from the
+`read/supply/subjects.rs` decides which package a declaration belongs to from the
 source file of its symbol. A toolchain file or a file of another admitted
 package is a dependency, judged only when something reaches it; any other
 Product-scope file belongs to the subject. A declaration with no source file
@@ -1182,7 +1182,7 @@ local `Terminates` summary".
 The `fields` query consumes the prepared type operand and constructs the same
 immutable schema graph as `schema`. Both operations check the lexical
 author's authority for the selected type. The core library reads the graph's
-field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
+field descriptions in declaration order. [Reflection lowering](src/read/typing/reflection.rs)
 
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
@@ -1279,7 +1279,7 @@ declaration the member belongs to or the machine whose signature or body it
 is in. A tag that owner has no
 binder for, in a data application or on a reference such as `@'a [u8]`, is
 the program's error and is rejected, not refused as an unserved type
-(`read/places.rs`, `reference_lifetime_declared`).
+(`read/storage/places.rs`, `reference_lifetime_declared`).
 
 A machine that declares lifetime parameters is one machine, read once
 ("Lifetime arguments are erased regions, separate from runtime generic arity,
@@ -1287,7 +1287,7 @@ layout and monomorphization"). A byte view written with one of them,
 `@'a [u8]`, has a type that names that region, so the body may return or
 store it only where the same region is written. A call stands a region of
 the caller in for each lifetime the callee's signature names or leaves out:
-the region of the view passed (`read/calls.rs`). Views of two
+the region of the view passed (`read/invocations/calls.rs`). Views of two
 regions passed for one lifetime are refused, a result view is a view of the
 region its lifetime was given, and a result written without a lifetime is a
 view of the one region all views passed without a lifetime are of. A place
@@ -1539,17 +1539,17 @@ field selection.
   identity. An erased scalar formal is a value after the result pseudo-value
   and travels in neither lane.
 - **Callees** are `MachineId`s reached from a `SymbolKind::Machine` symbol.
-  `read/machine.rs` `reserve_row` gives each one a row in every machine table
+  `read/bodies/machine.rs` `reserve_row` gives each one a row in every machine table
   at once, and only the row's owner answers for it: `machine_symbol`,
   `machine_signature` and `machine_names` refuse an identity that holds no
   row, such as a diagnostic identity from `next_identity` or a row
   `abandon_row` removed. Readers call those accessors rather than refusing a
   missing row with a message of their own. When a selection requires a typed
   machine declaration, `required_machine` looks up its exact symbol.
-  In `read/places.rs`, `push_record_row` gives each storage type and its
+  In `read/storage/places.rs`, `push_record_row` gives each storage type and its
   source the same record ID. The reader retrieves them with `record_type`
   and `record_source`. The signature reader retrieves bodies through
-  `read/signature.rs` `Converter::body`.
+  `read/typing/signature.rs` `Converter::body`.
 - No table here is keyed by text; text appears only in `Refusal::detail`.
 
 ## Evaluation order and control
@@ -1755,7 +1755,7 @@ position, and any statement after one, is refused, not dropped.
 ## Rankings
 
 The reader keeps the body's private measure in `Signature.ranking`, separate
-from its published termination promise. [read/rankings.rs](src/read/rankings.rs)
+from its published termination promise. [read/clauses/rankings.rs](src/read/clauses/rankings.rs)
 checks the selected view and its subject using ordinary expression and
 collection formation. A measure is evaluated even in an acyclic body: an
 expression such as `n - 1` still owes its arithmetic safety proof.
@@ -1903,7 +1903,7 @@ by `PrimitiveScalarRead`; every other scalar local stays an SSA value.
 ([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
 "A data declaration's field qualifications and `requires` clauses define its
 default domain"). The reader reads each clause with the clause reader the
-machine contracts use (`read/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
+machine contracts use (`read/clauses/contracts.rs`, whose terms `clause_term` reads), with `self`, its fields named
 bare, and member paths beneath them in scope, and with two forms a machine
 contract does not have: `self in S::C` and `||`. A clause is kept in
 `RecordType::requires` in the form Terminal Psi gives a clause over storage:
@@ -1918,7 +1918,7 @@ from the unsealed module's declarations.
 
 **Domain predicates.** A named domain's `requires`
 ([domains](../../../../../../wiki/spec/language/domains.md#declaration-and-membership))
-is not a kind of fact of its own. `read/predicates.rs` states each clause as
+is not a kind of fact of its own. `read/clauses/predicates.rs` states each clause as
 the contract the place declared in the domain already has, with the domain's
 `self` standing for that place:
 

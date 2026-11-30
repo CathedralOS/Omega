@@ -430,7 +430,7 @@ pub struct StructuralLayouts<'a> {
 pub struct ScalarArrayStorage {
     structural_type: StructuralTypeId,
     element: ClosedScalarType,
-    element_bytes: u8,
+    element_bytes: u32,
     stride: u32,
     count: u64,
     shape: ValueShape,
@@ -451,14 +451,16 @@ impl ScalarArrayStorage {
         self.shape
     }
 
-    pub fn element_offset(self, ordinal: usize) -> Option<(u32, u8)> {
+    pub fn element_byte_offset(self, ordinal: usize) -> Option<u32> {
         if u64::try_from(ordinal).ok()? >= self.count {
             return None;
         }
-        Some((
-            u32::try_from(ordinal).ok()?.checked_mul(self.stride)?,
-            self.element_bytes,
-        ))
+        u32::try_from(ordinal).ok()?.checked_mul(self.stride)
+    }
+
+    pub fn element_offset(self, ordinal: usize) -> Option<(u32, u8)> {
+        let offset = self.element_byte_offset(ordinal)?;
+        Some((offset, u8::try_from(self.element_bytes).ok()?))
     }
 }
 
@@ -524,9 +526,17 @@ impl<'a> StructuralLayouts<'a> {
                 StructuralTypeShape::PrimitiveScalar(scalar) if current != root => {
                     let element = ClosedScalarType::try_from(scalar).ok()?;
                     let leaf = self.shape(current).ok()?;
-                    let element_bytes = u8::try_from(leaf.byte_size)
-                        .ok()
-                        .filter(|n| (1..=8).contains(n))?;
+                    let max_element_bytes = match element {
+                        ClosedScalarType::Integer(int)
+                            if int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed =>
+                        {
+                            u32::from(int.bits().div_ceil(8))
+                        }
+                        _ => 8,
+                    };
+                    let element_bytes = (1..=max_element_bytes)
+                        .contains(&leaf.byte_size)
+                        .then_some(leaf.byte_size)?;
                     let stride = checked_align_up_u32(leaf.byte_size, u32::from(leaf.alignment))?;
                     let count = if empty { 0 } else { count? };
                     let shape = self.shape(root).ok()?;

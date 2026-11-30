@@ -32,8 +32,7 @@ pub(crate) fn plan_target_frame_protocols(
     let continuation = frame_unwind_policy(environment.target())
         .ok_or(TargetFrameProtocolEncodingError::UnsupportedTarget)?
         .continuation;
-    let mut functions = Vec::with_capacity(frame.plan().functions.len());
-    for function in &frame.plan().functions {
+    let plan_one = |function: &machine_code::FunctionTargetFrameLayout| {
         let committed_bytes = committed_extent(function)
             .ok_or(TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
         if !continuation.admits(function.return_address) {
@@ -97,12 +96,28 @@ pub(crate) fn plan_target_frame_protocols(
         };
         let effects = plan_frame_protocol_effects(function, environment, scratch)
             .map_err(|_| TargetFrameProtocolEncodingError::NonCanonicalEncoding)?;
-        functions.push(PlannedFrameFunction {
+        Ok(PlannedFrameFunction {
             machine: function.machine,
             effects,
             recipe,
-        });
-    }
+        })
+    };
+    let functions = if worker_budget::current_workers() > 1 && frame.plan().functions.len() >= 2 {
+        use rayon::prelude::*;
+        frame
+            .plan()
+            .functions
+            .par_iter()
+            .map(plan_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        frame
+            .plan()
+            .functions
+            .iter()
+            .map(plan_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(PlannedTargetFrameProtocols::from_planner(
         crate::FrameRecipeOrigin(()),
         FrameProtocolInstructions {

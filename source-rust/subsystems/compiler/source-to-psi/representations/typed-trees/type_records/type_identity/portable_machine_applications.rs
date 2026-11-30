@@ -543,6 +543,57 @@ pub(crate) fn portable_machine_selection_identity_in_context(
     }
 }
 
+pub(crate) fn portable_boundary_slot_view_value(
+    program: &TypedTrees,
+    slot: SymbolHandle,
+    parent_trait: SymbolHandle,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+) -> Result<application_identity::const_value::CanonicalConstValue, String> {
+    let missing_exact_owner = Cell::new(false);
+    let result = portable_boundary_slot_view_value_in_context(
+        program,
+        slot,
+        parent_trait,
+        &TypeIdentityContext {
+            qualification: TypeIdentityQualification::PackageQualified,
+            exact_toolchain_sources,
+            missing_exact_nominal_owner: Some(&missing_exact_owner),
+            ..Default::default()
+        },
+    )?;
+    if missing_exact_owner.get() {
+        return Err("boundary-slot view lost its exact operand or owner identity".into());
+    }
+    Ok(result)
+}
+
+pub(crate) fn portable_boundary_slot_view_value_in_context(
+    program: &TypedTrees,
+    slot: SymbolHandle,
+    parent_trait: SymbolHandle,
+    context: &TypeIdentityContext<'_>,
+) -> Result<application_identity::const_value::CanonicalConstValue, String> {
+    let projection = PortableMachineApplications::default();
+    let invalid = Cell::new(false);
+    let context = TypeIdentityContext {
+        portable_machine_applications: Some(&projection),
+        invalid_application: context.invalid_application.or(Some(&invalid)),
+        encountered_elided_regions: context.encountered_elided_regions.or(Some(&invalid)),
+        invalid_index_argument: context.invalid_index_argument.or(Some(&invalid)),
+        ..*context
+    };
+    let result = program
+        .canonical_boundary_slot_view_value_in_context(slot, parent_trait, &context)
+        .map_err(str::to_owned)?;
+    if let Some(reason) = projection.error.into_inner() {
+        return Err(reason);
+    }
+    if invalid.get() {
+        return Err("boundary-slot view retained an invalid type or application".into());
+    }
+    Ok(result)
+}
+
 pub(crate) fn portable_operation_record_value(
     program: &TypedTrees,
     symbol: SymbolHandle,

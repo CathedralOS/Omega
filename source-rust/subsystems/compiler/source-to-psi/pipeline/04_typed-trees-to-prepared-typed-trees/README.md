@@ -23,7 +23,7 @@ the selected core operation; they do not look for a provider for it.
 
 | Pass | What it writes | Who reads it |
 | --- | --- | --- |
-| [specialization](src/passes/specialization.rs) | For a call that applies static arguments (`relay::<u8>(..)`, `advance::<Hold>(..)`): which parameter each argument is for, on the call's application; and, when the arguments are closed, the machine the application selects, generated from the generic machine with each parameter replaced, which the call then enters | Structural elaboration: an open application in a generic machine is read from its bindings (`read/calls.rs`, `type_arguments`), a generated machine as any closed machine, and its declaration states the generic machine and the application (`declare.rs`, `application`) |
+| [specialization](src/passes/specialization.rs) | For a call that applies static arguments (`relay::<u8>(..)`, `advance::<Hold>(..)`): which parameter each argument is for, on the call's application; and, when the arguments are closed, the machine the application selects, generated from the generic machine with each parameter replaced, which the call then enters | Structural elaboration: an open application in a generic machine is read from its bindings (`read/invocations/calls.rs`, `type_arguments`), a generated machine as any closed machine, and its declaration states the generic machine and the application (`declare.rs`, `application`) |
 | [conformance headers](src/passes/conformance_headers.rs) | Closed signatures for concrete provider requirements, including those without a source call | Lowering reads the required inputs and result from each closed signature |
 | [domain applications](src/passes/domain_applications.rs) | The declaration’s carrier, proof facts and cleanup selection with its retained type and value arguments substituted, or a refusal on that application | Structural elaboration reads the theory for the exact declaration and semantic domain identity |
 
@@ -35,7 +35,7 @@ For a reflected sum visitor, specialization checks both callback interfaces and
 creates a candidate helper for each declared case. When stage 05 reads the
 dispatch, it tests the applied sum's type contracts and admits callback
 applications only for cases that can still occur. The generated helpers enter
-through that dispatch. [Active-case expansion](src/passes/specialization/reflected_fields/active_cases.rs) · [Dispatch lowering](../05_prepared-typed-trees-to-lowered-program/src/read/transitions.rs)
+through that dispatch. [Active-case expansion](src/passes/specialization/reflected_fields/active_cases.rs) · [Dispatch lowering](../05_prepared-typed-trees-to-lowered-program/src/read/bodies/transitions.rs)
 
 Specialization serves type parameters given plain named types (a builtin
 type, a data declaration with no parameters, a type parameter in scope) and
@@ -48,14 +48,14 @@ through one operand shape. In the machine generated for an implementation,
 each call through the parameter, in the body or a clause, enters the machine
 the implementation selects for that requirement and records the requirement it was written against
 (`StaticRequirementDispatch`), which structural elaboration reads
-(`read/calls.rs`, `requirement_call`). Two names of one implementation value
+(`read/invocations/calls.rs`, `requirement_call`). Two names of one implementation value
 are one application. A call that names a trait's requirement and applies the
 requirement's own parameters (`Probe::take::<Reading>(..)`) is served the same
 way, except that a requirement has no body to copy: the application selects
 the requirement's signature and contract at the arguments
 (`TypedTrees::instantiate_requirement_application`), one closed requirement
 per application, which the call then names and structural elaboration reads
-as any requirement (`read/calls.rs`, `boundary`). A selected machine can
+as any requirement (`read/invocations/calls.rs`, `boundary`). A selected machine can
 also be an argument inside a data type. When specializing `pack<S, At>`,
 the input type `Sequence<S, At>` uses the same machine declaration that
 the corresponding call enters. An applied type such as

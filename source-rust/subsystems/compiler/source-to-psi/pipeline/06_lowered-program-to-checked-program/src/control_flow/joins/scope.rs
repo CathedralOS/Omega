@@ -1,0 +1,327 @@
+//! Join-parameter scope, value/place availability, and proposition projection/renaming.
+
+use semantic_vocabulary::{
+    BlockId, EdgeId, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralPlaceKind, ValueId,
+};
+use terminal_check_tables::values::{Justification, ValueOrigin};
+use terminal_check_tables::{KnowledgeId, MachineTables, ProgramPoint};
+use terminal_psi::{SuccessorEdge, TerminalMachine, Terminator};
+
+use crate::arrivals::block;
+use crate::graph::Graph;
+
+/// The arguments an edge passes to its destination, and that destination.
+pub(super) fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId, &[ValueId])> {
+    fn successor(successor: &SuccessorEdge, edge: EdgeId) -> Option<(BlockId, &[ValueId])> {
+        (successor.edge == edge).then_some((successor.target, successor.arguments.as_slice()))
+    }
+    match terminator {
+        Terminator::Jump {
+            edge: jump,
+            target,
+            arguments,
+            ..
+        } if *jump == edge => Some((*target, arguments.as_slice())),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => successor(when_true, edge).or_else(|| successor(when_false, edge)),
+        _ => None,
+    }
+}
+
+/// The knowledge row holding `block`'s predicate, if it has one.
+pub(super) fn predicate_row(tables: &MachineTables, block: BlockId) -> Option<KnowledgeId> {
+    tables
+        .knowledge
+        .iter()
+        .find(|(_, row)| row.justification == Justification::BlockInvariant { block })
+        .map(|(row, _)| row)
+}
+
+/// Whether the inferred predicate uses values bound on every arrival.
+/// A dominating block parameter is already bound when the join runs, and
+/// any use the join dominates must revisit the join after a new binding.
+/// The authored invariant roster keeps its scope in `arrivals::admit`.
+pub(super) fn in_scope(
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+    dominating_bindings: Option<&Graph>,
+    block: BlockId,
+    proposition: &Proposition,
+) -> bool {
+    let mut inside = true;
+    let scalar_only = proposition.visit_value_ids(|value| {
+        inside &= available_value(lowered, tables, dominating_bindings, block, value);
+    });
+    if !inside || scalar_only {
+        return inside;
+    }
+    proposition.visit_scalar_terms(|term| {
+        if let semantic_vocabulary::scalar_term_predicate_quint_pattern!(root, ..)
+        | ScalarTerm::StructuralRead { root, .. } = term
+        {
+            inside &= available_place(lowered, dominating_bindings, block, *root);
+        }
+    });
+    // Structural propositions have no scalar-term traversal. They are not
+    // candidates for this scalar arrival protocol, even when they name no
+    // ValueId that the check above could reject.
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                pending.extend(parts);
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.push(premise);
+                pending.push(conclusion);
+            }
+            Proposition::Atom(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_) => inside = false,
+            _ => {}
+        }
+    }
+    inside
+}
+
+/// A raw storage term needs an actual formal at a binding that is in scope.
+/// An operation-created or branch-local place cannot become a destination
+/// fact merely because visiting its term finds no scalar IDs.
+fn available_place(
+    lowered: &TerminalMachine,
+    dominating_bindings: Option<&Graph>,
+    destination: BlockId,
+    place: PlaceId,
+) -> bool {
+    let Some(root) = usize::try_from(place.get() - 1)
+        .ok()
+        .and_then(|position| lowered.structural_places.get(position))
+        .filter(|root| root.id == place)
+    else {
+        return false;
+    };
+    let (formals, position) = match root.kind {
+        StructuralPlaceKind::Parameter { position } => {
+            (lowered.structural_parameters.as_slice(), position)
+        }
+        StructuralPlaceKind::BlockParameter {
+            block: owner,
+            position,
+        } if owner == destination
+            || dominating_bindings.is_some_and(|graph| {
+                graph
+                    .dominates(
+                        ProgramPoint::BlockEntry(owner),
+                        ProgramPoint::BlockEntry(destination),
+                    )
+                    .is_ok_and(|dominates| dominates)
+            }) =>
+        {
+            let Some(owner) = block(lowered, owner) else {
+                return false;
+            };
+            (owner.structural_parameters.as_slice(), position)
+        }
+        _ => return false,
+    };
+    usize::try_from(position)
+        .ok()
+        .and_then(|position| formals.get(position))
+        .is_some_and(|formal| formal.place == place && formal.position == position)
+}
+
+/// An arrival may name a dominating integer, the case at an established
+/// storage boundary, or a dominating Boolean whose identity is not defined by
+/// a pure scalar comparison (an external call, a byte-view comparison or
+/// predicate, or a read of a Boolean field). Pure scalar comparisons expand
+/// directly into facts about their operands so joins do not accumulate
+/// redundant intermediate Boolean alternatives.
+pub(super) fn available_value(
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+    dominating_bindings: Option<&Graph>,
+    block: BlockId,
+    value: ValueId,
+) -> bool {
+    let dominates = |point: ProgramPoint| {
+        dominating_bindings.is_some_and(|graph| {
+            graph
+                .dominates(point, ProgramPoint::BlockEntry(block))
+                .is_ok_and(|dominates| dominates)
+        })
+    };
+    match tables
+        .values
+        .get(value)
+        .map(|row| (row.origin, row.scalar_type))
+    {
+        Some((ValueOrigin::MachineParameter { .. }, _)) => true,
+        Some((
+            ValueOrigin::StorageContent { place, after: None }
+            | ValueOrigin::StorageCase {
+                place, after: None, ..
+            },
+            _,
+        )) => match crate::places::content_root_kind(lowered, tables, place) {
+            Some(StructuralPlaceKind::Parameter { .. }) => true,
+            Some(StructuralPlaceKind::BlockParameter { block: owner, .. }) => {
+                owner == block || dominates(ProgramPoint::BlockEntry(owner))
+            }
+            _ => false,
+        },
+        Some((ValueOrigin::Operation(operation), ScalarType::Boolean)) => {
+            let point = ProgramPoint::AfterOperation(operation);
+            dominates(point)
+                && dominating_bindings
+                    .and_then(|graph| graph.locate(point).ok())
+                    .and_then(|(owner, after)| {
+                        crate::arrivals::block(lowered, owner)?
+                            .operations
+                            .get(after.checked_sub(1)?)
+                    })
+                    .is_some_and(|operation| {
+                        operation.kind.external_reach().is_some()
+                            || matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                            )
+                    })
+        }
+        Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
+            owner == block || dominates(ProgramPoint::BlockEntry(owner))
+        }
+        Some((
+            ValueOrigin::StorageCase {
+                after: Some(operation),
+                ..
+            },
+            ScalarType::Boolean,
+        ))
+        | Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
+        | Some((
+            ValueOrigin::StorageContent {
+                after: Some(operation),
+                ..
+            },
+            ScalarType::Integer(_),
+        )) => dominates(ProgramPoint::AfterOperation(operation)),
+        _ => false,
+    }
+}
+
+pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Proposition {
+    let (unit, zero) = if conjunction {
+        (Proposition::Truth, Proposition::Falsehood)
+    } else {
+        (Proposition::Falsehood, Proposition::Truth)
+    };
+    if parts.contains(&zero) {
+        return zero;
+    }
+    parts.retain(|part| *part != unit);
+    parts.sort_unstable();
+    parts.dedup();
+    match parts.len() {
+        0 => unit,
+        1 => parts.pop().unwrap_or(unit),
+        _ => {
+            // Arrivals retain this list. Discard storage for projections that
+            // became unit facts or duplicates before publishing its operands.
+            parts.shrink_to_fit();
+            if conjunction {
+                Proposition::Conjunction(parts)
+            } else {
+                Proposition::Disjunction(parts)
+            }
+        }
+    }
+}
+
+/// State what every arrival proves before the alternatives. The prover can
+/// then use a common fact without splitting on how control reached the block.
+pub(super) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
+    let arms = match connective(arrivals, false) {
+        Proposition::Disjunction(arms) if arms.len() >= 2 => arms,
+        predicate => return predicate,
+    };
+    fn conjuncts<'a>(predicate: &'a Proposition, leaves: &mut Vec<&'a Proposition>) {
+        match predicate {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    conjuncts(part, leaves);
+                }
+            }
+            leaf => leaves.push(leaf),
+        }
+    }
+
+    fn residual(predicate: Proposition, common: &[Proposition]) -> Proposition {
+        match predicate {
+            Proposition::Conjunction(parts) => connective(
+                parts.into_iter().map(|p| residual(p, common)).collect(),
+                true,
+            ),
+            leaf if common.binary_search(&leaf).is_ok() => Proposition::Truth,
+            leaf => leaf,
+        }
+    }
+
+    let mut shared = Vec::new();
+    conjuncts(&arms[0], &mut shared);
+    shared.sort_unstable();
+    shared.dedup();
+    let mut leaves = Vec::new();
+    for arm in &arms[1..] {
+        leaves.clear();
+        conjuncts(arm, &mut leaves);
+        leaves.sort_unstable();
+        shared.retain(|leaf| leaves.binary_search(leaf).is_ok());
+        if shared.is_empty() {
+            return Proposition::Disjunction(arms);
+        }
+    }
+    let mut common: Vec<_> = shared.into_iter().cloned().collect();
+    let alternatives = arms.into_iter().map(|arm| residual(arm, &common)).collect();
+    common.push(connective(alternatives, false));
+    connective(common, true)
+}
+
+/// Forget atoms whose values cannot cross this boundary. Both connectives
+/// are monotone: replacing an unavailable atom with `Truth` weakens the
+/// predicate, including inside a disjunction. Dropping a disjunct instead
+/// would strengthen it and incorrectly lose a possible arrival.
+pub(crate) fn project(
+    proposition: &Proposition,
+    atom: &mut impl FnMut(&Proposition) -> Option<Proposition>,
+) -> Proposition {
+    match proposition {
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => connective(
+            parts.iter().map(|part| project(part, atom)).collect(),
+            matches!(proposition, Proposition::Conjunction(_)),
+        ),
+        other => atom(other).unwrap_or(Proposition::Truth),
+    }
+}
+
+/// Rename scalar identities simultaneously within the same machine. Storage
+/// observations keep their full subject and are resolved separately at the
+/// actual arrival point; renaming cannot decide a case or an extent.
+pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)]) -> Proposition {
+    let mut renamed = proposition.clone();
+    renamed.remap_value_ids(|value| {
+        renaming
+            .iter()
+            .find(|(from, _)| *from == value)
+            .map_or(value, |(_, to)| *to)
+    });
+    renamed
+}

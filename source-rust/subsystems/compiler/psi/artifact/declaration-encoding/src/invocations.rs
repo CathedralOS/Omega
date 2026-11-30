@@ -133,6 +133,7 @@ wire_enum! {
         4 => Extent,
         5 => RepresentationView { structural_type: Id, stored_scalar: Optional<Scalar> },
         6 => Referent,
+        7 => AnyElement,
         // Unknown contents are logical obligations, never executable addresses.
         ; refuse ResolvedStructuralPathSegment::UnknownContents =>
             CodecError::MalformedStructuralFoundation(
@@ -173,9 +174,13 @@ mod tests {
             ))
         ));
         assert!(writer.finish().is_empty());
+        assert_eq!(
+            PathSegment::read(&mut Reader::new(&[7])).unwrap(),
+            ResolvedStructuralPathSegment::AnyElement
+        );
         assert!(matches!(
-            PathSegment::read(&mut Reader::new(&[7])),
-            Err(CodecError::InvalidTag("resolved callable storage path", 7))
+            PathSegment::read(&mut Reader::new(&[8])),
+            Err(CodecError::InvalidTag("resolved callable storage path", 8))
         ));
     }
 

@@ -1,11 +1,10 @@
 //! Plan every reachable private native body before physical resource planning begins.
 use crate::driver::compile_body::NativeBodyPlanningError;
-use artifact_lowering::admit_prepared_native_realization;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
-use provider_realization::native_execution::PreparedNativeExecution;
 use std::sync::Arc;
+use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct NativeProgramPlanningRequest<'request, 'contract> {
@@ -266,7 +265,7 @@ impl<'a> PrivateBodyDemand<'a> {
         })
     }
 
-    fn enqueue(&mut self, body: &target_lowering::NativeBodyPlan) -> Result<(), Vec<Diagnostic>> {
+    fn enqueue(&mut self, body: &native_body_plan::NativeBodyPlan) -> Result<(), Vec<Diagnostic>> {
         let psi = body.execution_plan().plan().psi;
         let admission = &body.semantic_facts().admission;
         let callbacks = admission.native_callbacks();
@@ -324,7 +323,7 @@ impl<'a> PrivateBodyDemand<'a> {
 #[cfg(test)]
 pub fn inspect_private_body_demand(
     occurrences: &[TerminalCallbackOccurrenceProposal],
-    bodies: &[&target_lowering::NativeBodyPlan],
+    bodies: &[&native_body_plan::NativeBodyPlan],
 ) -> Result<Vec<usize>, Vec<Diagnostic>> {
     let mut demand = PrivateBodyDemand::new(occurrences)?;
     for body in bodies {
@@ -349,23 +348,29 @@ fn plan_callback_target(
         },
         ..*request.admission
     };
-    let callable = provider_realization::native_execution::prepare_callable(
-        request.proposal,
-        request.execution,
-        artifact,
-        admission.entry,
-    )?;
-    let (input, boundary_coverage) = artifact_lowering::lower_native_callable(
-        callable,
-        request
-            .scalar_applications
-            .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-    )?;
+    let callable =
+        provider_realization::bind(provider_realization::CallableExecutionPreparation {
+            proposal: request.proposal,
+            execution: request.execution,
+            artifact,
+            entry: admission.entry,
+        })?;
+    let (input, boundary_coverage) =
+        artifact_lowering::lower(artifact_lowering::NativeCallableLowering {
+            callable,
+            scalars: request
+                .scalar_applications
+                .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
+        })?;
     let admission = artifact_lowering::NativeAdmissionRequest {
         boundary_application_coverage: Some(&boundary_coverage),
         ..admission
     };
-    let admitted = admit_prepared_native_realization(input, artifact, &admission)?;
+    let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
+        input,
+        artifact,
+        request: &admission,
+    })?;
     plan_callable(
         admitted,
         admission,

@@ -1,0 +1,421 @@
+//! Declaration selection sets, computation dependencies, and constant uses.
+
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct DeclarationSelection {
+    excluded: bool,
+    symbols: Vec<SymbolHandle>,
+}
+
+impl Default for DeclarationSelection {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl DeclarationSelection {
+    pub fn all() -> Self {
+        Self {
+            excluded: true,
+            symbols: Vec::new(),
+        }
+    }
+
+    pub fn contains(&self, symbol: SymbolHandle) -> bool {
+        self.symbols
+            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |symbol| {
+                (symbol.arena_index(), symbol.generation())
+            })
+            .is_ok()
+            != self.excluded
+    }
+
+    /// The exact finite roster, when this filter names declarations instead
+    /// of excluding them. Consumers must not turn an exclusion into roots.
+    pub fn explicit_symbols(&self) -> Option<&[SymbolHandle]> {
+        (!self.excluded).then_some(self.symbols.as_slice())
+    }
+
+    pub fn from_program(program: &TypedTrees) -> Self {
+        Self::from_symbols(collect_program_declarations(program))
+    }
+
+    /// A requested computation also needs the declarations its source uses.
+    /// Derived reports retain custody but do not request another evaluation.
+    /// `dependencies` must be built from `program` as it is now.
+    pub fn from_computation_roots(
+        program: &TypedTrees,
+        dependencies: &ComputationDependencyRows,
+        roots: impl IntoIterator<Item = SymbolHandle>,
+    ) -> Result<Self, &'static str> {
+        let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+        let rows = dependencies.rows();
+        let mut visited = vec![false; rows.len()];
+        let mut pending = roots.into_iter().collect::<Vec<_>>();
+        let mut declarations = Vec::new();
+        while let Some(symbol) = pending.pop() {
+            if !program.symbols.symbols().nodes().is_valid(symbol) {
+                return Err("computation demand contains a stale source declaration");
+            }
+            let symbol = program.refusal_declaration(symbol);
+            if !program.symbols.symbols().nodes().is_valid(symbol) {
+                return Err("computation demand lost its owning declaration");
+            }
+            if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
+                if std::mem::replace(&mut visited[index], true) {
+                    continue;
+                }
+                declarations.push(symbol);
+                pending.extend(
+                    rows[index]
+                        .1
+                        .iter()
+                        .copied()
+                        .filter(|symbol| symbol.is_valid()),
+                );
+            } else {
+                declarations.push(symbol);
+            }
+        }
+        Ok(Self::from_symbols(declarations))
+    }
+
+    pub fn from_symbols(symbols: impl IntoIterator<Item = SymbolHandle>) -> Self {
+        let mut symbols = symbols.into_iter().collect::<Vec<_>>();
+        symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        symbols.dedup();
+        Self {
+            excluded: false,
+            symbols,
+        }
+    }
+
+    pub fn intersect(&self, other: &Self) -> Self {
+        if other.excluded {
+            if self.excluded {
+                let mut result = self.clone();
+                result.symbols.extend(other.symbols.iter().copied());
+                result
+                    .symbols
+                    .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+                result.symbols.dedup();
+                return result;
+            }
+            return other.intersect(self);
+        }
+        let mut result = other.clone();
+        result.symbols.retain(|symbol| self.contains(*symbol));
+        result
+    }
+
+    pub fn excluding(&self, other: &Self) -> Self {
+        if other.excluded {
+            let mut complement = other.clone();
+            complement.excluded = false;
+            return self.intersect(&complement);
+        }
+        if self.excluded {
+            let mut result = self.clone();
+            result.symbols.extend(other.symbols.iter().copied());
+            result
+                .symbols
+                .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+            result.symbols.dedup();
+            result
+        } else {
+            let mut result = self.clone();
+            result.symbols.retain(|symbol| !other.contains(*symbol));
+            result
+        }
+    }
+
+    pub fn include(&mut self, symbol: SymbolHandle) {
+        let position = self
+            .symbols
+            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |symbol| {
+                (symbol.arena_index(), symbol.generation())
+            });
+        match (self.excluded, position) {
+            (false, Err(position)) => self.symbols.insert(position, symbol),
+            (true, Ok(position)) => {
+                self.symbols.remove(position);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn collect_selected_program_references(
+    program: &TypedTrees,
+    selection: &DeclarationSelection,
+) -> ProgramReferences {
+    collect_program_references_with_roles(program, selection, None)
+}
+
+/// Source and inferred types used by these declarations, before publication
+/// also associates every selected representation with its semantic data.
+pub fn selected_storage_type_references(
+    program: &TypedTrees,
+    selection: &DeclarationSelection,
+) -> Vec<TypeReferenceHandle> {
+    collect_program_references_from(
+        program,
+        ReferenceCollector {
+            selection: selection.clone(),
+            skip_published_data_layouts: true,
+            ..Default::default()
+        },
+    )
+    .type_references
+}
+
+#[derive(Default)]
+pub(super) struct ComputationDependencies {
+    rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    owner: SymbolHandle,
+    pub(super) current: ReferenceCollector,
+    described_types: Vec<TypeReferenceHandle>,
+}
+
+impl ComputationDependencies {
+    pub(super) fn finish(&mut self) {
+        let references = std::mem::take(&mut self.current);
+        if !self.owner.is_valid() {
+            return;
+        }
+        self.described_types.clear();
+        let mut described: Vec<_> = references
+            .descriptor_symbols
+            .difference(&references.symbols)
+            .copied()
+            .collect();
+        if !described.is_empty() {
+            described.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+            self.descriptions_only.push((self.owner, described));
+        }
+        let mut dependencies: Vec<_> = references
+            .symbols
+            .into_iter()
+            .chain(references.descriptor_symbols)
+            .collect();
+        dependencies.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        dependencies.dedup();
+        self.rows.push((self.owner, dependencies));
+    }
+}
+
+impl Extend<SymbolHandle> for ComputationDependencies {
+    fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+        self.current.extend(symbols);
+    }
+}
+
+impl TypedReferences for ComputationDependencies {
+    fn described_type(
+        &mut self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+        declaration: SymbolHandle,
+    ) {
+        if !reference.is_valid() {
+            return;
+        }
+        // A type head can occur both as a declaration operand and as a real
+        // dependency in the same body. Visiting the former cannot consume
+        // the latter's ordinary type-reference visit.
+        let head = match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
+            TypeReferenceNode::Generic { base_symbol, .. } => Some(*base_symbol),
+            _ => None,
+        };
+        if head == Some(declaration) {
+            if let Err(index) = self
+                .described_types
+                .binary_search_by_key(&(reference.arena_index(), reference.generation()), |item| {
+                    (item.arena_index(), item.generation())
+                })
+            {
+                self.described_types.insert(index, reference);
+                visit_type_reference_with_described_head(program, self, reference, head);
+            }
+        } else {
+            visit_type_reference(program, self, reference);
+        }
+    }
+    fn call_operand(
+        &mut self,
+        program: &TypedTrees,
+        call: StaticArgumentCall<'_>,
+        operand: ExpressionHandle,
+    ) {
+        if crate::source_state::reflection::construction::declaration_query_argument_role(
+            program, call,
+        ) == StaticArgumentRole::DeclarationDescription
+            && let Ok(selected) = program.declaration_operand_from_expression(operand)
+        {
+            // The path supplies declaration authority. Any computation in its
+            // applied arguments still goes through the ordinary type visitor.
+            if let Some(path) = program.expression_table.name_path_node(operand) {
+                for &symbol in program
+                    .expression_table
+                    .name_path_member_symbols(path.member_symbols)
+                {
+                    self.declaration_description_dependency(symbol);
+                }
+                self.declaration_description_dependency(path.head_symbol);
+            }
+            visit_described_argument(program, self, &selected);
+        } else {
+            visit_expression(program, self, operand);
+        }
+    }
+    fn derived_declaration_references(&self) -> bool {
+        false
+    }
+    fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+        self.finish();
+        self.owner = symbol;
+        true
+    }
+
+    fn declaration_description_dependency(&mut self, symbol: SymbolHandle) {
+        self.current.declaration_description_dependency(symbol);
+    }
+
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        self.current.expression(expression)
+    }
+
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        self.current.type_reference(reference)
+    }
+
+    fn proof_fact(&mut self, fact: arena::Handle<ProofFact>) -> bool {
+        self.current.proof_fact(fact)
+    }
+
+    fn mathematical_type(&mut self, ty: MathematicalTypeHandle) -> bool {
+        self.current.mathematical_type(ty)
+    }
+}
+
+/// Each declaration's source computation dependencies in one program, sorted
+/// by declaration. Building the rows visits the whole program, so a caller
+/// that asks several closure questions of one unchanged program builds them
+/// once and passes them to each question.
+///
+/// Actual source computation dependencies omit derived receipt/provenance
+/// ownership edges. Those edges keep source custody alive but do not request
+/// evaluating the owner again.
+pub struct ComputationDependencyRows {
+    rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+}
+
+impl ComputationDependencyRows {
+    pub fn of(program: &TypedTrees) -> Self {
+        let mut declarations = ComputationDependencies::default();
+        visit_program(program, &mut declarations);
+        declarations.finish();
+        let mut rows = declarations.rows;
+        rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        let mut descriptions_only = declarations.descriptions_only;
+        descriptions_only
+            .sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        Self {
+            rows,
+            descriptions_only,
+        }
+    }
+
+    /// Runtime and compile-time computations do not execute a declaration just by describing it.
+    pub fn described_dependencies(&self, owner: SymbolHandle) -> &[SymbolHandle] {
+        self.descriptions_only
+            .binary_search_by_key(&(owner.arena_index(), owner.generation()), |(symbol, _)| {
+                (symbol.arena_index(), symbol.generation())
+            })
+            .map(|i| self.descriptions_only[i].1.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// One row per visited declaration, sorted by declaration.
+    pub fn rows(&self) -> &[(SymbolHandle, Vec<SymbolHandle>)] {
+        &self.rows
+    }
+}
+
+/// One place where a visited declaration names a constant. `expression` is
+/// invalid when the name sits in a type position rather than an expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstantUse {
+    pub constant: SymbolHandle,
+    pub expression: ExpressionHandle,
+}
+
+/// Collects the places where chosen declarations name chosen constants.
+///
+/// Two readers ask this. Build-time evaluation asks which declaration reads
+/// a constant no stage evaluated; a Build admission asks whether the
+/// declarations of its accepted module read any constant at all. Both walk
+/// declarations with the ordinary reference visitor, so a constant reached
+/// through a type position or a static argument counts like one named in a
+/// body.
+pub struct ConstantUses<Include> {
+    /// The constants looked for, sorted by `constant_key`.
+    constants: Vec<SymbolHandle>,
+    /// Whether a declaration's own references are uses.
+    include: Include,
+    expression: ExpressionHandle,
+    uses: Vec<ConstantUse>,
+}
+
+pub(super) fn constant_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+impl<Include: FnMut(SymbolHandle) -> bool> ConstantUses<Include> {
+    pub fn new(mut constants: Vec<SymbolHandle>, include: Include) -> Self {
+        constants.sort_unstable_by_key(|symbol| constant_key(*symbol));
+        Self {
+            constants,
+            include,
+            expression: ExpressionHandle::invalid(),
+            uses: Vec::new(),
+        }
+    }
+
+    /// The uses in source visiting order, one per naming occurrence.
+    pub fn into_uses(self) -> Vec<ConstantUse> {
+        self.uses
+    }
+}
+
+impl<Include> Extend<SymbolHandle> for ConstantUses<Include> {
+    fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: Symbols) {
+        for symbol in symbols {
+            if self
+                .constants
+                .binary_search_by_key(&constant_key(symbol), |constant| constant_key(*constant))
+                .is_ok()
+            {
+                self.uses.push(ConstantUse {
+                    constant: symbol,
+                    expression: self.expression,
+                });
+            }
+        }
+    }
+}
+
+impl<Include: FnMut(SymbolHandle) -> bool> TypedReferences for ConstantUses<Include> {
+    fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+        self.expression = ExpressionHandle::invalid();
+        (self.include)(symbol)
+    }
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        self.expression = expression;
+        true
+    }
+}

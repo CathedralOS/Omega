@@ -43,9 +43,9 @@ public X86DataSegmentControl satisfies DataSegmentControl {
 // FS/GS bases across the group and consumes the MOV SS shadow before returning.
 boundary machine reload_data_segments<const Entries: u64>(
     gdt: @mutable [u64; Entries], selector: u16, scratch: @mutable [u8; 10]
-) -> u8 reaches |assembly|::MachineControl;
-boundary machine read_data_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_extra_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_stack_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_fs_selector() -> u16 reaches |assembly|::MachineControl;
-boundary machine read_gs_selector() -> u16 reaches |assembly|::MachineControl;
+) -> u8 reaches |assembly|::MachineControl crashes none;
+boundary machine read_data_selector() -> u16 reaches |assembly|::MachineControl crashes none;
+boundary machine read_extra_selector() -> u16 reaches |assembly|::MachineControl crashes none;
+boundary machine read_stack_selector() -> u16 reaches |assembly|::MachineControl crashes none;
+boundary machine read_fs_selector() -> u16 reaches |assembly|::MachineControl crashes none;
+boundary machine read_gs_selector() -> u16 reaches |assembly|::MachineControl crashes none;

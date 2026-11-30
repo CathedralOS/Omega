@@ -180,9 +180,20 @@ pub(super) fn prepare_registrar(
         application,
         &method_arguments,
     )?;
+    let caller_is_open = program
+        .machine_by_own_or_state_symbol(caller)
+        .is_some_and(|machine| {
+            let parent = program.symbols.get(machine.symbol).parent;
+            !machine.type_parameters.is_empty()
+                || (parent.is_valid()
+                    && program
+                        .conformance_by_symbol(parent)
+                        .is_some_and(|conformance| !conformance.type_parameters.is_empty()))
+        });
     let selected = match closed {
         Some(closed) => closed,
         None if !needs_closed && method_arguments.is_empty() => target,
+        None if request.prepared.is_none() && caller_is_open => return Ok(()),
         None => {
             return Err(unserved(
                 "interrupt registrar still has an open requirement operand",

@@ -48,7 +48,9 @@ pub(crate) fn local_slot_is_place_storage(
         | LocalStorageSlotId::InvocationArgument { .. }
         | LocalStorageSlotId::InvocationResult { .. }
         | LocalStorageSlotId::BoundaryResult { .. }
-        | LocalStorageSlotId::Inlined { .. } => false,
+        | LocalStorageSlotId::Inlined { .. }
+        | LocalStorageSlotId::WideScalar { .. }
+        | LocalStorageSlotId::WideScratch { .. } => false,
     }
 }
 pub(crate) fn extent_intersects(

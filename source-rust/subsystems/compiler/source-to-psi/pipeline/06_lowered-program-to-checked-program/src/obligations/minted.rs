@@ -1266,9 +1266,24 @@ pub(crate) fn follow_the_lowered_form(
             };
             minted.owed(kind, before, concerns)?;
         }
-        // Every argument-passing edge owes its destination's predicate at
+        // Every argument-passing edge (and every non-dispatch edge entering a
+        // declared scalar block invariant) owes its destination's predicate at
         // the edge, where the proof can see the selected incoming values.
-        for (edge, _) in block.terminator.successors_with_runtime_arguments() {
+        let is_dispatch = matches!(block.terminator, Terminator::StructuralCase { .. });
+        for (edge, target) in block.terminator.successor_edges() {
+            let has_runtime_args = block
+                .terminator
+                .successors_with_runtime_arguments()
+                .any(|(arg_edge, _)| arg_edge == edge);
+            let has_invariant = !is_dispatch
+                && module
+                    .proofs
+                    .scalar_block_invariants
+                    .iter()
+                    .any(|invariant| invariant.machine == lowered.id && invariant.header == target);
+            if !has_runtime_args && !has_invariant {
+                continue;
+            }
             let kind = ObligationKind::ArrivalInvariant { edge };
             minted.owed(kind, ProgramPoint::Edge(edge), concerns)?;
         }

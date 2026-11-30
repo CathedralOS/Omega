@@ -1,0 +1,749 @@
+/*
+Evidence seals: the canonical bytes and fingerprint of one obligation's
+accepted evidence, so a later stage can check that a fact it uses came with a
+certificate the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
+rule 2).
+
+A seal holds the obligation's identity, its goal, the hypotheses passed to
+the kernel and the certificate, and a SHA-256 fingerprint over their canonical
+encoding. Anyone holding the seal can recompute the fingerprint; a seal whose
+parts were changed after sealing no longer matches it.
+
+The canonical Psi publication section carries an optional, separately versioned
+evidence record alongside the semantic module. Decoding checks their canonical shape and fingerprints; it grants no
+truth, execution authority or producer trust and does not replay the proof
+kernel. Receiving owners separately authorize the artifact and attach evidence
+to its exact module, execution sites and goals.
+*/
+
+#[cfg(test)]
+use semantic_vocabulary::OperationId;
+use semantic_vocabulary::{
+    MachineId, ObligationId, PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId,
+};
+use terminal_psi::{CertificateEnvelope, ExecutionSite};
+
+use crate::CodecError;
+use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
+use crate::wire_fields::Field;
+use crate::wire_fields::wire::{bounded_count, decode_canonical};
+
+const DOMAIN: &[u8] = b"psi-obligation-evidence-fingerprint\0";
+
+/// One accepted obligation's evidence and its fingerprint.
+///
+/// Separate from the semantic module's bytes. An optional companion record
+/// preserves it for later attachment to the exact authorized artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObligationEvidenceSeal {
+    pub machine: MachineId,
+    pub obligation: ObligationId,
+    pub goal: Proposition,
+    /// The kernel's assumptions, in the order the certificate cites them.
+    pub assumptions: Vec<Proposition>,
+    /// The kernel's semantic axioms, in the order the certificate cites them.
+    pub axioms: Vec<Proposition>,
+    pub certificate: CertificateEnvelope,
+    pub fingerprint: [u8; 32],
+}
+
+impl ObligationEvidenceSeal {
+    /// Seals accepted evidence, computing its fingerprint.
+    pub fn seal(
+        machine: MachineId,
+        obligation: ObligationId,
+        goal: Proposition,
+        assumptions: Vec<Proposition>,
+        axioms: Vec<Proposition>,
+        certificate: CertificateEnvelope,
+    ) -> Result<Self, CodecError> {
+        let mut seal = Self {
+            machine,
+            obligation,
+            goal,
+            assumptions,
+            axioms,
+            certificate,
+            fingerprint: [0; 32],
+        };
+        seal.fingerprint = seal.recompute()?;
+        Ok(seal)
+    }
+
+    /// The fingerprint of the seal's parts as they are now.
+    pub fn recompute(&self) -> Result<[u8; 32], CodecError> {
+        let mut writer = Writer::default();
+        write_operation_evidence_seal_parts(&mut writer, self)?;
+        let bytes = writer.finish();
+        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+        let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        digest.raw(&length.to_le_bytes());
+        digest.raw(&bytes);
+        Ok(digest.finish())
+    }
+
+    /// Whether the stored fingerprint is the fingerprint of the stored parts.
+    pub fn intact(&self) -> Result<bool, CodecError> {
+        Ok(self.recompute()? == self.fingerprint)
+    }
+}
+
+/// The seals produced beside one in-memory module, bound to that module's
+/// identity. A consumer attaches them only to the module they name, so seals
+/// from an earlier build never reach a different module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceSeals {
+    pub module: crate::TerminalPsiIdentity,
+    pub seals: Vec<ObligationEvidenceSeal>,
+}
+
+impl EvidenceSeals {
+    pub fn for_module(
+        module: &terminal_psi::TerminalModule,
+        seals: Vec<ObligationEvidenceSeal>,
+    ) -> Result<Self, CodecError> {
+        Ok(Self {
+            module: crate::terminal_psi_identity(module)?,
+            seals,
+        })
+    }
+}
+
+const OPERATION_EVIDENCE_MAGIC: &[u8; 8] = b"PSIOEVD\0";
+const OPERATION_EVIDENCE_FORMAT_MARKER: u16 = 1;
+
+fn write_operation_evidence_seal_parts(
+    writer: &mut Writer,
+    seal: &ObligationEvidenceSeal,
+) -> Result<(), CodecError> {
+    writer.id(seal.machine);
+    writer.id(seal.obligation);
+    encode_proposition(writer, &seal.goal)?;
+    for list in [&seal.assumptions, &seal.axioms] {
+        writer.len("evidence hypotheses", list.len())?;
+        for proposition in list {
+            encode_proposition(writer, proposition)?;
+        }
+    }
+    Certificate::write(writer, &seal.certificate)
+}
+
+/// Encodes operation evidence as a separate companion to the semantic module.
+/// The fingerprints bind recorded parts; they grant no truth or execution
+/// authority. This record does not change the semantic module's bytes.
+pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
+    let encode_and_verify = |seal: &ObligationEvidenceSeal| -> Result<Vec<u8>, CodecError> {
+        let mut local = Writer::default();
+        write_operation_evidence_seal_parts(&mut local, seal)?;
+        let mut bytes = local.finish();
+        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+        let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+        digest.raw(&length.to_le_bytes());
+        digest.raw(&bytes);
+        if digest.finish() != seal.fingerprint {
+            return Err(CodecError::MalformedMathematicalCertificate(
+                "operation evidence seal fingerprint mismatch",
+            ));
+        }
+        bytes.extend_from_slice(&seal.fingerprint);
+        Ok(bytes)
+    };
+    let encoded_seals: Vec<Vec<u8>> =
+        if worker_budget::current_workers() > 1 && evidence.seals.len() >= 16 {
+            use rayon::prelude::*;
+            evidence
+                .seals
+                .par_iter()
+                .map(encode_and_verify)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            evidence
+                .seals
+                .iter()
+                .map(encode_and_verify)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let total_payload: usize = encoded_seals.iter().map(Vec::len).sum();
+    let mut writer = Writer::default();
+    writer.reserve(total_payload.saturating_add(64));
+    writer.bytes(OPERATION_EVIDENCE_MAGIC);
+    writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
+    writer.u16(evidence.module.vocabulary_marker.get());
+    writer.bytes(evidence.module.program_fingerprint.as_bytes());
+    writer.len("operation evidence seals", evidence.seals.len())?;
+    for chunk in &encoded_seals {
+        writer.bytes(chunk);
+    }
+    Ok(writer.finish())
+}
+
+/// Decodes canonical companion data and checks its recorded fingerprints.
+/// Receipt does not require proof-kernel replay (`wiki/spec/terminal-psi/product.md`,
+/// "Publication and separate consumption") and does not authorize the artifact.
+/// The receiving owner must separately authorize that artifact and validate
+/// the seals against its exact module, execution sites and goals.
+pub fn decode_operation_evidence(bytes: &[u8]) -> Result<EvidenceSeals, CodecError> {
+    decode_canonical(
+        bytes,
+        |reader| {
+            if reader.take(OPERATION_EVIDENCE_MAGIC.len())? != OPERATION_EVIDENCE_MAGIC {
+                return Err(CodecError::InvalidMagic);
+            }
+            let marker = reader.u16()?;
+            if marker != OPERATION_EVIDENCE_FORMAT_MARKER {
+                return Err(CodecError::UnsupportedFormatMarker(marker));
+            }
+            let marker = reader.u16()?;
+            let vocabulary_marker = terminal_psi::VocabularyMarker::new(marker)
+                .ok_or(CodecError::UnsupportedVocabularyMarker(marker))?;
+            let module = crate::TerminalPsiIdentity {
+                vocabulary_marker,
+                program_fingerprint: crate::SemanticFingerprint::from_bytes(reader.array()?),
+            };
+            // Each row has two u64 identities and a 32-byte fingerprint, before
+            // any goal, hypotheses or certificate bytes. Bound allocation by
+            // that minimum, just as the shared term-table decoder does.
+            let count = bounded_count(reader, 8 + 8 + 32)?;
+            let mut seals = Vec::with_capacity(count);
+            for _ in 0..count {
+                seals.push(ObligationEvidenceSeal {
+                    machine: reader.id("operation evidence machine")?,
+                    obligation: reader.id("operation evidence obligation")?,
+                    goal: decode_proposition(reader)?,
+                    assumptions: read_operation_evidence_hypotheses(reader)?,
+                    axioms: read_operation_evidence_hypotheses(reader)?,
+                    certificate: Certificate::read(reader)?,
+                    fingerprint: reader.array()?,
+                });
+            }
+            let evidence = EvidenceSeals { module, seals };
+            Ok(evidence)
+        },
+        encode_operation_evidence,
+    )
+}
+
+fn read_operation_evidence_hypotheses(
+    reader: &mut Reader<'_>,
+) -> Result<Vec<Proposition>, CodecError> {
+    // A proposition has at least its u32 term count and one row tag.
+    let count = bounded_count(reader, 5)?;
+    (0..count).map(|_| decode_proposition(reader)).collect()
+}
+
+/// Why in-memory evidence cannot be attached to the requested module or scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvidenceSealValidationError {
+    Codec(CodecError),
+    ModuleIdentityMismatch,
+    UnknownSelectedMachine(MachineId),
+    DuplicateSeal {
+        machine: MachineId,
+        obligation: ObligationId,
+    },
+    /// No unique execution site owns this seal's obligation.
+    UnownedSeal {
+        machine: MachineId,
+        obligation: ObligationId,
+    },
+    SealMismatch {
+        machine: MachineId,
+        site: ExecutionSite,
+        obligation: ObligationId,
+    },
+}
+
+impl std::fmt::Display for EvidenceSealValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "cannot attach obligation evidence: {self:?}")
+    }
+}
+
+impl std::error::Error for EvidenceSealValidationError {}
+
+impl From<CodecError> for EvidenceSealValidationError {
+    fn from(error: CodecError) -> Self {
+        Self::Codec(error)
+    }
+}
+
+impl EvidenceSeals {
+    /// Validates the complete bundle before selecting one native machine scope.
+    /// Dormant evidence must be valid too: filtering cannot hide a damaged,
+    /// duplicated or foreign seal. Projection preserves the original module
+    /// identity and all retained seal coordinates and fingerprints.
+    pub fn project_for_machines(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        selected: &[MachineId],
+    ) -> Result<Self, EvidenceSealValidationError> {
+        if self.module != crate::terminal_psi_identity(module)? {
+            return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
+        }
+        EvidenceSealValidator::new(module, &self.seals).validate_all()?;
+        let mut available = module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .collect::<Vec<_>>();
+        available.sort_unstable();
+        for &machine in selected {
+            if available.binary_search(&machine).is_err() {
+                return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
+            }
+        }
+        let mut selected = selected.to_vec();
+        selected.sort_unstable();
+        selected.dedup();
+        Ok(Self {
+            module: self.module,
+            seals: self
+                .seals
+                .iter()
+                .filter(|seal| selected.binary_search(&seal.machine).is_ok())
+                .cloned()
+                .collect(),
+        })
+    }
+}
+
+struct ExecutionEvidenceGoal {
+    site: ExecutionSite,
+    obligation: ObligationId,
+    proposition: Option<Proposition>,
+}
+
+fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Option<&T> {
+    let position = rows.partition_point(|row| key(row) < id);
+    let row = rows.get(position)?;
+    (key(row) == id && rows.get(position + 1).is_none_or(|next| key(next) != id)).then_some(row)
+}
+
+// Evidence queries share one sorted declaration roster across machines. Each
+// view resolves only its result and element before checking their relation.
+fn structural_types_by_id<'types, 'index>(
+    types: &'types [terminal_psi::StructuralTypeDeclaration],
+    index: &'index mut Option<Vec<&'types terminal_psi::StructuralTypeDeclaration>>,
+) -> &'index [&'types terminal_psi::StructuralTypeDeclaration] {
+    index.get_or_insert_with(|| {
+        let mut rows = types.iter().collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|row| row.id);
+        rows
+    })
+}
+
+fn machine_place_types(
+    machine: &terminal_psi::TerminalMachine,
+) -> Vec<(PlaceId, Option<StructuralTypeId>)> {
+    let mut parameters = machine
+        .structural_parameters
+        .iter()
+        .map(|parameter| {
+            (
+                parameter.place,
+                StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+                Some(parameter.structural_type),
+            )
+        })
+        .collect::<Vec<_>>();
+    for block in &machine.blocks {
+        parameters.extend(block.structural_parameters.iter().enumerate().map(
+            |(position, parameter)| {
+                (
+                    parameter.place,
+                    StructuralPlaceKind::BlockParameter {
+                        block: block.id,
+                        position: parameter.position,
+                    },
+                    (usize::try_from(parameter.position).ok() == Some(position))
+                        .then_some(parameter.structural_type),
+                )
+            },
+        ));
+    }
+    parameters.sort_unstable_by_key(|(place, _, _)| *place);
+    let mut places = machine
+        .structural_places
+        .iter()
+        .map(|place| {
+            let declaration = match place.kind {
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::BlockParameter { .. } => {
+                    unique_by_id(&parameters, place.id, |(id, _, _)| *id)
+                        .filter(|(_, kind, _)| *kind == place.kind)
+                        .and_then(|(_, _, ty)| *ty)
+                }
+                StructuralPlaceKind::Result => machine
+                    .result
+                    .structural()
+                    .filter(|result| result.place == place.id)
+                    .map(|result| result.structural_type),
+                _ => place.kind.produced_structural_type(),
+            };
+            (place.id, declaration)
+        })
+        .collect::<Vec<_>>();
+    places.sort_unstable_by_key(|(place, _)| *place);
+    places
+}
+
+struct MachineEvidenceGoals<'module> {
+    machine: &'module terminal_psi::TerminalMachine,
+    sites: Vec<ExecutionSite>,
+    goals: Vec<ExecutionEvidenceGoal>,
+}
+
+impl<'module> MachineEvidenceGoals<'module> {
+    fn new(
+        machine: &'module terminal_psi::TerminalMachine,
+        structural_types: &'module [terminal_psi::StructuralTypeDeclaration],
+        scalar_applications: &'module terminal_psi::ScalarApplications,
+        indexed_types: &mut Option<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+    ) -> Self {
+        let types = terminal_semantics::SortedValueTypes::new(
+            crate::foundation_validation::values(machine)
+                .map(|value| (value.id, value.scalar_type))
+                .collect(),
+        );
+        let mut sites = Vec::new();
+        let mut goals = Vec::new();
+        let mut places = None;
+        for operation in machine.operations() {
+            let site = ExecutionSite::Operation(operation.id);
+            sites.push(site);
+            if let Some(types) = &types
+                && let Ok(Some((obligation, proposition))) =
+                    terminal_semantics::operation_safety_goal(operation, types)
+            {
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation,
+                    proposition: Some(proposition),
+                });
+            }
+            // A shared whole-representation view owns its converted-count
+            // goal, which needs the source collection's element layout and an
+            // authenticated u64 count measurement.
+            if let terminal_psi::OperationKind::EstablishElementView {
+                source,
+                element,
+                region:
+                    region @ terminal_psi::ElementViewRegion::WholeRepresentation {
+                        source_length,
+                        obligation,
+                    },
+                ..
+            } = &operation.kind
+            {
+                let proposition = (|| {
+                    use terminal_semantics::ValueTypes;
+                    let count = semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(
+                            semantic_vocabulary::IntegerSign::Unsigned,
+                            64,
+                        )
+                        .ok()?,
+                    );
+                    if types.as_ref()?.value_type(*source_length) != Some(count) {
+                        return None;
+                    }
+                    let declarations = structural_types_by_id(structural_types, indexed_types);
+                    let result = operation.result.as_structural()?;
+                    let result_type =
+                        *unique_by_id(declarations, result.structural_type, |row| row.id)?;
+                    let element_type = *unique_by_id(declarations, *element, |row| row.id)?;
+                    terminal_semantics::collection_backing(
+                        [result_type, element_type].into_iter(),
+                        result_type.id,
+                        element_type.id,
+                    )?;
+                    let places = places.get_or_insert_with(|| machine_place_types(machine));
+                    let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
+                    let collection = terminal_semantics::runtime_structural_path_tip(
+                        structural_types.iter(),
+                        root,
+                        &source.path,
+                    )?;
+                    terminal_semantics::whole_representation_region_goal(
+                        structural_types.iter(),
+                        &collection.shape,
+                        *element,
+                        *region,
+                        source.access,
+                    )
+                })();
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation: *obligation,
+                    proposition,
+                });
+            }
+        }
+        sites.extend(
+            machine
+                .blocks
+                .iter()
+                .map(|block| ExecutionSite::Block(block.id)),
+        );
+        // These reads execute at their owner's exact point. In particular a
+        // discriminator is read once before selecting any outgoing case edge.
+        let projections =
+            machine
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .flat_map(move |(position, operation)| {
+                            operation.kind.structural_projections().into_iter().map(
+                                move |projection| {
+                                    (
+                                        ExecutionSite::Operation(operation.id),
+                                        &block.operations[..position],
+                                        projection,
+                                    )
+                                },
+                            )
+                        })
+                })
+                .chain(machine.blocks.iter().flat_map(|block| {
+                    block
+                        .terminator
+                        .storage_uses()
+                        .into_iter()
+                        .map(move |projection| {
+                            (
+                                ExecutionSite::Block(block.id),
+                                block.operations.as_slice(),
+                                projection,
+                            )
+                        })
+                }));
+        for (site, preceding, projection) in projections {
+            let mut indices = projection
+                .path
+                .iter()
+                .filter_map(terminal_psi::StructuralPathSegment::runtime_index)
+                .peekable();
+            if indices.peek().is_none() {
+                continue;
+            }
+            let first = goals.len();
+            let places = places.get_or_insert_with(|| machine_place_types(machine));
+            let root =
+                unique_by_id(places, projection.root, |(place, _)| *place).and_then(|(_, ty)| *ty);
+            let valid = root.zip(types.as_ref()).is_some_and(|(root, types)| {
+                let indexed_types = structural_types_by_id(structural_types, indexed_types);
+                terminal_semantics::visit_runtime_index_goals(
+                    structural_types.iter(),
+                    |id| unique_by_id(indexed_types, id, |row| row.id).copied(),
+                    root,
+                    projection.path,
+                    types,
+                    |application| {
+                        scalar_applications
+                            .declaration(application)
+                            .and_then(|declaration| declaration.scalar_type())
+                    },
+                    |prefix| {
+                        terminal_semantics::preceding_collection_length(
+                            preceding,
+                            projection.root,
+                            prefix,
+                            terminal_semantics::runtime_structural_field(
+                                structural_types.iter(),
+                                root,
+                                prefix,
+                            )
+                            .map(|field| field.id),
+                        )
+                    },
+                    |obligation, proposition| {
+                        goals.push(ExecutionEvidenceGoal {
+                            site,
+                            obligation,
+                            proposition: Some(proposition),
+                        })
+                    },
+                )
+                .is_ok()
+            });
+            if !valid {
+                // A malformed path cannot corroborate a seal or disappear
+                // as a competing owner of the same obligation.
+                goals.truncate(first);
+                goals.extend(indices.map(|(_, obligation)| ExecutionEvidenceGoal {
+                    site,
+                    obligation,
+                    proposition: None,
+                }));
+            }
+        }
+        sites.sort_unstable();
+        goals.sort_unstable_by_key(|row| row.obligation);
+        Self {
+            machine,
+            sites,
+            goals,
+        }
+    }
+
+    fn names_one_site(&self, site: ExecutionSite) -> bool {
+        unique_by_id(&self.sites, site, |site| *site).is_some()
+    }
+
+    fn obligation(&self, obligation: ObligationId) -> Option<&ExecutionEvidenceGoal> {
+        unique_by_id(&self.goals, obligation, |row| row.obligation)
+    }
+}
+
+/// Borrows seals and their original semantic module. Goal reconstruction is
+/// shared by whole-bundle projection and receiving operation-fact attachment.
+/// This checks correspondence and fingerprints, never kernel derivations.
+///
+/// Construction indexes the operation goals once per machine with evidence. A
+/// receiver may validate only its consumed seals and retain its own unmatched
+/// seal refusal; projection must call `validate_all` before dropping any row.
+pub struct EvidenceSealValidator<'module, 'seals> {
+    seals: &'seals [ObligationEvidenceSeal],
+    order: Vec<usize>,
+    machines: Vec<MachineEvidenceGoals<'module>>,
+}
+
+impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
+    pub fn new(
+        module: &'module terminal_psi::TerminalModule,
+        seals: &'seals [ObligationEvidenceSeal],
+    ) -> Self {
+        let mut order = (0..seals.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&position| {
+            let seal = &seals[position];
+            (seal.machine, seal.obligation, position)
+        });
+        let mut selected = order
+            .iter()
+            .map(|&position| seals[position].machine)
+            .collect::<Vec<_>>();
+        selected.dedup();
+        let mut indexed_types = None;
+        let mut machines = module
+            .machines
+            .iter()
+            .filter(|machine| selected.binary_search(&machine.id).is_ok())
+            .map(|machine| {
+                MachineEvidenceGoals::new(
+                    machine,
+                    &module.types.structural_types,
+                    &module.scalars.scalar_applications,
+                    &mut indexed_types,
+                )
+            })
+            .collect::<Vec<_>>();
+        machines.sort_unstable_by_key(|row| row.machine.id);
+        Self {
+            seals,
+            order,
+            machines,
+        }
+    }
+
+    fn machine(&self, machine: MachineId) -> Option<&MachineEvidenceGoals<'module>> {
+        let position = self
+            .machines
+            .partition_point(|row| row.machine.id < machine);
+        let found = self.machines.get(position)?;
+        (found.machine.id == machine
+            && self
+                .machines
+                .get(position + 1)
+                .is_none_or(|next| next.machine.id != machine))
+        .then_some(found)
+    }
+
+    pub fn validate_all(&self) -> Result<(), EvidenceSealValidationError> {
+        for pair in self.order.windows(2) {
+            let first = &self.seals[pair[0]];
+            let second = &self.seals[pair[1]];
+            if (first.machine, first.obligation) == (second.machine, second.obligation) {
+                return Err(EvidenceSealValidationError::DuplicateSeal {
+                    machine: first.machine,
+                    obligation: first.obligation,
+                });
+            }
+        }
+        for (position, seal) in self.seals.iter().enumerate() {
+            let site = self
+                .machine(seal.machine)
+                .and_then(|machine| machine.obligation(seal.obligation))
+                .map(|goal| goal.site)
+                .ok_or(EvidenceSealValidationError::UnownedSeal {
+                    machine: seal.machine,
+                    obligation: seal.obligation,
+                })?;
+            self.validate_at(position, site)?;
+        }
+        Ok(())
+    }
+
+    /// Returns the original seal index and fingerprint, or absence when this
+    /// operation has no seal. The caller still accounts for every consumed
+    /// seal, so a duplicate or otherwise unconsumed row cannot disappear.
+    pub fn fingerprint(
+        &self,
+        machine: MachineId,
+        site: impl Into<ExecutionSite>,
+        obligation: ObligationId,
+    ) -> Result<Option<(usize, [u8; 32])>, EvidenceSealValidationError> {
+        let site = site.into();
+        let coordinate = (machine, obligation);
+        let ordered = self.order.partition_point(|&position| {
+            let seal = &self.seals[position];
+            (seal.machine, seal.obligation) < coordinate
+        });
+        let Some(&position) = self.order.get(ordered) else {
+            return Ok(None);
+        };
+        let seal = &self.seals[position];
+        if (seal.machine, seal.obligation) != coordinate {
+            return Ok(None);
+        }
+        self.validate_at(position, site)
+            .map(|fingerprint| Some((position, fingerprint)))
+    }
+
+    fn validate_at(
+        &self,
+        position: usize,
+        site: ExecutionSite,
+    ) -> Result<[u8; 32], EvidenceSealValidationError> {
+        let seal = &self.seals[position];
+        let mismatch = || EvidenceSealValidationError::SealMismatch {
+            machine: seal.machine,
+            site,
+            obligation: seal.obligation,
+        };
+        let machine = self.machine(seal.machine).ok_or_else(mismatch)?;
+        let goal = machine.obligation(seal.obligation).ok_or_else(mismatch)?;
+        if goal.site != site
+            || !machine.names_one_site(site)
+            || goal.proposition.as_ref() != Some(&seal.goal)
+            || !seal.intact()?
+        {
+            return Err(mismatch());
+        }
+        Ok(seal.fingerprint)
+    }
+}
+
+pub(crate) use psi_callable_encoding::certificates::Certificate;
+pub use psi_callable_encoding::certificates::canonical_certificate_bytes;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod projection_tests;

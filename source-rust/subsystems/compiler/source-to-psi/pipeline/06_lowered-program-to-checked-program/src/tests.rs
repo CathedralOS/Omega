@@ -23,112 +23,23 @@ use terminal_check_tables::{Checked, ProgramPoint, RefusalReason};
 use crate::{Discharge, Discharged, Evidence, RouteVerdict, UnprovedObligation, discharge, judge};
 use terminal_check_tables::{Construct, Refusal, UnprovedCause};
 
-mod address_bounds;
-mod affine_summaries;
-mod applications;
-mod arithmetic_policies;
-mod array_lengths;
-mod arrays;
-mod atomic_wake;
-mod borrowed_restoration;
-mod boundary_calls;
-mod boxed;
-mod branch_warnings;
-mod build_purpose;
-mod byte_domains;
-mod byte_view_elements;
-mod call_claims;
-mod callable_contracts;
-mod calling_policies;
-mod case_payloads;
-mod ceilings;
-mod clause_terms;
-mod collection_members;
-mod compiler_primitive_headers;
-mod connected_facts;
-mod content_guarantees;
-mod contract_formation;
-mod data_indexed_family;
-mod empty_records;
-mod entry_inputs;
-mod entryless;
-mod erased_fields;
-mod every_refusal;
-mod floats;
-mod for_every;
-mod fuel_recursion;
-mod generic_machine;
-mod guard_contradiction;
-mod handoffs;
-mod hosted_primitives;
-mod indexed_contracts;
-mod indexed_family;
-mod inferred_bounds;
-mod law_premise;
+mod calls;
+mod control_flow;
+mod domains;
 mod layout_queries;
-mod lifetime_elision;
-mod lifetime_generics;
-mod loan_regions;
-mod loan_windows;
-mod machine_inputs;
-mod machine_lifetimes;
-mod mathematical_clauses;
-mod mutable_formals;
-mod mutual_data;
-mod named_mathematical_definitions;
-mod nat_semiring;
-mod nested_cases;
-mod nested_data;
 mod operational_effects;
-mod optimization;
-mod owned_cleanup;
-mod owned_dispatch;
-mod owned_match_results;
-mod owned_records;
-mod parallel_checks;
-mod polynomial_expansion;
-mod proof_costs;
-mod proof_scope;
-mod provider_supplies;
-mod published_no_return;
-mod qualified_terms;
-mod quantified_laws;
-mod quotient;
-mod ranges;
-pub(crate) mod rankings;
-mod reach;
-mod record_identity;
-mod record_law;
-mod references;
-mod representation_views;
-mod result_fields;
-mod result_summaries;
-mod returned_views;
-mod ring_law;
-mod ring_law_publication;
-mod routed_domain_writes;
-mod rule_violations;
-mod runtime_indexed_elements;
-mod scalar_joins;
-mod semiring_identity;
-mod seq_laws;
-mod sequence;
-mod sequence_regions;
-mod source_operators;
-mod stored_references;
-mod stored_views;
-mod structural_domains;
-mod successor_loans;
-mod sum_hypothesis;
-mod synchronization;
-mod termination;
-mod type_parameters;
-mod typed_locals;
-mod uninhabited_results;
-mod value_indexed_data;
-mod value_parameters;
-mod width_parameters;
-mod window_handoffs;
+mod ownership;
+mod proofs;
+mod storage;
+mod types;
+
+// Shared test-helper modules referenced across domain test families.
+use calls::{boundary_calls, callable_contracts, calling_policies, entryless, provider_supplies};
+pub(crate) use control_flow::rankings;
+use control_flow::{build_purpose, fuel_recursion};
+use domains::{byte_domains, quotient};
+use ownership::{mutable_formals, references, stored_references};
+use proofs::{nat_semiring, seq_laws};
 
 /// A module as a receiving host takes it for execution: canonical decoding,
 /// which inspection alone also runs, then the checker judgments execution
@@ -5276,8 +5187,6 @@ fn an_entry_clause_over_a_formals_field_is_known_of_its_entry_content() {
     assert_unproved(verdicts_of(&elaboration, &result)[0].1);
 }
 
-mod table_faults;
-
 // Invariant windows. dependent_values.md: "A write known to preserve the
 // default domain keeps it established. Otherwise the write opens a window on
 // the place, whose actual new contents remain available to ordinary flow
@@ -7837,4 +7746,3 @@ fn an_erased_formal_written_before_a_runtime_one_keeps_both_positions() {
     let (elaboration, result) = run(vec![main(50), keep_first()]);
     assert_unproved(verdicts(&elaboration, &result, 1, requirement)[0].1);
 }
-mod loops;

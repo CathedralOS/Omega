@@ -1,0 +1,615 @@
+use super::*;
+
+impl Program<'_> {
+    /// The requirement and implementation when `target` is the member that
+    /// realizes a row of the implementation `owner` belongs to, and the
+    /// authored selection names that row's requirement.
+    pub(super) fn sibling_row(
+        &self,
+        owner: SymbolHandle,
+        target: SymbolHandle,
+        selection: Option<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
+    ) -> Option<(SymbolHandle, SymbolHandle)> {
+        let typed = self.typed;
+        let owner = typed
+            .closed_requirement_application(owner)
+            .map_or(owner, |row| row.template);
+        let (conformance, _) = typed.owned_conformance_realization(self.entered_machine(owner)?)?;
+        let member = self.entered_machine(target)?;
+        let selected = typed
+            .authored_declaration_selections()
+            .get(selection?)?
+            .target()
+            .as_resolved()?
+            .selected_symbol();
+        conformance
+            .rows
+            .iter()
+            .find(|row| {
+                row.source.owns_realization()
+                    && row.realization_machine == member
+                    && row.requirement == selected
+            })
+            .map(|row| (row.requirement, conformance.symbol))
+    }
+
+    /// The realization of a synthesized structural `equals` row a clause
+    /// call names, however it names the row: the member itself, its
+    /// requirement read for a member of the same implementation, or an
+    /// implementation parameter's dispatch at a closed copy.
+    pub(in crate::read) fn synthesized_comparison(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Option<SymbolHandle> {
+        let typed = self.typed;
+        let realization = if let Some(dispatch) = &call.static_requirement_dispatch {
+            dispatch.realization_machine
+        } else if call.receiver.is_valid() {
+            // `CoinEq::equals(@a, @b)`: the receiver names the implementation.
+            let receiver = typed.expression_table.name_path_node(call.receiver)?.symbol;
+            let requirement = typed
+                .closed_requirement_application(call.target_symbol)
+                .map_or(call.target_symbol, |row| row.template);
+            typed
+                .conformance_by_symbol(receiver)?
+                .rows
+                .iter()
+                .find(|row| row.requirement == requirement && row.source.owns_realization())?
+                .realization_machine
+        } else if let Some((requirement, conformance)) = self
+            .contract_operator_owner(id, scope)
+            .ok()
+            .and_then(|owner| {
+                self.sibling_row(owner, call.target_symbol, call.authored_call_selection)
+            })
+            .or_else(|| self.witness_conformance_row(call.target_symbol))
+        {
+            typed
+                .conformance_by_symbol(conformance)?
+                .rows
+                .iter()
+                .find(|row| row.requirement == requirement && row.source.owns_realization())?
+                .realization_machine
+        } else {
+            self.entered_machine(call.target_symbol)?
+        };
+        let (_, row) = typed.owned_conformance_realization(realization)?;
+        (row.source == crate::source_state::trait_definition::ConformanceRowSource::Synthesized
+            && typed.symbols.sealed_intrinsic(row.declaring_trait)
+                == Some(language_core::sealed_intrinsics::SealedIntrinsic::EqualityProtocol))
+        .then_some(realization)
+    }
+
+    /// The requirement and implementation a copied clause names when it
+    /// called a requirement through an implementation parameter, such as
+    /// `E::equals` in a machine generic over `E satisfies Equatable<T>`
+    /// copied for `CoinByBoth`. Specialization keeps the selected row as the
+    /// call's dispatch; the clause names that row, exactly as
+    /// `CoinByBoth::equals(..)` would.
+    pub(super) fn dispatched_row(
+        &self,
+        id: MachineId,
+        dispatch: &crate::source_state::StaticRequirementDispatch,
+    ) -> Checked<(SymbolHandle, SymbolHandle)> {
+        let (conformance, row) = self
+            .typed
+            .owned_conformance_realization(dispatch.realization_machine)
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("clause dispatch names no implementation row"),
+                )
+            })?;
+        if row.requirement != dispatch.requirement {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("clause dispatch names another requirement than its row"),
+            ));
+        }
+        Ok((row.requirement, conformance.symbol))
+    }
+
+    /// The requirement and implementation when a requirement's clause,
+    /// read for a member of that implementation, names one of its rows.
+    pub(super) fn witness_conformance_row(
+        &self,
+        target: SymbolHandle,
+    ) -> Option<(SymbolHandle, SymbolHandle)> {
+        let typed = self.typed;
+        let conformance = typed.conformance_by_symbol(self.witness_conformance?)?;
+        let requirement = typed
+            .closed_requirement_application(target)
+            .map_or(target, |row| row.template);
+        conformance
+            .rows
+            .iter()
+            .any(|row| row.requirement == requirement)
+            .then_some((requirement, conformance.symbol))
+    }
+
+    /// The operation a clause names when it calls a row of a closed named
+    /// implementation, such as `CoinByValue::equals` or `a == b` over data
+    /// whose selected comparison is that row: the requirement's applied
+    /// header with the selected member's own written envelope. A requirement
+    /// that omits `reaches`, `crashes` or `terminates` defers to the selected
+    /// member (generics.md), so `Equatable`'s bare `equals` admits a member
+    /// written `reaches none crashes none terminates` and no other. `None`
+    /// when `supplier` is not such an implementation, so the caller tries its
+    /// other suppliers. The term keeps the implementation as its supplier,
+    /// so two implementations of one requirement are different operations
+    /// (contracts.md, "Equality bridges and comparison facts": "Recognize
+    /// the checked law's form and exact applied equality row, not its name
+    /// or another visible implementation for the same `T`").
+    pub(super) fn closed_conformance_requirement(
+        &self,
+        supplier: SymbolHandle,
+        requirement: SymbolHandle,
+    ) -> Option<Result<crate::source_state::signature::StateSignature, &'static str>> {
+        let typed = self.typed;
+        let conformance = typed.conformance_by_symbol(supplier)?;
+        Some((|| {
+            if !conformance.type_parameters.is_empty()
+                || !conformance.lifetime_parameters.is_empty()
+            {
+                return Err("clause application of a generic implementation");
+            }
+            let row = conformance
+                .rows
+                .iter()
+                .find(|row| row.requirement == requirement)
+                .ok_or("clause application names no row of its implementation")?;
+            let scope = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                typed,
+                conformance,
+            )
+            .and_then(|root| root.declaring_scope(typed, row.declaring_trait))
+            .ok_or("clause application lost its implementation's trait application")?;
+            let header = typed
+                .applied_callable_signature(&scope, requirement)
+                .ok_or("clause application has no applied requirement header")?;
+            let member = typed
+                .machine_by_symbol(row.realization_machine)
+                .ok_or("clause application lost its selected member")?;
+            Ok(crate::source_state::signature::StateSignature {
+                invokes: member.invokes,
+                service_reach_row: member.service_reach_row,
+                service_reach_is_installation_bound: member.service_reach_is_installation_bound,
+                suspends: member.suspends,
+                blocks: member.blocks,
+                contracts: member.contracts,
+                termination_guarantee: match &member.termination_plan.interface {
+                    source_declarations::TerminationInterface::Published(guarantee) => {
+                        guarantee.clone()
+                    }
+                    _ => source_declarations::TerminationGuarantee::NoGuarantee,
+                },
+                declares_no_crash_route: member.declares_no_crash_route,
+                // The written ceiling belongs to the member.
+                symbol: member.symbol,
+                ..header.clone()
+            })
+        })())
+    }
+
+    /// `X == true`, `X == false`, `X != true` or `X != false` (either side)
+    /// where `X` calls a checked predicate or a closed implementation: the
+    /// proposition that `X`'s result is that Boolean. Stage 03 expands
+    /// `a != b` over data with a user comparison to `equals(@a, @b) ==
+    /// false`, and an applied comparison over records has no scalar term to
+    /// compare. `None` for any other comparison, which the scalar reader
+    /// takes.
+    pub(in crate::read) fn applied_boolean_comparison(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        comparison: BinaryOperator,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+    ) -> Checked<Option<Proposition>> {
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        // The other side is a literal, or, for `==`, a truth value the
+        // operation's result is stated to equal: `result == (a == b)`.
+        let (applied, other) = match (table.expression(left), table.expression(right)) {
+            (ExpressionNode::Call(_), ExpressionNode::Boolean(literal)) => (left, Ok(*literal)),
+            (ExpressionNode::Boolean(literal), ExpressionNode::Call(_)) => (right, Ok(*literal)),
+            (ExpressionNode::Call(_), _) if comparison == BinaryOperator::Equal => {
+                (left, Err(right))
+            }
+            (_, ExpressionNode::Call(_)) if comparison == BinaryOperator::Equal => {
+                (right, Err(left))
+            }
+            _ => return Ok(None),
+        };
+        let ExpressionNode::Call(call) = table.expression(applied) else {
+            return Ok(None);
+        };
+        let implementation = table
+            .name_path_node(call.receiver)
+            .map(|name| name.symbol)
+            .filter(|&receiver| typed.conformance_by_symbol(receiver).is_some());
+        if !call.receiver.is_valid() || implementation.is_none() {
+            let Ok(literal) = other else {
+                return Ok(None);
+            };
+            // Keep the predicate over the helper's typed operands when the
+            // caller compares its result with a Boolean literal.
+            let predicate = self.clause(id, scope, applied)?;
+            return Ok(Some(if literal == (comparison == BinaryOperator::Equal) {
+                predicate
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(predicate),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }
+            }));
+        }
+        let ClauseTerm::Proposition(Proposition::DeclarationIdentity(mut identity)) =
+            self.clause_term(id, scope, applied, ClauseUse::Proposition)?
+        else {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("applied comparison is not a Boolean result"),
+            ));
+        };
+        let stated_term = match other {
+            Ok(literal) => ScalarTerm::Boolean(literal == (comparison == BinaryOperator::Equal)),
+            Err(other) => match self.clause_term(
+                id,
+                scope,
+                other,
+                ClauseUse::Scalar(Some(ScalarType::Boolean)),
+            )? {
+                ClauseTerm::Scalar(term, _) if term.scalar_type() == ScalarType::Boolean => term,
+                _ => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("applied comparison equals no truth value"),
+                    ));
+                }
+            },
+        };
+        let stated = identity
+            .values
+            .get_mut(identity.right as usize)
+            .ok_or_else(|| {
+                refuse_at(id, Unserved::Contract("applied comparison lost its result"))
+            })?;
+        stated.operand = ClauseOperand::Scalar(stated_term);
+        Ok(Some(Proposition::DeclarationIdentity(identity)))
+    }
+
+    pub(super) fn selected_clause_declaration(
+        &self,
+        id: MachineId,
+        supplier: SymbolHandle,
+        requirement: SymbolHandle,
+        realization: SymbolHandle,
+    ) -> Checked<ClauseDeclaration> {
+        if let Some(known) = self.applied_operations.iter().find(|operation| {
+            operation.supplier == supplier
+                && operation.requirement == requirement
+                && operation.realization == realization
+        }) {
+            return Ok(known.declaration);
+        }
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        let mut identities = match self.publication {
+            terminal_codec::TerminalPublication::Portable => {
+                terminal_psi::TerminalIdentityTableBuilder::default()
+            }
+            _ => terminal_psi::TerminalIdentityTableBuilder::for_invocation(),
+        };
+        let sources = self
+            .exact_toolchain_sources()
+            .map_err(|_| unavailable("a selected operation has no exact toolchain source"))?;
+        let [supplier, requirement, realization] =
+            [supplier, requirement, realization].map(|symbol| {
+                crate::declare::nominal(self.typed, sources, symbol, &mut identities)
+                    .map_err(unavailable)
+            });
+        let text = |index| {
+            identities
+                .text(index)
+                .ok_or_else(|| unavailable("a selected operation has no declaration identity"))
+        };
+        Ok(ClauseDeclaration::selected(
+            text(supplier?)?,
+            text(requirement?)?,
+            text(realization?)?,
+        ))
+    }
+
+    /// Record, for the machine `id` whose clause names a selected row's
+    /// operation, what a call of the row's member returns: the operation
+    /// applied to the member's own formals. Use the member's entry values
+    /// for scalar inputs and its places for shared loans.
+    pub(super) fn record_applied_operation(
+        &mut self,
+        id: MachineId,
+        (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),
+        declaration: ClauseDeclaration,
+        carriers: &[ClauseCarrier],
+        result: ValueType,
+    ) -> Checked<()> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let result_carrier = match result {
+            ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
+            ValueType::Record(record, _, _) => ClauseCarrier::Structural(record),
+            ValueType::Rigid(_) => return Ok(()),
+        };
+        let entry = typed
+            .machine_by_symbol(member)
+            .and_then(|machine| typed.machine_states(machine).first())
+            .ok_or_else(|| unavailable("clause application lost its member's entry"))?;
+        let parameters = typed.state_parameters(entry);
+        if parameters.len() != carriers.len() {
+            return Err(unavailable(
+                "clause application arity differs from its member",
+            ));
+        }
+        let mut values = Vec::with_capacity(carriers.len() + 2);
+        let mut scalar_count = 0;
+        let mut place_count = 0;
+        for (parameter, &carrier) in parameters.iter().zip(carriers) {
+            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
+            if erased || parameter.is_mutable {
+                return Ok(());
+            }
+            let local_place = |position| -> Checked<ClauseOperand> {
+                let place = semantic_vocabulary::PlaceId::new(position)
+                    .ok_or_else(|| unavailable("formal place identity"))?;
+                Ok(ClauseOperand::Input(
+                    semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
+                ))
+            };
+            let operand = match (borrowed, value_type) {
+                (Some(reference), _)
+                    if reference.access == language_core::ReferenceAccess::Shared =>
+                {
+                    place_count += 1;
+                    local_place(place_count)?
+                }
+                (None, ValueType::Record(record, ..))
+                    if carrier == ClauseCarrier::Structural(record) =>
+                {
+                    place_count += 1;
+                    local_place(place_count)?
+                }
+                (None, ValueType::Scalar(ty, _)) => {
+                    if carrier != ClauseCarrier::Scalar(ty) {
+                        return Err(unavailable(
+                            "clause application differs from its member's input type",
+                        ));
+                    }
+                    scalar_count += 1;
+                    let value = semantic_vocabulary::ValueId::new(scalar_count)
+                        .ok_or_else(|| unavailable("formal value identity"))?;
+                    ClauseOperand::Scalar(ScalarTerm::value(value, ty))
+                }
+                _ => return Ok(()),
+            };
+            values.push(ClauseValue { carrier, operand });
+        }
+        let applied =
+            u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+        values.push(ClauseValue {
+            carrier: result_carrier,
+            operand: ClauseOperand::Application {
+                declaration,
+                arguments: (0..applied).collect(),
+            },
+        });
+        // A result follows the formals in its own value or storage namespace.
+        let returned = match result {
+            ValueType::Scalar(ty, _) => {
+                let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+                    .ok_or_else(|| unavailable("result identity"))?;
+                ClauseOperand::Scalar(ScalarTerm::value(value, ty))
+            }
+            ValueType::Record(..) => {
+                let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                    .ok_or_else(|| unavailable("result place identity"))?;
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                    place,
+                    Vec::new(),
+                ))
+            }
+            ValueType::Rigid(_) => return Ok(()),
+        };
+        values.push(ClauseValue {
+            carrier: result_carrier,
+            operand: returned,
+        });
+        let statement = Proposition::DeclarationIdentity(semantic_vocabulary::ClauseIdentity {
+            values,
+            left: applied,
+            right: applied + 1,
+        });
+        if !self.applied_operations.iter().any(|known| {
+            known.owner == id && known.realization == member && known.statement == statement
+        }) {
+            self.applied_operations.push(crate::read::AppliedOperation {
+                owner: id,
+                supplier,
+                requirement,
+                realization: member,
+                declaration,
+                statement,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn callback_result_relation_proposition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Proposition> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let target = call.callback_result_relation;
+        let actuals: Vec<ExpressionHandle> = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+            .to_vec();
+        if self.typed.symbols.get(target).kind == SymbolKind::MachineParameter {
+            let bound = self
+                .typed
+                .retained_static_machine_contract(target)
+                .ok_or_else(|| unavailable("callback binder has no retained callable contract"))?
+                .signature()
+                .clone();
+            let req_id = self.binder_requirement(target, &bound, &[])?;
+            let req_sig = self
+                .signatures
+                .get(req_id)
+                .ok_or_else(|| unavailable("callback binder lost its lowered signature"))?
+                .clone();
+            if !req_sig.erased.is_empty()
+                || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
+                || req_sig.parameters.iter().enumerate().any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && req_sig.borrowed(position).is_some()
+                })
+            {
+                return Err(unavailable(
+                    "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                ));
+            }
+            let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+            if let Some(result) = req_sig.result {
+                expected.push(result);
+            }
+            if actuals.len() != expected.len() {
+                return Err(unavailable(
+                    "callback result relation arity differs from its signature",
+                ));
+            }
+            let mut values = Vec::new();
+            let mut arg_indices = Vec::with_capacity(actuals.len());
+            for (ty, actual) in expected.into_iter().zip(actuals) {
+                let operand = self
+                    .clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
+                    .operand(id)?;
+                arg_indices.push(operand);
+            }
+            let left = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Application {
+                    declaration: Program::callback_result_relation_declaration(target),
+                    arguments: arg_indices,
+                },
+            });
+            let right = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+            });
+            return Ok(Proposition::DeclarationIdentity(
+                semantic_vocabulary::ClauseIdentity {
+                    values,
+                    left,
+                    right,
+                },
+            ));
+        }
+        // Closed specialization: substitute `(a1, ..., an, r)` into the selected
+        // callback's published `ensures` clauses (never its private body).
+        let target_machine = self
+            .typed
+            .unique_machine_by_entry_state_symbol(target)
+            .map_or(target, |(machine, _)| machine.symbol);
+        let selected_id = self.machine(target_machine)?;
+        let selected_sig = self
+            .signatures
+            .get(selected_id)
+            .ok_or_else(|| unavailable("selected callback lost its signature"))?
+            .clone();
+        if !selected_sig.erased.is_empty()
+            || selected_sig
+                .borrowed
+                .iter()
+                .any(|b| b.access.is_exclusive())
+            || selected_sig
+                .parameters
+                .iter()
+                .enumerate()
+                .any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && selected_sig.borrowed(position).is_some()
+                })
+        {
+            return Err(unavailable(
+                "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+            ));
+        }
+        let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
+        if let Some(result) = selected_sig.result {
+            expected.push(result);
+        }
+        if actuals.len() != expected.len() {
+            return Err(unavailable(
+                "callback result relation arity differs from its selected signature",
+            ));
+        }
+        let mut scalar_values = Vec::new();
+        let mut structural_values = Vec::new();
+        for (ty, actual) in expected.into_iter().zip(actuals) {
+            match ty {
+                ValueType::Scalar(scalar_type, _) => {
+                    let term = match self.clause_term(
+                        id,
+                        scope,
+                        actual,
+                        ClauseUse::Scalar(Some(scalar_type)),
+                    )? {
+                        ClauseTerm::Scalar(term, _) if term.scalar_type() == scalar_type => term,
+                        _ => {
+                            return Err(unavailable(
+                                "callback result relation argument differs from its scalar type",
+                            ));
+                        }
+                    };
+                    scalar_values.push(term);
+                }
+                ValueType::Record(..) => {
+                    let place =
+                        match self.clause_term(id, scope, actual, ClauseUse::Value(Some(ty)))? {
+                            ClauseTerm::Place(subject, _) => subject,
+                            _ => {
+                                return Err(unavailable(
+                                    "callback result relation structural argument has no place",
+                                ));
+                            }
+                        };
+                    structural_values.push(place);
+                }
+                ValueType::Rigid(_) => {
+                    return Err(unavailable(
+                        "callback result relation over rigid type parameter",
+                    ));
+                }
+            }
+        }
+        if selected_sig.ensures.is_empty() {
+            return Ok(Proposition::Truth);
+        }
+        let mapped = terminal_semantics::substitution::clauses::substitute_callback_ensures(
+            &selected_sig.ensures,
+            &scalar_values,
+            &structural_values,
+        )
+        .map_err(unavailable)?;
+        let mut substituted = Vec::with_capacity(mapped.len());
+        for clause in mapped {
+            substituted.push(crate::canonical::canonical_clause(clause, id)?);
+        }
+        crate::canonical::conjunction(substituted, id)
+    }
+}

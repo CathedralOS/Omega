@@ -1,7 +1,10 @@
 //! Show which domains and issuer routes a checked public domain requires.
 use super::{Names, Output};
 use review_evidence::record::{
-    PackagePolicyDomainShape, PackageReviewDomainEstablishmentRoute,
+    PackagePolicyDomainShape, PackageReviewDomainAccessCallerRule,
+    PackageReviewDomainAccessExposure, PackageReviewDomainAccessPlan,
+    PackageReviewDomainAccessRegion, PackageReviewDomainEstablishmentRoute,
+    PackageReviewDomainExternalRead, PackageReviewDomainObservationDemand,
     PackageReviewDomainRequirements,
 };
 use std::fmt::{self, Write};
@@ -38,6 +41,9 @@ impl Names<'_> {
                 } else {
                     writeln!(output, "    unrestricted issuance")?;
                 }
+                if let Some(plan) = &domain.access_plan {
+                    self.domain_access_plan(output, "    ", plan)?;
+                }
                 for atom in atoms {
                     write!(output, "    requires {}", self.name(&atom.declaration))?;
                     if !atom.arguments.is_empty() {
@@ -52,7 +58,109 @@ impl Names<'_> {
                     }
                     writeln!(output)?;
                     self.domain_issuance(output, "      ", atom.issuance.as_deref())?;
+                    if let Some(plan) = &atom.access_plan {
+                        self.domain_access_plan(output, "      ", plan)?;
+                    }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn domain_access_plan(
+        &self,
+        output: &mut Output,
+        indent: &str,
+        plan: &PackageReviewDomainAccessPlan,
+    ) -> fmt::Result {
+        writeln!(output, "{indent}access policy {}", self.name(&plan.policy))?;
+        for (axis, rules) in [("readers", &plan.readers), ("writers", &plan.writers)] {
+            for rule in rules {
+                self.domain_access_caller_rule(output, indent, axis, rule)?;
+            }
+        }
+        for observation in &plan.observations {
+            write!(output, "{indent}  observe ")?;
+            if let Some(case_name) = &observation.case_name {
+                write!(output, "{case_name}.")?;
+            }
+            write!(output, "{}: ", observation.field_name)?;
+            match &observation.demand {
+                None => writeln!(output, "inaccessible")?,
+                Some(PackageReviewDomainObservationDemand::Stable {
+                    read,
+                    take,
+                    write,
+                    swap,
+                    exposure,
+                }) => writeln!(
+                    output,
+                    "stable(read={read}, take={take}, write={write}, swap={swap}, {})",
+                    exposure_label(*exposure)
+                )?,
+                Some(PackageReviewDomainObservationDemand::External {
+                    read,
+                    write,
+                    exposure,
+                }) => {
+                    let read = match read {
+                        PackageReviewDomainExternalRead::None => "none",
+                        PackageReviewDomainExternalRead::Read => "read",
+                        PackageReviewDomainExternalRead::Take => "take",
+                    };
+                    writeln!(
+                        output,
+                        "external(read={read}, write={write}, {})",
+                        exposure_label(*exposure)
+                    )?;
+                }
+                Some(PackageReviewDomainObservationDemand::Atomic { exposure, .. }) => {
+                    writeln!(output, "atomic({})", exposure_label(*exposure))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn domain_access_caller_rule(
+        &self,
+        output: &mut Output,
+        indent: &str,
+        axis: &str,
+        rule: &PackageReviewDomainAccessCallerRule,
+    ) -> fmt::Result {
+        write!(output, "{indent}  {axis} on ")?;
+        match &rule.region {
+            PackageReviewDomainAccessRegion::Subject => writeln!(output, "subject")?,
+            PackageReviewDomainAccessRegion::Field {
+                case_name: Some(case_name),
+                field_name,
+            } => writeln!(output, "{case_name}.{field_name}")?,
+            PackageReviewDomainAccessRegion::Field {
+                case_name: None,
+                field_name,
+            } => writeln!(output, "{field_name}")?,
+        }
+        if rule.callers.is_empty() {
+            return writeln!(output, "{indent}    none");
+        }
+        for caller in &rule.callers {
+            let label = match &caller.route {
+                PackageReviewDomainEstablishmentRoute::CheckedRequirement {
+                    requirement_identity,
+                    ..
+                } => format!("checked requirement {}", self.name(requirement_identity)),
+                PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
+                    requirement_identity,
+                    ..
+                } => format!("boundary requirement {}", self.name(requirement_identity)),
+                PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => {
+                    format!("machine {}", self.name(machine_identity))
+                }
+            };
+            match &caller.application {
+                Some(application) => writeln!(output, "{indent}    {label} ({application})")?,
+                None => writeln!(output, "{indent}    {label}")?,
             }
         }
         Ok(())
@@ -95,5 +203,12 @@ impl Names<'_> {
                 Ok(())
             }
         }
+    }
+}
+
+fn exposure_label(exposure: PackageReviewDomainAccessExposure) -> &'static str {
+    match exposure {
+        PackageReviewDomainAccessExposure::Exported => "exported",
+        PackageReviewDomainAccessExposure::BindingPrivate => "binding_private",
     }
 }

@@ -10,13 +10,13 @@
     and applications must be substitutable throughout, rather than only at a
     named leaf. Receiving typing still checks each constructor's argument kinds.
 */
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::generic_data::GenericData;
-use crate::resolution::declarations::generic_data::GenericDataShape;
-use crate::resolution::declarations::generic_data::selected_generic_data;
-use crate::resolution::declarations::generic_data::type_reference_mentions_parameter;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::declaration_selection;
+use crate::declarations::generic_data::GenericData;
+use crate::declarations::generic_data::GenericDataShape;
+use crate::declarations::generic_data::selected_generic_data;
+use crate::declarations::generic_data::type_reference_mentions_parameter;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use syntax_trees::SyntaxTrees;
@@ -32,7 +32,7 @@ use syntax_trees::types::TypeReferenceNode;
     field may be exactly the parameter, a concrete Named, a parameter-free
     composite, or a nested known generic whose arguments are substitutable.
 */
-pub(in crate::resolution::declarations::generic_data) fn base_is_fully_monomorphizable(
+pub(in crate::declarations::generic_data) fn base_is_fully_monomorphizable(
     syntax: &SyntaxTrees,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -90,7 +90,7 @@ pub(in crate::resolution::declarations::generic_data) fn base_is_fully_monomorph
         })
 }
 
-pub(in crate::resolution::declarations::generic_data) fn generic_data_is_recursive(
+pub(in crate::declarations::generic_data) fn generic_data_is_recursive(
     syntax: &SyntaxTrees,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -134,7 +134,7 @@ pub(in crate::resolution::declarations::generic_data) fn generic_data_is_recursi
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn generic_inline_data_edges(
+pub(in crate::declarations::generic_data) fn generic_inline_data_edges(
     syntax: &SyntaxTrees,
     definition: &GenericData,
 ) -> Vec<Identifier> {
@@ -193,7 +193,7 @@ pub(in crate::resolution::declarations::generic_data) fn generic_inline_data_edg
     edges
 }
 
-pub(in crate::resolution::declarations::generic_data) fn generic_data_shape(
+pub(in crate::declarations::generic_data) fn generic_data_shape(
     syntax: &SyntaxTrees,
     base_info: &GenericData,
 ) -> Option<GenericDataShape> {
@@ -213,7 +213,7 @@ pub(in crate::resolution::declarations::generic_data) fn generic_data_shape(
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn type_reference_is_substitutable(
+pub(in crate::declarations::generic_data) fn type_reference_is_substitutable(
     syntax: &SyntaxTrees,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -231,7 +231,7 @@ pub(in crate::resolution::declarations::generic_data) fn type_reference_is_subst
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn type_reference_handle_is_substitutable(
+pub(in crate::declarations::generic_data) fn type_reference_handle_is_substitutable(
     syntax: &SyntaxTrees,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,

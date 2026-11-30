@@ -45,8 +45,10 @@ pub(super) fn project(
     }
     let domain_schema = if baseline_schema < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS {
         crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-    } else {
+    } else if baseline_schema < crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
         crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
+    } else {
+        crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
     };
     for value in domains {
         builder.push_versioned(

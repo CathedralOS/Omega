@@ -5,11 +5,12 @@ use crate::record::{
     PackagePolicyCrashRoute, PackagePolicyTermination, PackagePolicyTypeParameter,
     PackageReviewCallableContract, PackageReviewConformanceBound, PackageReviewContractFact,
     PackageReviewDataKind, PackageReviewDataMember, PackageReviewDataProperties,
-    PackageReviewDomainClassification, PackageReviewDomainEstablishmentRoute,
-    PackageReviewDomainRequirements, PackageReviewDomainSemanticRole,
-    PackageReviewEvidenceInterface, PackageReviewNominalIdentity, PackageReviewOperatorCoordinate,
-    PackageReviewParameterQualification, PackageReviewSignatureParameter,
-    PackageReviewSynchronousInvocation, PackageReviewTraitParent, PackageReviewTypeIdentity,
+    PackageReviewDomainAccessPlan, PackageReviewDomainClassification,
+    PackageReviewDomainEstablishmentRoute, PackageReviewDomainRequirements,
+    PackageReviewDomainSemanticRole, PackageReviewEvidenceInterface, PackageReviewNominalIdentity,
+    PackageReviewOperatorCoordinate, PackageReviewParameterQualification,
+    PackageReviewSignatureParameter, PackageReviewSynchronousInvocation, PackageReviewTraitParent,
+    PackageReviewTypeIdentity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,8 @@ pub struct PackagePolicyDomainShape {
     pub semantic_roles: Vec<PackageReviewDomainSemanticRole>,
     /// Direct issuance of this declaration. Each alias constituent carries its own routes.
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
+    /// Evaluated access rules from this declaration's `access Policy` clause.
+    pub access_plan: Option<PackageReviewDomainAccessPlan>,
 }
 
 impl PackagePolicyDomainShape {
@@ -85,6 +88,22 @@ impl PackagePolicyDomainShape {
             return Err("reviewed domain requirements disagree with their policy version");
         }
         Ok(&self.requirements)
+    }
+
+    pub(crate) fn access_plan_for_version(&self, version: u16) -> Result<(), &'static str> {
+        if version < crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
+            let has_atom_plan = match &self.requirements {
+                PackageReviewDomainRequirements::Legacy(_) => false,
+                PackageReviewDomainRequirements::Inherited(atoms)
+                | PackageReviewDomainRequirements::Alias(atoms) => {
+                    atoms.iter().any(|atom| atom.access_plan.is_some())
+                }
+            };
+            if self.access_plan.is_some() || has_atom_plan {
+                return Err("this package policy version cannot record domain access plans");
+            }
+        }
+        Ok(())
     }
 }
 

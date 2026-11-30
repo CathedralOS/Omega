@@ -2,15 +2,15 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::SymbolHandle;
 
-use crate::resolution::names::expressions::assign_expression_span_symbols;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::expressions::assign_expression_span_symbols;
+use crate::names::scopes::MachineScope;
 
-pub(in crate::resolution::names) fn assign_measure_expression_symbols(
+pub(in crate::names) fn assign_measure_expression_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
-    let attached_machines = crate::resolution::names::scopes::attached_machines(program);
-    let binder_roles = crate::resolution::names::scopes::BinderRoles::of(program, symbols);
+    let attached_machines = crate::names::scopes::attached_machines(program);
+    let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
     let declarations = &mut program.tables.declarations;
     let expressions = &mut program.tables.bodies.expressions;
     for measure in &program.roots.measures {
@@ -20,7 +20,7 @@ pub(in crate::resolution::names) fn assign_measure_expression_symbols(
             binder_roles: &binder_roles,
             resolution_indexes: &program.resolution_indexes,
             symbol: SymbolHandle::invalid(),
-            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             type_parameters: &[],
             attached_data_symbol: SymbolHandle::invalid(),
             inherited_data_members: None,

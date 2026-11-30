@@ -44,9 +44,7 @@
   selected optimization, and register allocation carry across stage receipts.
 */
 
-pub(crate) mod codec_bytes {
-    pub(crate) use ::wire::codec_bytes::push_encoded;
-}
+pub(crate) use ::wire::codec_bytes;
 
 pub(crate) use ::wire::digest_encoder;
 
@@ -67,9 +65,6 @@ pub mod provenance;
 pub mod structural_case;
 pub mod test_support;
 pub mod values;
-
-#[doc(hidden)]
-pub use crate as selected_instructions;
 
 pub use atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};

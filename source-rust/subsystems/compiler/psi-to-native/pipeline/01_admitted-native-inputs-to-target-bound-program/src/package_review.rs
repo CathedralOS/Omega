@@ -3,8 +3,8 @@
 //! supply; a library may expose additional authored declarations for review.
 use crate::calling_policy_plans::CallingProgram;
 use crate::target_supply::{NormalizedNativeSupply, SelectedProviderRealization};
-use diagnostics::Diagnostic;
 use build_model::receipts::NativeBindingMaterialization;
+use diagnostics::Diagnostic;
 use provider_demand::PackageReviewRequirements;
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::TerminalModule;
@@ -160,7 +160,7 @@ fn numeric(
     if !additional.is_empty() {
         let schemas = direct_boundary_bindings::compiler_primitive_schemas(module)
             .map_err(|reason| unavailable(&reason))?;
-        leaves.extend(crate::direct_compiler_primitive_leaves(
+        leaves.extend(crate::provider_rows::direct_compiler_primitive_leaves(
             module,
             &schemas,
             target.target_name(),

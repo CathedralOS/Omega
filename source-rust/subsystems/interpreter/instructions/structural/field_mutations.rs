@@ -1,0 +1,1011 @@
+use super::*;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn execute_structural_scalar_field_store(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => StructuralScalarFieldStore {
+            destination, ref path, field, value, ..
+        });
+        if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
+            return Err(malformed());
+        }
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let module = &self.program.catalogs;
+        let preserves = |root, whole: &[_], projected: &[_]| {
+            terminal_semantics::scalar_field_store_preserves_domain_content(
+                self.structural_types().values(),
+                module.types.structural_domains.iter(),
+                &module.identities,
+                root,
+                whole,
+                projected,
+                path,
+                field,
+            ) && terminal_semantics::scalar_field_store_preserves_content(
+                self.structural_types().values(),
+                module.types.structural_domains.iter(),
+                &module.identities,
+                root,
+                destination,
+                machine.content_entry_claims.iter(),
+                path,
+                field,
+            )
+        };
+        let access = machine
+            .structural_parameter(destination)
+            .filter(|parameter| {
+                matches!(
+                    parameter.access,
+                    StructuralAccess::Owned
+                        | StructuralAccess::MutableBorrow
+                        | StructuralAccess::WriteOnlyBorrow
+                ) && preserves(
+                    parameter.structural_type,
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                )
+            })
+            .map(|parameter| parameter.access)
+            .or_else(|| {
+                let declaration = machine.structural_place(destination)?;
+                let semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer,
+                    structural_type,
+                } = declaration.kind
+                else {
+                    return None;
+                };
+                let result = machine
+                    .operations()
+                    .find(|operation| operation.id == producer)?
+                    .result
+                    .structural()?;
+                (result.place == destination
+                    && result.structural_type == structural_type
+                    && self
+                        .structural_values
+                        .get(&destination)
+                        .is_some_and(|value| {
+                            value.structural_type == structural_type
+                                && preserves(
+                                    value.structural_type,
+                                    &value.qualifications,
+                                    &value.projected_qualifications,
+                                )
+                        })
+                    && preserves(
+                        result.structural_type,
+                        &result.qualifications,
+                        &result.projected_qualifications,
+                    ))
+                .then_some(StructuralAccess::Owned)
+            })
+            .ok_or(malformed())?;
+        let source = self.scalar_value(value)?;
+        let projection_access = match access {
+            StructuralAccess::Owned => StructuralAccess::WriteOnlyBorrow,
+            access => access,
+        };
+        let (carrier_path, namespace) = match path.split_last() {
+            Some((StructuralPathSegment::Case(case), prefix)) => {
+                (prefix, vec![CanonicalStructuralPathSegment::Case(*case)])
+            }
+            _ => (path.as_slice(), Vec::new()),
+        };
+        let projection =
+            self.resolve_live_storage_projection(destination, carrier_path, projection_access)?;
+        let (parent, view) = (projection.value, projection.view_tip);
+        let declared_parent = match view {
+            None => parent.structural_type,
+            Some(AggregateViewTip::Aggregate { view, backing })
+                if backing == parent.structural_type =>
+            {
+                view.structural_type
+            }
+            Some(_) => return Err(malformed()),
+        };
+        let types = self.structural_types();
+        let member = observed_field_declaration(types.values(), declared_parent, &namespace, field)
+            .ok_or(malformed())?;
+        let sites = self.program.package_sites()?;
+        let matches_field = if sites
+            .stored_field_type(self.current_machine, operation.id)
+            .is_some()
+        {
+            matches!((member.field_type.scalar_type(), &source),
+                (Some(ScalarType::Callable(_)), TerminalScalarValue::Callable { contract, .. })
+                    if source.selected_machine(&module.execution.callables, *contract).is_some()
+                        && sites.admits_descriptor(module, self.current_machine, operation.id, *contract))
+        } else {
+            member.field_type.scalar_type() == Some(source.scalar_type())
+        };
+        if member.relevance.is_erased()
+            || !matches_field
+            || !terminal_scalar_belongs_to_type(&source)
+        {
+            return Err(malformed());
+        }
+        if let Some(view) = view {
+            let carrier = record_field_carrier(types.values(), declared_parent, &namespace)
+                .ok_or(malformed())?;
+            let mut logical = carrier.path;
+            logical.push(StructuralPathSegment::Field(member.identity));
+            let (storage, scalar_type, _) = self.aggregate_view_primitive_access(
+                &parent,
+                view,
+                &logical,
+                projection.collection_home.as_ref().or_else(|| {
+                    self.aggregate_argument_backings
+                        .get(&destination)
+                        .and_then(|backing| backing.collection_home.as_ref())
+                }),
+                true,
+            )?;
+            self.store_primitive_storage(destination, storage, scalar_type, source)?;
+            return Ok(OperationFlow::Advance);
+        }
+        let cell = self.observed_field_cell_in(&parent, None, &namespace, field)?;
+        let mut leaf = parent.clone();
+        leaf.path = cell.parent.path.clone();
+        leaf.path
+            .push(StructuralPathSegment::Field(member.identity));
+        if let Some((storage, scalar_type)) = self.reference_byte_region_access(&parent, &leaf)? {
+            self.store_primitive_storage(destination, storage, scalar_type, source)?;
+            return Ok(OperationFlow::Advance);
+        }
+        self.require_guest_storage_mutation(&cell.parent)?;
+        self.invalidate_stored_provenance(&cell.parent);
+        self.structural_scalar_fields.insert(cell, source)?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_move_structural_value(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let (source, parents, derivations) = match &operation.kind {
+            OperationKind::MoveStructuralValue { source } => (source, &[][..], &[][..]),
+            OperationKind::TransformContent {
+                source,
+                parents,
+                derivations,
+            } => (source, parents.as_slice(), derivations.as_slice()),
+            _ => return Err(malformed()),
+        };
+        let retired = self.content_parent_claims(parents, derivations)?;
+        let result = operation.result.structural().ok_or(malformed())?;
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let whole_multiplicity = machine
+            .structural_parameter(source.place)
+            .map(|parameter| parameter.multiplicity)
+            .or_else(|| {
+                machine
+                    .producing_operation(source.place)
+                    .and_then(|(producer, _)| producer.result.structural())
+                    .map(|result| result.multiplicity)
+            });
+        if source.access != StructuralAccess::Owned
+            || self.result_place_in_use(result.place)
+            || result.multiplicity == StructuralMultiplicity::Unrestricted
+            || whole_multiplicity == Some(StructuralMultiplicity::Unrestricted)
+            || (!source.path.is_empty()
+                && result.multiplicity != StructuralMultiplicity::Linear
+                && result.claims.iter().any(|claim| claim.path.is_empty()))
+            || !result.qualification_establishments.is_empty()
+            || machine
+                .structural_parameter(source.place)
+                .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+            || (source.path.is_empty() && whole_multiplicity != Some(result.multiplicity))
+        {
+            return Err(malformed());
+        }
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let crate::storage::record::owned_value::StagedOwnedValue {
+            mut value, storage, ..
+        } = self.stage_owned_value_for_move(
+            source,
+            result.structural_type,
+            result.multiplicity,
+            &mut identity_cursor,
+            Some(operation),
+        )?;
+        let whole = &value.qualifications;
+        let projected = &value.projected_qualifications;
+        if matches!(operation.kind, OperationKind::TransformContent { .. }) {
+            terminal_semantics::content_transformations::validate_memberships(
+                &self.program.catalogs.types.structural_types,
+                &self.program.catalogs.types.structural_domains,
+                &self.program.catalogs.identities,
+                result,
+                derivations,
+                whole,
+                projected,
+            )
+            .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
+        }
+        if whole
+            .iter()
+            .any(|domain| !result.qualifications.contains(domain))
+            || projected
+                .iter()
+                .any(|row| !result.projected_qualifications.contains(row))
+        {
+            return Err(malformed());
+        }
+        value.qualifications = result.qualifications.clone();
+        value.projected_qualifications = result.projected_qualifications.clone();
+        let mut frontier = self.live_affine_frontier.clone();
+        let mut consumed = Vec::new();
+        let transfers_custody =
+            self.stage_constructor_operand(source, &mut frontier, &mut consumed)?;
+        if !transfers_custody {
+            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        }
+        let mut claims = self.stage_constructor_claims(
+            crate::storage::record::ResultClaimOrigin::Transfer,
+            result,
+            &[(source, Vec::new())],
+            &mut frontier,
+            &|current| storage.case_at_projection(self, &value, &current.path),
+        )?;
+        for parent in parents {
+            if !self.stage_constructor_operand(parent, &mut frontier, &mut consumed)? {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        for identity in retired {
+            if claims.remove(&identity).is_none() {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        self.commit_constructor_operands(frontier, &consumed, claims)?;
+        storage.publish(self)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
+        self.structural_values.insert(result.place, value)?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_decompose_structural_value(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::DecomposeStructuralValue { subject } = &operation.kind else {
+            return Err(malformed());
+        };
+        if operation.result != terminal_psi::OperationResult::Unit {
+            return Err(malformed());
+        }
+        let structural_type = terminal_semantics::nominal_cleanup::decomposition(
+            &self.program.catalogs,
+            self.current_machine,
+            subject,
+        )
+        .map_err(|_| malformed())?;
+        self.require_owned_value_claims(subject)?;
+        let root = self.structural_value(subject.place)?;
+        self.validate_complete_owned_value_claims(
+            subject.place,
+            root.structural_type,
+            &subject.path,
+        )?;
+        crate::engine::custody::decompose_owned_subject(
+            &self.program.structural_types(),
+            &self.structural_values,
+            self.reference_referents.as_map(),
+            &self.array_initialization.cases(&self.structural_cases),
+            &mut self.live_affine_frontier,
+            &mut self.live_claims,
+            subject,
+            structural_type,
+        )?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_move_structural_field(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => MoveStructuralField { source, ref path, field });
+        let result = operation.result.structural().ok_or(malformed())?;
+        if self.structural_values.contains_key(&result.place) {
+            return Err(malformed());
+        }
+        let storage = self.structural_value(source)?;
+        let window = self.structural_window_hole(
+            operation,
+            source,
+            storage,
+            path,
+            field,
+            StructuralAccess::MutableBorrow,
+        )?;
+        if window.aggregate_view {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "moving an aggregate storage interpretation",
+            ));
+        }
+        let selected = window.backing;
+        if selected.structural_type != result.structural_type {
+            return Err(malformed());
+        }
+        let required_projected =
+            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                &self.structural_types(),
+                &selected,
+                &self.array_initialization.cases(&self.structural_cases),
+                &result.projected_qualifications,
+            )?;
+        let available_projected =
+            crate::boundary::structural_inputs::case_membership::active_projected_qualifications(
+                &self.structural_types(),
+                &selected,
+                &self.array_initialization.cases(&self.structural_cases),
+                &selected.projected_qualifications,
+            )?;
+        if result
+            .qualifications
+            .iter()
+            .any(|domain| !selected.qualifications.contains(domain))
+            || required_projected
+                .iter()
+                .any(|row| !available_projected.contains(row))
+        {
+            return Err(malformed());
+        }
+        let hole = StructuralRuntimePlace::from(&selected);
+        let mut frontier = self.live_affine_frontier.clone();
+        let claims = self.stage_window_move_custody(source, path, &hole, result, &mut frontier)?;
+        let moved = TerminalStructuralValue {
+            opaque_identity: self.local_structural_identities.allocate()?,
+            structural_type: result.structural_type,
+            qualifications: selected.qualifications,
+            projected_qualifications: selected.projected_qualifications,
+            path: Vec::new(),
+        };
+        self.transplant_subtree(&hole, &StructuralRuntimePlace::from(&moved), true)?;
+        self.structural_values.insert(result.place, moved)?;
+        self.live_affine_frontier = frontier;
+        self.live_claims = claims;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_store_structural_field(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => StoreStructuralField {
+            disposition, destination, ref path, field, ref value
+        });
+        if !matches!(operation.result, terminal_psi::OperationResult::Unit)
+            || value.access != StructuralAccess::Owned
+            || !value.path.is_empty()
+        {
+            return Err(malformed());
+        }
+        let machine = self.program.machine(self.current_machine)?;
+        if !terminal_semantics::structural_store_value_admitted(
+            machine,
+            self.structural_types().values(),
+            disposition,
+            value.place,
+        ) {
+            return Err(malformed());
+        }
+        let copies_storage = machine
+            .structural_parameter(value.place)
+            .map(|parameter| parameter.multiplicity)
+            .or_else(|| {
+                machine
+                    .producing_operation(value.place)
+                    .and_then(|(operation, _)| {
+                        operation
+                            .result
+                            .structural()
+                            .map(|result| result.multiplicity)
+                    })
+            })
+            .ok_or(malformed())?
+            == StructuralMultiplicity::Unrestricted;
+        // A mutable `[T; N]` reference into a byte view's window, such as
+        // `@mutable row[a..b] as @mutable [u8; N]`, has no structural home:
+        // its elements are the view's bytes. Replacing the whole array
+        // writes each copied element into those bytes.
+        if path.is_empty()
+            && field.is_none()
+            && let Some(view) = self.element_view_values.get(&destination)
+            && view.is_representation()
+        {
+            if !copies_storage
+                || disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                || view.access() != StructuralAccess::MutableBorrow
+            {
+                return Err(malformed());
+            }
+            let view = view.clone();
+            let types = self.structural_types();
+            let value_type = self.live_structural_type(value.place)?;
+            let Some(StructuralTypeShape::FixedArray { element, length }) =
+                types.get(&value_type).map(|row| &row.shape)
+            else {
+                return Err(malformed());
+            };
+            let Some(StructuralTypeShape::PrimitiveScalar(scalar_type)) =
+                types.get(element).map(|row| &row.shape)
+            else {
+                return Err(malformed());
+            };
+            let scalar_type = *scalar_type;
+            if length
+                .literal()
+                .and_then(|length| usize::try_from(length).ok())
+                != Some(view.len())
+            {
+                return Err(malformed());
+            }
+            for index in 0..view.len() {
+                let scalar = self.read_primitive_place(
+                    value.place,
+                    &[StructuralPathSegment::FixedIndex(
+                        u64::try_from(index).map_err(|_| malformed())?,
+                    )],
+                    scalar_type,
+                )?;
+                self.write_representation_element(&view, index, &[], scalar)?;
+            }
+            return Ok(OperationFlow::Advance);
+        }
+        let failure = |phase, cause| TerminalInterpretError::StructuralReplacement {
+            operation: operation.id,
+            phase,
+            cause: Box::new(cause),
+        };
+        // A whole move retired this owned root's home. A whole assignment
+        // stores into the same home, so it re-establishes it vacant first,
+        // with the root's own declaration; the checker settles the store as
+        // `Vacant` only there.
+        if disposition == terminal_psi::StructuralStoreDisposition::Vacant
+            && path.is_empty()
+            && field.is_none()
+            && !self.result_place_in_use(destination)
+        {
+            let declared = match machine.producing_operation(destination) {
+                Some((producer, _)) => producer.result.structural().map(|result| {
+                    (
+                        result.structural_type,
+                        result.qualifications.clone(),
+                        result.multiplicity,
+                        matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
+                    )
+                }),
+                None => machine.structural_parameter(destination).map(|parameter| {
+                    (
+                        parameter.structural_type,
+                        parameter.qualifications.clone(),
+                        parameter.multiplicity,
+                        false,
+                    )
+                }),
+            };
+            let (structural_type, qualifications, multiplicity, reserved) =
+                declared.ok_or(malformed())?;
+            let home = TerminalStructuralValue::minted(
+                self.local_structural_identities.allocate()?,
+                structural_type,
+                qualifications,
+            );
+            if reserved && multiplicity == StructuralMultiplicity::Linear {
+                self.linear_homes.insert(destination, home)?;
+            } else {
+                self.structural_values.insert(destination, home)?;
+            }
+            if multiplicity == StructuralMultiplicity::Affine {
+                self.live_affine_frontier
+                    .insert(whole_path_discard(destination, structural_type));
+            }
+        }
+        let machine = self.program.machine(self.current_machine)?;
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let reserved = self.linear_homes.get(&destination).cloned();
+        let (storage, window) = if let Some(home) = &reserved {
+            let (producer, declared_type) = machine
+                .producing_operation(destination)
+                .ok_or(malformed())?;
+            let result = producer.result.structural().ok_or(malformed())?;
+            if !matches!(producer.kind, OperationKind::EstablishStructuralLocal {})
+                || result.place != destination
+                || result.structural_type != declared_type
+                || home.structural_type != declared_type
+                || result.multiplicity != StructuralMultiplicity::Linear
+                || !result.claims.is_empty()
+            {
+                return Err(malformed());
+            }
+            let projection = terminal_semantics::structural_window_projection(
+                self.structural_types().values(),
+                declared_type,
+                path,
+                field,
+            )
+            .ok_or(malformed())?;
+            if !terminal_semantics::projection_stays_in_inline_storage(
+                self.structural_types().values(),
+                declared_type,
+                &projection.path,
+            ) {
+                return Err(malformed());
+            }
+            let selected = crate::engine::custody::project_structural_value(
+                &self.structural_types(),
+                home,
+                &projection.path,
+            )?;
+            (
+                home.clone(),
+                ResolvedStructuralWindow {
+                    backing: selected,
+                    structural_type: projection.structural_type,
+                    path: projection.path,
+                    aggregate_view: false,
+                },
+            )
+        } else {
+            let (storage, _) = self
+                .array_storage_root_staged(
+                    destination,
+                    &mut identity_cursor,
+                    &mut RuntimeRows::new(self.account.as_ref()),
+                )
+                .map_err(|error| failure("destination home", error))?;
+            let window = self
+                .structural_window_hole(
+                    operation,
+                    destination,
+                    &storage,
+                    path,
+                    field,
+                    disposition.required_access(),
+                )
+                .map_err(|error| failure("destination storage", error))?;
+            (storage, window)
+        };
+        let field_type = window.structural_type;
+        let hole = StructuralRuntimePlace::from(&window.backing);
+        if window.aggregate_view
+            && (disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                || !copies_storage
+                || scalar_array_leaf_shape(self.structural_types().values(), field_type).is_none())
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "non-copy replacement of an aggregate storage interpretation",
+            ));
+        }
+        let (required, projected_required) = if let Some(home) = &reserved {
+            StructuralPathQualification::select_restorable(
+                &home.qualifications,
+                &home.projected_qualifications,
+                &window.path,
+            )
+            .ok_or(malformed())?
+        } else {
+            self.structural_window_requirements(operation, destination, path, field)
+                .map_err(|error| failure("receiving memberships", error))?
+        };
+        let mut frontier = self.live_affine_frontier.clone();
+        frontier.retain(|entry| entry.place != value.place);
+        self.restore_store_frontier(&mut frontier, destination, path, &hole, field_type)
+            .map_err(|error| failure("restoration frontier", error))?;
+        let claims = self
+            .stage_window_store_claims(destination, &storage, path, &hole, value, &mut frontier)
+            .map_err(|error| failure("restored claims", error))?;
+        let initializes_home = disposition == terminal_psi::StructuralStoreDisposition::Vacant
+            && path.is_empty()
+            && field.is_none()
+            && machine
+                .producing_operation(destination)
+                .is_some_and(|(producer, ty)| {
+                    matches!(producer.kind, OperationKind::EstablishStructuralLocal {})
+                        && producer.result.structural().is_some_and(|result| {
+                            result.place == destination && result.structural_type == ty
+                        })
+                });
+        let publishes_value = reserved.is_none() || initializes_home;
+        let child = ConstructorValue::resolve(self, value)
+            .map_err(|error| failure("completed source", error))?;
+        // The destination keeps its declared layout. A checked package store
+        // expects the replacement reference at this opening's type.
+        let expected_type = self
+            .program
+            .package_sites()?
+            .stored_type(self.current_machine, operation.id)
+            .unwrap_or(field_type);
+        let (qualifications, projected_qualifications) = child.memberships();
+        let missing_projected = match &child {
+            ConstructorValue::Access(access_value) => {
+                let types = self.structural_types();
+                let cases = self.array_initialization.cases(&self.structural_cases);
+                let mut missing = false;
+                for row in &projected_required {
+                    let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
+                        &types,
+                        access_value.structural_type,
+                        &row.path,
+                        &|prefix| {
+                            crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
+                                &types,
+                                access_value,
+                                &cases,
+                                prefix,
+                            )
+                        },
+                    )
+                    .map_err(|error| failure("replacement memberships", error))?;
+                    if active && !projected_qualifications.contains(row) {
+                        missing = true;
+                        break;
+                    }
+                }
+                missing
+            }
+            ConstructorValue::PackedScalars { .. } => projected_required
+                .iter()
+                .any(|row| !projected_qualifications.contains(row)),
+        };
+        if child.structural_type() != expected_type
+            || required
+                .iter()
+                .any(|domain| !qualifications.contains(domain))
+            || missing_projected
+        {
+            return Err(TerminalInterpretError::StructuralStorePreparation {
+                stage: "replacement memberships",
+                detail: format!(
+                    "expected_type={expected_type:?}, actual_type={:?}, required={required:?}, projected_required={projected_required:?}, actual={qualifications:?}, projected_actual={projected_qualifications:?}",
+                    child.structural_type()
+                ),
+            });
+        }
+        let mut memberships = Vec::new();
+        for (frame_index, place, owner) in self
+            .call_stack
+            .stored()
+            .flat_map(|(frame_index, frame)| {
+                frame
+                    .structural_values
+                    .iter()
+                    .map(move |(place, owner)| (frame_index, place, owner))
+            })
+            .chain(
+                self.structural_values
+                    .iter()
+                    .map(|(place, owner)| (self.call_stack.current(), place, owner)),
+            )
+            .chain(
+                self.linear_homes
+                    .iter()
+                    .map(|(place, owner)| (self.call_stack.current(), place, owner)),
+            )
+        {
+            if window.aggregate_view {
+                continue;
+            }
+            if owner.opaque_identity != hole.opaque_identity {
+                continue;
+            }
+            let Some(relative) = hole.path.strip_prefix(owner.path.as_slice()) else {
+                continue;
+            };
+            if StructuralPathQualification::select_restorable(
+                &owner.qualifications,
+                &owner.projected_qualifications,
+                relative,
+            )
+            .is_none()
+            {
+                return Err(TerminalInterpretError::StructuralStorePreparation {
+                    stage: "preserve enclosing memberships",
+                    detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}"),
+                });
+            }
+            let mut repaired = owner.clone();
+            if relative.is_empty() {
+                repaired.qualifications = qualifications.to_vec();
+                repaired.projected_qualifications = projected_qualifications.to_vec();
+            } else {
+                repaired
+                    .projected_qualifications
+                    .retain(|row| !row.path.starts_with(relative));
+                StructuralPathQualification::append_under(
+                    qualifications,
+                    projected_qualifications,
+                    relative,
+                    &mut repaired.projected_qualifications,
+                );
+                repaired.projected_qualifications.sort();
+                repaired.projected_qualifications.dedup();
+            }
+            memberships.push((frame_index, *place, repaired));
+        }
+        let destination_path = window.path;
+        let writes = if initializes_home || reserved.is_some() {
+            None
+        } else {
+            child
+                .replacement_writes(self, value, destination, &destination_path)
+                .map_err(|error| failure("scalar storage preparation", error))?
+        };
+        if let Some(writes) = writes {
+            writes.commit(self)?;
+        } else if window.aggregate_view {
+            if !scalar_array_leaf_shape(self.structural_types().values(), field_type)
+                .is_some_and(|(_, count)| count == 0)
+            {
+                return Err(malformed());
+            }
+        } else {
+            let mut storage = ConstructorStorage::new(self.account.as_ref());
+            storage.stage(self, value, &child, &hole, !copies_storage)?;
+            let source = match child {
+                ConstructorValue::Access(child) => Some(StructuralRuntimePlace::from(&child)),
+                ConstructorValue::PackedScalars { .. } => None,
+            };
+            storage.preserve_replaced_residents(self, &hole)?;
+            let hole_retirement = self.prepare_subtree_retirement(&hole)?;
+            let source_retirement = source
+                .as_ref()
+                .filter(|_| !copies_storage)
+                .map(|source| self.prepare_subtree_retirement(source))
+                .transpose()?;
+            self.prune_subtree(hole_retirement)?;
+            if let Some(retirement) = source_retirement {
+                self.prune_subtree(retirement)?;
+            }
+            storage.publish(self)?;
+        }
+        for (frame_index, place, repaired) in memberships {
+            if frame_index == self.call_stack.current() {
+                if place == destination && reserved.is_some() && !publishes_value {
+                    self.linear_homes.insert(place, repaired)?;
+                } else {
+                    self.structural_values.insert(place, repaired)?;
+                }
+            } else {
+                self.call_stack
+                    .get_mut(frame_index)
+                    .ok_or(malformed())?
+                    .structural_values
+                    .insert(place, repaired)?;
+            }
+        }
+        if reserved.is_some() && publishes_value {
+            self.linear_homes.remove(&destination).ok_or(malformed())?;
+        }
+        if !copies_storage {
+            if let Some(retired) = self.structural_values.remove(&value.place) {
+                let origin = self
+                    .reference_referents
+                    .get(&StructuralRuntimePlace::from(&retired))
+                    .cloned();
+                self.retired_structural_homes
+                    .push((value.place, retired, origin));
+            }
+            self.scalar_array_values.remove(&value.place);
+            self.element_view_values.remove(&value.place);
+            self.byte_sequence_values.remove(&value.place);
+        }
+        self.live_affine_frontier = frontier;
+        self.live_claims = claims;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
+        Ok(OperationFlow::Advance)
+    }
+
+    fn structural_window_requirements(
+        &self,
+        operation: &terminal_psi::Operation,
+        root: semantic_vocabulary::PlaceId,
+        path: &[StructuralPathSegment],
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+    ) -> Result<(Vec<StructuralDomainId>, Vec<StructuralPathQualification>), TerminalInterpretError>
+    {
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let declared = machine.operation(operation.id).ok_or(malformed())?;
+        operation_kind!(*declared => StoreStructuralField {
+            destination, path: declared_path, field: declared_field, ..
+        });
+        if *destination != root || *declared_field != field || declared_path.len() != path.len() {
+            return Err(malformed());
+        }
+        let (root_type, whole, projected) =
+            if let Some(parameter) = machine.structural_parameter(root) {
+                (
+                    parameter.structural_type,
+                    parameter.qualifications.as_slice(),
+                    parameter.projected_qualifications.as_slice(),
+                )
+            } else {
+                let result = machine
+                    .operations()
+                    .filter_map(|operation| operation.result.structural())
+                    .find(|result| result.place == root)
+                    .ok_or(malformed())?;
+                (
+                    result.structural_type,
+                    result.qualifications.as_slice(),
+                    result.projected_qualifications.as_slice(),
+                )
+            };
+        let mut projection = terminal_semantics::structural_window_projection(
+            self.structural_types().values(),
+            root_type,
+            declared_path,
+            field,
+        )
+        .ok_or(malformed())?;
+        projection
+            .path
+            .get_mut(..path.len())
+            .ok_or(malformed())?
+            .clone_from_slice(path);
+        StructuralPathQualification::select_restorable(whole, projected, &projection.path)
+            .ok_or(malformed())
+    }
+
+    fn structural_window_hole(
+        &self,
+        operation: &terminal_psi::Operation,
+        root: semantic_vocabulary::PlaceId,
+        storage: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+        required_access: StructuralAccess,
+    ) -> Result<ResolvedStructuralWindow, TerminalInterpretError> {
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let declared = machine.operation(operation.id).ok_or(malformed())?;
+        let (declared_root, declared_path, declared_field) = match &declared.kind {
+            OperationKind::MoveStructuralField {
+                source,
+                path,
+                field,
+            } => (*source, path, *field),
+            OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field,
+                ..
+            } => (*destination, path, *field),
+            _ => return Err(malformed()),
+        };
+        if declared_root != root || declared_field != field || declared_path.len() != path.len() {
+            return Err(malformed());
+        }
+        let projection = terminal_semantics::structural_window_projection(
+            self.structural_types().values(),
+            self.live_structural_type(root)?,
+            declared_path,
+            field,
+        )
+        .ok_or(malformed())?;
+        let mut complete_path = projection.path;
+        complete_path
+            .get_mut(..path.len())
+            .ok_or(malformed())?
+            .clone_from_slice(path);
+        let path = complete_path.as_slice();
+        let prefix_length = path
+            .iter()
+            .rposition(|segment| matches!(segment, StructuralPathSegment::Referent))
+            .map_or(0, |position| position + 1);
+        if prefix_length != 0 && !terminal_semantics::structural_window_selects_child(path, field) {
+            let base = self
+                .resolve_reference_call_arguments(&[StructuralArgument {
+                    place: root,
+                    path: path[..prefix_length].to_vec(),
+                    access: required_access,
+                }])?
+                .pop()
+                .ok_or(malformed())?;
+            let machine = self.program.machine(self.current_machine)?;
+            let borrowed_origin = machine
+                .structural_parameters
+                .iter()
+                .chain(machine.block_structural_parameters())
+                .any(|parameter| {
+                    required_access.admits_referent(parameter.access)
+                        && parameter.multiplicity != StructuralMultiplicity::Linear
+                        && self
+                            .structural_values
+                            .get(&parameter.place)
+                            .is_some_and(|storage| {
+                                storage.opaque_identity == base.opaque_identity
+                                    && base.path.starts_with(&storage.path)
+                            })
+                });
+            let owned_origin = self.structural_values.iter().any(|(place, storage)| {
+                if storage.opaque_identity != base.opaque_identity
+                    || !base.path.starts_with(&storage.path)
+                {
+                    return false;
+                }
+                if let Some(parameter) = machine.structural_parameter(*place) {
+                    return parameter.access == StructuralAccess::Owned
+                        && parameter.multiplicity != StructuralMultiplicity::Linear;
+                }
+                machine.producing_operation(*place).is_some_and(|(operation, _)| {
+                    matches!(&operation.result, terminal_psi::OperationResult::Structural(result)
+                        if result.place == *place
+                            && result.multiplicity != StructuralMultiplicity::Linear
+                            && result.claims.is_empty())
+                })
+            });
+            let view_origin = self.element_view_values.iter().any(|(place, view)| {
+                self.structural_values
+                    .get(place)
+                    .is_some_and(|storage| view.matches_descriptor_home(storage))
+                    && view.lends_structural_storage(&base)
+            });
+            if !borrowed_origin && !owned_origin && !view_origin {
+                return Err(malformed());
+            }
+        }
+        let selected = if let Some(view) = self.element_view_values.get(&root) {
+            if !view.matches_descriptor_home(storage)
+                || !required_access.admits_referent(view.access())
+            {
+                return Err(malformed());
+            }
+            let (collection, selected) =
+                view.structural_projection(&self.structural_types(), path, true)?;
+            self.resolve_reference_storage_projection(&collection, &selected, required_access)?
+                .ok_or(malformed())?
+        } else {
+            self.resolve_storage_projection_with_leaf_type(
+                root,
+                storage,
+                path,
+                required_access,
+                None,
+                terminal_psi::StructuralFieldType::canonical_leaf_type,
+            )?
+        };
+        let selected_type = match selected.view_tip {
+            Some(AggregateViewTip::Aggregate { view, .. }) => view.structural_type,
+            _ => selected.value.structural_type,
+        };
+        if selected_type != projection.structural_type {
+            return Err(malformed());
+        }
+        let aggregate_view = selected_type != selected.value.structural_type
+            && matches!(selected.view_tip, Some(AggregateViewTip::Aggregate { .. }));
+        Ok(ResolvedStructuralWindow {
+            backing: selected.value,
+            structural_type: selected_type,
+            path: complete_path,
+            aggregate_view,
+        })
+    }
+
+    pub(super) fn transplant_subtree(
+        &mut self,
+        from: &StructuralRuntimePlace,
+        to: &StructuralRuntimePlace,
+        vacate: bool,
+    ) -> Result<(), TerminalInterpretError> {
+        let mut storage =
+            crate::storage::record::storage::ConstructorStorage::new(self.account.as_ref());
+        storage.stage_subtree(self, from, to, vacate)?;
+        storage.preserve_replaced_residents(self, to)?;
+        let destination_retirement = self.prepare_subtree_retirement(to)?;
+        let source_retirement = vacate
+            .then(|| self.prepare_subtree_retirement(from))
+            .transpose()?;
+        self.prune_subtree(destination_retirement)?;
+        if let Some(retirement) = source_retirement {
+            self.prune_subtree(retirement)?;
+        }
+        storage.publish(self)
+    }
+}

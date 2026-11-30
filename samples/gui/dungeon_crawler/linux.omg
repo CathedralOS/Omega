@@ -149,13 +149,13 @@ machine try_connect_display(digit1: u8, digit2: u8, has_second: bool) -> i32 rea
     }
     machine one_digit(fd: i32, addr: @mutable [u8; 110]) -> i32 {
         addr[19] = 0;
-        let rc: i64 = LinuxX11Syscall::connect(fd, @addr, 20);
+        let rc: i64 = LinuxX11Syscall::connect(fd, addr, 20);
         transition rc == 0 { true -> (fd), _ -> fail_close(fd) }
     }
     machine two_digits(fd: i32, addr: @mutable [u8; 110], digit2: u8) -> i32 {
         addr[19] = digit2;
         addr[20] = 0;
-        let rc: i64 = LinuxX11Syscall::connect(fd, @addr, 21);
+        let rc: i64 = LinuxX11Syscall::connect(fd, addr, 21);
         transition rc == 0 { true -> (fd), _ -> fail_close(fd) }
     }
     machine fail_close(fd: i32) -> i32 {

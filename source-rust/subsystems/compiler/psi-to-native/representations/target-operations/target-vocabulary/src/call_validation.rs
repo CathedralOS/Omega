@@ -75,7 +75,8 @@ impl LegalizedScalarCall {
         {
             if argument.placement() != placement
                 || matches!(argument, LegalizedScalarArgument::Scalar { source, .. }
-                    if !direct_scalar_placement(placement) || ValueShape::for_internal_scalar(source.scalar_type) != Some(placement.shape))
+                    if (!direct_scalar_placement(placement) && !wide_scalar_argument_placement(placement))
+                        || ValueShape::for_internal_scalar(source.scalar_type) != Some(placement.shape))
             {
                 return Err(Error::ArgumentPlacement { argument: index });
             }
@@ -128,6 +129,8 @@ impl LegalizedScalarCall {
                         && !indirect_aggregate_result(placement)
                 } else if self.structural_result.is_some() {
                     !direct_aggregate_registers(placement) && !indirect_aggregate_result(placement)
+                } else if placement.shape.byte_size > 8 {
+                    !wide_scalar_result_placement(placement)
                 } else {
                     !direct_scalar_register(placement)
                 }
@@ -176,9 +179,7 @@ fn validate_call_source(
             completion_claim_sources: claim_sources,
             completion_receipts: receipts,
         } => {
-            if provider.boundary != *boundary
-                || call.target.machine() != Some(provider.candidate)
-            {
+            if provider.boundary != *boundary || call.target.machine() != Some(provider.candidate) {
                 return Err(LegalizedCallSourceError::ProviderIdentityMismatch);
             }
             let structural_arguments = call
@@ -329,6 +330,74 @@ fn direct_scalar_register(placement: &ValuePlacement) -> bool {
         )
 }
 
+fn wide_scalar_argument_placement(placement: &ValuePlacement) -> bool {
+    let width = placement.shape.byte_size;
+    if width <= 8 || !width.is_multiple_of(8) || placement.shape != ValueShape::integer(width, 8) {
+        return false;
+    }
+    if matches!(
+        placement.locations.as_slice(),
+        [ValueLocation::Indirect {
+            byte_size,
+            alignment,
+            ..
+        }] if *byte_size == width && *alignment == 8
+    ) {
+        return true;
+    }
+    if placement.locations.is_empty() {
+        return false;
+    }
+    let mut offset = 0u32;
+    for location in &placement.locations {
+        match location {
+            ValueLocation::Register {
+                value_byte_offset,
+                byte_size,
+                ..
+            } => {
+                if *value_byte_offset != offset || *byte_size == 0 || *byte_size > 8 {
+                    return false;
+                }
+                let Some(end) = offset.checked_add(*byte_size) else {
+                    return false;
+                };
+                offset = end;
+            }
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset,
+                byte_size,
+                alignment,
+            } => {
+                if *value_byte_offset != offset
+                    || *byte_size == 0
+                    || !byte_size.is_multiple_of(8)
+                    || *alignment < 8
+                    || !alignment.is_power_of_two()
+                    || !stack_byte_offset.is_multiple_of(u32::from(*alignment))
+                {
+                    return false;
+                }
+                let Some(end) = offset.checked_add(*byte_size) else {
+                    return false;
+                };
+                offset = end;
+            }
+            ValueLocation::Indirect { .. } => return false,
+        }
+    }
+    offset == width
+}
+
+fn wide_scalar_result_placement(placement: &ValuePlacement) -> bool {
+    let width = placement.shape.byte_size;
+    width > 8
+        && width.is_multiple_of(8)
+        && placement.shape == ValueShape::integer(width, 8)
+        && (direct_aggregate_registers(placement) || indirect_aggregate_result(placement))
+}
+
 fn indirect_aggregate_result(placement: &ValuePlacement) -> bool {
     placement.shape.class.is_integer()
         && placement.shape.byte_size > 0
@@ -340,54 +409,4 @@ fn indirect_aggregate_result(placement: &ValuePlacement) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{LegalizedScalarCall, LegalizedScalarCallShapeError, ValueLocation, ValueShape};
-
-    #[test]
-    fn scalar_float_call_result_retains_exact_direct_width() {
-        for target in [
-            target::NativeTarget::linux_x64(),
-            target::NativeTarget::linux_arm64(),
-            target::NativeTarget::windows_x64(),
-            target::NativeTarget::macos_arm64(),
-        ] {
-            for width in [4, 8] {
-                let call_plan = calling_conventions::evaluate_call_plan(
-                    calling_conventions::CallingPolicy::native_for_target(target),
-                    &calling_conventions::CallSignature {
-                        parameters: Vec::new(),
-                        result: Some(ValueShape::float(width as u16)),
-                    },
-                )
-                .unwrap();
-                let mut call = LegalizedScalarCall {
-                    suspension_crossing: None,
-                    descriptor_origins: Vec::new(),
-                    access_bindings: Vec::new(),
-                    structural_result: None,
-                    source: crate::NativeCallOrigin::Authored,
-                    claim_transfers: Vec::new(),
-                    target: crate::NativeCallTarget::Machine(
-                        semantic_vocabulary::MachineId::new(1).unwrap(),
-                    ),
-                    arguments: Vec::new(),
-                    result_placement: call_plan.result.clone(),
-                    call_plan,
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
-                };
-                call.validate_shape().unwrap();
-                let result = call.result_placement.as_mut().unwrap();
-                let ValueLocation::Register { byte_size, .. } = &mut result.locations[0] else {
-                    panic!("direct scalar float result");
-                };
-                *byte_size = if width == 4 { 8 } else { 4 };
-                call.call_plan.result = call.result_placement.clone();
-                assert_eq!(
-                    call.validate_shape(),
-                    Err(LegalizedScalarCallShapeError::Result)
-                );
-            }
-        }
-    }
-}
+mod tests;

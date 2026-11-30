@@ -31,6 +31,10 @@ pub(in crate::encoding::encode) fn encode_invocation_path(
             encoder.tag("referent", 4);
             Ok(())
         }
+        Step::Element => {
+            encoder.tag("element", 5);
+            Ok(())
+        }
     })
 }
 pub(crate) fn encode_synchronous_invocation(

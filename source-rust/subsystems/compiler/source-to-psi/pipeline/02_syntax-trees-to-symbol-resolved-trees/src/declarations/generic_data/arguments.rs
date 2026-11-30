@@ -4,17 +4,15 @@
     matching. Observe geometry for identity and display without rewriting the
     authored type: receiving resolution still owns its selected extent origin.
 */
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::declaration_selection::GenericApplicationSubstitution;
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::ClosedConstraintIdentity;
-use crate::resolution::declarations::generic_data::GenericData;
-use crate::resolution::declarations::generic_data::selected_data_item;
-use crate::resolution::declarations::type_equations::{
-    EquationTemplate, complete_equation_arguments,
-};
-use crate::resolution::names::builtin_type_atom_by_symbol_name;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::declaration_selection;
+use crate::declarations::declaration_selection::GenericApplicationSubstitution;
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::ClosedConstraintIdentity;
+use crate::declarations::generic_data::GenericData;
+use crate::declarations::generic_data::selected_data_item;
+use crate::declarations::type_equations::{EquationTemplate, complete_equation_arguments};
+use crate::names::builtin_type_atom_by_symbol_name;
+use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use syntax_trees::SyntaxTrees;
@@ -362,7 +360,7 @@ pub(crate) fn constraint_slug(
 */
 fn closed_argument_identities(
     syntax: &SyntaxTrees,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     parameters: &[TypeParameter],
     arguments: &[TypeReferenceHandle],
 ) -> Option<Vec<ClosedArgumentIdentity>> {

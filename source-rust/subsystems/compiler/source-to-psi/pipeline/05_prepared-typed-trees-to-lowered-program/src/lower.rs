@@ -329,7 +329,6 @@ fn callable_header(
         context,
         signature,
         Signatures {
-            inferred_inputs: None,
             theorems: &[],
             machines: signatures,
             declarations: &declarations,
@@ -531,11 +530,12 @@ pub(crate) fn declaration_contract(
             .or_else(|| selected.map(|outcome| outcome.crash_routes.as_slice()))
             .unwrap_or_default()
             .to_vec(),
-        service_reach: match &signature.reaches {
-            crate::Ceiling::Authored(row) => row.clone(),
-            crate::Ceiling::Inferred => selected
-                .map(|outcome| outcome.service_reach.clone())
-                .unwrap_or_default(),
+        service_reach: match selected {
+            Some(outcome) => outcome.service_reach.clone(),
+            None => match &signature.reaches {
+                crate::Ceiling::Authored(row) => row.clone(),
+                crate::Ceiling::Inferred => Vec::new(),
+            },
         },
         synchronous_entries: match &signature.invokes {
             crate::Ceiling::Authored(row) => row.clone(),
@@ -573,6 +573,9 @@ pub(crate) fn declaration_contract(
         })
         .collect::<Checked<Vec<_>>>()?;
     let mut contract = contract_header(id, signature, formals, result, ensures, &outcome);
+    if selected.is_some() {
+        contract.declared_service_reach = Some(outcome.service_reach.clone());
+    }
     // A declaration publishes its normal-result memberships with its
     // content equations, as a machine does, so a conservation law over
     // `result in D` finds the domain it observes.
@@ -1510,7 +1513,19 @@ impl<'a> Lowering<'a> {
             let Some(terminator) = &draft.terminator else {
                 continue;
             };
-            for (edge, target) in terminator.successors_with_runtime_arguments() {
+            let is_dispatch = matches!(terminator, terminal_psi::Terminator::StructuralCase { .. });
+            for (edge, target) in terminator.successor_edges() {
+                let has_runtime_args = terminator
+                    .successors_with_runtime_arguments()
+                    .any(|(arg_edge, _)| arg_edge == edge);
+                let has_invariant = !is_dispatch
+                    && self
+                        .invariants
+                        .iter()
+                        .any(|invariant| invariant.header == target);
+                if !has_runtime_args && !has_invariant {
+                    continue;
+                }
                 let source = *self
                     .sources
                     .edges
@@ -1666,6 +1681,7 @@ impl<'a> Lowering<'a> {
             contract,
         };
         self.publish_rankings(&mut machine)?;
+        self.name_clause_structural_reads(&machine)?;
         self.name_default_contents(&machine, structural_types)?;
         self.name_storage_contents(&machine)?;
         // A scalar machine has no structural place, so its place and root

@@ -238,6 +238,9 @@ impl CallableNamespace {
             .rows
             .iter()
             .map(|(boundary, row)| {
+                if row.accessor.is_some() {
+                    return Ok(None);
+                }
                 services.envelope(context, &row.envelope).map(|envelope| {
                     Some(terminal_psi::TerminalBoundaryEnvelope { boundary, envelope })
                 })

@@ -1,3 +1,11 @@
+//! Format-neutral final image assembly, relocation application, and evidence
+//! digests shared by the ELF, Mach-O, and PE emitters.
+//!
+//! Byte-encoding helpers live in `wire::codec_bytes` rather than on `image`:
+//!
+//! ```compile_fail,E0432
+//! use image::codec_bytes;
+//! ```
 /*
 We build the format-neutral final image (`FinalImage`) from an `ObjectPlan` and
 its `RelocationPlan`, apply architecture-specific relocations in place once a
@@ -88,22 +96,8 @@ pub mod test_support;
 
 mod builder;
 mod import_code;
-pub mod codec_bytes {
-    pub fn write_u16(bytes: &mut Vec<u8>, value: u16) {
-        bytes.extend(value.to_le_bytes());
-    }
-
-    pub fn write_u32(bytes: &mut Vec<u8>, value: u32) {
-        bytes.extend(value.to_le_bytes());
-    }
-
-    pub fn write_u64(bytes: &mut Vec<u8>, value: u64) {
-        bytes.extend(value.to_le_bytes());
-    }
-
-    #[cfg(test)]
-    pub(crate) use ::wire::codec_bytes::patch_encoded;
-}
+#[cfg(test)]
+pub(crate) use ::wire::codec_bytes;
 
 mod final_image;
 pub(crate) use ::wire::digest_encoder;

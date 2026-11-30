@@ -1,4 +1,4 @@
-use crate::resolution::names::lookup::child_symbol_by_kinds;
+use crate::names::lookup::child_symbol_by_kinds;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{DataDefinition, DataMember, TypeParameter};
 use crate::source_resolved::lookup_indexes::ResolvedIndexes;
@@ -16,7 +16,7 @@ use symbols::SymbolHandle;
     telescope. This supplies a lexical type scope, not an implicit receiver,
     value argument, or new machine-local generic parameter.
 */
-pub(in crate::resolution::names) fn declaration_type_scope(
+pub(in crate::names) fn declaration_type_scope(
     local_parameters: &[TypeParameter],
     owner_parameters: &[TypeParameter],
 ) -> Vec<TypeParameter> {
@@ -38,7 +38,7 @@ pub(in crate::resolution::names) fn declaration_type_scope(
     Machine evidence has its own durable binder roster. Reuse these exact
     handles wherever source signatures need the complete lexical type scope.
 */
-pub(in crate::resolution::names) fn evidence_type_parameters(
+pub(in crate::names) fn evidence_type_parameters(
     bounds: &[crate::source_resolved::machine::GenericConformanceBound],
 ) -> impl Iterator<Item = TypeParameter> + '_ {
     bounds.iter().map(|bound| TypeParameter {
@@ -90,7 +90,7 @@ pub(crate) fn owned_conformance_realization(
     has to agree with any retained realization. Every later scope consumer reads
     this same inverse relationship instead of reconstructing it from all maps.
 */
-pub(in crate::resolution::names) fn record_declaration_owners(
+pub(in crate::names) fn record_declaration_owners(
     program: &SymbolResolvedTrees,
     symbols: &mut SymbolTable,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
@@ -167,12 +167,12 @@ pub(crate) fn owned_conformance_namespace(
     exact binders are visible during formation without becoming runtime captures
     or fresh invocation parameters. Referenced map rows capture nothing.
 */
-pub(in crate::resolution::names) struct DeclarationTypeScopes {
+pub(in crate::names) struct DeclarationTypeScopes {
     owned: arena::HandleKeyMap<SymbolHandle, Vec<TypeParameter>>,
 }
 
 impl DeclarationTypeScopes {
-    pub(in crate::resolution::names) fn of(
+    pub(in crate::names) fn of(
         program: &SymbolResolvedTrees,
     ) -> Result<Self, Vec<diagnostics::Diagnostic>> {
         let mut owned = arena::HandleKeyMap::default();
@@ -241,19 +241,16 @@ impl DeclarationTypeScopes {
         }
     }
 
-    pub(in crate::resolution::names) fn parameters(
-        &self,
-        machine: SymbolHandle,
-    ) -> &[TypeParameter] {
+    pub(in crate::names) fn parameters(&self, machine: SymbolHandle) -> &[TypeParameter] {
         self.owned.get(&machine).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::resolution::names) struct AttachedMachine {
-    pub(in crate::resolution::names) owner: SymbolHandle,
-    pub(in crate::resolution::names) machine: SymbolHandle,
-    pub(in crate::resolution::names) entry: SymbolHandle,
+pub(in crate::names) struct AttachedMachine {
+    pub(in crate::names) owner: SymbolHandle,
+    pub(in crate::names) machine: SymbolHandle,
+    pub(in crate::names) entry: SymbolHandle,
 }
 
 /*
@@ -262,24 +259,19 @@ pub(in crate::resolution::names) struct AttachedMachine {
     through a thread-local keyed on the slice address; carrying the index in
     the roster makes the built-once index a value the caller owns.
 */
-pub(in crate::resolution::names) struct AttachedMachines {
-    pub(in crate::resolution::names) list: Vec<AttachedMachine>,
+pub(in crate::names) struct AttachedMachines {
+    pub(in crate::names) list: Vec<AttachedMachine>,
     by_owner: arena::HandleKeyMap<SymbolHandle, Vec<usize>>,
 }
 
 impl AttachedMachines {
     /* Roster positions of machines attached to `owner`, in roster order. */
-    pub(in crate::resolution::names) fn positions_for_owner(
-        &self,
-        owner: SymbolHandle,
-    ) -> &[usize] {
+    pub(in crate::names) fn positions_for_owner(&self, owner: SymbolHandle) -> &[usize] {
         self.by_owner.get(&owner).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
-pub(in crate::resolution::names) fn attached_machines(
-    program: &SymbolResolvedTrees,
-) -> AttachedMachines {
+pub(in crate::names) fn attached_machines(program: &SymbolResolvedTrees) -> AttachedMachines {
     let list = attached_machine_list(program);
     let mut by_owner: arena::HandleKeyMap<SymbolHandle, Vec<usize>> = Default::default();
     for (index, entry) in list.iter().enumerate() {
@@ -334,7 +326,7 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
     operation record, and the remaining binders select a declaration.
 */
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::resolution::names) enum BinderRole {
+pub(in crate::names) enum BinderRole {
     Type,
     Value,
     Callable,
@@ -343,9 +335,7 @@ pub(in crate::resolution::names) enum BinderRole {
 }
 
 impl BinderRole {
-    pub(in crate::resolution::names) fn of(
-        kind: &crate::source_resolved::data::TypeParameterKind,
-    ) -> Self {
+    pub(in crate::names) fn of(kind: &crate::source_resolved::data::TypeParameterKind) -> Self {
         use crate::source_resolved::data::TypeParameterKind;
         match kind {
             TypeParameterKind::Type | TypeParameterKind::SomeType => Self::Type,
@@ -362,16 +352,13 @@ impl BinderRole {
     A call or domain application reads its named arguments in the role each
     slot declares. A generic domain carrier is implicit at use sites.
 */
-pub(in crate::resolution::names) struct BinderRoles {
+pub(in crate::names) struct BinderRoles {
     declarations: Vec<(SymbolHandle, u32, u32)>,
     roles: Vec<BinderRole>,
 }
 
 impl BinderRoles {
-    pub(in crate::resolution::names) fn of(
-        program: &SymbolResolvedTrees,
-        symbols: &SymbolTable,
-    ) -> Self {
+    pub(in crate::names) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
         let mut declarations =
             Vec::with_capacity(program.machines.len() + program.domain_definitions.len());
         let mut roles = Vec::new();
@@ -428,7 +415,7 @@ impl BinderRoles {
         with no known telescope, or a position past its binders, selects a
         declaration and never a role.
     */
-    pub(in crate::resolution::names) fn role(
+    pub(in crate::names) fn role(
         &self,
         symbols: &SymbolTable,
         target: SymbolHandle,
@@ -454,10 +441,7 @@ impl BinderRoles {
             .unwrap_or(BinderRole::Declaration)
     }
 
-    pub(in crate::resolution::names) fn for_declaration(
-        &self,
-        declaration: SymbolHandle,
-    ) -> &[BinderRole] {
+    pub(in crate::names) fn for_declaration(&self, declaration: SymbolHandle) -> &[BinderRole] {
         let Ok(row) = self
             .declarations
             .binary_search_by_key(&declaration.arena_index(), |(symbol, _, _)| {
@@ -480,7 +464,7 @@ impl BinderRoles {
     identities. A trait's own requirements are its symbol children and need no
     roster.
 */
-pub(in crate::resolution::names) struct TraitLexicalScopes {
+pub(in crate::names) struct TraitLexicalScopes {
     machine_traits: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
     inherited: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
 }
@@ -491,10 +475,10 @@ pub(in crate::resolution::names) struct TraitLexicalScopes {
     declaration headers, so pure body completion batches read one published set.
 */
 pub(crate) struct DeclarationScopeIndex {
-    pub(in crate::resolution::names) declaration_type_scopes: DeclarationTypeScopes,
-    pub(in crate::resolution::names) trait_lexical_scopes: TraitLexicalScopes,
-    pub(in crate::resolution::names) attached_machines: AttachedMachines,
-    pub(in crate::resolution::names) binder_roles: BinderRoles,
+    pub(in crate::names) declaration_type_scopes: DeclarationTypeScopes,
+    pub(in crate::names) trait_lexical_scopes: TraitLexicalScopes,
+    pub(in crate::names) attached_machines: AttachedMachines,
+    pub(in crate::names) binder_roles: BinderRoles,
 }
 
 impl DeclarationScopeIndex {
@@ -538,10 +522,7 @@ impl record_storage::Record for RetainedDeclarationScopes {
 }
 
 impl TraitLexicalScopes {
-    pub(in crate::resolution::names) fn of(
-        program: &SymbolResolvedTrees,
-        symbols: &SymbolTable,
-    ) -> Self {
+    pub(in crate::names) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
         let inherited = program
             .traits
             .iter()
@@ -585,7 +566,7 @@ impl TraitLexicalScopes {
         }
     }
 
-    pub(in crate::resolution::names) fn machine_requirements(
+    pub(in crate::names) fn machine_requirements(
         &self,
         machine: SymbolHandle,
     ) -> LexicalRequirements<'_> {
@@ -601,10 +582,7 @@ impl TraitLexicalScopes {
         The bare requirement names visible in `owner`'s lexical scope; an
         invalid owner sees none.
     */
-    pub(in crate::resolution::names) fn requirements_of(
-        &self,
-        owner: SymbolHandle,
-    ) -> LexicalRequirements<'_> {
+    pub(in crate::names) fn requirements_of(&self, owner: SymbolHandle) -> LexicalRequirements<'_> {
         LexicalRequirements {
             owner,
             inherited: Some(&self.inherited),
@@ -648,7 +626,7 @@ fn collect_trait_requirements(
     records the requirement as the trait author's own selection.
 */
 #[derive(Clone, Copy)]
-pub(in crate::resolution::names) struct LexicalRequirements<'program> {
+pub(in crate::names) struct LexicalRequirements<'program> {
     /* The trait whose own requirements are visible; invalid outside a trait. */
     owner: SymbolHandle,
     /* The source declarations inherited by each trait in this assignment batch. */
@@ -656,7 +634,7 @@ pub(in crate::resolution::names) struct LexicalRequirements<'program> {
 }
 
 impl LexicalRequirements<'_> {
-    pub(in crate::resolution::names) fn none() -> Self {
+    pub(in crate::names) fn none() -> Self {
         Self {
             owner: SymbolHandle::invalid(),
             inherited: None,
@@ -669,15 +647,11 @@ impl LexicalRequirements<'_> {
         requirement: a short name is not a row identity, so a name several
         parents declare stays with ordinary resolution.
     */
-    pub(in crate::resolution::names) fn select(
-        &self,
-        symbols: &SymbolTable,
-        name: &str,
-    ) -> SymbolHandle {
+    pub(in crate::names) fn select(&self, symbols: &SymbolTable, name: &str) -> SymbolHandle {
         self.select_in(symbols, self.owner, name)
     }
 
-    pub(in crate::resolution::names) fn select_in(
+    pub(in crate::names) fn select_in(
         &self,
         symbols: &SymbolTable,
         owner: SymbolHandle,
@@ -705,7 +679,7 @@ impl LexicalRequirements<'_> {
 }
 
 /// Names introduced by the stable package bindings in lexical scope.
-pub(in crate::resolution::names) fn with_openings<'a, 'b>(
+pub(in crate::names) fn with_openings<'a, 'b>(
     parameters: &'a [crate::source_resolved::data::TypeParameter],
     types: &crate::source_resolved::types::TypeReferenceArena,
     annotations: impl IntoIterator<Item = &'b crate::source_resolved::types::TypeReference>,
@@ -730,7 +704,7 @@ pub(in crate::resolution::names) fn with_openings<'a, 'b>(
     scoped
 }
 
-pub(in crate::resolution::names) fn with_local_openings<'a>(
+pub(in crate::names) fn with_local_openings<'a>(
     parameters: &'a [crate::source_resolved::data::TypeParameter],
     types: &crate::source_resolved::types::TypeReferenceArena,
     statements: &[crate::source_resolved::statement::Statement],
@@ -746,31 +720,29 @@ pub(in crate::resolution::names) fn with_local_openings<'a>(
     )
 }
 
-pub(in crate::resolution::names) struct MachineScope<'program> {
-    pub(in crate::resolution::names) symbol: SymbolHandle,
+pub(in crate::names) struct MachineScope<'program> {
+    pub(in crate::names) symbol: SymbolHandle,
     /* Bare requirement names of the trait this scope is lexically inside. */
-    pub(in crate::resolution::names) lexical_requirements: LexicalRequirements<'program>,
-    pub(in crate::resolution::names) attached_machines: &'program AttachedMachines,
+    pub(in crate::names) lexical_requirements: LexicalRequirements<'program>,
+    pub(in crate::names) attached_machines: &'program AttachedMachines,
     /* Each callee's binder roles, which decide how a static argument reads. */
-    pub(in crate::resolution::names) binder_roles: &'program BinderRoles,
-    pub(in crate::resolution::names) resolution_indexes: &'program ResolvedIndexes,
-    pub(in crate::resolution::names) type_parameters:
-        &'program [crate::source_resolved::data::TypeParameter],
-    pub(in crate::resolution::names) attached_data_symbol: SymbolHandle,
-    pub(in crate::resolution::names) inherited_data_members:
+    pub(in crate::names) binder_roles: &'program BinderRoles,
+    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
+    pub(in crate::names) type_parameters: &'program [crate::source_resolved::data::TypeParameter],
+    pub(in crate::names) attached_data_symbol: SymbolHandle,
+    pub(in crate::names) inherited_data_members:
         Option<&'program [crate::source_resolved::data::DataMember]>,
-    pub(in crate::resolution::names) owned_data:
-        &'program [crate::source_resolved::machine::OwnedData],
+    pub(in crate::names) owned_data: &'program [crate::source_resolved::machine::OwnedData],
     /*
         Only the already-stamped prefix of the current state's statements.
         Local receiver types cannot come from a later declaration or from the
         binding whose initializer is currently being resolved.
     */
-    pub(in crate::resolution::names) prior_statements:
+    pub(in crate::names) prior_statements:
         &'program [crate::source_resolved::statement::Statement],
     /// The declared result's nominal data owner while resolving its
     /// contract. This selects fields, never a runtime value or permission.
-    pub(in crate::resolution::names) contract_result_data: SymbolHandle,
+    pub(in crate::names) contract_result_data: SymbolHandle,
     /*
         All top-level data definitions and the shared member arena -- lets the
         receiver walk resolve a NESTED member chain's declared field types
@@ -778,20 +750,20 @@ pub(in crate::resolution::names) struct MachineScope<'program> {
         body resolution (field-initializer resolution), where nested method
         receivers do not occur.
     */
-    pub(in crate::resolution::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
     /* Alias headers supply argument roles, never runtime receiver members. */
-    pub(in crate::resolution::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
-    pub(in crate::resolution::names) conformances:
+    pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
+    pub(in crate::names) conformances:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::Conformance>,
-    pub(in crate::resolution::names) traits:
+    pub(in crate::names) traits:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::TraitDefinition>,
-    pub(in crate::resolution::names) operand_owners:
+    pub(in crate::names) operand_owners:
         &'program Arena<crate::source_resolved::types::OperandLifetimeOwner>,
-    pub(in crate::resolution::names) data_members: &'program Arena<DataMember>,
-    pub(in crate::resolution::names) data_type_parameters: &'program Arena<TypeParameter>,
-    pub(in crate::resolution::names) data_payload_fields:
+    pub(in crate::names) data_members: &'program Arena<DataMember>,
+    pub(in crate::names) data_type_parameters: &'program Arena<TypeParameter>,
+    pub(in crate::names) data_payload_fields:
         &'program Arena<crate::source_resolved::data::DataField>,
-    pub(in crate::resolution::names) type_constraints:
+    pub(in crate::names) type_constraints:
         &'program Arena<crate::source_resolved::types::TypeConstraint>,
 }
 
@@ -800,28 +772,28 @@ pub(in crate::resolution::names) struct MachineScope<'program> {
     scope literals in `symbols/contracts` differ only in the fields this
     constructor takes; the rest are constants.
 */
-pub(in crate::resolution::names) struct ContractScopeContext<'program> {
-    pub(in crate::resolution::names) attached_machines: &'program AttachedMachines,
-    pub(in crate::resolution::names) binder_roles: &'program BinderRoles,
-    pub(in crate::resolution::names) resolution_indexes: &'program ResolvedIndexes,
-    pub(in crate::resolution::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
-    pub(in crate::resolution::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
-    pub(in crate::resolution::names) conformances:
+pub(in crate::names) struct ContractScopeContext<'program> {
+    pub(in crate::names) attached_machines: &'program AttachedMachines,
+    pub(in crate::names) binder_roles: &'program BinderRoles,
+    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
+    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
+    pub(in crate::names) conformances:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::Conformance>,
-    pub(in crate::resolution::names) traits:
+    pub(in crate::names) traits:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::TraitDefinition>,
-    pub(in crate::resolution::names) operand_owners:
+    pub(in crate::names) operand_owners:
         &'program Arena<crate::source_resolved::types::OperandLifetimeOwner>,
-    pub(in crate::resolution::names) data_members: &'program Arena<DataMember>,
-    pub(in crate::resolution::names) data_type_parameters: &'program Arena<TypeParameter>,
-    pub(in crate::resolution::names) data_payload_fields:
+    pub(in crate::names) data_members: &'program Arena<DataMember>,
+    pub(in crate::names) data_type_parameters: &'program Arena<TypeParameter>,
+    pub(in crate::names) data_payload_fields:
         &'program Arena<crate::source_resolved::data::DataField>,
-    pub(in crate::resolution::names) type_constraints:
+    pub(in crate::names) type_constraints:
         &'program Arena<crate::source_resolved::types::TypeConstraint>,
 }
 
 impl<'program> ContractScopeContext<'program> {
-    pub(in crate::resolution::names) fn scope(
+    pub(in crate::names) fn scope(
         &self,
         symbol: SymbolHandle,
         lexical_requirements: LexicalRequirements<'program>,
@@ -856,7 +828,7 @@ impl<'program> ContractScopeContext<'program> {
 }
 
 impl<'program> MachineScope<'program> {
-    pub(in crate::resolution::names) fn declaration_scope(
+    pub(in crate::names) fn declaration_scope(
         &self,
         declaration: SymbolHandle,
         parameters: &'program [TypeParameter],
@@ -878,7 +850,7 @@ impl<'program> MachineScope<'program> {
         A copied type operand's existing input receipt owns its names. An
         omitted/ambiguous header or malformed span supplies no lexical context.
     */
-    pub(in crate::resolution::names) fn supplied_scope(
+    pub(in crate::names) fn supplied_scope(
         &self,
         owner: crate::source_resolved::types::OperandLifetimeOwnerHandle,
     ) -> Option<Self> {
@@ -910,7 +882,7 @@ impl<'program> MachineScope<'program> {
 }
 
 impl MachineScope<'_> {
-    pub(in crate::resolution::names) fn attached_call_target(
+    pub(in crate::names) fn attached_call_target(
         &self,
         symbols: &SymbolTable,
         owner: SymbolHandle,
@@ -975,7 +947,7 @@ impl MachineScope<'_> {
         selected
     }
 
-    pub(in crate::resolution::names) fn field_type_reference(
+    pub(in crate::names) fn field_type_reference(
         &self,
         symbols: &SymbolTable,
         field_symbol: SymbolHandle,
@@ -1030,10 +1002,7 @@ impl MachineScope<'_> {
         resolves. Used by the nested-receiver symbol stamping (rung 2b of the
         receiver-place staircase).
     */
-    pub(in crate::resolution::names) fn nested_self_chain_type(
-        &self,
-        chain: &[&str],
-    ) -> Option<SymbolHandle> {
+    pub(in crate::names) fn nested_self_chain_type(&self, chain: &[&str]) -> Option<SymbolHandle> {
         let (root, hops) = chain.split_first()?;
         if !is_self_receiver(root) {
             return None;

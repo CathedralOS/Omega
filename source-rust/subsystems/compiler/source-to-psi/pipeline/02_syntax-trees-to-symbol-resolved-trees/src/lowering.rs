@@ -23,7 +23,7 @@ pub(crate) use declarations::{
 pub(crate) use machines::{machine, machine_supply, state};
 pub(crate) use types::{name, type_inputs, type_reference};
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use diagnostics::Diagnostic;
 use syntax_trees::SyntaxTrees;
 

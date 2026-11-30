@@ -1,14 +1,40 @@
-use semantic_vocabulary::{IntegerSign, StructuralFieldId};
+use language_core::sealed_intrinsics::RunPartitionOperation;
+use semantic_vocabulary::{IntegerSign, ScalarType, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryStructuralResultDeclaration,
     CheckedBoundaryExecution, StructuralAccess, StructuralFieldType, StructuralMultiplicity,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunDescriptorFields {
+    pub run_type: StructuralTypeId,
+    pub extent_type: StructuralTypeId,
+    pub storage: TerminalIdentityIndex,
+    pub storage_field: StructuralFieldId,
+    pub count: StructuralFieldId,
+    pub base: StructuralFieldId,
+    pub length: StructuralFieldId,
+}
+
 pub struct EmptyRunReleaseContract<'module> {
     pub storage: TerminalIdentityIndex,
     pub count: StructuralFieldId,
     pub length: StructuralFieldId,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub struct RunSplitContract<'module> {
+    pub run: RunDescriptorFields,
+    pub left: TerminalIdentityIndex,
+    pub right: TerminalIdentityIndex,
+    pub left_field: StructuralFieldId,
+    pub right_field: StructuralFieldId,
+    pub result: &'module BoundaryStructuralResultDeclaration,
+}
+
+pub struct RunMergeContract<'module> {
+    pub run: RunDescriptorFields,
     pub result: &'module BoundaryStructuralResultDeclaration,
 }
 
@@ -34,45 +60,166 @@ pub fn empty_run_release_contract<'module>(
     {
         return Err("empty-run release changed its linear custody contract");
     }
-    let run = terminal_psi::find_structural_type(types, parameter.structural_type)
-        .ok_or("empty-run release lost its run carrier")?;
-    let StructuralTypeShape::Record { fields, .. } = &run.shape else {
-        return Err("empty-run release has no record descriptor");
-    };
-    let [storage, count] = fields.as_slice() else {
-        return Err("empty-run release changed its descriptor fields");
-    };
-    if storage.field_type.as_structural() != Some(result.structural_type)
-        || storage.relevance.is_erased()
-        || count.relevance.is_erased()
-        || !unsigned_count(&count.field_type)
-    {
+    let run = run_descriptor(types, parameter.structural_type, "empty-run release")?;
+    if run.extent_type != result.structural_type {
         return Err("empty-run release changed its backing or count carrier");
     }
-    let extent = terminal_psi::find_structural_type(types, result.structural_type)
-        .ok_or("empty-run release lost its extent carrier")?;
-    let StructuralTypeShape::Record { fields, .. } = &extent.shape else {
-        return Err("empty-run release has no extent descriptor");
-    };
-    let [_base, length] = fields.as_slice() else {
-        return Err("empty-run release changed its extent fields");
-    };
-    if length.relevance.is_erased() || !unsigned_count(&length.field_type) {
-        return Err("empty-run release changed its extent length carrier");
-    }
     Ok(EmptyRunReleaseContract {
-        storage: storage.identity,
-        count: count.id,
-        length: length.id,
+        storage: run.storage,
+        count: run.count,
+        length: run.length,
         result,
     })
 }
 
+pub fn run_split_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<RunSplitContract<'module>, &'static str> {
+    if boundary.declaration.as_ref().map(|row| row.execution)
+        != Some(CheckedBoundaryExecution::RunPartition(
+            RunPartitionOperation::Split,
+        ))
+    {
+        return Err("run split has no authenticated core execution");
+    }
+    let [parameter] = boundary.structural_parameters.as_slice() else {
+        return Err("run split requires one owned run");
+    };
+    let [cut] = boundary.scalar_parameters.as_slice() else {
+        return Err("run split requires one u64 cut");
+    };
+    if !scalar_is_u64(*cut) {
+        return Err("run split cut must be u64");
+    }
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("run split must return RunParts");
+    };
+    if parameter.access != StructuralAccess::Owned
+        || parameter.multiplicity != StructuralMultiplicity::Linear
+        || result.multiplicity != StructuralMultiplicity::Linear
+    {
+        return Err("run split changed its linear custody contract");
+    }
+    let run = run_descriptor(types, parameter.structural_type, "run split")?;
+    let parts = terminal_psi::find_structural_type(types, result.structural_type)
+        .ok_or("run split lost its RunParts carrier")?;
+    let StructuralTypeShape::Record { fields, .. } = &parts.shape else {
+        return Err("run split has no RunParts record descriptor");
+    };
+    let [left, right] = fields.as_slice() else {
+        return Err("run split changed its RunParts fields");
+    };
+    if left.field_type.as_structural() != Some(run.run_type)
+        || right.field_type.as_structural() != Some(run.run_type)
+        || left.relevance.is_erased()
+        || right.relevance.is_erased()
+    {
+        return Err("run split changed its RunParts element carriers");
+    }
+    Ok(RunSplitContract {
+        run,
+        left: left.identity,
+        right: right.identity,
+        left_field: left.id,
+        right_field: right.id,
+        result,
+    })
+}
+
+pub fn run_merge_contract<'module>(
+    types: &'module [StructuralTypeDeclaration],
+    boundary: &'module BoundaryMachineDeclaration,
+) -> Result<RunMergeContract<'module>, &'static str> {
+    if boundary.declaration.as_ref().map(|row| row.execution)
+        != Some(CheckedBoundaryExecution::RunPartition(
+            RunPartitionOperation::Merge,
+        ))
+        || !boundary.scalar_parameters.is_empty()
+    {
+        return Err("run merge has no authenticated core execution");
+    }
+    let [left, right] = boundary.structural_parameters.as_slice() else {
+        return Err("run merge requires two owned runs");
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return Err("run merge must return an owned run");
+    };
+    if left.access != StructuralAccess::Owned
+        || right.access != StructuralAccess::Owned
+        || left.multiplicity != StructuralMultiplicity::Linear
+        || right.multiplicity != StructuralMultiplicity::Linear
+        || result.multiplicity != StructuralMultiplicity::Linear
+        || left.structural_type != right.structural_type
+        || result.structural_type != left.structural_type
+    {
+        return Err("run merge changed its linear custody contract");
+    }
+    let run = run_descriptor(types, left.structural_type, "run merge")?;
+    Ok(RunMergeContract { run, result })
+}
+
+fn run_descriptor(
+    types: &[StructuralTypeDeclaration],
+    run_type: StructuralTypeId,
+    _operation: &'static str,
+) -> Result<RunDescriptorFields, &'static str> {
+    let run = terminal_psi::find_structural_type(types, run_type)
+        .ok_or("run custody operation lost its run carrier")?;
+    let StructuralTypeShape::Record { fields, .. } = &run.shape else {
+        return Err("run custody operation has no record descriptor");
+    };
+    let [storage, count] = fields.as_slice() else {
+        return Err("run custody operation changed its descriptor fields");
+    };
+    let Some(extent_type) = storage.field_type.as_structural() else {
+        return Err("run custody operation changed its backing carrier");
+    };
+    if storage.relevance.is_erased()
+        || count.relevance.is_erased()
+        || !unsigned_count(&count.field_type)
+    {
+        return Err("run custody operation changed its backing or count carrier");
+    }
+    let extent = terminal_psi::find_structural_type(types, extent_type)
+        .ok_or("run custody operation lost its extent carrier")?;
+    let StructuralTypeShape::Record { fields, .. } = &extent.shape else {
+        return Err("run custody operation has no extent descriptor");
+    };
+    let [base, length] = fields.as_slice() else {
+        return Err("run custody operation changed its extent fields");
+    };
+    if base.relevance.is_erased()
+        || !address_scalar(&base.field_type)
+        || length.relevance.is_erased()
+        || !unsigned_count(&length.field_type)
+    {
+        return Err("run custody operation changed its extent base or length carrier");
+    }
+    Ok(RunDescriptorFields {
+        run_type,
+        extent_type,
+        storage: storage.identity,
+        storage_field: storage.id,
+        count: count.id,
+        base: base.id,
+        length: length.id,
+    })
+}
+
+fn scalar_is_u64(scalar: ScalarType) -> bool {
+    scalar.as_integer().is_some_and(|integer| {
+        integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64)
+    })
+}
+
 fn unsigned_count(field: &StructuralFieldType) -> bool {
+    field.scalar_type().is_some_and(scalar_is_u64)
+}
+
+fn address_scalar(field: &StructuralFieldType) -> bool {
     field
         .scalar_type()
         .and_then(|scalar| scalar.as_integer())
-        .is_some_and(|integer| {
-            integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64)
-        })
+        .is_some_and(|integer| integer.bits() == Some(64))
 }

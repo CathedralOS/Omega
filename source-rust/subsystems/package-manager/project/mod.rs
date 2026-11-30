@@ -88,6 +88,7 @@ pub fn resolve_build_sources(
         check_log: None,
         root_programs: inputs.programs,
         root_network: inputs.network,
+        diagnostic_sink: inputs.diagnostic_sink,
         session,
         acquisitions,
         profile,
@@ -232,6 +233,7 @@ struct SourceHost<'session, 'policy> {
     check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
+    diagnostic_sink: DiagnosticSinkGrant,
     session: &'session mut PackageBuildSession,
     acquisitions: &'session mut BuildSourceAcquisitions<'policy>,
     profile: TargetProfile,
@@ -609,13 +611,26 @@ pub fn open_product(
     .1
 }
 
-/// The caller supplies the root Build's snapshot, program selectors and network grant.
+/// Whether the caller supplies a bounded diagnostic sink for Build sandbox output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiagnosticSinkGrant {
+    /// Use the package Build session's default bounded diagnostic sink.
+    #[default]
+    Default,
+    /// Supply a bounded diagnostic sink with this byte ceiling.
+    Bounded(u64),
+    /// Withhold the diagnostic sink so any Build reaching StandardOutput fails before entry.
+    Withheld,
+}
+
+/// The caller supplies the root Build's snapshot, program selectors, network grant and diagnostic sink.
 /// Each dependency registration specifies which resources its child can use.
 #[derive(Default)]
 pub struct RootBuildInputs {
     pub snapshot: Option<BuildSnapshotRequest>,
     pub programs: package_compilation::build_execution::BuildProgramInvocation,
     pub network: package_compilation::build_execution::BuildNetworkInvocation,
+    pub diagnostic_sink: DiagnosticSinkGrant,
 }
 
 /// Resolve and execute the authored Build once for the entire deployment set.
@@ -759,6 +774,7 @@ fn open_products_with(
             },
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
+            diagnostic_sink: root_inputs.diagnostic_sink,
             session: &mut session,
             acquisitions: &mut acquisitions,
             profile,

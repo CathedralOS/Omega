@@ -1,0 +1,828 @@
+use super::site_effects::*;
+use super::*;
+use semantic_vocabulary::StructuralPlaceKind;
+
+impl<'a> super::super::Storage<'a> {
+    /// A retained loan constrains every use of its backing until its actual
+    /// carriers are disposed, even after their last observation. Future-use
+    /// liveness can propose a release, but cannot itself return custody.
+    /// Only an authenticated transported descriptor may use an exclusive
+    /// loan; a shared loan permits observation but no write through any alias.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn uses_retained_loan(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan_idx: usize,
+        loan: &Formed,
+        formed: &[Formed],
+        post_loans: &PostRetentionLoanIndex<'_>,
+        cleanup_cohorts: &CleanupCohorts,
+        prepared: &mut PreparedSiteEffects,
+        events: &mut Vec<(usize, u32, LoanCheckEvent)>,
+    ) -> Checked<Option<(Construct, LoanConflict)>> {
+        let Some(lifetime) = &loan.lifetime else {
+            return Ok(None);
+        };
+        events.clear();
+        if prepared.release_ops.len() <= lifetime.authorized.len() {
+            for (release_idx, release) in prepared.release_ops.iter().enumerate() {
+                if lifetime
+                    .authorized
+                    .get(&release.at)
+                    .is_some_and(|names| names.contains(&release.descriptor))
+                {
+                    events.push((
+                        release.block_idx,
+                        release.pos,
+                        LoanCheckEvent::Release { release_idx },
+                    ));
+                }
+            }
+        } else {
+            for (&at, names) in &lifetime.authorized {
+                if names.is_empty() {
+                    continue;
+                }
+                let Some(block_idx) = prepared.block_index(at.0) else {
+                    continue;
+                };
+                if let Ok(release_idx) = prepared
+                    .release_ops
+                    .binary_search_by_key(&(block_idx, at.1), |release| {
+                        (release.block_idx, release.pos)
+                    })
+                {
+                    let release = &prepared.release_ops[release_idx];
+                    if names.contains(&release.descriptor) {
+                        events.push((block_idx, at.1, LoanCheckEvent::Release { release_idx }));
+                    }
+                }
+            }
+        }
+        let push_position =
+            |at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+             events: &mut Vec<(usize, u32, LoanCheckEvent)>| {
+                let Some(block_idx) = prepared.block_index(at.0) else {
+                    return;
+                };
+                let op_count = self.lowered.blocks[block_idx].operations.len();
+                let pos = at.1 as usize;
+                if pos < op_count {
+                    events.push((block_idx, at.1, LoanCheckEvent::Operation));
+                } else if pos == op_count {
+                    events.push((block_idx, at.1, LoanCheckEvent::Terminator));
+                }
+            };
+        for &at in &lifetime.live {
+            push_position(at, events);
+        }
+        for (&at, names) in &lifetime.surviving {
+            if !names.is_empty() {
+                push_position(at, events);
+            }
+        }
+        for &(block_idx, edge_pos, edge, ordinal, action_idx) in &cleanup_cohorts.by_loan[loan_idx]
+        {
+            let term_pos = crate::position(
+                self.lowered.blocks[block_idx].operations.len(),
+                self.machine,
+            )?;
+            events.push((
+                block_idx,
+                term_pos,
+                LoanCheckEvent::Cleanup {
+                    edge_pos,
+                    edge,
+                    ordinal,
+                    action_idx,
+                },
+            ));
+        }
+        events.sort_unstable();
+        events.dedup();
+        for &(block_idx, pos, event) in events.iter() {
+            let block = &self.lowered.blocks[block_idx];
+            let at = (block.id, pos);
+            match event {
+                LoanCheckEvent::Release { release_idx } => {
+                    let concerns = prepared.release_ops[release_idx].concerns;
+                    for &child_idx in post_loans.holding_at(at) {
+                        let child = &formed[child_idx];
+                        if self.may_descend(child, loan, formed, post_loans.by_obligation)? {
+                            return Ok(Some((concerns, LoanConflict::ReleaseBeforeChildren)));
+                        }
+                    }
+                }
+                LoanCheckEvent::Operation => {
+                    let effects = prepared.operation_effects(self, references, block_idx, pos)?;
+                    let concerns = effects.concerns;
+                    for (place, backing, touch) in &effects.touches {
+                        if let Some(conflict) = self.prepared_conflict(
+                            references, loan, formed, post_loans, place, backing, *touch, at,
+                        )? {
+                            return Ok(Some((concerns, conflict)));
+                        }
+                    }
+                }
+                LoanCheckEvent::Terminator => {
+                    let effects = prepared.terminator_effects(self, references, block_idx, pos)?;
+                    let concerns = effects.concerns;
+                    for (place, backing, touch) in &effects.touches {
+                        if let Some(conflict) = self.prepared_conflict(
+                            references, loan, formed, post_loans, place, backing, *touch, at,
+                        )? {
+                            return Ok(Some((concerns, conflict)));
+                        }
+                    }
+                }
+                LoanCheckEvent::Cleanup {
+                    edge_pos,
+                    edge,
+                    ordinal,
+                    action_idx,
+                } => {
+                    let concerns = Construct::Edge(edge);
+                    let effects = prepared.cleanup_effects(
+                        self, references, block_idx, edge_pos, edge, ordinal, action_idx,
+                    )?;
+                    if competing_borrows(
+                        loan.access,
+                        &loan.lineage,
+                        ReferenceAccess::Mutable,
+                        &effects.cleaned,
+                    )
+                    .is_some()
+                        && !self.returned_borrow_leaves_private_carrier(
+                            loan,
+                            &block.terminator,
+                            (edge, ordinal),
+                            effects,
+                            cleanup_cohorts,
+                        )
+                    {
+                        return Ok(Some((concerns, LoanConflict::ChangeWhileBorrowed)));
+                    }
+                    if let Some(accesses) = &effects.accesses {
+                        for (raw, backing, access) in accesses {
+                            if competing_borrows(loan.access, &loan.lineage, *access, backing)
+                                .is_some()
+                                && ((access.is_exclusive() && !loan.access.is_exclusive())
+                                    || !self.authorized_cleanup_reference(
+                                        loan,
+                                        raw,
+                                        edge,
+                                        ordinal,
+                                        formed,
+                                        post_loans.by_obligation,
+                                        cleanup_cohorts,
+                                    )?)
+                            {
+                                return Ok(Some((
+                                    concerns,
+                                    if access.is_exclusive() {
+                                        LoanConflict::ChangeWhileBorrowed
+                                    } else {
+                                        LoanConflict::ObserveWhileExclusive
+                                    },
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether one prepared storage effect at `at` conflicts with a retained
+    /// loan: a read of exclusively lent storage, or a change of lent storage,
+    /// not made through a descriptor the loan authorizes.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepared_conflict(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan: &Formed,
+        formed: &[Formed],
+        post_loans: &PostRetentionLoanIndex<'_>,
+        place: &super::super::Lineage,
+        backing: &LoanRegion,
+        touch: Touch,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) -> Checked<Option<LoanConflict>> {
+        let access = match touch {
+            Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
+            Touch::Change | Touch::CallUpgrade | Touch::NativeWrite => ReferenceAccess::Mutable,
+        };
+        if competing_borrows(loan.access, &loan.lineage, access, backing).is_none() {
+            return Ok(None);
+        }
+        if matches!(touch, Touch::Read | Touch::Change)
+            && let Some((DescriptorPathSegment::Referent, before)) = place.segments.split_last()
+            && let LoanRegion::Storage(touched) = backing
+            && post_loans.formed_at(at).iter().any(|&idx| {
+                let argument = &formed[idx];
+                argument
+                    .from
+                    .as_ref()
+                    .is_some_and(|slot| slot.root == place.root && slot.path == before)
+                    && self.borrows_stored_input_through(references, argument, loan)
+                    && matches!(&argument.lineage, LoanRegion::Storage(target)
+                        if target.same_single_region(touched))
+            })
+        {
+            return Ok(None);
+        }
+        let conflict = match touch {
+            // A scalar address argument carries no reference loan. Any proven
+            // overlapping live loan conflicts with this write through it.
+            Touch::NativeWrite => return Ok(Some(LoanConflict::ChangeWhileBorrowed)),
+            Touch::Read => LoanConflict::ObserveWhileExclusive,
+            Touch::Change | Touch::CallUpgrade | Touch::AtomicChange => {
+                LoanConflict::ChangeWhileBorrowed
+            }
+        };
+        // A shared parent may be suspended by an explicitly upgraded child.
+        // Only the child's live exclusive descriptor can perform that write.
+        let exclusive_descendant = touch == Touch::Change && !loan.access.is_exclusive();
+        Ok((!self.authorized_reference(
+            references,
+            loan,
+            place,
+            at,
+            formed,
+            post_loans,
+            exclusive_descendant,
+        )?)
+        .then_some(conflict))
+    }
+
+    // Returning a value transfers its retained borrow before private cleanup. A
+    // descriptor in an owned input can be disposed there while the result keeps
+    // the original referent. Writes to that referent still conflict.
+    pub(super) fn returned_borrow_leaves_private_carrier(
+        &self,
+        loan: &Formed,
+        terminator: &terminal_psi::Terminator,
+        action: (EdgeId, u32),
+        effects: &PreparedCleanupEffects,
+        cohorts: &CleanupCohorts,
+    ) -> bool {
+        let terminal_psi::Terminator::ReturnStructural { source, .. } = terminator else {
+            return false;
+        };
+        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) =
+            (&loan.from, &loan.lineage, &effects.cleaned)
+        else {
+            return false;
+        };
+        let (Some(lent), Some(cleaned)) = (lent.single_place(), cleaned.single_place()) else {
+            return false;
+        };
+        if effects.accesses.is_some()
+            || loan.lender != Lender::Incoming
+            || !self.lowered.structural_parameters.iter().any(|parameter| {
+                parameter.place == carrier.root && parameter.access == StructuralAccess::Owned
+            })
+            || carrier.path.contains(&DescriptorPathSegment::Referent)
+            || cleaned.root != carrier.root
+            || !carrier.path.starts_with(&cleaned.segments)
+            || lent.root != carrier.root
+            || !lent
+                .segments
+                .strip_prefix(carrier.path.as_slice())
+                .is_some_and(|suffix| suffix.first() == Some(&DescriptorPathSegment::Referent))
+        {
+            return false;
+        }
+        cohorts
+            .by_action
+            .get(&action)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.obligation == loan.obligation)
+            })
+            .is_some_and(|entry| {
+                !entry.cohort.surviving.is_empty()
+                    && entry
+                        .cohort
+                        .surviving
+                        .iter()
+                        .all(|name| name.root == *source)
+            })
+    }
+
+    pub(super) fn cleanup_cohorts(
+        &self,
+        formed: &[Formed],
+        flow: &std::collections::BTreeMap<(semantic_vocabulary::EdgeId, u32), DescriptorFlowStep>,
+        header_ends: &[BorrowedHeaderEnd],
+    ) -> Checked<CleanupCohorts> {
+        let mut rosters = Vec::new();
+        for (block_idx, block) in self.lowered.blocks.iter().enumerate() {
+            let at = (
+                block.id,
+                crate::position(block.operations.len(), self.machine)?,
+            );
+            for (edge_pos, (edge, actions)) in block.terminator.cleanup_rosters().enumerate() {
+                if actions.is_empty() {
+                    continue;
+                }
+                let mut killed = Vec::with_capacity(actions.len());
+                for action in actions {
+                    killed.push(
+                        self.stored_at(action.place(), action.path(), Construct::Edge(edge))?
+                            .descriptor_location()
+                            .ok_or_else(|| {
+                                self.unsupported(
+                                    Construct::Edge(edge),
+                                    "cleanup consumption has no exact carrier spelling",
+                                )
+                            })?,
+                    );
+                }
+                rosters.push((block_idx, edge_pos, edge, at, killed));
+            }
+        }
+        let mut by_loan = vec![Vec::new(); formed.len()];
+        let mut by_action: std::collections::BTreeMap<(EdgeId, u32), Vec<CleanupEntry>> =
+            std::collections::BTreeMap::new();
+        for (block_idx, edge_pos, edge, at, killed) in &rosters {
+            let ended = header_ends
+                .binary_search_by_key(edge, |end| end.edge)
+                .ok()
+                .map(|position| &header_ends[position]);
+            for (loan_idx, loan) in formed.iter().enumerate() {
+                let Some(life) = &loan.lifetime else {
+                    continue;
+                };
+                let mut surviving = life.surviving.get(at).cloned().unwrap_or_default();
+                let mut authorized = life.authorized.get(at).cloned().unwrap_or_default();
+                // Ancestor liveness already includes every surviving descendant.
+                if let Some(end) = ended.filter(|end| !holds(life, &end.target)) {
+                    let live = |name: &DescriptorLocation| {
+                        !name.path.is_empty() || !end.places.contains(&name.root)
+                    };
+                    surviving.retain(live);
+                    authorized.retain(live);
+                }
+                for (action_idx, consumed) in killed.iter().enumerate() {
+                    if surviving.is_empty() && authorized.is_empty() {
+                        break;
+                    }
+                    let ordinal = crate::position(action_idx, self.machine)?;
+                    if !surviving.is_empty() {
+                        by_loan[loan_idx].push((*block_idx, *edge_pos, *edge, ordinal, action_idx));
+                    }
+                    by_action
+                        .entry((*edge, ordinal))
+                        .or_default()
+                        .push(CleanupEntry {
+                            obligation: loan.obligation,
+                            cohort: CleanupCohort {
+                                surviving: surviving.clone(),
+                                authorized: authorized.clone(),
+                            },
+                        });
+                    if let Some(step) = flow.get(&(*edge, ordinal)) {
+                        // A payload formation is not a carrier transfer. Both
+                        // rosters follow authority derivations, with MAY union
+                        // and MUST requiring every inverse source spelling.
+                        surviving = step.transport_authority(&surviving, true);
+                        authorized = step.transport_authority(&authorized, false);
+                    }
+                    surviving.retain(|name| !consumed.contains(name));
+                    authorized.retain(|name| !consumed.contains(name));
+                }
+            }
+        }
+        Ok(CleanupCohorts { by_loan, by_action })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn authorized_cleanup_reference(
+        &self,
+        loan: &Formed,
+        raw: &super::super::Lineage,
+        edge: semantic_vocabulary::EdgeId,
+        ordinal: u32,
+        formed: &[Formed],
+        by_obligation: &[Option<usize>],
+        cohorts: &CleanupCohorts,
+    ) -> Checked<bool> {
+        let Some(crossing) = raw
+            .segments
+            .iter()
+            .rposition(|segment| *segment == terminal_check_tables::bindings::Segment::Referent)
+        else {
+            return Ok(false);
+        };
+        let descriptor = DescriptorLocation::captured(raw.root, &raw.segments[..crossing])
+            .ok_or_else(|| {
+                self.unsupported(
+                    Construct::Edge(edge),
+                    "cleanup access has no retained descriptor identity",
+                )
+            })?;
+        let Some(entries) = cohorts.by_action.get(&(edge, ordinal)) else {
+            return Ok(false);
+        };
+        for entry in entries {
+            if entry.cohort.surviving.is_empty() || !entry.cohort.authorized.contains(&descriptor) {
+                continue;
+            }
+            if entry.obligation == loan.obligation {
+                return Ok(true);
+            }
+            let candidate = self.loan_parent(
+                entry.obligation,
+                formed,
+                by_obligation,
+                Construct::Edge(edge),
+            )?;
+            if self.descends(candidate, loan, formed, by_obligation)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn cleanup_reference_accesses(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        edge: semantic_vocabulary::EdgeId,
+        ordinal: u32,
+        cleanup: &terminal_psi::OwnedCleanupInvocation,
+    ) -> Checked<Vec<(super::super::Lineage, LoanRegion, ReferenceAccess)>> {
+        let concerns = Construct::Edge(edge);
+        let mut accesses = self
+            .cleanup_writes
+            .iter()
+            .filter(|write| {
+                write.edge == edge
+                    && write.action_ordinal == ordinal
+                    && write.content == terminal_check_tables::bindings::Content::Overwritten
+            })
+            .map(|write| {
+                (
+                    super::super::Lineage {
+                        root: write.captured.root,
+                        segments: write.captured.path.clone(),
+                    },
+                    LoanRegion::Storage(Backing::direct(super::super::Lineage {
+                        root: write.backing.root,
+                        segments: write.backing.path.clone(),
+                    })),
+                    ReferenceAccess::Mutable,
+                )
+            })
+            .collect::<Vec<_>>();
+        let root = self
+            .lowered
+            .structural_place_type(cleanup.subject.place)
+            .ok_or_else(|| self.foreign(concerns, "cleanup subject has no type"))?;
+        let inventory = terminal_semantics::descriptor_results::DescriptorSlotKind::References
+            .inventory(self.types, cleanup.subject.place, cleanup.structural_type)
+            .ok_or_else(|| {
+                self.unsupported(concerns, "cleanup has no finite reference access inventory")
+            })?;
+        let (block, before) = self.graph.locate(ProgramPoint::BeforeCleanup {
+            edge,
+            action_ordinal: ordinal,
+        })?;
+        let position = (block, crate::position(before, self.machine)?);
+        for leaf in inventory.slots {
+            let path = descriptor_path(self.types, cleanup.structural_type, &leaf.path)
+                .ok_or_else(|| self.unsupported(concerns, "cleanup reference access is untyped"))?;
+            let mut actual = cleanup.subject.path.clone();
+            actual.extend(path);
+            actual.push(terminal_psi::StructuralPathSegment::Referent);
+            if !terminal_semantics::reference_source_projection_accessible(
+                self.types.iter(),
+                root,
+                terminal_psi::StructuralMultiplicity::Affine,
+                StructuralAccess::Owned,
+                &actual,
+                StructuralAccess::SharedBorrow,
+            ) {
+                continue;
+            }
+            let raw = self.stored_at(cleanup.subject.place, &actual, concerns)?;
+            let mut descriptor = raw.descriptor_location().ok_or_else(|| {
+                self.unsupported(concerns, "cleanup read has no exact captured path")
+            })?;
+            if descriptor.path.pop() != Some(DescriptorPathSegment::Referent) {
+                return Err(self.unsupported(concerns, "cleanup reference has no final referent"));
+            }
+            let owner = terminal_psi::InvocationOwner::Cleanup {
+                edge,
+                action_ordinal: ordinal,
+            };
+            let access = references
+                .provider_access_at_invocation(
+                    self.module,
+                    self.lowered,
+                    position,
+                    owner,
+                    &descriptor,
+                )
+                .map_err(|reason| self.unsupported(concerns, reason))?;
+            let backing = match access {
+                Some(access) => LoanRegion::Provider(access),
+                None => LoanRegion::Storage(
+                    self.cleanup_backing(references, &raw, edge, ordinal, concerns)?,
+                ),
+            };
+            accesses.push((raw, backing, ReferenceAccess::Shared));
+        }
+        Ok(accesses)
+    }
+
+    pub(super) fn authorized_reference(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        loan: &Formed,
+        place: &super::super::Lineage,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        formed: &[Formed],
+        post_loans: &PostRetentionLoanIndex<'_>,
+        exclusive_descendant: bool,
+    ) -> Checked<bool> {
+        let crossing = place
+            .segments
+            .iter()
+            .rposition(|step| *step == terminal_check_tables::bindings::Segment::Referent);
+        let descriptor = if let Some(crossing) = crossing {
+            super::super::Lineage {
+                root: place.root,
+                segments: place.segments[..crossing].to_vec(),
+            }
+        } else if let Some(crossing) =
+            terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
+                self.types,
+                self.root_type(place.root, Construct::Machine)?,
+                &place.segments,
+            )
+            .map_err(|reason| self.unsupported(Construct::Machine, reason))?
+        {
+            super::super::Lineage {
+                root: place.root,
+                segments: place.segments[..crossing].to_vec(),
+            }
+        } else if matches!(
+            self.shape(place, Construct::Machine)?,
+            super::super::Shape::View
+        ) || matches!(self.shape(place, Construct::Machine)?, super::super::Shape::Typed(ty)
+                if terminal_semantics::descriptor_results::is_descriptor(self.types.iter(), ty))
+        {
+            place.clone()
+        } else if self.incoming(place.root).is_some()
+            && matches!(
+                self.root_kind(place.root, Construct::Machine)?,
+                StructuralPlaceKind::BlockParameter { .. }
+            )
+        {
+            super::super::Lineage {
+                root: place.root,
+                segments: Vec::new(),
+            }
+        } else {
+            return Ok(false);
+        };
+        let descriptor = descriptor.descriptor_location().ok_or_else(|| {
+            self.unsupported(
+                Construct::Obligation(loan.obligation),
+                "reference authorization has no exact descriptor path",
+            )
+        })?;
+        let holding = post_loans.holding_at(at);
+        for &candidate_idx in holding {
+            let candidate = &formed[candidate_idx];
+            if exclusive_descendant && !candidate.access.is_exclusive() {
+                continue;
+            }
+            if candidate.lifetime.as_ref().is_some_and(|life| {
+                life.surviving
+                    .get(&at)
+                    .is_some_and(|names| !names.is_empty())
+                    && life
+                        .authorized
+                        .get(&at)
+                        .is_some_and(|names| names.contains(&descriptor))
+            }) && (candidate.obligation == loan.obligation
+                || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
+            {
+                return Ok(true);
+            }
+        }
+        let candidates = holding.iter().filter_map(|&idx| {
+            let loan = &formed[idx];
+            loan.lifetime.as_ref().map(|life| (loan.obligation, life))
+        });
+        // Most accesses have one loan authorized on every incoming edge.
+        // Ask which borrow the value carries only when those edges differ.
+        if !candidates.clone().any(|(_, life)| {
+            life.surviving
+                .get(&at)
+                .is_some_and(|names| names.contains(&descriptor))
+        }) {
+            return Ok(false);
+        }
+        let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
+            terminal_semantics::borrowed_loan_sources(
+                self.module,
+                self.lowered,
+                references,
+                at,
+                &descriptor,
+                candidates,
+            )
+        else {
+            return Ok(false);
+        };
+        let concerns = Construct::Obligation(loan.obligation);
+        let mut relevant = false;
+        for identity in choice.loans() {
+            let candidate =
+                self.loan_parent(identity, formed, post_loans.by_obligation, concerns)?;
+            if choice.includes_incoming() && candidate.lender != Lender::Incoming {
+                return Ok(false);
+            }
+            if !candidate.can_govern_same_use(loan) {
+                continue;
+            }
+            if exclusive_descendant && !candidate.access.is_exclusive() {
+                return Ok(false);
+            }
+            relevant = true;
+            if candidate.obligation != loan.obligation
+                && !self.descends(candidate, loan, formed, post_loans.by_obligation)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(relevant)
+    }
+
+    pub(super) fn successor_conflict(&self, at: Construct, conflict: LoanConflict) -> Refusal {
+        let detail = match conflict {
+            LoanConflict::TwiceExclusive => {
+                "the successor would borrow one place as mutable more than once"
+            }
+            LoanConflict::ExclusiveAndShared => {
+                "the successor would borrow one place as both mutable and read-only"
+            }
+            _ => "the successor borrow exceeds its source permission",
+        };
+        crate::refusal(
+            RefusalReason::ConflictingLoan(conflict),
+            self.machine,
+            at,
+            detail,
+        )
+    }
+
+    /// An edge transports the original borrow, not a fresh incoming resource.
+    /// Capture all actuals before binding names or cleaning the old frontier.
+    pub(super) fn successor_borrows(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        formed: &[Formed],
+        active_loans: &ActiveLoanIndex,
+    ) -> Checked<()> {
+        for block in &self.lowered.blocks {
+            let successors = block.terminator.successor_edges();
+            let arguments = block.terminator.successor_block_arguments();
+            let mut cleanup_rosters = None;
+            for ((edge, target), arguments) in successors.into_iter().zip(arguments) {
+                let concerns = Construct::Edge(edge);
+                let target = self.block(target)?;
+                if arguments.len() != target.structural_parameters.len() {
+                    return Err(self.foreign(concerns, "successor borrow telescope is incomplete"));
+                }
+                let at = self.loan_position(ProgramPoint::Edge(edge), concerns)?;
+                let mut captured = Vec::new();
+                for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
+                    let Some(access) = reference_access(parameter.access) else {
+                        continue;
+                    };
+                    let raw = self.argument(argument, concerns)?;
+                    let resource = self.borrowed_resource(parameter);
+                    let (_, parent, from, permitted) =
+                        self.source_lender(&raw, &argument.path, access, resource, concerns)?;
+                    if !permitted
+                        || access.is_exclusive() && parent == Some(ReferenceAccess::Shared)
+                    {
+                        return Err(crate::refusal(
+                            RefusalReason::Conflict,
+                            self.machine,
+                            concerns,
+                            "successor borrow exceeds its original parent access",
+                        ));
+                    }
+                    let backing = self.borrow_backing(
+                        references,
+                        &raw,
+                        &argument.path,
+                        resource,
+                        at,
+                        concerns,
+                    )?;
+                    if let Some(descriptor) = from {
+                        // Forwarding checks every input permission; it does not
+                        // select one immediate parent for a new loan.
+                        terminal_semantics::borrowed_loan_sources(
+                            self.module,
+                            self.lowered,
+                            references,
+                            at,
+                            &descriptor,
+                            active_loans.at(at).filter_map(|idx| {
+                                let loan = &formed[idx];
+                                loan.lifetime.as_ref().map(|life| (loan.obligation, life))
+                            }),
+                        )
+                        .map_err(|reason| self.unsupported(concerns, reason))?;
+                    }
+                    for (other_access, other) in &captured {
+                        if let Some(conflict) =
+                            competing_borrows(access, &backing, *other_access, other)
+                        {
+                            return Err(self.successor_conflict(concerns, conflict));
+                        }
+                    }
+                    let mut pre_loans: Option<PostRetentionLoanIndex<'_>> = None;
+                    for loan in formed {
+                        if loan
+                            .lifetime
+                            .as_ref()
+                            .is_some_and(|life| life.live.contains(&at))
+                            && let Some(conflict) =
+                                competing_borrows(loan.access, &loan.lineage, access, &backing)
+                        {
+                            let index = pre_loans.get_or_insert_with(|| {
+                                PostRetentionLoanIndex::build(formed, active_loans.by_obligation())
+                            });
+                            if !self.authorized_reference(
+                                references, loan, &raw, at, formed, index, false,
+                            )? {
+                                return Err(self.successor_conflict(concerns, conflict));
+                            }
+                        }
+                    }
+                    captured.push((access, backing));
+                }
+                if captured.is_empty() {
+                    continue;
+                }
+                let rosters = cleanup_rosters.get_or_insert_with(|| {
+                    let mut rosters = block.terminator.cleanup_rosters().collect::<Vec<_>>();
+                    rosters.sort_unstable_by_key(|(edge, _)| *edge);
+                    rosters
+                });
+                let position = rosters
+                    .binary_search_by_key(&edge, |(edge, _)| *edge)
+                    .map_err(|_| {
+                        self.foreign(concerns, "successor borrow lost its cleanup edge")
+                    })?;
+                let actions = rosters[position].1;
+                for (ordinal, action) in actions.iter().enumerate() {
+                    let ordinal = crate::position(ordinal, self.machine)?;
+                    let cleaned = self.stored_at(action.place(), action.path(), concerns)?;
+                    let backing = LoanRegion::Storage(
+                        self.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
+                    );
+                    if captured.iter().any(|(access, capture)| {
+                        competing_borrows(*access, capture, ReferenceAccess::Mutable, &backing)
+                            .is_some()
+                    }) {
+                        return Err(crate::refusal(
+                            RefusalReason::Conflict,
+                            self.machine,
+                            concerns,
+                            "successor cleanup changes the backing of a captured borrow",
+                        ));
+                    }
+                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+                    {
+                        for (_, backing, effect) in
+                            self.cleanup_reference_accesses(references, edge, ordinal, cleanup)?
+                        {
+                            if captured.iter().any(|(access, capture)| {
+                                competing_borrows(*access, capture, effect, &backing).is_some()
+                            }) {
+                                return Err(crate::refusal(
+                                    RefusalReason::Conflict,
+                                    self.machine,
+                                    concerns,
+                                    "successor cleanup conflicts with a captured borrow",
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

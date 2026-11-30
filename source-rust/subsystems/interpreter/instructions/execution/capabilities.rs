@@ -1,0 +1,969 @@
+use crate::boundary::effects::{AdmittedBoundarySupply, TerminalRuntimeSupplies};
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::embedding::program::AdmittedTerminalProgram;
+use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind, MachineId};
+use std::collections::BTreeSet;
+use terminal_psi::{BoundaryCompletion, OperationKind, Terminator};
+use terminal_semantics::callable_values::{
+    BoundCallableValues, CallableValuePreparationError, CallableValueView,
+};
+use terminal_semantics::descriptor_results::terminal_access_origin_graph;
+use terminal_semantics::{AccessRamOriginAnalysis, ModuleAnalyses};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalUnsupportedCapability {
+    NativeAddressBorrow {
+        machine: MachineId,
+        operation: &'static str,
+    },
+    NativeCodeLayout {
+        machine: semantic_vocabulary::MachineId,
+    },
+    RegisterAccess {
+        operation: terminal_psi::RegisterOperation,
+    },
+    ExternalCompletionInvocation {
+        boundary: BoundaryMachineId,
+        kind: ExternalCompletionKind,
+    },
+}
+
+pub(crate) fn native_address_borrow_error(
+    program: &AdmittedTerminalProgram<'_>,
+    machine: MachineId,
+    operation: &terminal_psi::Operation,
+) -> TerminalInterpretError {
+    let Some(result) = operation.result.structural() else {
+        return malformed();
+    };
+    let Ok(declaration) = program.structural_declaration(result.structural_type) else {
+        return malformed();
+    };
+    let terminal_psi::StructuralTypeShape::Reference { access, .. } = declaration.shape else {
+        return malformed();
+    };
+    let name = match access {
+        terminal_psi::StructuralAccess::SharedBorrow => "borrow_at",
+        terminal_psi::StructuralAccess::MutableBorrow => "borrow_mutable_at",
+        _ => return malformed(),
+    };
+    TerminalInterpretError::UnsupportedCapability(
+        TerminalUnsupportedCapability::NativeAddressBorrow {
+            machine,
+            operation: name,
+        },
+    )
+}
+
+/// One witness per reachable import, sharing caller prefixes from the
+/// capability walk. Only hosts that request diagnostics allocate this map.
+#[derive(Default)]
+pub struct TerminalImportPaths {
+    // Indices are traversal ordinals, independent of module ID ranges.
+    machines: Vec<(MachineId, Option<usize>)>,
+    imports: Vec<(BoundaryMachineId, usize)>,
+}
+
+impl TerminalImportPaths {
+    pub fn call_path(&self, boundary: BoundaryMachineId) -> Option<Vec<MachineId>> {
+        let import = self
+            .imports
+            .binary_search_by_key(&boundary, |&(id, _)| id)
+            .ok()?;
+        let mut current = Some(self.imports[import].1);
+        let mut path = Vec::new();
+        while let Some(index) = current {
+            let (machine, parent) = self.machines[index];
+            path.push(machine);
+            current = parent;
+        }
+        path.reverse();
+        Some(path)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalExecutionRequirements {
+    pub imports: Vec<BoundaryMachineId>,
+    pub missing_providers: Vec<BoundaryMachineId>,
+    pub external_completions: Vec<TerminalExternalCompletionDemand>,
+    pub scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId>,
+    pub scalar_entry_conditions: Vec<semantic_vocabulary::ScalarApplicationId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TerminalExternalCompletionDemand {
+    pub boundary: BoundaryMachineId,
+    pub kind: ExternalCompletionKind,
+}
+
+/// The whole-module analyses a capability check reads, for one provider
+/// selection.
+///
+/// Projecting the module's callable values walks the storage flow of
+/// every machine, which dominates a capability check on a large program.
+/// A caller that checks or starts several entries of one program under
+/// the same providers, such as native preparation evaluating calling
+/// policies, builds this once and passes it to each check. The bundle
+/// projects the callable values on first use and keeps the result,
+/// failures included, so a check that reuses it refuses the same
+/// programs with the same errors as one that builds its own.
+pub struct TerminalCallableAnalysis<'program, 'artifact> {
+    pub(crate) program: &'program crate::TerminalProgram<'artifact>,
+    module: &'program terminal_psi::TerminalModule,
+    analyses: Box<dyn PreparedAnalyses + 'program>,
+    /// The installation's provider bodies, or `None` when they could not
+    /// be read. Only this step depends on the installation, so a reusing
+    /// check reads the providers again, which raises its own error, and
+    /// confirms that they match before relying on the analyses.
+    implementations:
+        Option<Vec<terminal_semantics::callable_values::CallableBoundaryImplementation>>,
+}
+
+impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
+    pub(crate) fn new(
+        program: &'program crate::TerminalProgram<'artifact>,
+        installation: Option<&TerminalRuntimeSupplies>,
+    ) -> Self {
+        let module = program.program.catalogs.as_ref().as_ref();
+        Self {
+            program,
+            module,
+            analyses: Box::new(module_analyses(module)),
+            implementations: boundary_implementations(&program.program, installation).ok(),
+        }
+    }
+
+    /// The program this projection was built from.
+    pub fn program(&self) -> &'program crate::TerminalProgram<'artifact> {
+        self.program
+    }
+}
+
+type CheckResult = Result<TerminalExecutionRequirements, TerminalInterpretError>;
+
+/// A module's analyses, or the refusal of a module that has none.
+type PreparedBundle<'module> = Result<ModuleAnalyses<'module>, TerminalInterpretError>;
+
+/// Lends a prepared `ModuleAnalyses` to one check without naming the
+/// bundle's module lifetime. The bundle is invariant in that lifetime,
+/// and callers rely on `TerminalCallableAnalysis` shortening its
+/// `'program` lifetime as the projection it replaced allowed.
+trait PreparedAnalyses: Send + Sync {
+    fn check(&self, check: &mut dyn FnMut(&PreparedBundle<'_>) -> CheckResult) -> CheckResult;
+}
+
+impl PreparedAnalyses for PreparedBundle<'_> {
+    fn check(&self, check: &mut dyn FnMut(&PreparedBundle<'_>) -> CheckResult) -> CheckResult {
+        check(self)
+    }
+}
+
+/// The analyses every check of `module` reads. A module that repeats a
+/// machine identity has no rows to project, so it is refused as the
+/// callable projection refuses it.
+fn module_analyses(module: &terminal_psi::TerminalModule) -> PreparedBundle<'_> {
+    ModuleAnalyses::new(module).map_err(|error| {
+        projection_error(module, CallableValuePreparationError::StorageFlow(error))
+    })
+}
+
+fn project_callable_values<'analyses>(
+    analyses: &'analyses ModuleAnalyses<'_>,
+) -> Result<CallableValueView<'analyses>, TerminalInterpretError> {
+    analyses
+        .callable_values()
+        .map_err(|error| projection_error(analyses.module(), error.clone()))
+}
+
+fn projection_error(
+    module: &terminal_psi::TerminalModule,
+    error: CallableValuePreparationError,
+) -> TerminalInterpretError {
+    if let Some(boundary) = error.missing_boundary(module) {
+        TerminalInterpretError::VerifiedBoundaryMachineMissing(boundary)
+    } else {
+        TerminalInterpretError::ScalarApplicationEvaluation(error.in_module(module))
+    }
+}
+
+fn boundary_implementations(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+) -> Result<
+    Vec<terminal_semantics::callable_values::CallableBoundaryImplementation>,
+    TerminalInterpretError,
+> {
+    let mut implementations = Vec::new();
+    for (&boundary, supply) in installation.into_iter().flat_map(|value| &value.supplies) {
+        let AdmittedBoundarySupply::CheckedProvider(machine) = *supply else {
+            continue;
+        };
+        let declaration = program.verified_boundary_machine(&boundary)?;
+        if !crate::embedding::program::interpreter_owns_boundary_execution(declaration) {
+            implementations.push(
+                terminal_semantics::callable_values::CallableBoundaryImplementation {
+                    boundary,
+                    machine,
+                },
+            );
+        }
+    }
+    Ok(implementations)
+}
+
+/// The callable values with the installation's provider bodies applied
+/// as an overlay, refused as `with_boundary_implementations` refuses them.
+fn select_implementations<'values>(
+    values: CallableValueView<'values>,
+    implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation],
+) -> Result<BoundCallableValues<'values>, TerminalInterpretError> {
+    BoundCallableValues::new(values, implementations)
+        .map_err(|reason| TerminalInterpretError::ScalarApplicationEvaluation(reason.into()))
+}
+
+pub(crate) fn check(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+    check_with_private_entry_ram(program, installation, &[], None, None)
+}
+
+pub(crate) fn check_with_private_entry_ram(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
+    analysis: Option<&TerminalCallableAnalysis<'_, '_>>,
+) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+    check_with_import_paths(
+        program,
+        installation,
+        private_entry_ram,
+        scalar_scope,
+        analysis,
+        None,
+    )
+}
+
+pub(crate) fn check_with_import_paths(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
+    analysis: Option<&TerminalCallableAnalysis<'_, '_>>,
+    mut paths: Option<&mut TerminalImportPaths>,
+) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+    let entry = program.resolve_entry(installation)?;
+    if private_entry_ram.iter().any(|recipe| {
+        installation
+            .and_then(|supplies| supplies.target_layouts.as_deref())
+            .is_none_or(|layouts| layouts != recipe.layouts())
+            || program
+                .target_layouts
+                .as_deref()
+                .is_none_or(|layouts| layouts != recipe.layouts())
+    }) {
+        return Err(TerminalInterpretError::TargetLayoutSelectionIdentityMismatch);
+    }
+    if private_entry_ram.iter().any(|recipe| {
+        recipe.terminal() != program.identity.semantic()
+            || recipe.input().machine != entry
+            || !program
+                .catalogs
+                .access
+                .access_view_inputs
+                .contains(recipe.input())
+    }) {
+        return Err(malformed());
+    }
+    let module = program.catalogs.as_ref().as_ref();
+    match analysis {
+        None => check_reach(
+            program,
+            installation,
+            private_entry_ram,
+            scalar_scope,
+            entry,
+            &module_analyses(module),
+            None,
+            paths,
+        ),
+        Some(analysis) => {
+            if !std::ptr::eq(analysis.module, module) {
+                return Err(malformed());
+            }
+            analysis.analyses.check(&mut |analyses| {
+                check_reach(
+                    program,
+                    installation,
+                    private_entry_ram,
+                    scalar_scope,
+                    entry,
+                    analyses,
+                    Some(&analysis.implementations),
+                    paths.as_deref_mut(),
+                )
+            })
+        }
+    }
+}
+
+/// Reached internal assembly returns use the installed target's ordinary calling
+/// convention. A boundary candidate must instead satisfy its own selected policy.
+fn check_assembly_return(
+    program: &AdmittedTerminalProgram,
+    machine: &terminal_psi::TerminalMachine,
+    view: terminal_psi::AsmRegisterView,
+    target: Option<&str>,
+) -> Result<(), TerminalInterpretError> {
+    use language_core::native_call::{NativeCallingConvention, target_platform};
+    let reject = TerminalInterpretError::UnsupportedSemanticVariant;
+    if !machine.structural_parameters.is_empty()
+        || !machine.entry_claims.is_empty()
+        || program
+            .catalogs
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|row| row.candidate == machine.id)
+    {
+        return Err(reject(
+            "assembly return requires its selected boundary or structural calling plan",
+        ));
+    }
+    let Some((architecture, format)) = target.and_then(target_platform) else {
+        return Err(reject("assembly return requires a concrete native target"));
+    };
+    let convention = NativeCallingConvention::for_target(architecture, format);
+    if !matches!(&machine.result, terminal_psi::TerminalMachineResult::Scalar(result)
+        if matches!(result.scalar_type, semantic_vocabulary::ScalarType::Integer(integer)
+            if !integer.is_address() && integer.bits() == Some(32)))
+        || convention.integer_result_registers().first() != Some(&view.parent())
+    {
+        return Err(reject(
+            "authored assembly register does not hold this calling convention's scalar result",
+        ));
+    }
+    Ok(())
+}
+
+/// The requirements of everything `entry` reaches, read from the module's
+/// analyses. `prepared` holds the provider bodies a reused
+/// `TerminalCallableAnalysis` read for its own installation.
+fn check_reach(
+    program: &AdmittedTerminalProgram,
+    installation: Option<&TerminalRuntimeSupplies>,
+    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
+    entry: semantic_vocabulary::MachineId,
+    analyses: &PreparedBundle<'_>,
+    prepared: Option<
+        &Option<Vec<terminal_semantics::callable_values::CallableBoundaryImplementation>>,
+    >,
+    mut paths: Option<&mut TerminalImportPaths>,
+) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+    let selected_target = installation
+        .and_then(|supplies| supplies.target_machines.as_ref())
+        .map(|selection| selection.target());
+    let layout_target = program
+        .target_layouts
+        .as_ref()
+        .map(|layouts| layouts.target());
+    let target = selected_target.or(layout_target);
+    let mut imports = BTreeSet::new();
+    let mut missing_providers = BTreeSet::new();
+    let mut installation_bound_call = false;
+    let mut access_candidates = Vec::new();
+    let mut external_completion = None;
+    let mut external_demands = BTreeSet::new();
+    let mut scalar_applications = BTreeSet::new();
+    let declarations = program
+        .structural_types()
+        .values()
+        .map(|declaration| (declaration.id, declaration))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut storage_roots = BTreeSet::new();
+    // Refuse in the order a fresh projection fails: the module
+    // projection, this installation's providers, then their application
+    // to the projection.
+    let analyses = analyses.as_ref().map_err(Clone::clone)?;
+    let values = project_callable_values(analyses)?;
+    let implementations = boundary_implementations(program, installation)?;
+    if prepared.is_some_and(|prepared| prepared.as_ref() != Some(&implementations)) {
+        return Err(malformed());
+    }
+    let bound = select_implementations(values, &implementations)?;
+    let callable_values = bound.view();
+    let mut callable_roots = BTreeSet::from([entry]);
+    let mut callable_invocations = None;
+    let mut pending = vec![entry];
+    // Filled only while collecting witnesses. Each pending callee receives
+    // the ordinal of the machine that scheduled it.
+    let mut pending_parents = Vec::new();
+    let mut visited = BTreeSet::new();
+    while let Some(machine_id) = pending.pop() {
+        let parent = pending_parents.pop();
+        if !visited.insert(machine_id) {
+            continue;
+        }
+        let ordinal = paths.as_deref_mut().map(|paths| {
+            let index = paths.machines.len();
+            paths.machines.push((machine_id, parent));
+            index
+        });
+        let mut record_import = |boundary| {
+            if imports.insert(boundary)
+                && let (Some(paths), Some(index)) = (paths.as_deref_mut(), ordinal)
+            {
+                paths.imports.push((boundary, index));
+            }
+        };
+        let machine = program.verified_machine(machine_id)?;
+        if machine.declaration.is_some()
+            && scalar_scope
+                .is_some_and(|scope| !scope.admits_machine(&program.catalogs, machine_id))
+        {
+            return Err(TerminalInterpretError::ScalarApplicationEvaluation(
+            "execution reaches an authored body outside the completed scalar application closure".into(),
+        ));
+        }
+        storage_roots.extend(
+            machine
+                .structural_parameters
+                .iter()
+                .map(|parameter| parameter.structural_type),
+        );
+        let requirement = machine.assembly_target_requirement;
+        if requirement != terminal_psi::RegisterTargetApplicability::Any
+            && (selected_target
+                .zip(layout_target)
+                .is_some_and(|(a, b)| a != b)
+                || target.is_none_or(|target| !requirement.accepts_target_name(target)))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "assembly catalog target requirement is not established by the target environment",
+            ));
+        }
+        // `TerminalMachine::block` scans the machine's blocks, so this walk
+        // over every reachable block finds each one through a sorted index.
+        let mut block_positions = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(position, block)| (block.id, position))
+            .collect::<Vec<_>>();
+        block_positions.sort_unstable();
+        let mut blocks = vec![machine.entry];
+        let mut visited_blocks = vec![false; machine.blocks.len()];
+        while let Some(block_id) = blocks.pop() {
+            // The first block with this id, as `TerminalMachine::block` finds it.
+            let first = block_positions.partition_point(|(id, _)| *id < block_id);
+            let position = block_positions
+                .get(first)
+                .filter(|(id, _)| *id == block_id)
+                .map(|(_, position)| *position)
+                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+            if std::mem::replace(&mut visited_blocks[position], true) {
+                continue;
+            }
+            let block = &machine.blocks[position];
+            if let Some(terminal_psi::AssemblyExitConstraint::ScalarReturn(view)) =
+                block.assembly_exit
+            {
+                check_assembly_return(program, machine, view, target)?;
+            }
+            storage_roots.extend(
+                block
+                    .structural_parameters
+                    .iter()
+                    .map(|parameter| parameter.structural_type),
+            );
+            for (operation_index, operation) in block.operations.iter().enumerate() {
+                storage_roots.extend(
+                    operation
+                        .result
+                        .structural()
+                        .map(|result| result.structural_type),
+                );
+                for (storage, _) in operation.kind.storage_uses() {
+                    terminal_semantics::storage_operand_dependencies(
+                        machine,
+                        &declarations,
+                        storage,
+                        &mut storage_roots,
+                        |_| true,
+                    )
+                    .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+                }
+                if let OperationKind::ReadScalarApplication { application } = operation.kind {
+                    scalar_applications.insert(application);
+                }
+                let callee = match &operation.kind {
+                    OperationKind::BorrowAt { .. } => {
+                        return Err(native_address_borrow_error(
+                            program, machine_id, operation,
+                        ));
+                    }
+                    OperationKind::EstablishNativeCodeLayout { machine } => {
+                        if installation
+                            .and_then(|supplies| supplies.native_code_layouts.as_ref())
+                            .and_then(|layouts| layouts.layout(*machine))
+                            .is_none()
+                        {
+                            return Err(TerminalInterpretError::UnsupportedCapability(
+                                TerminalUnsupportedCapability::NativeCodeLayout {
+                                    machine: *machine,
+                                },
+                            ));
+                        }
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        service: Some(_),
+                        event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
+                    } => None,
+                    OperationKind::RegisterAccess {
+                        event:
+                            terminal_psi::RegisterAccessEvent::Read {
+                                register: terminal_psi::SystemRegister::Rflags,
+                            }
+                            | terminal_psi::RegisterAccessEvent::Write {
+                                register: terminal_psi::SystemRegister::Rflags,
+                                ..
+                            },
+                        ..
+                    } if installation.is_some_and(|supplies| supplies.x86_flags.is_some()) => {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::MemoryFence { kind },
+                        ..
+                    } if installation
+                        .and_then(|supplies| supplies.memory_ordering)
+                        .is_some_and(|model| model.supports(*kind)) =>
+                    {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::Read { register },
+                        ..
+                    } if installation
+                        .and_then(|supplies| supplies.processor_state.as_ref())
+                        .is_some_and(|model| model.supports_system_read(*register)) =>
+                    {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::Write { register, .. },
+                        ..
+                    } if installation
+                        .and_then(|supplies| supplies.processor_state.as_ref())
+                        .is_some_and(|model| model.supports_system_write(*register)) =>
+                    {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
+                        ..
+                    } if installation.is_some_and(|supplies| {
+                        supplies.x86_flags.is_some()
+                            && supplies
+                                .processor_state
+                                .as_ref()
+                                .is_some_and(|model| model.supports_interrupt_control())
+                    }) =>
+                    {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event:
+                            terminal_psi::RegisterAccessEvent::ModelSpecificRead { .. }
+                            | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                        ..
+                    } if installation
+                        .and_then(|supplies| supplies.processor_state.as_ref())
+                        .is_some_and(|model| model.supports_msrs()) =>
+                    {
+                        None
+                    }
+                    OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::PortRead { .. },
+                        ..
+                    } if installation
+                        .and_then(|supplies| supplies.processor_state.as_ref())
+                        .is_some_and(|model| model.supports_port_read()) =>
+                    {
+                        None
+                    }
+                    OperationKind::ActivateTaskRegister { .. }
+                        if installation.is_some_and(|supplies| {
+                            supplies.x86_flags.is_some()
+                                && supplies
+                                    .processor_state
+                                    .as_ref()
+                                    .is_some_and(|model| model.supports_descriptor_tables())
+                        }) =>
+                    {
+                        None
+                    }
+                    OperationKind::ActivateTaskRegister { .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                            operation: terminal_psi::RegisterOperation::TaskRegisterActivate,
+                        },
+                    ));
+                    }
+                    OperationKind::ReadTaskRegister { .. }
+                        if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_descriptor_tables()) =>
+                    {
+                        None
+                    }
+                    OperationKind::ReadTaskRegister { .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                            operation: terminal_psi::RegisterOperation::TaskRegisterRead,
+                        },
+                    ));
+                    }
+                    OperationKind::ReloadSegmentDescriptors { kind, .. }
+                        if installation.is_some_and(|supplies| {
+                            supplies.x86_flags.is_some()
+                                && supplies.processor_state.as_ref().is_some_and(|model| {
+                                    model.supports_descriptor_tables()
+                                        && (*kind != terminal_psi::SegmentReload::Code
+                                            || model.supports_system_read(
+                                                terminal_psi::SystemRegister::Control(
+                                                    language_core::inline_assembly::AsmControlRegister::Cr4,
+                                                ),
+                                            ))
+                                })
+                        }) =>
+                    {
+                        None
+                    }
+                    OperationKind::ReloadSegmentDescriptors { kind, .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentReload(*kind) }));
+                    }
+                    OperationKind::ReadSegmentSelector { .. }
+                        if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_descriptor_tables()) =>
+                    {
+                        None
+                    }
+                    OperationKind::ReadSegmentSelector { register, .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess { operation: terminal_psi::RegisterOperation::SegmentRead(*register) }));
+                    }
+                    OperationKind::GlobalDescriptorTable { .. }
+                        if installation
+                            .and_then(|supplies| supplies.processor_state.as_ref())
+                            .is_some_and(|model| model.supports_descriptor_tables()) =>
+                    {
+                        None
+                    }
+                    OperationKind::GlobalDescriptorTable { operation, .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                            operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(*operation),
+                        },
+                    ));
+                    }
+                    OperationKind::RegisterAccess { event, .. } => {
+                        return Err(TerminalInterpretError::UnsupportedCapability(
+                            TerminalUnsupportedCapability::RegisterAccess {
+                                operation: event.operation(),
+                            },
+                        ));
+                    }
+                    OperationKind::CallMachine { .. } => {
+                        if callable_invocations.is_none() {
+                            callable_invocations = Some(
+                                terminal_semantics::callable_values::reachable_callable_invocations(
+                                    callable_values, callable_roots.iter().copied(),
+                                ).map_err(|reason| TerminalInterpretError::ScalarApplicationEvaluation(reason.into()))?,
+                            );
+                        }
+                        let Some(invocation) = callable_values
+                            .checked_operation(
+                                callable_invocations.as_ref().ok_or_else(malformed)?,
+                                machine_id,
+                                operation.id,
+                            )
+                            .map_err(|reason| {
+                                TerminalInterpretError::ScalarApplicationEvaluation(
+                                    reason.into(),
+                                )
+                            })?
+                        else {
+                            continue;
+                        };
+                        let terminal_semantics::callable_values::ReachedCallableTarget::Callable(values) = &invocation.target else {
+                            return Err(malformed());
+                        };
+                        if !values.is_resolved() {
+                            return Err(TerminalInterpretError::ScalarApplicationEvaluation(
+                                "execution capabilities require the actual callable inputs for this entry".into(),
+                            ));
+                        }
+                        for descriptor in &values.descriptors {
+                            let selected = program
+                                .catalogs
+                                .execution
+                                .callables
+                                .descriptor(*descriptor)
+                                .ok_or_else(malformed)?;
+                            pending.push(selected.machine);
+                        }
+                        None
+                    }
+                    OperationKind::CallDynamic {
+                        interface, slot, ..
+                    } => {
+                        let catalog = &program.catalogs.execution.dynamic_dispatch;
+                        let slot_index = usize::try_from(*slot).map_err(|_| malformed())?;
+                        if catalog
+                            .interface(*interface)
+                            .and_then(|interface| interface.slots.get(slot_index))
+                            .is_none()
+                        {
+                            return Err(malformed());
+                        }
+                        for table in &catalog.tables {
+                            if table.interface == *interface {
+                                let row = table.rows.get(slot_index).ok_or_else(malformed)?;
+                                if let Some(target) = row {
+                                    if callable_roots.insert(*target) {
+                                        callable_invocations = None;
+                                    }
+                                    pending.push(*target);
+                                }
+                            }
+                        }
+                        None
+                    }
+                    OperationKind::BoundaryCall { boundary, .. } => {
+                        let declaration = program.verified_boundary_machine(boundary)?;
+                        installation_bound_call |=
+                            declaration.service_reach_is_installation_bound;
+                        if crate::embedding::program::interpreter_owns_boundary_execution(
+                            declaration,
+                        ) {
+                            continue;
+                        }
+                        if let BoundaryCompletion::External(kind) = declaration.completion {
+                            if external_completion.is_none_or(|(found, _)| *boundary < found) {
+                                external_completion = Some((*boundary, kind));
+                            }
+                            continue;
+                        }
+                        if installation
+                            .and_then(|installation| installation.supplies.get(boundary))
+                            .is_none()
+                            && let OperationKind::BoundaryCall {
+                                structural_arguments,
+                                ..
+                            } = &operation.kind
+                        {
+                            access_candidates.push((
+                                machine_id,
+                                (
+                                    block.id,
+                                    u32::try_from(operation_index)
+                                        .map_err(|_| crate::boundary::errors::malformed())?,
+                                ),
+                                *boundary,
+                                structural_arguments.clone(),
+                            ));
+                        }
+                        match installation
+                            .and_then(|installation| installation.supplies.get(boundary))
+                        {
+                            Some(AdmittedBoundarySupply::ExternalCompletion) => {
+                                return Err(malformed());
+                            }
+                            Some(AdmittedBoundarySupply::CheckedProvider(selected)) => {
+                                Some(*selected)
+                            }
+                            Some(
+                                AdmittedBoundarySupply::HostImport
+                                | AdmittedBoundarySupply::DeferredComponent
+                                | AdmittedBoundarySupply::ComponentProvider { .. },
+                            ) => {
+                                record_import(*boundary);
+                                None
+                            }
+                            None if declaration.service_reach_is_installation_bound
+                                || program.has_provider(boundary) =>
+                            {
+                                missing_providers.insert(*boundary);
+                                None
+                            }
+                            None => {
+                                record_import(*boundary);
+                                None
+                            }
+                        }
+                    }
+                    kind => kind.direct_callee(),
+                };
+                if let Some(callee) = callee {
+                    pending.push(callee);
+                }
+            }
+            for storage in block.terminator.storage_uses() {
+                terminal_semantics::storage_operand_dependencies(
+                    machine,
+                    &declarations,
+                    storage.into(),
+                    &mut storage_roots,
+                    |_| true,
+                )
+                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+            }
+            match &block.terminator {
+                Terminator::InvokeNoNormal { callee, .. } => pending.push(*callee),
+                Terminator::ExternalCompletion { boundary, kind, .. } => {
+                    let callee = crate::engine::calls::boundary_calls::completion_callee(
+                        program,
+                        installation
+                            .and_then(|row| row.supplies.get(boundary))
+                            .copied(),
+                        *boundary,
+                    )?;
+                    if let Some(callee) = callee {
+                        pending.push(callee);
+                    } else {
+                        external_demands.insert(TerminalExternalCompletionDemand {
+                            boundary: program
+                                .verified_boundary_machine(boundary)?
+                                .external_completion_requirement(),
+                            kind: *kind,
+                        });
+                    }
+                }
+                Terminator::Jump { target, .. } => blocks.push(*target),
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    blocks.extend([when_true.target, when_false.target]);
+                }
+                Terminator::StructuralCase { cases, .. } => {
+                    blocks.extend(cases.iter().map(|edge| edge.target))
+                }
+                _ => {}
+            }
+            pending.extend(
+                block
+                    .terminator
+                    .cleanup_rosters()
+                    .flat_map(|(_, actions)| actions)
+                    .filter_map(|action| action.invoked_machine()),
+            );
+        }
+        if let Some(index) = ordinal {
+            pending_parents.resize(pending.len(), index);
+        }
+    }
+    if let Some(paths) = paths {
+        paths
+            .imports
+            .sort_unstable_by_key(|&(boundary, _)| boundary);
+    }
+    if !access_candidates.is_empty() {
+        let selected_calls: Vec<_> = installation
+            .into_iter()
+            .flat_map(|row| row.supplies.iter())
+            .filter_map(|(&boundary, supply)| match supply {
+                AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
+                _ => None,
+            })
+            .collect();
+        let graph = terminal_access_origin_graph(&program.catalogs, &selected_calls);
+        if let Some(graph) = graph {
+            let mut origins =
+                AccessRamOriginAnalysis::new(&program.catalogs, &graph, &visited, entry)
+                    .with_private_entry_roots(
+                        private_entry_ram
+                            .iter()
+                            .map(|recipe| recipe.input().clone()),
+                    );
+            let mut internally_bound = BTreeSet::new();
+            let mut unresolved = BTreeSet::new();
+            for (machine, position, boundary, arguments) in access_candidates {
+                let formations =
+                    origins.boundary_formations(machine, position, boundary, &arguments);
+                if formations.is_some() {
+                    internally_bound.insert(boundary);
+                } else {
+                    unresolved.insert(boundary);
+                }
+            }
+            for boundary in internally_bound.difference(&unresolved) {
+                missing_providers.remove(boundary);
+                imports.remove(boundary);
+            }
+        }
+    }
+    if let Some((boundary, kind)) = external_completion {
+        return Err(TerminalInterpretError::UnsupportedCapability(
+            TerminalUnsupportedCapability::ExternalCompletionInvocation { boundary, kind },
+        ));
+    }
+    scalar_applications.extend(
+        terminal_semantics::inline_storage_extent_dependencies(storage_roots, &declarations)
+            .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
+    );
+    let catalog = &program.catalogs.scalars.scalar_applications;
+    let mut scalar_entry_conditions = Vec::new();
+    for (position, declaration) in catalog.declarations().iter().enumerate() {
+        let terminal_psi::ScalarApplication::Evaluate { entry, .. } = declaration else {
+            continue;
+        };
+        let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
+            continue;
+        };
+        if !visited.contains(machine) {
+            continue;
+        }
+        let application = u64::try_from(position)
+            .ok()
+            .and_then(|position| position.checked_add(1))
+            .and_then(semantic_vocabulary::ScalarApplicationId::new)
+            .ok_or(malformed())?;
+        let subject = terminal_psi::ScalarConditionSubject::Application(application);
+        if catalog.conditions.contains_subject(subject) {
+            scalar_entry_conditions.push(application);
+        }
+    }
+    if installation_bound_call && missing_providers.is_empty() {
+        let calls = installation
+            .into_iter()
+            .flat_map(|installation| &installation.supplies)
+            .filter_map(|(&boundary, supply)| match supply {
+                AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
+                _ => None,
+            });
+        analyses
+            .calls()
+            .with_boundary_calls(calls)
+            .and_then(|graph| graph.validate_installed_service_reach(entry))
+            .map_err(TerminalInterpretError::InstallationServiceReach)?;
+    }
+    Ok(TerminalExecutionRequirements {
+        imports: imports.into_iter().collect(),
+        missing_providers: missing_providers.into_iter().collect(),
+        external_completions: external_demands.into_iter().collect(),
+        scalar_applications: scalar_applications.into_iter().collect(),
+        scalar_entry_conditions,
+    })
+}
+
+#[cfg(test)]
+mod tests;

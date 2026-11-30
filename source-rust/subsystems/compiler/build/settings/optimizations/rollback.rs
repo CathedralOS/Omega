@@ -6,9 +6,7 @@
 // binds the effective selection and optional `OptimizationRollbackReceipt`
 // together so artifact production and reporting cannot diverge.
 
-#[path = "rollback/receipt.rs"]
 mod receipt;
-#[path = "rollback/request.rs"]
 mod request;
 
 pub use receipt::OptimizationRollbackReceipt;
@@ -64,5 +62,4 @@ impl OptimizationRollback {
 }
 
 #[cfg(test)]
-#[path = "rollback/tests.rs"]
 mod tests;

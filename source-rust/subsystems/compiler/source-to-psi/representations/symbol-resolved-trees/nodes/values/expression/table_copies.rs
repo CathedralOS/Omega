@@ -257,6 +257,8 @@ impl ExpressionTable {
                 self.insert(ExpressionNode::Member(TableMemberExpression {
                     receiver,
                     member_symbol: member.member_symbol,
+                    qualifier: member.qualifier,
+                    qualifier_symbol: member.qualifier_symbol,
                     member: member.member,
                     position: member.position,
                     case_variant: member.case_variant,
@@ -542,6 +544,8 @@ impl ExpressionTable {
                     .try_into()
                     .expect("struct literal field span count overflow"),
                 TableStructLiteralField {
+                    qualifier: field.qualifier,
+                    qualifier_symbol: field.qualifier_symbol,
                     name: field.name,
                     field_symbol: field.field_symbol,
                     value,

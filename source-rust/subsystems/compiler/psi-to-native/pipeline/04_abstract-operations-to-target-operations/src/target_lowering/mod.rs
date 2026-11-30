@@ -173,7 +173,7 @@ pub(crate) mod optimized {
             None
         };
         Ok(crate::TargetLoweringOutput {
-            plan: crate::NativeBodyPlan::from_lowering(
+            plan: native_body_plan::NativeBodyPlan::from_lowering(
                 native_body_plan_issuer::TARGET_LOWERING,
                 selection,
                 facts,

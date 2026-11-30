@@ -389,6 +389,7 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
             snapshot: self.build_snapshot().cloned(),
             programs,
             network,
+            ..Default::default()
         };
         let result = {
             let mut acquisitions = self.source_acquisitions()?;

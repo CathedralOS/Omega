@@ -1,3 +1,11 @@
+//! Target-legal execution plans consumed by native instruction selection.
+//!
+//! Legacy wrapper modules (`legality`) and self-re-exports have been removed;
+//! import `LegalizedExactIntegerOperator` directly from `legalized_operations`:
+//!
+//! ```compile_fail,E0432
+//! use legalized_operations::legality;
+//! ```
 #![forbid(unsafe_code)]
 
 /*
@@ -26,18 +34,15 @@ re-running the legalization solver.
 /*
 Start with `LegalizedOperationPlan`, then follow its function graphs through
 `control_flow`, its call contracts through `calls`, and exact integer
-arithmetic through `legality`. Function ABI, structural inputs, native
-geometry and interrupt geometry have their own modules, and `validation`
-checks call and instruction shapes.
+arithmetic via `LegalizedExactIntegerOperator`. Function ABI, structural
+inputs, native geometry and interrupt geometry have their own modules, and
+`validation` checks call and instruction shapes.
 */
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationValidatorIdentity};
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
 use target::NativeTarget;
 use terminal_psi::TerminalPsiIdentity;
-
-#[doc(hidden)]
-pub use crate as legalized_operations;
 
 pub mod function_abi;
 pub use function_abi::LegalizedFunctionAbi;
@@ -220,17 +225,14 @@ impl PreparationReceipt {
     }
 }
 
-pub mod legality {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum LegalizedExactIntegerOperator {
-        Add,
-        Subtract,
-        Divide,
-        Multiply,
-        Remainder,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegalizedExactIntegerOperator {
+    Add,
+    Subtract,
+    Divide,
+    Multiply,
+    Remainder,
 }
-pub use legality::LegalizedExactIntegerOperator;
 
 pub mod calls;
 pub use calls::LegalizedCallSourceError;

@@ -11,15 +11,12 @@
 //! authority or assumption; final obligation discharge still checks the
 //! evidence with the kernel.
 
-#[path = "known/normalization.rs"]
 mod normalization;
-#[path = "known/value_rows.rs"]
 mod value_rows;
 pub(crate) use normalization::{BranchPreparation, NormalizedPremises};
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 pub(crate) use value_rows::{ValueFamily, ValueRows};
 
 use arena::IdTable;
@@ -101,7 +98,6 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
 }
 
 #[cfg(test)]
-#[path = "known/tests.rs"]
 mod tests;
 
 /// A recipe for an ordinary certificate, owned by this preparation only.
@@ -135,8 +131,9 @@ enum Origin {
 pub(crate) struct Fact<'source> {
     proposition: Cow<'source, Proposition>,
     origin: Origin,
-    /// Conjuncts in this scope may cite the same proof of their whole premise.
-    conjunction_proof: OnceCell<Arc<ProofNode>>,
+    /// Conjuncts, derived transport chains, and inherited branch facts share
+    /// one cached `Arc<ProofNode>` cell so proof materialization stays linear.
+    cached_proof: Arc<OnceLock<Arc<ProofNode>>>,
     /// The index of a whole semantic axiom, cited by definition-bound rules.
     pub(crate) axiom: Option<usize>,
 }
@@ -166,6 +163,14 @@ impl FactProofWork {
 impl Fact<'_> {
     pub(crate) fn proposition(&self) -> &Proposition {
         &self.proposition
+    }
+
+    pub(super) fn share_cache_with(&mut self, parent: &Fact<'_>) {
+        self.cached_proof = Arc::clone(&parent.cached_proof);
+    }
+
+    pub(super) fn shares_cache_with(&self, parent: &Fact<'_>) -> bool {
+        Arc::ptr_eq(&self.cached_proof, &parent.cached_proof)
     }
 
     /// The same premise can have several transported disjunctions. A branch
@@ -242,9 +247,24 @@ impl Fact<'_> {
         false
     }
 
-    /// Expand a selected derivation. The checker visits the parent for every use of a conjunct.
+    /// Expand a selected derivation. Shared conjunction and transport origins
+    /// reuse one cached `Arc<ProofNode>` per fact so chains stay linear.
     pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
-        self.proof_with_work(facts, &mut FactProofWork::default())
+        self.proof_arc(facts).as_ref().clone()
+    }
+
+    pub(crate) fn proof_arc(&self, facts: &[Fact]) -> Arc<ProofNode> {
+        self.proof_arc_with_work(facts, &mut FactProofWork::default())
+    }
+
+    pub(crate) fn proof_arc_with_work(
+        &self,
+        facts: &[Fact],
+        work: &mut FactProofWork,
+    ) -> Arc<ProofNode> {
+        self.cached_proof
+            .get_or_init(|| Arc::new(self.proof_with_work(facts, work)))
+            .clone()
     }
 
     pub(crate) fn proof_with_work(&self, facts: &[Fact], work: &mut FactProofWork) -> ProofNode {
@@ -255,10 +275,7 @@ impl Fact<'_> {
                 unreachable!("conjunction construction is complete before proof selection")
             }
             Origin::Conjunction { parent, conjunct } => ProofRule::ConjunctionElimination {
-                conjunction: facts[*parent]
-                    .conjunction_proof
-                    .get_or_init(|| Arc::new(facts[*parent].proof_with_work(facts, work)))
-                    .clone(),
+                conjunction: facts[*parent].proof_arc_with_work(facts, work),
                 conjunct: *conjunct,
             },
             Origin::TypedIntegerIdentity { premise } => {
@@ -299,10 +316,10 @@ impl Fact<'_> {
                 premise,
                 equalities,
             } => ProofRule::ValueEqualityTransport {
-                premise: Box::new(facts[*premise].proof_with_work(facts, work)),
+                premise: facts[*premise].proof_arc_with_work(facts, work),
                 equalities: equalities
                     .iter()
-                    .map(|&index| facts[index].proof_with_work(facts, work))
+                    .map(|&index| facts[index].proof_arc_with_work(facts, work))
                     .collect(),
             },
         };
@@ -339,6 +356,7 @@ pub(crate) struct Known<'source> {
 pub(crate) struct TransportInputs {
     used: Vec<bool>,
     pub(crate) selected: Vec<usize>,
+    matched: bool,
     pending: Vec<DefinitionSubject>,
     applications: Vec<(ScalarApplicationId, ScalarType, usize)>,
     indexed_equations: usize,
@@ -368,10 +386,57 @@ impl TransportInputs {
         Self {
             used: vec![false; equations],
             selected: Vec::new(),
+            matched: false,
             pending: Vec::new(),
             applications: Vec::new(),
             indexed_equations: 0,
         }
+    }
+}
+
+fn needs_closed_normalization(proposition: &Proposition) -> bool {
+    let is_int_lit =
+        |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
+    match proposition {
+        Proposition::Equal(left, right) => {
+            left.scalar_type() == ScalarType::Boolean
+                || left > right
+                || (is_int_lit(left) && is_int_lit(right))
+        }
+        Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+            is_int_lit(left) && is_int_lit(right)
+        }
+        Proposition::DeclarationIdentity(_) => true,
+        Proposition::Conjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Conjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Disjunction(children) => {
+            children.len() < 2
+                || children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Proposition::Truth | Proposition::Falsehood | Proposition::Disjunction(_)
+                    ) || needs_closed_normalization(child)
+                })
+                || children.windows(2).any(|pair| pair[0] >= pair[1])
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            (matches!(**conclusion, Proposition::Falsehood)
+                && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. }))
+                || needs_closed_normalization(premise)
+                || needs_closed_normalization(conclusion)
+        }
+        _ => false,
     }
 }
 
@@ -401,7 +466,7 @@ fn flatten<'input, 'source>(
     }
     let parent = facts.len();
     facts.push(Fact {
-        conjunction_proof: OnceCell::new(),
+        cached_proof: Arc::new(OnceLock::new()),
         proposition: retain(proposition),
         origin,
         axiom,
@@ -506,7 +571,7 @@ impl<'source> Known<'source> {
             facts.push(Fact {
                 proposition: Cow::Owned(proposition),
                 origin: Origin::Assumption(index),
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 axiom: None,
             });
         }
@@ -514,7 +579,7 @@ impl<'source> Known<'source> {
             facts.push(Fact {
                 proposition: Cow::Owned(proposition),
                 origin: Origin::SemanticAxiom(index),
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 axiom: Some(index),
             });
         }
@@ -541,7 +606,7 @@ impl<'source> Known<'source> {
                 facts.push(Fact {
                     proposition: Cow::Owned(equality),
                     origin: Origin::TypedIntegerIdentity { premise: index },
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     axiom: None,
                 });
             }
@@ -560,7 +625,7 @@ impl<'source> Known<'source> {
                 continue;
             }
             facts.push(Fact {
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -623,10 +688,17 @@ impl<'source> Known<'source> {
             arrival_definitions: ValueRows::default(),
         };
         // Rows for the values these facts name; every other value of the
-        // namespace reads as undefined (`ValueRows`).
-        let mut defined =
-            ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
-                .rows(None::<usize>);
+        // namespace reads as undefined (`ValueRows`). A branch reuses its
+        // parent's Arc-backed family directly (any newly introduced value falls
+        // through to `ValueRows::overflow`).
+        let mut defined = branch
+            .as_deref()
+            .and_then(BranchPreparation::parent_family)
+            .cloned()
+            .unwrap_or_else(|| {
+                ValueFamily::of(values, result.facts.iter().map(|fact| fact.proposition()))
+            })
+            .rows(None::<usize>);
         for (index, &fact) in result.equations.iter().enumerate() {
             let fact = &result.facts[fact];
             let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) = fact.proposition() else {
@@ -675,7 +747,7 @@ impl<'source> Known<'source> {
             {
                 let symmetric = result.facts.len();
                 result.facts.push(Fact {
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     proposition: Cow::Owned(Proposition::Equal(right, left)),
                     origin: Origin::EqualitySymmetry { premise: index },
                     axiom: None,
@@ -696,10 +768,9 @@ impl<'source> Known<'source> {
             }
         }
         result.integer_equalities(0, &defined);
-        if !result.equations.is_empty()
-            && let Some(scope) = branch.as_deref_mut()
-        {
+        if let Some(scope) = branch.as_deref_mut() {
             scope.begin(assumption_count, declared_count);
+            scope.inherit_declared_proofs(&mut result.facts[..declared_count]);
         }
         result.normalize(context, &mut defined, &mut conjuncts, values, branch);
         result.arrival_definitions(&defined);
@@ -817,7 +888,7 @@ impl<'source> Known<'source> {
             }
             if let Some(proposition) = integer_equality(fact.proposition()) {
                 self.facts.push(Fact {
-                    conjunction_proof: OnceCell::new(),
+                    cached_proof: Arc::new(OnceLock::new()),
                     proposition: Cow::Owned(proposition),
                     origin: Origin::IntegerEquality { premise: index },
                     axiom: None,
@@ -882,7 +953,7 @@ impl<'source> Known<'source> {
             let id = *right_id;
             let fact = self.facts.len();
             self.facts.push(Fact {
-                conjunction_proof: OnceCell::new(),
+                cached_proof: Arc::new(OnceLock::new()),
                 proposition: Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
@@ -974,6 +1045,7 @@ impl<'source> Known<'source> {
         let TransportInputs {
             used,
             selected: inputs,
+            matched,
             pending,
             applications,
             indexed_equations,
@@ -1027,6 +1099,7 @@ impl<'source> Known<'source> {
             }
         }
         inputs.sort_unstable();
+        *matched = !inputs.is_empty();
         // The transport rule requires an equality even for a closed premise.
         // Its first original equality suffices; it supplies no new fact.
         if inputs.is_empty() && !equations.is_empty() {
@@ -1069,8 +1142,42 @@ impl<'source> Known<'source> {
             let inherited = branch.as_ref().and_then(|scope| {
                 scope.inherited(index, &self.facts, &self.equations, &transport.selected)
             });
-            let transported = match inherited {
-                Some(result) => Cow::Borrowed(result),
+            if inherited.is_none()
+                && !transport.matched
+                && !needs_closed_normalization(fact.proposition())
+            {
+                fact.proposition().visit_value_ids(|id| {
+                    if defined.get(id) == Some(&None)
+                        && let Some(users) = users.get_mut(id)
+                        && users.last() != Some(&index)
+                    {
+                        users.push(index);
+                    }
+                });
+                if let Some(scope) = branch.as_deref_mut() {
+                    scope.record(index, index, &self.equations, &transport.selected);
+                }
+                continue;
+            }
+            let (transported, shared_parent) = match inherited {
+                Some(normalization::Inherited::Unchanged) => {
+                    fact.proposition().visit_value_ids(|id| {
+                        if defined.get(id) == Some(&None)
+                            && let Some(users) = users.get_mut(id)
+                            && users.last() != Some(&index)
+                        {
+                            users.push(index);
+                        }
+                    });
+                    if let Some(scope) = branch.as_deref_mut() {
+                        scope.record(index, index, &self.equations, &transport.selected);
+                    }
+                    continue;
+                }
+                Some(normalization::Inherited::Derived {
+                    proposition,
+                    shared_parent,
+                }) => (Cow::Borrowed(proposition), shared_parent),
                 None => {
                     #[cfg(test)]
                     {
@@ -1086,7 +1193,7 @@ impl<'source> Known<'source> {
                     ) else {
                         continue;
                     };
-                    Cow::Owned(result)
+                    (Cow::Owned(result), None)
                 }
             };
             // Unfolding has already exposed the dependencies on undefined
@@ -1124,6 +1231,19 @@ impl<'source> Known<'source> {
                 &mut self.facts,
                 conjuncts,
             );
+            if let Some((parent_facts, parent_result)) = shared_parent {
+                let count = result + 1 - first;
+                if parent_result + 1 >= count {
+                    let parent_first = parent_result + 1 - count;
+                    for offset in 0..count {
+                        let parent_fact = &parent_facts[parent_first + offset];
+                        let child_fact = &mut self.facts[first + offset];
+                        if child_fact.proposition() == parent_fact.proposition() {
+                            child_fact.share_cache_with(parent_fact);
+                        }
+                    }
+                }
+            }
             if let Some(scope) = branch.as_deref_mut() {
                 scope.record(index, result, &self.equations, &transport.selected);
             }

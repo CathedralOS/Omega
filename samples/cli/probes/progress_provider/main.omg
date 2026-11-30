@@ -1,18 +1,9 @@
 // Progress-qualified providers: `domain
 // SchedulerHandle::WeakFair satisfies ProgressProfile
 // established by Scheduler::grant` — the trait's `grant`
-// issues WeakFair-qualified handles, the entry machine
-// publishes `requires main.scheduler in
-// SchedulerHandle::WeakFair`, and per-target satisfies
-// impls pick `ForeignBinding::Syscall` /
-// `VtableField` backing.
-//
-//   * `Scheduler::notify` is the requirement application;
-//     there is no carrier field, and no `binding` import.
-//   * `domain ... satisfies ProgressProfile` — domain
-//     declared as a progress profile.
-//   * `Build::select_provider::<Scheduler,
-//     SchedulerProvider>` in build.omg.
+// issues WeakFair-qualified handles, and `build.omg`
+// binds per-target native realizations (`Syscall` and
+// `FunctionFieldBinding`).
 //
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
@@ -33,48 +24,24 @@ public boundary trait Scheduler {
 
 public data SchedulerProvider { grant: address; notify: address; }
 
-linux_x86_64 machine SchedulerProvider::notify(provider: @SchedulerProvider, value: i32)
-satisfies Scheduler::notify
-via ForeignBinding::Syscall(1);
-
-linux_arm64 machine SchedulerProvider::notify(provider: @SchedulerProvider, value: i32)
-satisfies Scheduler::notify
-via ForeignBinding::VtableField(notify);
-
-macos_arm64 machine SchedulerProvider::notify(provider: @SchedulerProvider, value: i32)
-satisfies Scheduler::notify
-via ForeignBinding::VtableField(notify);
-
-macos_x86_64 machine SchedulerProvider::notify(provider: @SchedulerProvider, value: i32)
-satisfies Scheduler::notify
-via ForeignBinding::VtableField(notify);
-
-windows_x86_64 machine SchedulerProvider::notify(provider: @SchedulerProvider, value: i32)
-satisfies Scheduler::notify
-via ForeignBinding::VtableField(notify);
-
-machine SchedulerProvider::grant(provider: @SchedulerProvider, handle: SchedulerHandle) -> SchedulerHandle in WeakFair
-satisfies Scheduler::grant
-via ForeignBinding::VtableField(grant);
-
 data Main {
     provider: SchedulerProvider;
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main)
+machine run_main(main: @mutable Main)
 reaches Scheduler
 terminates
 {
-    main.hits = 1;
+    main.hits = 1i32 as +Wrapping;
     Scheduler::notify(@main.provider, 65);
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start()
+public machine entry_start()
 reaches Scheduler
 terminates
 {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    run_main(@mutable entry_storage);
 }

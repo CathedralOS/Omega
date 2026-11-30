@@ -40,26 +40,7 @@ impl HostedReadByteRealization {
 }
 
 #[cfg(test)]
-mod hosted_read_retirement_tests {
-    use super::HostedReadByteRealization;
-    use target::NativeTarget;
-
-    #[test]
-    fn obsolete_two_case_read_cannot_enter_any_native_provider() {
-        for target in [
-            NativeTarget::linux_x64(),
-            NativeTarget::linux_arm64(),
-            NativeTarget::macos_x64(),
-            NativeTarget::macos_arm64(),
-            NativeTarget::windows_x64(),
-        ] {
-            assert!(
-                !HostedReadByteRealization::supports_target(target),
-                "{target:?}"
-            );
-        }
-    }
-}
+mod hosted_read_retirement_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HostedWriteByteI32Realization;
@@ -394,7 +375,10 @@ impl NormalizedForeignCallBinding {
     pub fn native_binding_receipt(&self) -> Option<[u8; 32]> {
         match &self.mechanism {
             NormalizedForeignCallMechanism::BuildImport { receipt, .. }
-            | NormalizedForeignCallMechanism::Table { source: TableBindingSource::BuildBinding { receipt, .. }, .. } => Some(*receipt),
+            | NormalizedForeignCallMechanism::Table {
+                source: TableBindingSource::BuildBinding { receipt, .. },
+                ..
+            } => Some(*receipt),
             NormalizedForeignCallMechanism::SystemCall(binding) => match binding.execution {
                 NormalizedForeignExecution::NativeBinding(receipt) => Some(receipt),
                 _ => None,
@@ -507,8 +491,8 @@ impl NormalizedForeignCallBinding {
 
     pub fn native_target(&self) -> Option<target::NativeTarget> {
         match &self.mechanism {
-            NormalizedForeignCallMechanism::FixedActivation(_) => {
-                Some(target::NativeTarget::linux_x64())
+            NormalizedForeignCallMechanism::FixedActivation(call) => {
+                Some(call.target.native_target())
             }
             NormalizedForeignCallMechanism::Import { locator, .. }
             | NormalizedForeignCallMechanism::BuildImport { locator, .. } => {
@@ -543,7 +527,12 @@ impl NormalizedForeignCallBinding {
             ..
         }
         | NormalizedForeignCallMechanism::Table {
-            source: TableBindingSource::BuildBinding { requirement_identity, .. }, ..
+            source:
+                TableBindingSource::BuildBinding {
+                    requirement_identity,
+                    ..
+                },
+            ..
         } = &self.mechanism
         {
             return Some(requirement_identity);
@@ -573,7 +562,7 @@ impl NormalizedForeignCallBinding {
         let call = &self.boundary_entry_plan.call;
         match &self.mechanism {
             NormalizedForeignCallMechanism::FixedActivation(_) => {
-                call.policy == CallingPolicy::SystemVAMD64
+                call.policy == CallingPolicy::native_for_target(target)
                     && call.entry_control == EntryControl::CallReturn
             }
             NormalizedForeignCallMechanism::CompilerImport {
@@ -614,9 +603,20 @@ impl NormalizedForeignCallBinding {
                     && call.entry_control == EntryControl::CallReturn
             }
             NormalizedForeignCallMechanism::Table {
-                target, source: TableBindingSource::BuildBinding { stack, receipt, requirement_identity }, ..
+                target,
+                source:
+                    TableBindingSource::BuildBinding {
+                        stack,
+                        receipt,
+                        requirement_identity,
+                    },
+                ..
             } if !stack.permits(*target, receipt)
-                || *receipt == [0;32] || requirement_identity.is_empty() => false,
+                || *receipt == [0; 32]
+                || requirement_identity.is_empty() =>
+            {
+                false
+            }
             NormalizedForeignCallMechanism::Import { .. }
             | NormalizedForeignCallMechanism::Table { .. } => {
                 call.policy == CallingPolicy::native_for_target(target)
@@ -794,47 +794,7 @@ impl ForeignCallOperands<'_> {
 }
 
 #[cfg(test)]
-mod operand_tests {
-    use super::ForeignCallOperands;
-    use calling_conventions::{ValuePlacement, ValueShape};
-
-    #[test]
-    fn the_table_keeps_its_position_among_semantic_and_private_arguments() {
-        let placement = |width| ValuePlacement {
-            shape: ValueShape::integer(width, 1),
-            locations: Vec::new(),
-        };
-        let parameters = [placement(1), placement(2), placement(4), placement(8)];
-        let dispatch = placement(8);
-        let placements = ForeignCallOperands {
-            dispatch: Some((2, dispatch.clone())),
-            parameters: &parameters,
-        };
-        assert_eq!(
-            placements.iter().collect::<Vec<_>>(),
-            [
-                &parameters[0],
-                &parameters[1],
-                &dispatch,
-                &parameters[2],
-                &parameters[3]
-            ]
-        );
-        assert_eq!(placements.native_ordinal(2), None);
-        assert_eq!(placements.native_ordinal(3), Some(2));
-        assert_eq!(placements.semantic_positions(&[0, 1, 4]), Some(vec![2, 3]));
-        assert!(placements.semantic_positions(&[2]).is_none());
-        assert!(placements.semantic_positions(&[0, 0]).is_none());
-        assert!(placements.semantic_positions(&[5]).is_none());
-
-        let passed = ForeignCallOperands {
-            dispatch: None,
-            parameters: &parameters,
-        };
-        assert_eq!(passed.semantic_positions(&[0, 1]), Some(vec![2, 3]));
-        assert_eq!(passed.native_ordinal(2), Some(2));
-    }
-}
+mod operand_tests;
 
 pub type NormalizedForeignScalarArgument = TargetUnitScalarCallArgument;
 
@@ -871,6 +831,7 @@ macro_rules! boundary_realization_conversion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryRealization {
     EmptyRunRelease,
+    RunPartition(language_core::sealed_intrinsics::RunPartitionOperation),
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

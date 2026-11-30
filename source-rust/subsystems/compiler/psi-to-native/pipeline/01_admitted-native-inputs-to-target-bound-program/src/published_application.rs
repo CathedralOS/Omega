@@ -5,7 +5,8 @@ use target_bound_proposal::{
     NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
 };
 mod program_entry;
-use crate::{PublishedSelection, SelectedExecution, select_published_providers};
+use crate::provider_selection::select_published_providers;
+use crate::{PublishedSelection, SelectedExecution};
 use diagnostics::Diagnostic;
 use program_entry::PublishedNativeEntry;
 use provider_admission::TerminalAuthorityPermissionPolicy;
@@ -65,27 +66,44 @@ fn prepare_published_application<Publisher>(
                     .any(|operation| operation.id == identity)
             })
     };
+    let mut active_callbacks = Vec::new();
+    for callback in &module.interfaces.callback_applications {
+        if !active_operation(callback.registrar_machine, callback.registrar) {
+            continue;
+        }
+        if !callback.entry_admitted || callback.boundary.is_none() {
+            return Err(refuse(
+                "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
+            ));
+        }
+        active_callbacks.push(terminal_psi::TerminalRootRequest {
+            declaration: terminal_psi::TerminalRootDeclaration::Available(callback.body.clone()),
+            name: None,
+            span: None,
+        });
+    }
     if module
         .interfaces
-        .callback_applications
+        .installed_interrupt_registrations
         .iter()
-        .any(|callback| active_operation(callback.registrar_machine, callback.registrar))
-        || module
-            .interfaces
-            .installed_interrupt_registrations
-            .iter()
-            .any(|registration| active_operation(registration.machine, registration.operation))
+        .any(|registration| active_operation(registration.machine, registration.operation))
     {
         return Err(refuse(
             "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
         ));
     }
+    let callback_roots = (!active_callbacks.is_empty()).then(|| {
+        terminal_psi::PreparedTerminalRoots::new(
+            std::sync::Arc::new(module.identities.clone()),
+            active_callbacks,
+        )
+    });
     let custody = terminal_codec::entry_receipt::application::TerminalApplicationCustody::prepare(
         entry.nominal_root(),
         Some(entry.source_signature().identity().bytes()),
         Some(
             terminal_codec::entry_receipt::application::TerminalCompositionRoots {
-                callbacks: None,
+                callbacks: callback_roots.as_ref(),
                 physical_adapter: entry.physical_adapter(),
             },
         ),
@@ -233,6 +251,26 @@ fn project_root<Publisher>(
             )?;
         }
     }
+    for callback in &artifact.semantic_module().interfaces.callback_applications {
+        if callback.entry_admitted
+            && let Some(boundary) = callback.boundary
+        {
+            let program = crate::calling_policy_plans::CallingProgram {
+                artifact: Arc::clone(artifact),
+            };
+            let application = crate::calling_policy_plans::callback_inbound_calling_application(
+                &program,
+                profile,
+                boundary,
+                &callback.calling_owner_application,
+                &calling,
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            if !calling.contains(&application) {
+                calling.push(application);
+            }
+        }
+    }
     let mut provider_proposal = execution
         .provider_proposal(artifact.view(), settings.optimizations.identity())
         .ok_or_else(|| refuse("native root lost its provider proposal".into()))?;
@@ -340,12 +378,7 @@ pub struct NativeApplicationSettings<'a> {
 }
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.
-///
-/// Only stage 00 imports the admission issuer:
-/// ```compile_fail,E0432
-/// use admitted_native_inputs_issuer::ADMITTER;
-/// ```
-pub fn bind_published_application<Publisher>(
+pub(crate) fn bind_published_application<Publisher>(
     admitted: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
     components: std::collections::BTreeMap<

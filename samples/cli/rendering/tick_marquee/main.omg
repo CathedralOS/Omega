@@ -36,7 +36,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     machine put(main: @mutable Main)
     requires main.pos < 12
     {
-        main.line[main.pos] = 35;
+        main.line[main.pos as -Wrapping] = 35;
         |console|::Console::write_line(@main.line[..]);
         block |clock|::Clock::sleep(15);
         main.frame = main.frame + 1;

@@ -1,14 +1,14 @@
 use bignum::BigInt;
 /* Member and type-reference substitution. */
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::EvaluatedConst;
-use crate::resolution::declarations::generic_data::evaluate_const_argument_expression;
-use crate::resolution::declarations::generic_data::generic_const_integer_types;
-use crate::resolution::declarations::generic_data::selected_data_item;
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::declaration_selection;
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::EvaluatedConst;
+use crate::declarations::generic_data::evaluate_const_argument_expression;
+use crate::declarations::generic_data::generic_const_integer_types;
+use crate::declarations::generic_data::selected_data_item;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use arena::Handle;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
@@ -73,7 +73,7 @@ pub(crate) fn substitute_member(
     member: DataMember,
     substitution: &HashMap<String, TypeReferenceHandle>,
     impossible_variants: &HashSet<String>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<DataMember, Diagnostic> {
     let member = match member {
@@ -445,9 +445,7 @@ pub(crate) fn closed_name_identity(
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
 ) -> Option<ClosedArgumentIdentity> {
-    if let Some(atom) =
-        crate::resolution::names::builtin_type_atom_by_symbol_name(name.as_str(syntax))
-    {
+    if let Some(atom) = crate::names::builtin_type_atom_by_symbol_name(name.as_str(syntax)) {
         return Some(ClosedArgumentIdentity::Builtin(atom));
     }
     if let Some(declaration) = selected_data_item(syntax, selection, name) {
@@ -464,7 +462,7 @@ pub(crate) fn substitute_data_field(
     snapshot: &SyntaxTrees,
     mut field: syntax_trees::item::DataField,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::item::DataField {
     field.type_reference = substitute_type_reference(
@@ -483,7 +481,7 @@ pub(crate) fn substitute_type_reference(
     snapshot: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
     let node = syntax_type_references(syntax)
@@ -674,7 +672,7 @@ fn substitute_constrained_type_reference(
     base_type: TypeReferenceHandle,
     constraints: HandleSpan<TypeConstraintNode>,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
     let substituted_base = substitute_type_reference(
@@ -758,7 +756,7 @@ fn substitute_domain_index_argument(
     snapshot: &SyntaxTrees,
     argument: TypeReferenceHandle,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
     match syntax_type_references(syntax)
@@ -878,7 +876,7 @@ pub(super) fn substitute_cleanup_selection(
     snapshot: &SyntaxTrees,
     mut cleanup: syntax_trees::expression::StaticMachineArgument,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::expression::StaticMachineArgument {
     if cleanup.type_reference.is_valid() {

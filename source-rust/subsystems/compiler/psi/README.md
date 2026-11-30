@@ -22,7 +22,7 @@
 
 An activation demand names either a scheduler selection or the worker and
 storage plan selected by a caller. For a caller's worker,
-[`caller_demand`](semantics/src/calls/owned_activation/demand.rs) derives the
+[`caller_demand`](semantics/src/invocations/calls/owned_activation/demand.rs) derives the
 portable report from that worker's body, callees and recorded suspension
 points. It describes what survives a park, not a target stack size.
 

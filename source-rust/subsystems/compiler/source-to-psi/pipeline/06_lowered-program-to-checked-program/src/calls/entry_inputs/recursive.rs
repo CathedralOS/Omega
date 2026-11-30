@@ -113,7 +113,9 @@ pub(super) fn infer(
             activity.record_continuation_work(searched);
         }
         let mut first_err = None;
+        let mut remaining_callers = callers.iter();
         for (arrivals, searched) in results {
+            let _ = remaining_callers.next();
             let spent = activity.finish_continuation(searched);
             match arrivals {
                 Ok(arrivals) => {
@@ -133,6 +135,36 @@ pub(super) fn infer(
                 }
             }
             if spent {
+                // Later callers must still record their arrivals under the
+                // updated search allowance rather than being dropped.
+                for &caller in remaining_callers {
+                    let arrivals = match describe_calls(
+                        scope,
+                        &analyses,
+                        &reusable_slot,
+                        caller,
+                        sites,
+                        true,
+                        unreached,
+                        inhabitation,
+                        activity,
+                    ) {
+                        Ok(arrivals) => arrivals,
+                        Err(err) => {
+                            first_err = Some(err);
+                            break;
+                        }
+                    };
+                    if let Err(err) = super::record_arrivals(
+                        arrivals,
+                        &mut incoming,
+                        unreached,
+                        Some(&mut transfers),
+                    ) {
+                        first_err = Some(err);
+                        break;
+                    }
+                }
                 break;
             }
         }

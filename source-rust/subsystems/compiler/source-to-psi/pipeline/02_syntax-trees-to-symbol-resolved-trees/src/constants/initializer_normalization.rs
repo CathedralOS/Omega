@@ -15,11 +15,11 @@ use crate::declaration_selection::{
     AuthoredDeclarationSelectionLateBinding as LateBinding,
     AuthoredDeclarationSelectionTarget as Target,
 };
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::selections::call_identity::selected_declaration_source;
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::syntax_expressions;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::selections::call_identity::selected_declaration_source;
 use crate::source_resolved::{SymbolResolvedTrees, expression::ExpressionHandle};
+use crate::tables::body_expressions;
+use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
 use symbols::SymbolKind;
@@ -717,7 +717,7 @@ mod resolved_payload {
             .symbols
             .symbol_source_span(definition.symbol)
             .is_some_and(|reference| {
-                crate::resolution::declarations::declaration_selection::is_core_layout_storage_source(
+                crate::declarations::declaration_selection::is_core_layout_storage_source(
                     &program.symbols,
                     definition.name.as_str(),
                     definition.supply_mode,
@@ -881,7 +881,7 @@ fn error(reference: SourceSpan, reason: &str) -> Diagnostic {
 }
 
 pub(crate) fn retain(
-    lowerer: &mut crate::resolution::lowering::lowerer::Lowerer,
+    lowerer: &mut crate::lowering::lowerer::Lowerer,
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
     materialized: ExpressionHandle,
@@ -1426,9 +1426,7 @@ fn attach_custody(
                     Kind::Call,
                     candidate.target,
                 )
-                .map_err(
-                    crate::resolution::constants::selections::const_selection_record_diagnostic,
-                )?
+                .map_err(crate::constants::selections::const_selection_record_diagnostic)?
         };
         occurrences.push(occurrence);
     }
@@ -1454,9 +1452,7 @@ fn attach_custody(
                     Kind::StaticPathSegment,
                     selected,
                 )
-                .map_err(
-                    crate::resolution::constants::selections::const_selection_record_diagnostic,
-                )?,
+                .map_err(crate::constants::selections::const_selection_record_diagnostic)?,
         );
     }
     for operator in &custody.builtin_operators {
@@ -1467,7 +1463,7 @@ fn attach_custody(
                 Kind::Operator,
                 LateBinding::CheckedOperator,
             )
-            .map_err(crate::resolution::constants::selections::const_selection_record_diagnostic)?;
+            .map_err(crate::constants::selections::const_selection_record_diagnostic)?;
         program
             .finalize_intrinsic_authored_declaration_selection(
                 occurrence,

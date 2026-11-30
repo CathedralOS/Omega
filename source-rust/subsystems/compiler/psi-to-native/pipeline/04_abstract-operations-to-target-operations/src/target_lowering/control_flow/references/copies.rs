@@ -169,25 +169,34 @@ pub(crate) fn copied_leaves(
     for (carrier, prefix) in cursors {
         let root = source_contract(function, live, carrier)
             .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+        if leaf_type(types, root, &prefix) != Some(storage_type) {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
+        }
         let selected = terminal_semantics::StructuralStorageSelection::new(
             types.values().copied(),
             root,
             &prefix,
-        )
-        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-        if leaf_type(types, root, &prefix) != Some(storage_type) {
+        );
+        let indexes_element_view = prefix_indexes_element_view(types, root, &prefix);
+        if selected.is_none() && !indexes_element_view {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
+        let mut matched_resident = false;
         for ((resident, path), original) in &live.references {
             if *resident != carrier {
                 continue;
             }
-            let Some(relative) = selected.relative_path(path) else {
+            let Some(relative) = (if let Some(selected) = &selected {
+                selected.relative_path(path)
+            } else {
+                element_view_relative_path(&prefix, path)
+            }) else {
                 continue;
             };
             if relative.contains(&StructuralPathSegment::Referent) {
                 continue;
             }
+            matched_resident = true;
             let mut original = original.clone();
             if let Some(package) = package
                 && (!relative.is_empty() || !package.open(&mut original))
@@ -206,6 +215,41 @@ pub(crate) fn copied_leaves(
                 .or_default()
                 .push(original);
         }
+        if !matched_resident
+            && indexes_element_view
+            && function.arrival_parameter(carrier).is_some()
+        {
+            let invalid = || LoweringError::unsupported_control_flow(function.machine);
+            let normalized_prefix = normalize_element_view_slot(types, root, &prefix);
+            for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
+                let mut slot = normalized_prefix.clone();
+                slot.extend_from_slice(&relative);
+                let storage_carrier =
+                    leaf_type(types, storage_type, &relative).ok_or_else(invalid)?;
+                let storage_referent =
+                    leaf_referent(types, storage_type, &relative).ok_or_else(invalid)?;
+                let mut original = ReferenceStorage {
+                    root: ReferenceRoot::incoming_contents(carrier, slot),
+                    carrier_type: storage_carrier,
+                    referent: storage_referent,
+                    placed: None,
+                };
+                if let Some(package) = package
+                    && (!relative.is_empty() || !package.open(&mut original))
+                {
+                    return Err(invalid());
+                }
+                let carrier_type =
+                    leaf_type(types, result.structural_type, &relative).ok_or_else(invalid)?;
+                if carrier_type != original.carrier_type
+                    || leaf_referent(types, result.structural_type, &relative)
+                        != Some(original.referent)
+                {
+                    return Err(invalid());
+                }
+                candidates.entry(relative).or_default().push(original);
+            }
+        }
     }
     for (relative, alternatives) in candidates {
         copied.insert(
@@ -214,4 +258,79 @@ pub(crate) fn copied_leaves(
         );
     }
     Ok(copied)
+}
+
+fn prefix_indexes_element_view(
+    types: &StructuralTypeLookup<'_>,
+    root: StructuralTypeId,
+    prefix: &[StructuralPathSegment],
+) -> bool {
+    let mut saw_element_view = false;
+    for (position, segment) in prefix.iter().enumerate() {
+        if matches!(
+            segment,
+            StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. }
+        ) {
+            let Some(current) =
+                leaf_type(types, root, &prefix[..position]).and_then(|id| types.get(id))
+            else {
+                return false;
+            };
+            match current.shape {
+                StructuralTypeShape::ElementView { .. } => saw_element_view = true,
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(_),
+                    ..
+                } => {}
+                _ => return false,
+            }
+        }
+    }
+    saw_element_view
+}
+
+fn element_view_relative_path<'stored>(
+    prefix: &[StructuralPathSegment],
+    stored: &'stored [StructuralPathSegment],
+) -> Option<&'stored [StructuralPathSegment]> {
+    let head = stored.get(..prefix.len())?;
+    head.iter()
+        .zip(prefix)
+        .all(|(resident, selected)| {
+            resident == selected
+                || matches!(
+                    (selected, resident),
+                    (
+                        StructuralPathSegment::RuntimeIndex { .. },
+                        StructuralPathSegment::FixedIndex(_)
+                    )
+                )
+        })
+        .then(|| &stored[prefix.len()..])
+}
+
+fn normalize_element_view_slot(
+    types: &StructuralTypeLookup<'_>,
+    root: StructuralTypeId,
+    prefix: &[StructuralPathSegment],
+) -> Vec<StructuralPathSegment> {
+    prefix
+        .iter()
+        .enumerate()
+        .map(|(position, segment)| {
+            if matches!(
+                segment,
+                StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. }
+            ) && leaf_type(types, root, &prefix[..position])
+                .and_then(|id| types.get(id))
+                .is_some_and(|declaration| {
+                    matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+                })
+            {
+                StructuralPathSegment::AllElements
+            } else {
+                segment.clone()
+            }
+        })
+        .collect()
 }

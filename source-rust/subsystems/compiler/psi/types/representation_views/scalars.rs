@@ -156,7 +156,9 @@ pub fn reference_storage_view_is_compatible(stored: ScalarType, logical: ScalarT
     if reference_storage_byte_width(stored).is_none() {
         return false;
     }
-    if scalar_reference_view_is_total(stored, logical) {
+    if scalar_reference_view_is_total(stored, logical)
+        || ScalarRepresentationViewPair::classify(stored, logical).is_some()
+    {
         return true;
     }
     let (ScalarType::Integer(stored), ScalarType::Integer(logical)) = (stored, logical) else {

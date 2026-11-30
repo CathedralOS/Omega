@@ -203,7 +203,6 @@ pub(super) fn finish_reading_into<'source>(
         &bodies,
         &components,
         body::Signatures {
-            inferred_inputs: Some(&private_inputs),
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,
@@ -265,6 +264,7 @@ pub(super) fn finish_reading_into<'source>(
     }
 
     elaboration.boundaries = program.boundaries.rows.map(|_, source| source.source);
+    elaboration.boundary_owners = program.boundaries.rows.map(|_, source| source.owner);
     source.boundary_signatures = program
         .boundaries
         .rows
@@ -287,6 +287,7 @@ pub(super) fn finish_reading_into<'source>(
     publication::reach::publish(entry, &services, &mut elaboration)?;
     calling_abis.publish(&mut elaboration.module)?;
     program.publish_record_layouts(diagnostic, &mut elaboration.module)?;
+    program.publish_access_view_storage(diagnostic, &mut elaboration.module)?;
     let declaration_error = |reason| {
         refuse(
             diagnostic,
@@ -343,6 +344,8 @@ pub(super) fn finish_reading_into<'source>(
             .map_err(declaration_error)?;
     }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
+    program.publish_access_views(diagnostic, &mut elaboration.module)?;
+    program.publish_access_lifecycles(diagnostic, &mut elaboration.module)?;
     elaboration.nominal_types = program.nominal_type_inputs();
     elaboration.nominal_calls = program.publish_nominal_calls(
         &source.calls,
@@ -384,9 +387,11 @@ pub(super) fn finish_reading_into<'source>(
     program.publish_opaque_carriers(
         diagnostic,
         opaque_carriers,
-        descriptions
-            .iter()
-            .flat_map(|rows| rows.signatures.iter().map(|row| &row.storage)),
+        descriptions.iter().flat_map(|rows| {
+            rows.signatures
+                .iter()
+                .map(|row| (row.parameters.as_slice(), row.result))
+        }),
         &mut elaboration.module,
     )?;
     // A call can forward a loan. Its published result and storage contracts

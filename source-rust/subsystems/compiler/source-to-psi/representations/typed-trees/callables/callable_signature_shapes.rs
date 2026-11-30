@@ -399,7 +399,11 @@ impl crate::source_state::TypedTrees {
             StaticArgumentCall::Expression(_, expression) => {
                 self.named_conformance_call_member(expression)?
             }
-            StaticArgumentCall::Statement(statement) if statement.static_requirement_dispatch.is_some() => return Ok(None),
+            StaticArgumentCall::Statement(statement)
+                if statement.static_requirement_dispatch.is_some() =>
+            {
+                return Ok(None);
+            }
             StaticArgumentCall::Statement(statement) => {
                 self.named_conformance_member(statement.receiver_symbol, statement.target_symbol)?
             }
@@ -523,10 +527,9 @@ impl crate::source_state::TypedTrees {
                 call.static_requirement_dispatch.as_ref(),
                 call.receiver.is_valid().then_some(call.receiver),
             ),
-            StaticArgumentCall::Statement(call) => (
-                call.static_requirement_dispatch.as_ref(),
-                None,
-            ),
+            StaticArgumentCall::Statement(call) => {
+                (call.static_requirement_dispatch.as_ref(), None)
+            }
         };
         let lexical_owner = call.lexical_owner(self);
         let owner = if lexical_owner.is_valid() {
@@ -632,7 +635,6 @@ impl crate::source_state::TypedTrees {
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Result<Option<SelectedRecordCallOperand>, String> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
-        use crate::source_state::trait_definition::AppliedTraitScope;
         use crate::source_state::type_identity::{
             DeclaredStaticOperandIdentityRequest, IndexIdentityArgument,
         };
@@ -681,16 +683,31 @@ impl crate::source_state::TypedTrees {
                 .static_record_schema_in_frame(&frame, parameter)?
                 .ok_or("selected record receiver has no exact declared schema")?;
             let actual = self.static_operand_from_type_reference(reference)?;
-            if identity(&actual, frame.argument_owner)? != identity(selected, selected_supplier)? {
-                return Err("selected record differs from its exact supplying operand".into());
-            }
-            let named = self
-                .conformance_by_symbol(actual.symbol)
-                .ok_or("selected record lost its named schema construction")?;
-            let actual_schema = AppliedTraitScope::from_conformance(self, named)
-                .ok_or("selected record lost its complete supplied schema")?;
+            let (actual_target, actual_schema, _) = self
+                .resolve_static_record_target(actual.symbol, &schema, true)
+                .map_err(|_| "selected record lost its named schema construction")?;
             if !schema.same_application(self, &actual_schema) {
                 return Err("selected record has another declared schema application".into());
+            }
+            let same_operand = if let Ok((selected_target, selected_schema, _)) =
+                self.resolve_static_record_target(selected.symbol, &schema, true)
+                && schema.same_application(self, &selected_schema)
+            {
+                self.canonical_static_record_target_value(actual_target, exact_toolchain_sources)
+                    .ok()
+                    .and_then(|value| value.index_identity())
+                    == self
+                        .canonical_static_record_target_value(
+                            selected_target,
+                            exact_toolchain_sources,
+                        )
+                        .ok()
+                        .and_then(|value| value.index_identity())
+            } else {
+                identity(&actual, frame.argument_owner)? == identity(selected, selected_supplier)?
+            };
+            if !same_operand {
+                return Err("selected record differs from its exact supplying operand".into());
             }
             let application = schema
                 .portable_application_identity(self)

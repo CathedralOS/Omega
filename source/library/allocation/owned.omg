@@ -1,0 +1,142 @@
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/allocator.omg as alloc;
+use {omega}/language/core/extent.omg as range;
+use {omega}/language/core/layout.omg as layout;
+
+// Uniform linear owners over resident storage (`Extent in Granted & Resident<Placement, T>`).
+//
+// `T` occurs only in the `Resident<Placement, T>` custody index, so any `some S`
+// package storing `ResidentOwner<Placement, Pool, S>` or
+// `Owned<'lifetime, Placement, Backing, Rights, Reclamation, S>` keeps a
+// witness-independent layout while preserving the resident value, its alignment,
+// and its provider return path. Two owners of the same `T` from different pools
+// (`PoolA` vs `PoolB`) have distinct types and cannot be returned to the wrong
+// provider.
+
+public data ResidentOwner<Placement, Pool, T> [linear]
+requires
+    self.align > 0
+{
+    extent: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Resident<Placement, T>;
+    align: u64;
+}
+
+public data ResidentOutcome<Placement, Pool, T> {
+    case Ready(owner: ResidentOwner<Placement, Pool, T>);
+    case Rejected(
+        storage: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant,
+        align: u64,
+        value: T,
+        reason: |layout|::AccessInitializationFailure
+    );
+}
+
+public data RetiredResident<Pool, T> [linear]
+requires
+    self.align > 0
+{
+    storage: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant;
+    align: u64;
+    value: T;
+}
+
+public machine establish_resident<Placement, Pool, T>(
+    storage: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant,
+    align: u64,
+    value: T
+) -> ResidentOutcome<Placement, Pool, T>
+requires
+    align > 0
+{
+    transition |access|::initialize_owned::<Placement, T>(move storage, move value) {
+        |layout|::AccessOutcome::Ready { custody as resident } ->
+            ResidentOutcome::Ready {
+                owner: ResidentOwner { extent: move resident, align: align }
+            },
+        |layout|::AccessOutcome::Rejected { source as returned, reason } -> {
+            let { source as vacant, custody as unplaced } = move returned;
+            ResidentOutcome::Rejected {
+                storage: move vacant,
+                align: align,
+                value: move unplaced,
+                reason: reason
+            }
+        }
+    }
+}
+
+public machine retire_resident<Placement, Pool, T>(
+    owner: ResidentOwner<Placement, Pool, T>
+) -> RetiredResident<Pool, T>
+{
+    let { extent, align } = move owner;
+    let { source as vacant, custody as value } =
+        |access|::move_out_owned::<Placement, T>(move extent);
+    RetiredResident {
+        storage: move vacant,
+        align: align,
+        value: move value
+    }
+}
+
+public data Owned<'lifetime, Placement, Backing, Rights, Reclamation, T> [linear]
+requires
+    self.align > 0
+{
+    extent: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Resident<Placement, T>;
+    align: u64;
+}
+
+public data OwnedOutcome<'lifetime, Placement, Backing, Rights, Reclamation, T> {
+    case Ready(owner: Owned<'lifetime, Placement, Backing, Rights, Reclamation, T>);
+    case Rejected(
+        allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+        value: T,
+        reason: |layout|::AccessInitializationFailure
+    );
+}
+
+public data RetiredOwned<'lifetime, Backing, Rights, Reclamation, T> [linear] {
+    allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>;
+    value: T;
+}
+
+// Establish an owned resident from a vacant allocator claim without allocating.
+// On failure, both the original vacant allocation and the unplaced value are
+// returned unchanged.
+public machine establish<'lifetime, Placement, Backing, Rights, Reclamation, T>(
+    allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
+    value: T
+) -> OwnedOutcome<'lifetime, Placement, Backing, Rights, Reclamation, T>
+{
+    let { extent, align } = move allocation;
+    transition |access|::initialize_owned::<Placement, T>(move extent, move value) {
+        |layout|::AccessOutcome::Ready { custody as resident } ->
+            OwnedOutcome::Ready {
+                owner: Owned { extent: move resident, align: align }
+            },
+        |layout|::AccessOutcome::Rejected { source as returned, reason } -> {
+            let { source as vacant, custody as unplaced } = move returned;
+            OwnedOutcome::Rejected {
+                allocation: |alloc|::Allocation { extent: move vacant, align: align },
+                value: move unplaced,
+                reason: reason
+            }
+        }
+    }
+}
+
+// Retire the resident and recover both the owned value and the matching vacant
+// allocation claim for return to its `Allocator<Backing, Rights, Reclamation>`.
+public machine retire<'lifetime, Placement, Backing, Rights, Reclamation, T>(
+    owner: Owned<'lifetime, Placement, Backing, Rights, Reclamation, T>
+) -> RetiredOwned<'lifetime, Backing, Rights, Reclamation, T>
+{
+    let { extent, align } = move owner;
+    let { source as vacant, custody as value } =
+        |access|::move_out_owned::<Placement, T>(move extent);
+    RetiredOwned {
+        allocation: |alloc|::Allocation { extent: move vacant, align: align },
+        value: move value
+    }
+}

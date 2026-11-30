@@ -54,7 +54,9 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                         ));
                     }
                 }
-                Proposition::StructuralCaseMembership { .. } => {}
+                Proposition::StructuralCaseMembership { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
                 Proposition::DeclarationIdentity(clause) => clause
                     .validate()
                     .map_err(CodecError::MalformedProposition)?,

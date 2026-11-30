@@ -5,9 +5,24 @@ This directory contains retained fact samples and is subject to the repository's
 testing instructions when repairing a sample. Shared dependency packages are
 described below.
 
-For a native/Psi comparison, run `mbx xtask sample-gate --filter samples/cli/facts/<name>`
-from the repository root, replacing `<name>` with the sample directory. To interpret
-a single positive place, use `omega run <place>/main.omg` from that sample.
+Families are grouped into two tiers:
+
+- `core/` (244 families): core language semantics — scalars and arithmetic,
+  records, cases, arrays, slices, views, pattern matching and joins, loans,
+  ownership and cleanup, generics, requirements and dynamic dispatch, nested
+  machines and termination, and contracts/domains.
+- `extended/` (155 families): subsystem, low-level, and matrix coverage —
+  inline assembly, atomics, FFI/C-layout/ABI/calling plans/layout geometry,
+  fixed-layout/byte recasts and placement, build/providers/package boundaries,
+  reflection, crash handlers, suspension, and width/size/depth micro-variants.
+
+For a native/Psi comparison, run:
+- `mbx xtask sample-gate --facts-core` for core language facts only
+- `mbx xtask sample-gate --facts` for all fact samples (`core/` and `extended/`)
+- `mbx xtask sample-gate --filter samples/cli/facts/<tier>/<name>` for one family
+
+To interpret a single positive place, use `omega run <place>/main.omg` from
+that sample.
 
 ## Dependency packages
 

@@ -1,0 +1,349 @@
+//! Structured refusal kinds attached to compiler diagnostics.
+//!
+//! Stages are migrated one refusal family at a time so negative tests can pin
+//! the refusal kind and source span rather than matching prose wording.
+
+/// Structured reason a compiler stage refused a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum RefusalKind {
+    Parse(ParseRefusalKind),
+    Resolution(ResolutionRefusalKind),
+    Typing(TypingRefusalKind),
+}
+
+impl RefusalKind {
+    /// Stable machine-readable identifier for this refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::Parse(kind) => kind.identity(),
+            Self::Resolution(kind) => kind.identity(),
+            Self::Typing(kind) => kind.identity(),
+        }
+    }
+}
+
+impl From<ParseRefusalKind> for RefusalKind {
+    fn from(kind: ParseRefusalKind) -> Self {
+        Self::Parse(kind)
+    }
+}
+
+impl From<ResolutionRefusalKind> for RefusalKind {
+    fn from(kind: ResolutionRefusalKind) -> Self {
+        Self::Resolution(kind)
+    }
+}
+
+impl From<TypingRefusalKind> for RefusalKind {
+    fn from(kind: TypingRefusalKind) -> Self {
+        Self::Typing(kind)
+    }
+}
+
+/// The ways a token stream can fail to match the Omega grammar in Stage 01.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum ParseRefusalKind {
+    /// A token appeared where the grammar does not allow it.
+    UnexpectedToken,
+    /// The source ended before the current construct completed.
+    UnexpectedEnd,
+    /// A retired surface syntax form was used where its replacement is required.
+    RetiredSyntax,
+    /// Two arms of a `match` or `transition` were written without `,` between them.
+    MissingArmComma,
+    /// An integer literal failed syntax or range validation.
+    InvalidIntegerLiteral,
+    /// A floating-point literal failed syntax validation.
+    InvalidFloatLiteral,
+    /// A string literal contained non-UTF-8 raw bytes where UTF-8 text is required.
+    RawByteStringNotAllowed,
+    /// An inclusive range (`..=`) lacked its end expression.
+    InclusiveRangeMissingEnd,
+    /// A declaration description (`Describe::<...>`) was called as an executable value.
+    NonCallableDescription,
+    /// An import declaration or file alias violated import syntax rules.
+    InvalidImport,
+    /// A constant declaration lacked both a type annotation and a typed initializer.
+    UntypedAnonymousConstant,
+    /// A contract or declaration clause was duplicated or conflicted with another clause.
+    InvalidClause,
+    /// An inline assembly block violated assembly syntax rules.
+    InvalidAssembly,
+    /// A construct violated a structural grammar rule not covered by a narrower kind.
+    InvalidSyntax,
+}
+
+impl ParseRefusalKind {
+    /// Stable machine-readable identifier for this parse refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::UnexpectedToken => "parse:unexpected_token",
+            Self::UnexpectedEnd => "parse:unexpected_end",
+            Self::RetiredSyntax => "parse:retired_syntax",
+            Self::MissingArmComma => "parse:missing_arm_comma",
+            Self::InvalidIntegerLiteral => "parse:invalid_integer_literal",
+            Self::InvalidFloatLiteral => "parse:invalid_float_literal",
+            Self::RawByteStringNotAllowed => "parse:raw_byte_string_not_allowed",
+            Self::InclusiveRangeMissingEnd => "parse:inclusive_range_missing_end",
+            Self::NonCallableDescription => "parse:non_callable_description",
+            Self::InvalidImport => "parse:invalid_import",
+            Self::UntypedAnonymousConstant => "parse:untyped_anonymous_constant",
+            Self::InvalidClause => "parse:invalid_clause",
+            Self::InvalidAssembly => "parse:invalid_assembly",
+            Self::InvalidSyntax => "parse:invalid_syntax",
+        }
+    }
+}
+
+/// Structured name and symbol resolution refusals produced in Stage 02
+/// (`syntax-trees-to-symbol-resolved-trees`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum ResolutionRefusalKind {
+    /// A machine state declared two parameters with the same name.
+    DuplicateParameter,
+    /// A pattern binding conflicted with an existing visible parameter, local, or enclosing binding.
+    BindingNameConflict,
+    /// A package opening type binder conflicted with a type name already in scope.
+    PackageOpeningNameConflict,
+    /// Two members (case, nested data, or attached domain) shared one name in a data namespace.
+    DuplicateMemberDeclaration,
+    /// A type, trait, alias, or type binder reused the spelling of a builtin type.
+    BuiltinTypeNameShadowing,
+    /// A file import or directory namespace registration failed validation.
+    InvalidImport,
+    /// A public interface signature named a private declaration from the same package.
+    PrivateDeclarationInPublicInterface,
+    /// A membership target (`in Name`) matched both a domain and a case, or multiple cases.
+    AmbiguousMembership,
+    /// A static call qualifier (`Owner::member`) matched multiple eligible owners.
+    AmbiguousStaticCallOwner,
+    /// An assembly block used an instruction mnemonic not in the known-contract catalog.
+    UnknownAssemblyMnemonic,
+    /// An assembly instruction is deriver-only, unmodeled, disallowed in inline asm, or uses an unsupported register view.
+    UnsupportedAssemblyInstruction,
+    /// An assembly operand used bracketed `[...]` raw memory addressing instead of a typed Omega place.
+    UnsupportedAssemblyAddressing,
+    /// An assembly instruction had missing, extra, or invalid operands or incompatible target applicability.
+    InvalidAssemblyOperand,
+    /// An assembly `clobbers` clause did not exactly match the realized instruction clobbers.
+    InvalidAssemblyClobber,
+    /// An assembly block violated control-flow, label, adjacent transition, or fallthrough `ensures` rules.
+    InvalidAssemblyControlFlow,
+    /// A package opening marker (`some T`) occupied a non-`some` slot or exceeded declared slots.
+    InvalidPackageOpening,
+    /// A package type annotation supplied the wrong number of public arguments.
+    PackageArgumentCountMismatch,
+    /// A nested data path supplied the wrong number of type or lifetime arguments on a path member.
+    NestedDataArgumentMismatch,
+    /// A domain alias or field domain qualification did not name its carrier type binder.
+    InvalidDomainCarrier,
+    /// A user operator binding over primitive operands attempted to join a core-only primitive operator family.
+    PrimitiveOperatorFamilyReserved,
+    /// A direct operator token binding had no operand carrying its semantic or domain home.
+    MissingOperatorDomainHome,
+    /// A core `Content` projection did not name an owned domain or duplicated an exact qualification's projection.
+    InvalidContentProjection,
+    /// A compiler arithmetic domain policy was indexed or applied to a recast.
+    InvalidArithmeticDomain,
+    /// A trait `machine` requirement argument did not identify a callable declaration.
+    NonCallableRequirementArgument,
+    /// A machine with structural type equations was referenced outside a closed explicit call.
+    UnsolvedStructuralEquationSelection,
+    /// A structural `requires` equation conflicted with an explicit argument, kind, or value bound.
+    StructuralEquationConflict,
+    /// An anonymous const expression with an exact fractional intermediate attempted implicit integer landing.
+    FractionalConstLanding,
+    /// A closed conformance member was ambiguous across inherited traits, duplicated, or failed to match an overload.
+    InvalidConformanceMember,
+    /// A root-slot binding was malformed or appeared inside a block value.
+    InvalidRootBinding,
+    /// A computed measure lacked its single subject parameter or result type.
+    InvalidComputedMeasure,
+}
+
+impl ResolutionRefusalKind {
+    /// Stable machine-readable identifier for this resolution refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::DuplicateParameter => "resolution:duplicate_parameter",
+            Self::BindingNameConflict => "resolution:binding_name_conflict",
+            Self::PackageOpeningNameConflict => "resolution:package_opening_name_conflict",
+            Self::DuplicateMemberDeclaration => "resolution:duplicate_member_declaration",
+            Self::BuiltinTypeNameShadowing => "resolution:builtin_type_name_shadowing",
+            Self::InvalidImport => "resolution:invalid_import",
+            Self::PrivateDeclarationInPublicInterface => {
+                "resolution:private_declaration_in_public_interface"
+            }
+            Self::AmbiguousMembership => "resolution:ambiguous_membership",
+            Self::AmbiguousStaticCallOwner => "resolution:ambiguous_static_call_owner",
+            Self::UnknownAssemblyMnemonic => "resolution:unknown_assembly_mnemonic",
+            Self::UnsupportedAssemblyInstruction => "resolution:unsupported_assembly_instruction",
+            Self::UnsupportedAssemblyAddressing => "resolution:unsupported_assembly_addressing",
+            Self::InvalidAssemblyOperand => "resolution:invalid_assembly_operand",
+            Self::InvalidAssemblyClobber => "resolution:invalid_assembly_clobber",
+            Self::InvalidAssemblyControlFlow => "resolution:invalid_assembly_control_flow",
+            Self::InvalidPackageOpening => "resolution:invalid_package_opening",
+            Self::PackageArgumentCountMismatch => "resolution:package_argument_count_mismatch",
+            Self::NestedDataArgumentMismatch => "resolution:nested_data_argument_mismatch",
+            Self::InvalidDomainCarrier => "resolution:invalid_domain_carrier",
+            Self::PrimitiveOperatorFamilyReserved => {
+                "resolution:primitive_operator_family_reserved"
+            }
+            Self::MissingOperatorDomainHome => "resolution:missing_operator_domain_home",
+            Self::InvalidContentProjection => "resolution:invalid_content_projection",
+            Self::InvalidArithmeticDomain => "resolution:invalid_arithmetic_domain",
+            Self::NonCallableRequirementArgument => "resolution:non_callable_requirement_argument",
+            Self::UnsolvedStructuralEquationSelection => {
+                "resolution:unsolved_structural_equation_selection"
+            }
+            Self::StructuralEquationConflict => "resolution:structural_equation_conflict",
+            Self::FractionalConstLanding => "resolution:fractional_const_landing",
+            Self::InvalidConformanceMember => "resolution:invalid_conformance_member",
+            Self::InvalidRootBinding => "resolution:invalid_root_binding",
+            Self::InvalidComputedMeasure => "resolution:invalid_computed_measure",
+        }
+    }
+}
+
+/// Structured typing refusals produced in Stage 03 (`symbol-resolved-trees-to-typed-trees`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum TypingRefusalKind {
+    /// A named data pattern referenced a field that the record does not declare.
+    PatternFieldNotFound,
+    /// A named data pattern matched more than one declared field on the record.
+    PatternFieldAmbiguous,
+    /// A positional data pattern had too few or too many components for the record.
+    PatternArityMismatch,
+    /// A positional, rest, or record pattern was applied to a non-record, sum, or undeclared subject.
+    PatternSubjectNotRecord,
+    /// A `let` data pattern head did not name a declared record (e.g. a sum, case, or non-record type).
+    PatternHeadNotRecord,
+    /// A `let` data pattern named a different record than its subject holds.
+    PatternRecordMismatch,
+    /// A `match` or `transition` dispatch did not cover all possible values or cases of its subject.
+    DispatchUncoveredSubject,
+    /// A `match` or `transition` relied on arms the compiler cannot count without a `_` arm.
+    DispatchUncountableArms,
+    /// A `transition` pattern matrix exceeded the exhaustiveness proof size bound.
+    DispatchMatrixTooLarge,
+    /// An operator occurrence matched multiple declarations or static implementation binders.
+    OperatorAmbiguous,
+    /// A builtin operator received a domain-qualified operand with no declared overload.
+    OperatorQualifiedBuiltinOperand,
+    /// An operator occurrence lost or contradicted its authored declaration selection or context.
+    OperatorSelectionConflict,
+    /// An operator's static arguments or result type application failed during typing.
+    OperatorApplicationInvalid,
+    /// A trait relation family did not end in the foundation `Type` declaration with elided universe.
+    InvalidRelationFamily,
+    /// A transparent trait refinement clause named an invalid base, requirement, or widening axis.
+    InvalidTraitRefinement,
+    /// A machine type parameter contract was inferred, unresolved, or lost its authored path.
+    InvalidMachineParameterContract,
+    /// An installed static interrupt call lacked or violated its registrar/timer slot requirements.
+    InvalidInstalledInterrupt,
+    /// A const generic argument violated its declared carrier, static value requirement, or custody.
+    InvalidConstArgument,
+    /// A width-indexed integer type used a runtime value instead of a static width.
+    NonStaticIntegerWidth,
+}
+
+impl TypingRefusalKind {
+    /// Stable machine-readable identifier for this typing refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::PatternFieldNotFound => "typing:pattern_field_not_found",
+            Self::PatternFieldAmbiguous => "typing:pattern_field_ambiguous",
+            Self::PatternArityMismatch => "typing:pattern_arity_mismatch",
+            Self::PatternSubjectNotRecord => "typing:pattern_subject_not_record",
+            Self::PatternHeadNotRecord => "typing:pattern_head_not_record",
+            Self::PatternRecordMismatch => "typing:pattern_record_mismatch",
+            Self::DispatchUncoveredSubject => "typing:dispatch_uncovered_subject",
+            Self::DispatchUncountableArms => "typing:dispatch_uncountable_arms",
+            Self::DispatchMatrixTooLarge => "typing:dispatch_matrix_too_large",
+            Self::OperatorAmbiguous => "typing:operator_ambiguous",
+            Self::OperatorQualifiedBuiltinOperand => "typing:operator_qualified_builtin_operand",
+            Self::OperatorSelectionConflict => "typing:operator_selection_conflict",
+            Self::OperatorApplicationInvalid => "typing:operator_application_invalid",
+            Self::InvalidRelationFamily => "typing:invalid_relation_family",
+            Self::InvalidTraitRefinement => "typing:invalid_trait_refinement",
+            Self::InvalidMachineParameterContract => "typing:invalid_machine_parameter_contract",
+            Self::InvalidInstalledInterrupt => "typing:invalid_installed_interrupt",
+            Self::InvalidConstArgument => "typing:invalid_const_argument",
+            Self::NonStaticIntegerWidth => "typing:non_static_integer_width",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Diagnostic, write_diagnostics};
+
+    #[test]
+    fn diagnostic_attaches_refusal_kind_without_changing_rendered_text() {
+        let plain = Diagnostic::error("expected `:`");
+        assert_eq!(plain.refusal_kind, None);
+
+        let structured =
+            Diagnostic::error("expected `:`").with_refusal_kind(ParseRefusalKind::UnexpectedToken);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Parse(ParseRefusalKind::UnexpectedToken))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "parse:unexpected_token"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn resolution_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("ambiguous membership `Player::Valid`");
+        let structured = Diagnostic::error("ambiguous membership `Player::Valid`")
+            .with_refusal_kind(ResolutionRefusalKind::AmbiguousMembership);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Resolution(
+                ResolutionRefusalKind::AmbiguousMembership
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "resolution:ambiguous_membership"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn typing_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("`Pair` has no field `missing`");
+        let structured = Diagnostic::error("`Pair` has no field `missing`")
+            .with_refusal_kind(TypingRefusalKind::PatternFieldNotFound);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Typing(TypingRefusalKind::PatternFieldNotFound))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "typing:pattern_field_not_found"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+}

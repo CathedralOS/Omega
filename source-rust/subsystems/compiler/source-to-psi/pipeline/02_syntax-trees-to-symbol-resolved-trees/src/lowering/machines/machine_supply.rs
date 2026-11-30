@@ -1,10 +1,10 @@
 //! Classify bodyless machine headers and validate the exact declarations supplied by the compiler.
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use diagnostics::Diagnostic;
 use language_core::atomic::ATOMIC_FENCE_NAMESPACE;
 use language_core::byte_predicates::ByteSequencePredicate;
-use language_core::sealed_intrinsics::{CollectionPrimitive, CompilerPrimitive, SealedIntrinsic};
+use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
 use numerics::float_projection::FloatProjectionOperation;
 use syntax::types::TypeReferenceNode;
 use syntax_trees::{self as syntax, SyntaxTrees};
@@ -43,9 +43,9 @@ pub(crate) fn require_catalog_signature(
     let (namespace, leaf) = name.rsplit_once("::").unwrap_or(("", name));
     let custody = super::machine::sealed_intrinsic(lowerer, syntax_trees, machine);
     let family = match custody {
-        Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(operation))) => {
-            Some(CatalogFamily::Collection(operation))
-        }
+        Some(SealedIntrinsic::CompilerPrimitive(
+            operation @ (CompilerPrimitive::Collection(_) | CompilerPrimitive::RunPartition(_)),
+        )) => Some(CatalogFamily::Typed(operation)),
         Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(operation))) => {
             Some(CatalogFamily::NativeBorrow(operation))
         }
@@ -96,7 +96,7 @@ pub(crate) fn require_catalog_signature(
         // The exact bundled declaration proceeds through the complete
         // generic machine owner. Typed schema normalization retains every
         // binder, lifetime relation and contract before a use is served.
-        CatalogFamily::Collection(_)
+        CatalogFamily::Typed(_)
         | CatalogFamily::PackedInteger(_)
         | CatalogFamily::NativeBorrow(_) => {}
         CatalogFamily::FloatProjection => {}
@@ -125,7 +125,7 @@ pub(crate) fn require_catalog_signature(
 #[derive(Clone, Copy)]
 enum CatalogFamily {
     PackedInteger(language_core::sealed_intrinsics::PackedIntegerPrimitive),
-    Collection(CollectionPrimitive),
+    Typed(CompilerPrimitive),
     NativeBorrow(language_core::sealed_intrinsics::NativeBorrow),
     ByteObservation(ByteSequencePredicate),
     /* Place-free portable fence (`atomic.omg`). */
@@ -162,7 +162,7 @@ impl CatalogFamily {
     fn primitive(self) -> CompilerPrimitive {
         match self {
             Self::PackedInteger(operation) => CompilerPrimitive::PackedInteger(operation),
-            Self::Collection(operation) => CompilerPrimitive::Collection(operation),
+            Self::Typed(operation) => operation,
             Self::NativeBorrow(operation) => CompilerPrimitive::NativeBorrow(operation),
             Self::ByteObservation(predicate) => CompilerPrimitive::ByteObservation(predicate),
             Self::AtomicFence => CompilerPrimitive::AtomicFence,
@@ -468,7 +468,7 @@ fn require_exact_atomic_fence_row(
 #[cfg(test)]
 mod compiler_machine_tests {
     use super::{Lowerer, SyntaxTrees};
-    use crate::resolution::{ResolutionRequest, resolve};
+    use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
     use crate::source_inputs::SourceMap;
     use source_admission::{SourceOrigin, SourceResolutionStratum};
     use source_provenance::DependencyScope;
@@ -536,18 +536,17 @@ mod compiler_machine_tests {
     }
 
     fn catalog_lowerer(syntax: &SyntaxTrees, sources: Arc<SourceMap>) -> Lowerer {
-        let bindings = crate::resolution::fixture_local_and_core_imports(
+        let bindings = crate::fixtures::fixture_local_and_core_imports(
             syntax,
             &sources,
             std::path::Path::new("toolchain"),
         );
-        let selection =
-            crate::resolution::declarations::declaration_selection::ConstantSelection::new(
-                syntax,
-                Some(sources.clone()),
-                bindings.clone(),
-            )
-            .unwrap();
+        let selection = crate::declarations::declaration_selection::ConstantSelection::new(
+            syntax,
+            Some(sources.clone()),
+            bindings.clone(),
+        )
+        .unwrap();
         let mut lowerer = Lowerer::new(Some(sources), bindings);
         lowerer.constant_selection = Some(selection);
         lowerer
@@ -584,12 +583,8 @@ mod compiler_machine_tests {
             })
             .unwrap();
         let mut lowerer = catalog_lowerer(&syntax, Arc::new(sources));
-        let error = crate::resolution::lowering::machine::lower_machine_into(
-            &mut lowerer,
-            &syntax,
-            machine,
-        )
-        .unwrap_err();
+        let error = crate::lowering::machine::lower_machine_into(&mut lowerer, &syntax, machine)
+            .unwrap_err();
         assert!(
             error.message.contains("is not a catalog value kind"),
             "{error:?}"
@@ -609,7 +604,7 @@ mod compiler_machine_tests {
             "fence_ordering.omg",
             SourceOrigin::Toolchain,
         ));
-        let bindings = crate::resolution::fixture_local_and_core_imports(
+        let bindings = crate::fixtures::fixture_local_and_core_imports(
             &syntax,
             &sources,
             std::path::Path::new("toolchain"),
@@ -684,7 +679,7 @@ mod compiler_machine_tests {
                 "main.omg",
                 SourceOrigin::User,
             ));
-            let bindings = crate::resolution::fixture_local_and_core_imports(
+            let bindings = crate::fixtures::fixture_local_and_core_imports(
                 &syntax,
                 &sources,
                 std::path::Path::new("toolchain"),
@@ -929,12 +924,8 @@ mod compiler_machine_tests {
                 })
                 .expect("the bundled declaration must exist");
             let mut lowerer = catalog_lowerer(&syntax, sources);
-            crate::resolution::lowering::machine::lower_machine_into(
-                &mut lowerer,
-                &syntax,
-                authored,
-            )
-            .expect("existing catalog rows must use ordinary machine lowering");
+            crate::lowering::machine::lower_machine_into(&mut lowerer, &syntax, authored)
+                .expect("existing catalog rows must use ordinary machine lowering");
             let trees = &lowerer.symbol_resolved_trees;
             assert_eq!(trees.machines.len(), 1);
             let machine = &trees.machines[0];

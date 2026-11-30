@@ -1,7 +1,5 @@
 //! Check named constants against their actual source invocations and canonical values.
-#[path = "constants/arguments.rs"]
 mod arguments;
-#[path = "constants/initializers.rs"]
 mod initializers;
 mod providers;
 pub(super) use arguments::Arguments;
@@ -647,5 +645,4 @@ fn decode_snapshot_fields<'a>(
 }
 
 #[cfg(test)]
-#[path = "constants/tests.rs"]
 mod tests;

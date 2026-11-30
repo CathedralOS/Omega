@@ -1,4 +1,5 @@
 
+use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: @mutable Token) {}
 data InnerChoice { case Empty; case Value(token: Token); }
@@ -18,7 +19,7 @@ machine consume_inner(choice: InnerChoice) -> u64 {
 
 machine consume_token(token: Token) -> u64 {
     let value: u64 = token.value;
-    drop(token);
+    |drop|::drop(token);
     value
 }
 

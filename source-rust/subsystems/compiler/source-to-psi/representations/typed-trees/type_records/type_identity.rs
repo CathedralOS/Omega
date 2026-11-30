@@ -39,8 +39,9 @@ pub use applied_identities::{
 };
 pub(crate) use applied_identities::{
     local_trait_application_identity, local_trait_contract_identity,
-    normalized_const_index_expression_identity, portable_bound_type_argument_identity,
-    portable_trait_application_identity, scoped_index_identity, scoped_scalar_argument_matches,
+    normalized_const_index_expression_identity, normalized_domain_index,
+    portable_bound_type_argument_identity, portable_trait_application_identity,
+    scoped_index_identity, scoped_scalar_argument_matches,
 };
 pub use callable_identity::{
     CallableIdentityId, CallableIdentityTable, CallableParametersId, CallablePathId,
@@ -65,7 +66,6 @@ pub use static_operand_identity::{
 };
 pub use typed_trees_methods::{ExactOwnerTypeIdentityRequest, TypeIdentityRequest};
 
-use applied_identities::normalized_domain_index;
 use typed_trees_methods::{callable_type_binders, signature_lifetime_binders};
 
 use crate::source_state::TypedTrees;

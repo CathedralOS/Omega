@@ -228,11 +228,67 @@ fn source_checked_obligation_facts(
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
 ) -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
-    let mut coordinates = BTreeSet::new();
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     let validator = terminal_codec::EvidenceSealValidator::new(module, seals);
-    let mut attached = vec![false; seals.len()];
-    let mut facts = Vec::new();
-    for function in &unit.functions {
+    let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
+
+    let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
+        // Pre-index the two kinds of nodes that operation-level facts inspect
+        // once per function so fact construction is O(F log N) instead of
+        // scanning all block nodes and structural types for every fact.
+        let mut whole_reps: Vec<(
+            (
+                semantic_vocabulary::OperationId,
+                semantic_vocabulary::ObligationId,
+            ),
+            &abstract_operations::AbstractOperation,
+        )> = Vec::new();
+        let mut receiving_nodes: Vec<(
+            (
+                semantic_vocabulary::OperationId,
+                semantic_vocabulary::ObligationId,
+            ),
+            &abstract_operations::AbstractOperation,
+        )> = Vec::new();
+        for node in function.block_nodes() {
+            match &node.operation {
+                abstract_operations::AbstractOperation::EstablishElementView {
+                    psi_operation,
+                    region:
+                        terminal_psi::ElementViewRegion::WholeRepresentation {
+                            obligation: count_obligation,
+                            ..
+                        },
+                    ..
+                } => {
+                    whole_reps.push(((*psi_operation, *count_obligation), &node.operation));
+                }
+                abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
+                    psi_operation,
+                    range_obligation: Some(obligation),
+                    ..
+                }
+                | abstract_operations::AbstractOperation::EstablishPrimitiveLocal {
+                    psi_operation,
+                    range_obligation: Some(obligation),
+                    ..
+                }
+                | abstract_operations::AbstractOperation::AtomicEvent {
+                    psi_operation,
+                    resident_obligation: Some(obligation),
+                    ..
+                } => {
+                    receiving_nodes.push(((*psi_operation, *obligation), &node.operation));
+                }
+                _ => {}
+            }
+        }
+        whole_reps.sort_by_key(|(key, _)| *key);
+        receiving_nodes.sort_by_key(|(key, _)| *key);
+
+        let mut coordinates = BTreeSet::new();
+        let mut facts = Vec::new();
         for fact in &function.facts {
             let optimization_unit::OptimizationFact::OperationObligationReference {
                 obligation,
@@ -242,28 +298,19 @@ fn source_checked_obligation_facts(
                 continue;
             };
             let owner = optimization_unit::AcceptedObligationOwner::Operation(*support);
-            if coordinates.insert((function.machine, owner, *obligation)) {
-                let representation =
-                    function.block_nodes().find_map(|node| {
-                        let abstract_operations::AbstractOperation::EstablishElementView {
-                            psi_operation,
-                            source,
-                            element,
-                            region:
-                                region @ terminal_psi::ElementViewRegion::WholeRepresentation {
-                                    source_length,
-                                    obligation: count_obligation,
-                                },
-                            ..
-                        } = &node.operation
-                        else {
-                            return None;
-                        };
-                        (*psi_operation == *support && *count_obligation == *obligation)
-                            .then_some((source, element, region, source_length))
-                    });
-                let proposition = if let Some((source, element, region, source_length)) =
-                    representation
+            if coordinates.insert((owner, *obligation)) {
+                let key = (*support, *obligation);
+                let proposition = if let Ok(pos) = whole_reps.binary_search_by_key(&key, |(k, _)| *k)
+                    && let abstract_operations::AbstractOperation::EstablishElementView {
+                        source,
+                        element,
+                        region:
+                            region @ terminal_psi::ElementViewRegion::WholeRepresentation {
+                                source_length,
+                                ..
+                            },
+                        ..
+                    } = whole_reps[pos].1
                 {
                     let missing = || AbstractInputError::MissingReconstructedObligation {
                         machine: function.machine,
@@ -306,7 +353,7 @@ fn source_checked_obligation_facts(
                 };
                 let fingerprint = sealed_fingerprint(
                     &validator,
-                    &mut attached,
+                    &attached,
                     function.machine,
                     terminal_psi::ExecutionSite::Operation(*support),
                     *obligation,
@@ -319,63 +366,75 @@ fn source_checked_obligation_facts(
                     *obligation,
                     proposition,
                 );
-                let receiving = function.block_nodes().find_map(|node| {
-                    let (operation, retained_obligation, value, restriction) = match &node.operation
-                    {
-                        abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
-                            psi_operation,
-                            destination,
-                            path,
+                let start = receiving_nodes.partition_point(|(k, _)| *k < key);
+                let receiving = receiving_nodes[start..]
+                    .iter()
+                    .take_while(|(k, _)| *k == key)
+                    .find_map(|(_, operation)| {
+                        let (value, restriction) = match operation {
+                            abstract_operations::AbstractOperation::WriteOnlyPrimitiveStore {
+                                destination,
+                                path,
+                                value,
+                                ..
+                            } => (
+                                value.value,
+                                {
+                                    let (whole, projected) = match destination {
+                                        abstract_operations::StructuralScalarStoreDestination::Parameter(parameter)
+                                        | abstract_operations::StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => (&parameter.qualifications, &parameter.projected_qualifications),
+                                        abstract_operations::StructuralScalarStoreDestination::OwnedResult { result, .. } => (&result.qualifications, &result.projected_qualifications),
+                                    };
+                                    terminal_semantics::primitive_store_restriction(
+                                        unit.structural_types.iter(),
+                                        unit.structural_domains.iter(),
+                                        destination.structural_type(),
+                                        whole,
+                                        projected,
+                                        destination.additional_input_qualifications(),
+                                        path,
+                                    )??
+                                },
+                            ),
+                            abstract_operations::AbstractOperation::EstablishPrimitiveLocal {
+                                result,
+                                value,
+                                ..
+                            } => (
+                                value.value,
+                                terminal_semantics::primitive_projection_restriction(
+                                    unit.structural_types.iter(),
+                                    result.structural_type,
+                                    &[],
+                                )?
+                                .clone(),
+                            ),
+                            abstract_operations::AbstractOperation::AtomicEvent { event, .. } => {
+                                let location = event.location()?;
+                                let root =
+                                    optimization_unit::field_evidence(function, location.root)?
+                                        .root_type?;
+                                let cell = terminal_semantics::atomic_cell_type(
+                                    unit.structural_types.iter(),
+                                    root,
+                                    &location.path,
+                                )?;
+                                let value = event.replacement().or(match event {
+                                    abstract_operations::AbstractAtomicEvent::ReadModifyWrite {
+                                        operand,
+                                        ..
+                                    } => Some(*operand),
+                                    _ => None,
+                                })?;
+                                (value, terminal_psi::StructuralFieldType::from(cell))
+                            }
+                            _ => return None,
+                        };
+                        Some(optimization_unit::SourceCheckedScalarReceiving {
                             value,
-                            range_obligation,
-                        } => (
-                            *psi_operation,
-                            *range_obligation,
-                            value.value,
-                            {
-                                let (whole, projected) = match destination {
-                                    abstract_operations::StructuralScalarStoreDestination::Parameter(parameter)
-                                    | abstract_operations::StructuralScalarStoreDestination::OwnedBlockParameter { parameter, .. } => (&parameter.qualifications, &parameter.projected_qualifications),
-                                    abstract_operations::StructuralScalarStoreDestination::OwnedResult { result, .. } => (&result.qualifications, &result.projected_qualifications),
-                                };
-                                terminal_semantics::primitive_store_restriction(unit.structural_types.iter(), unit.structural_domains.iter(), destination.structural_type(), whole, projected, destination.additional_input_qualifications(), path)??
-                            },
-                        ),
-                        abstract_operations::AbstractOperation::EstablishPrimitiveLocal {
-                            psi_operation,
-                            result,
-                            value,
-                            range_obligation,
-                        } => (
-                            *psi_operation,
-                            *range_obligation,
-                            value.value,
-                            terminal_semantics::primitive_projection_restriction(
-                                unit.structural_types.iter(),
-                                result.structural_type,
-                                &[],
-                            )?.clone(),
-                        ),
-                        abstract_operations::AbstractOperation::AtomicEvent { psi_operation, event, resident_obligation, .. } => {
-                            let location = event.location()?;
-                            let root = optimization_unit::field_evidence(function, location.root)?.root_type?;
-                            let cell = terminal_semantics::atomic_cell_type(unit.structural_types.iter(), root, &location.path)?;
-                            let value = event.replacement().or(match event {
-                                abstract_operations::AbstractAtomicEvent::ReadModifyWrite { operand, .. } => Some(*operand),
-                                _ => None,
-                            })?;
-                            (*psi_operation, *resident_obligation, value, terminal_psi::StructuralFieldType::from(cell))
-                        },
-                        _ => return None,
-                    };
-                    if operation != *support || retained_obligation != Some(*obligation) {
-                        return None;
-                    }
-                    Some(optimization_unit::SourceCheckedScalarReceiving {
-                        value,
-                        restriction: restriction.clone(),
-                    })
-                });
+                            restriction,
+                        })
+                    });
                 facts.push(match receiving {
                     Some(receiving) => fact.with_scalar_receiving(receiving),
                     None => fact,
@@ -430,13 +489,13 @@ fn source_checked_obligation_facts(
                         .iter()
                         .filter_map(terminal_psi::StructuralPathSegment::runtime_index)
                     {
-                        if !coordinates.insert((function.machine, owner, obligation)) {
+                        if !coordinates.insert((owner, obligation)) {
                             continue;
                         }
                         let fingerprint = if sealed {
                             sealed_fingerprint(
                                 &validator,
-                                &mut attached,
+                                &attached,
                                 function.machine,
                                 site,
                                 obligation,
@@ -456,8 +515,31 @@ fn source_checked_obligation_facts(
                 }
             }
         }
+        Ok(facts)
+    };
+
+    let per_function: Vec<Vec<AcceptedObligationFact>> =
+        if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
+            use rayon::prelude::*;
+            unit.functions
+                .par_iter()
+                .map(process_function)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            unit.functions
+                .iter()
+                .map(process_function)
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let total_len: usize = per_function.iter().map(Vec::len).sum();
+    let mut facts = Vec::with_capacity(total_len);
+    for mut chunk in per_function {
+        facts.append(&mut chunk);
     }
-    if let Some(position) = attached.iter().position(|used| !used) {
+    if let Some(position) = attached
+        .iter()
+        .position(|used| !used.load(Ordering::Relaxed))
+    {
         let seal = &seals[position];
         return Err(AbstractInputError::UnattachedEvidenceSeal {
             machine: seal.machine,
@@ -479,7 +561,7 @@ fn source_checked_obligation_facts(
 /// This stage does not re-run the kernel.
 fn sealed_fingerprint(
     validator: &terminal_codec::EvidenceSealValidator<'_, '_>,
-    attached: &mut [bool],
+    attached: &[std::sync::atomic::AtomicBool],
     machine: semantic_vocabulary::MachineId,
     site: terminal_psi::ExecutionSite,
     obligation: semantic_vocabulary::ObligationId,
@@ -499,6 +581,6 @@ fn sealed_fingerprint(
     let Some((position, fingerprint)) = found else {
         return Ok([0; 32]);
     };
-    attached[position] = true;
+    attached[position].store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(fingerprint)
 }

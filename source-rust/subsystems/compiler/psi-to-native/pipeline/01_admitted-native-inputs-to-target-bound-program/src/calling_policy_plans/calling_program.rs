@@ -5,11 +5,11 @@
 // allowance with independent logical storage metering and no host imports.
 
 use super::{CanonicalCallingSignature, TerminalCallingPolicyInvocation};
-use calling_conventions::BoundaryCallingApplication;
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::{
     BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity, TerminalStorageScheduleIdentity,
 };
+use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::MachineId;
 use terminal_codec::CanonicalTerminalArtifact;
 
@@ -86,10 +86,8 @@ impl CallingProgram {
         let account = sponsor
             .begin_invocation(measurement, limits.work_budget())
             .map_err(|error| error.to_string())?;
-        let selected = psi_target_layouts::terminal_target_context(
-            self.artifact.view(),
-            target.target_name(),
-        );
+        let selected =
+            psi_target_layouts::terminal_target_context(self.artifact.view(), target.target_name());
         let selected_entry = selected
             .entry(
                 selected.terminal_psi(),
@@ -190,12 +188,13 @@ impl CallingProgram {
             let providers = match &scope {
                 CallingStorageScope::Policy { admission, .. } => admission.providers(),
                 CallingStorageScope::Description => {
-                    default_providers = target_provider_admission::TerminalTargetProviderSelection::from_plans(
-                        providers.to_vec(),
-                        self.artifact.view(),
-                    )?
-                    .admit(self.artifact.view(), target.target_name())
-                    .map_err(|error| format!("calling ABI scalar providers: {error}"))?;
+                    default_providers =
+                        target_provider_admission::TerminalTargetProviderSelection::from_plans(
+                            providers.to_vec(),
+                            self.artifact.view(),
+                        )?
+                        .admit(self.artifact.view(), target.target_name())
+                        .map_err(|error| format!("calling ABI scalar providers: {error}"))?;
                     &default_providers
                 }
             };
@@ -205,7 +204,8 @@ impl CallingProgram {
                         .artifact
                         .view()
                         .module()
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_declaration(terminal_psi::TargetMachineCallable::Machine(entry))
                         .ok_or("calling policy entry has no exact checked proof declaration")?;

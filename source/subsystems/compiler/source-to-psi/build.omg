@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
+    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../source"
+    }));
+    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../foundation"
+    }));
+}

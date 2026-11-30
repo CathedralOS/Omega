@@ -7,7 +7,7 @@ use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 
 mod activation;
 use activation::SourceContext;
@@ -527,9 +527,12 @@ fn resolve_eager_bodies(
     let mut frontier = timings
         .record_result(stages::RESOLVE, || match body_demand {
             BodyDemandRequest::DeclarationEntryFiles(files) => {
-                resolution::resolve_deferred_with_entry_files(request, files)
+                resolution::resolve(resolution::EntryFileResolution {
+                    request,
+                    entry_files: files,
+                })
             }
-            _ => resolution::resolve_deferred(request),
+            _ => resolution::resolve(request),
         })
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     if matches!(body_demand, BodyDemandRequest::Default) {
@@ -645,6 +648,69 @@ impl SourceTypingCheckpoint {
         }
         Ok(source)
     }
+
+    /// Admit product policy while deferred machine bodies are still available,
+    /// then complete any realization bodies demanded by selected or exported
+    /// providers before finalizing `TypedTrees`.
+    pub(crate) fn admit_and_complete<T>(
+        self,
+        timings: &mut CompileTimings,
+        admit: impl FnOnce(
+            &mut typed_trees::TypedTrees,
+            &mut CompileTimings,
+        ) -> Result<(T, Vec<symbols::SymbolHandle>), Vec<Diagnostic>>,
+    ) -> Result<(CompletedSource, T), Vec<Diagnostic>> {
+        if !self.input.demand_completed {
+            let mut completed =
+                timings.record_scope(stages::COMPLETE_SOURCE, |timings| self.complete(timings))?;
+            let (admitted, _) = admit(&mut completed.typed, timings)?;
+            return Ok((completed, admitted));
+        }
+        let Self { input, .. } = self;
+        let SourceCompletionInput {
+            mut typing,
+            mut pending_bodies,
+            pending_pre_checks,
+            ..
+        } = Arc::unwrap_or_clone(input);
+        let (admitted, selected_providers) = admit(typing.typed_mut(), timings)?;
+        if !selected_providers.is_empty() && pending_bodies.pending_machines().next().is_some() {
+            pending_bodies =
+                pending_bodies.with_prepared_allocations(typing.prepare_allocations()?)?;
+            let symbols = &pending_bodies.trees().symbols;
+            let mut provider_conformances = Vec::new();
+            for symbol in selected_providers {
+                if let Some(span) = symbols.symbol_source_span(symbol)
+                    && let Some(file) = symbols.source_file(span)
+                {
+                    let entry = (file.path.clone(), span.span);
+                    if !provider_conformances.contains(&entry) {
+                        provider_conformances.push(entry);
+                    }
+                }
+            }
+            if !provider_conformances.is_empty() {
+                let request = BodyDemandRequest::ProductDemand {
+                    subject_files: Vec::new(),
+                    extra_files: Vec::new(),
+                    provider_conformances,
+                };
+                (typing, pending_bodies, _) =
+                    timings.record_scope(stages::COMPLETE_SOURCE, |timings| {
+                        complete_demanded_typed_bodies(typing, pending_bodies, &request, timings)
+                    })?;
+            }
+        }
+        drop(pending_bodies);
+        PreCheckEvaluation::require_rejoined_authorities(&pending_pre_checks)?;
+        Ok((
+            CompletedSource {
+                typed: typing.into_typed(),
+                accounting: Default::default(),
+            },
+            admitted,
+        ))
+    }
 }
 
 // Resolution retains pending syntax; typing receives only the completed trees.
@@ -685,9 +751,7 @@ fn extend_declarations(
     Vec<Diagnostic>,
 > {
     let extension = timings
-        .record_result(stages::RESOLVE, || {
-            resolution::resolve_deferred_extension(request)
-        })
+        .record_result(stages::RESOLVE, || resolution::resolve(request))
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     timings
         .record_result(stages::TYPE, || {

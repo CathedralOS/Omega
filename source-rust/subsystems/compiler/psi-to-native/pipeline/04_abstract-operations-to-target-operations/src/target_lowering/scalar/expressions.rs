@@ -55,6 +55,9 @@ pub(crate) fn scalar_parameter_location(
 ) -> Result<ScalarParameterLocation, LoweringError> {
     let expected_bytes =
         scalar_shape(parameter.value, parameter.scalar_type, true, types)?.byte_size;
+    if expected_bytes > 8 && placement.shape.byte_size == expected_bytes {
+        return Ok(ScalarParameterLocation::Multiword);
+    }
     match placement.locations.as_slice() {
         [
             ValueLocation::Register {

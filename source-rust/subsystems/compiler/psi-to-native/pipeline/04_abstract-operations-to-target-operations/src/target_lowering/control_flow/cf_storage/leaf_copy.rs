@@ -36,8 +36,19 @@ pub(crate) fn transport(
             psi_operation,
             result,
             source,
+            package_storage_type,
+        } => {
+            owned_path = source.path.clone().into();
+            (
+                *psi_operation,
+                result,
+                source.place,
+                &owned_path,
+                *package_storage_type,
+                Some(source),
+            )
         }
-        | AbstractOperation::TransformContent {
+        AbstractOperation::TransformContent {
             psi_operation,
             result,
             source,
@@ -96,27 +107,31 @@ pub(crate) fn transport(
     }
     let mut relocations = Vec::new();
     let mut moved_leaves = BTreeSet::new();
-    let package = package_storage_type
-        .map(|storage| {
-            super::references::OpenedReferenceField::new(types, storage, result.structural_type)
-                .ok_or(LoweringError::unsupported_control_flow(function.machine))
-        })
-        .transpose()?;
-    let copied = if let Some(argument) = transfer {
+    let (package_field, copied) = if let Some(argument) = transfer {
+        let storage_type = package_storage_type.unwrap_or(result.structural_type);
         super::references::subtree_leaves(
             function,
             types,
             site.live,
             &[],
-            result.structural_type,
+            storage_type,
             argument,
             true,
             &mut relocations,
             &mut moved_leaves,
         )?;
-        BTreeMap::new()
+        (package_storage_type, BTreeMap::new())
     } else {
-        super::references::copied_leaves(function, types, site.live, result, source, path, package)?
+        let package = package_storage_type
+            .map(|storage| {
+                super::references::OpenedReferenceField::new(types, storage, result.structural_type)
+                    .ok_or(LoweringError::unsupported_control_flow(function.machine))
+            })
+            .transpose()?;
+        let copied = super::references::copied_leaves(
+            function, types, site.live, result, source, path, package,
+        )?;
+        (package.map(|field| field.storage_type), copied)
     };
     copy_extent(
         psi_operation,
@@ -124,7 +139,7 @@ pub(crate) fn transport(
         source,
         path,
         root_type,
-        package,
+        package_field,
         site,
     )?;
     site.live.references.extend(copied);
@@ -139,7 +154,7 @@ pub(crate) fn copy_extent(
     source: PlaceId,
     path: &abstract_operations::StructuralCopyPath,
     root_type: StructuralTypeId,
-    package: Option<super::references::OpenedReferenceField>,
+    package_storage_type: Option<StructuralTypeId>,
     site: &mut RowSite<'_>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -160,7 +175,7 @@ pub(crate) fn copy_extent(
                 root_type,
                 function.arrival_parameter(source),
                 path,
-                package.map_or(result.structural_type, |field| field.storage_type),
+                package_storage_type.unwrap_or(result.structural_type),
                 types,
             )?
         }
@@ -201,11 +216,11 @@ pub(crate) fn copy_extent(
             }),
         _ => None,
     };
-    if package.is_some_and(|field| field.storage_type != endpoint) {
+    if package_storage_type.is_some_and(|storage| storage != endpoint) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     if endpoint != result.structural_type
-        && package.is_none()
+        && package_storage_type.is_none()
         && !byte_carrier
         && !quotient
         && !terminal_semantics::shared_descriptor_copy_matches(

@@ -1,6 +1,34 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "direct_foreign_forwarding" };
+    let wide_binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::UnusedWideCall::invoke::table),
+        field: |reflection|::field(|app|::UnusedWideTable::invoke),
+    };
+    Build::bind_native::<|app|::UnusedWideCall::invoke>(builder, windows_x86_64, wide_binding);
+    Build::bind_native::<|app|::NativeProcess::identity>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetCurrentProcessId",
+            },
+        },
+    );
+    Build::bind_native::<|app|::NativeUnused::identity>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "OmegaMissingLeaf",
+            },
+        },
+    );
     Build::select_provider::<|app|::ProcessProbe, |app|::ProcessProvider>(builder, linux_arm64);
     Build::select_provider::<|app|::ProcessProbe, |app|::ProcessProvider>(builder, linux_x86_64);
     Build::select_provider::<|app|::ProcessProbe, |app|::ProcessProvider>(builder, macos_arm64);

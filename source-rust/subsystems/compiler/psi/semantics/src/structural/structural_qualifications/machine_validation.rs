@@ -1,0 +1,927 @@
+use super::*;
+
+pub(super) fn validate_change(
+    module: &TerminalModule,
+    places: &Declared<'_>,
+    change: &StructuralQualificationChange,
+    source: &StructuralArgument,
+    destination: &Memberships,
+    target: BlockId,
+    facts: &crate::membership_facts::MembershipFacts,
+) -> Judged<()> {
+    let machine = places.machine();
+    if !source.path.is_empty() || change.source != source.place {
+        return malformed(
+            machine,
+            "a structural qualification change names another source",
+        );
+    }
+    let before = places.argument(source);
+    let (held, held_beneath) = displayed(&before);
+    let (shown, shown_beneath) = displayed(destination);
+    if held_beneath != shown_beneath {
+        return malformed(
+            machine,
+            "a structural qualification change alters a projected membership",
+        );
+    }
+    // A whole value and its referent are distinct subjects. Each known
+    // carrier prerequisite must be displayed on the same one, even when
+    // both domains are added on this edge.
+    for &(id, referent) in &shown {
+        let Some(declared) = domain(module, id) else {
+            return malformed(
+                machine,
+                "a structural qualification change displays an absent domain",
+            );
+        };
+        let satisfied = match declared.required_memberships.as_deref() {
+            Some([]) => true,
+            Some(required) => {
+                declared.required_memberships_are_well_formed(&module.types.structural_domains)
+                    && required.iter().all(|semantic| {
+                        shown.iter().any(|&(other, on_referent)| {
+                            on_referent == referent
+                                && domain(module, other).is_some_and(|row| {
+                                    row.carrier == declared.carrier
+                                        && row.semantic_domain == *semantic
+                                })
+                        })
+                    })
+            }
+            None => {
+                held.contains(&(id, referent))
+                    || facts.structural_on_edge(module, change, referent, id) == Some(true)
+            }
+        };
+        if !satisfied {
+            return malformed(
+                machine,
+                "a structural cast result lacks its required memberships",
+            );
+        }
+    }
+    let added: Vec<_> = shown
+        .iter()
+        .filter(|id| !held.contains(id))
+        .copied()
+        .collect();
+    let removed = held.iter().any(|id| !shown.contains(id));
+    if added.is_empty() == !removed {
+        return malformed(
+            machine,
+            "a structural qualification change must strictly add or strictly erase domains",
+        );
+    }
+    if removed {
+        if held.iter().any(|id| {
+            !shown.contains(id)
+                && domain(module, id.0)
+                    .and_then(|row| row.access_policy.as_ref())
+                    .is_some_and(|plan| plan.has_operation_rules())
+        }) {
+            return malformed(
+                machine,
+                "removing this domain would lose its memory access rules",
+            );
+        }
+        if !change.establishments.is_empty() {
+            return malformed(machine, "a structural erasure cannot establish a domain");
+        }
+        return Ok(());
+    }
+    let declaration = places.machine.declaration.as_ref();
+    for (id, referent) in &added {
+        let Some(declared) = domain(module, *id) else {
+            return malformed(
+                machine,
+                "a structural qualification change adds an absent domain",
+            );
+        };
+        let membership = facts.structural_on_edge(module, change, *referent, *id);
+        let conserved = declared.content_projection.is_some();
+        // A cast on the same current value can reuse its membership. A different
+        // value needs the conservation law that transfers this projection.
+        let forwarded = if conserved && !*referent && membership != Some(true) {
+            places
+                .partition_casts
+                .get_or_init(|| {
+                    crate::content_transformations::partition::checked_casts(module, places.machine)
+                })
+                .as_ref()
+                .map_err(|failure| StructuralQualificationError {
+                    machine,
+                    detail: failure.detail,
+                    violation: failure.unproved.map(|obligation| {
+                        QualificationViolation::Conservation {
+                            machine: places.machine.id,
+                            obligation,
+                        }
+                    }),
+                })?
+                .contains(&(change.edge, change.destination, *id))
+        } else {
+            membership == Some(true)
+        };
+        // `value as +D` proves the predicates of `D` of the operand on the
+        // edge into the block the cast continues in: that block's invariant
+        // states them of its parameter, as a scalar coercion's does
+        // (`scalar_qualifications`).
+        if let Some(predicate) = &declared.predicate
+            && declared.byte_predicate.is_none()
+        {
+            let Ok(expected) = crate::substitution::clauses::substitute_clause(
+                &predicate.proposition,
+                &mut Rerooted {
+                    subject: predicate.subject,
+                    root: change.destination,
+                    referent: *referent,
+                },
+            ) else {
+                return malformed(
+                    machine,
+                    "a structural cast's domain predicate cannot be restated",
+                );
+            };
+            let retained = module
+                .proofs
+                .scalar_block_invariants
+                .iter()
+                .any(|invariant| {
+                    Some(invariant.machine) == machine
+                        && invariant.header == target
+                        && crate::scalar_qualifications::retains_predicate(
+                            &expected,
+                            std::iter::once(&invariant.predicate),
+                        )
+                });
+            if !retained {
+                return malformed(
+                    machine,
+                    "a structural cast lost its declared predicate arrival obligation",
+                );
+            }
+        }
+        let establishment = change.establishments.iter().find(|row| row.domain == *id);
+        if conserved && establishment.is_some() {
+            return malformed(
+                machine,
+                "transferring conserved content cannot also introduce it",
+            );
+        }
+        match (&declared.establishment_routes, establishment) {
+            (None, None) => {}
+            (None, Some(_)) => {
+                return malformed(machine, "a structural cast names a route its domain lacks");
+            }
+            (Some(_), None) if forwarded => {}
+            (Some(routes), None) => {
+                let mut error = StructuralQualificationError {
+                    machine,
+                    detail: "a structural cast lacks both an existing membership and an authorized issuer route",
+                    violation: None,
+                };
+                // An unrun access plan leaves an empty issuer placeholder.
+                // Only its checked, explicitly empty plan establishes that
+                // nobody may issue. An allowed issuer missing its emitted
+                // row remains a malformed product.
+                let explicitly_empty = declared
+                    .access_policy
+                    .as_ref()
+                    .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
+                if membership == Some(false)
+                    && (!routes.is_empty() || explicitly_empty)
+                    && excludes_machine(module, places.machine, routes)
+                {
+                    error.violation =
+                        Some(QualificationViolation::Establishment(DeniedEstablishment {
+                            machine: places.machine.id,
+                            edge: change.edge,
+                            domain: declared.semantic_domain,
+                        }));
+                }
+                return Err(error);
+            }
+            (Some(routes), Some(row)) => {
+                let Some(declaration) = declaration else {
+                    return malformed(machine, "a structural issuer lost its checked declaration");
+                };
+                let authorized = routes.get(row.route as usize).is_some_and(|route| {
+                    issuer_route_authorizes(module, places.machine, declaration, route)
+                });
+                if !authorized {
+                    return malformed(
+                        machine,
+                        "a structural cast is not an authorized issuer of its domain",
+                    );
+                }
+            }
+        }
+        if conserved && (*referent || !forwarded) {
+            return malformed(
+                machine,
+                "a structural cast needs a proved transfer of this exact content projection",
+            );
+        }
+    }
+    if change
+        .establishments
+        .iter()
+        .any(|row| !added.iter().any(|(id, _)| *id == row.domain))
+    {
+        return malformed(
+            machine,
+            "a structural cast establishes a domain it does not add",
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn byte_change_judgment(
+    module: &TerminalModule,
+    places: &Declared<'_>,
+    change: &StructuralQualificationChange,
+    source: &StructuralArgument,
+    destination: &Memberships,
+    mut incoming: Option<(
+        &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+        crate::descriptor_results::DescriptorPosition,
+    )>,
+) -> Judged<Option<bool>> {
+    let machine = places.machine();
+    if !source.path.is_empty() || change.source != source.place {
+        return malformed(machine, "a byte qualification change names another source");
+    }
+    let (held, _) = displayed(&places.argument(source));
+    let (shown, _) = displayed(destination);
+    let added = shown
+        .into_iter()
+        .filter(|domain| !held.contains(domain))
+        .collect::<Vec<_>>();
+    let mut byte_domain = false;
+    let mut established = true;
+    for (id, referent) in &added {
+        let declared = domain(module, *id).ok_or(StructuralQualificationError {
+            violation: None,
+            machine,
+            detail: "a structural qualification change adds an absent domain",
+        })?;
+        if declared.byte_predicate.is_none() {
+            continue;
+        }
+        let root = places
+            .machine
+            .structural_place_type(change.destination)
+            .ok_or(StructuralQualificationError {
+                violation: None,
+                machine,
+                detail: "a byte qualification change has no declared destination carrier",
+            })?;
+        let path = if *referent {
+            &[StructuralPathSegment::Referent][..]
+        } else {
+            &[][..]
+        };
+        let carrier =
+            crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
+                .ok_or(StructuralQualificationError {
+                    violation: None,
+                    machine,
+                    detail: "a byte qualification change has no declared displayed carrier",
+                })?
+                .id;
+        if !crate::byte_predicate_carrier(module.types.structural_types.iter(), carrier) {
+            return malformed(
+                machine,
+                "a byte qualification change has a non-byte carrier",
+            );
+        }
+        let predicates = crate::byte_qualification_predicates_in(
+            module.types.structural_domains.iter(),
+            carrier,
+            std::slice::from_ref(id),
+        )
+        .ok_or(StructuralQualificationError {
+            violation: None,
+            machine,
+            detail: "a byte qualification change is not a complete primitive byte domain",
+        })?;
+        let mut argument = source.clone();
+        argument.path.extend_from_slice(path);
+        let mut supplied =
+            crate::byte_sequence_argument_predicates(module, places.machine, &argument).ok_or(
+                StructuralQualificationError {
+                    violation: None,
+                    machine,
+                    detail: "a byte qualification change has no reconstructed source predicates",
+                },
+            )?;
+        if let Some((analysis, position)) = incoming.as_mut()
+            && let Some(facts) = crate::incoming_byte_sequence_argument_predicates(
+                module,
+                places.machine,
+                analysis,
+                *position,
+                &argument,
+            )
+        {
+            for predicate in facts.predicates() {
+                supplied.insert(predicate);
+            }
+        }
+        byte_domain = true;
+        established &= supplied.implies(predicates);
+    }
+    Ok(byte_domain.then_some(established))
+}
+
+pub(super) fn validate_machine(
+    rows: &DescriptorRowSource<'_, '_>,
+    machine: &TerminalMachine,
+    facts: &crate::membership_facts::MembershipFacts,
+    mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
+) -> Judged<Vec<(EdgeId, bool)>> {
+    let module = rows.module();
+    let field_keeps_domains = |operation: &terminal_psi::Operation,
+                               field: Option<StructuralFieldId>,
+                               public: &Memberships,
+                               actual: &Memberships| {
+        public == actual
+            || !module.execution.packages.sites.is_empty()
+                && rows
+                    .analyses()
+                    .ok()
+                    .and_then(|analyses| analyses.package_sites().ok())
+                    .is_some_and(|sites| {
+                        field
+                            .or_else(|| sites.projected_field(machine.id, operation.id))
+                            .is_some_and(|field| {
+                                sites.field_memberships(
+                                    module, machine.id, operation, field, public, actual,
+                                )
+                            })
+                    })
+    };
+    let places = Declared::new(machine)?;
+    let id = Some(machine.id);
+    validate_declared(module, &places)?;
+    let changes: Vec<_> = module
+        .types
+        .structural_qualification_changes
+        .iter()
+        .filter(|change| change.machine == machine.id)
+        .collect();
+    let mut used = vec![false; changes.len()];
+    let mut byte_establishments = Vec::new();
+    let find_block = |target| machine.blocks.iter().find(|block| block.id == target);
+    for block in &machine.blocks {
+        let edges = block.terminator.successor_edges();
+        let arguments = block.terminator.successor_block_arguments();
+        if edges.len() != arguments.len() {
+            return malformed(id, "a successor's structural arguments lost their edge");
+        }
+        for ((edge, target), arguments) in edges.into_iter().zip(arguments) {
+            let Some(target) = find_block(target) else {
+                return malformed(id, "a structural successor names an absent block");
+            };
+            if target.structural_parameters.len() != arguments.len() {
+                return malformed(
+                    id,
+                    "a structural successor has a different parameter roster",
+                );
+            }
+            for (ordinal, (argument, parameter)) in arguments
+                .iter()
+                .zip(&target.structural_parameters)
+                .enumerate()
+            {
+                let expected = Memberships::of(
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                );
+                let change = changes.iter().position(|change| {
+                    change.edge == edge && change.argument_ordinal as usize == ordinal
+                });
+                match change {
+                    Some(index) => {
+                        used[index] = true;
+                        if changes[index].destination != parameter.place {
+                            return malformed(
+                                id,
+                                "a structural qualification change names another destination",
+                            );
+                        }
+                        let position = u32::try_from(block.operations.len()).map_err(|_| {
+                            StructuralQualificationError {
+                                violation: None,
+                                machine: id,
+                                detail: "a byte qualification use exceeds its descriptor graph",
+                            }
+                        })?;
+                        validate_change(
+                            module,
+                            &places,
+                            changes[index],
+                            argument,
+                            &expected,
+                            target.id,
+                            facts,
+                        )?;
+                        if let Some(established) = byte_change_judgment(
+                            module,
+                            &places,
+                            changes[index],
+                            argument,
+                            &expected,
+                            incoming
+                                .as_deref_mut()
+                                .map(|analysis| (analysis, (block.id, position))),
+                        )? {
+                            byte_establishments.push((edge, established));
+                        }
+                    }
+                    None => require_exact(
+                        &places,
+                        &places.argument(argument),
+                        &expected,
+                        "a structural successor does not deliver its parameter's exact domains",
+                    )?,
+                }
+            }
+        }
+        // A structural return of an owned `ProvedEmpty` value along a no-normal
+        // path (`inhabitation`) delivers no result, whether or not the machine
+        // declares a structural result of another type, so it owes no result's
+        // domains.
+        if let Terminator::ReturnStructural { source, .. } = &block.terminator
+            && let Some(result) = machine.result.structural()
+        {
+            let uninhabited_other = machine.structural_place_type(*source)
+                != Some(result.structural_type)
+                && crate::inhabitation::Inhabitation::prepare(
+                    &crate::inhabitation::TerminalContracts::new(
+                        module.types.structural_types.iter(),
+                    ),
+                )
+                .ok()
+                .zip(crate::normal_completion::ReturnSources::new(machine).ok())
+                .and_then(|(inhabitation, sources)| {
+                    sources
+                        .is_uninhabited_return(&block.terminator, &inhabitation)
+                        .ok()
+                })
+                .unwrap_or(false);
+            if !uninhabited_other {
+                require_exact(
+                    &places,
+                    &places.root(*source),
+                    &Memberships::of(&result.qualifications, &result.projected_qualifications),
+                    "a structural return does not deliver its result's exact domains",
+                )?;
+            }
+        }
+        if let Some((_, inputs)) = block.terminator.declared_invocation() {
+            validate_arguments(module, &places, inputs, None)?;
+        }
+        for operation in &block.operations {
+            let result = operation.result.structural();
+            // Ordinary record casts establish membership at a checked edge.
+            // A provider may establish membership when its boundary completes.
+            if result.is_some_and(|result| !result.qualification_establishments.is_empty())
+                && !matches!(operation.kind, OperationKind::BoundaryCall { .. })
+            {
+                return malformed(
+                    id,
+                    "a structural issuer claim on an operation requires a boundary completion",
+                );
+            }
+            let produced = result.map(|result| {
+                Memberships::of(&result.qualifications, &result.projected_qualifications)
+            });
+            if let Some(inputs) = operation.declared_invocation() {
+                validate_arguments(module, &places, inputs, produced.as_ref())?;
+                continue;
+            }
+            if let Some(call) = operation.kind.callable_invocation()
+                && !module.execution.packages.sites.is_empty()
+                && let Some(expected) = rows
+                    .analyses()
+                    .ok()
+                    .and_then(|analyses| analyses.package_sites().ok())
+                    .and_then(|sites| sites.invocation_contract(machine.id, operation.id))
+            {
+                let Some(contract) = module
+                    .execution
+                    .callables
+                    .contract(call.contract)
+                    .filter(|contract| contract.id == expected)
+                else {
+                    return malformed(id, "a package call lost its opened contract");
+                };
+                let result = contract.proof_result.structural().map(|result| {
+                    Memberships::of(&result.qualifications, &result.projected_qualifications)
+                });
+                validate_call_memberships(
+                    &places,
+                    call.structural_arguments,
+                    &contract.structural_parameters,
+                    result,
+                    produced.as_ref(),
+                )?;
+                continue;
+            }
+            let Some(produced) = produced else {
+                if let OperationKind::StoreStructuralField {
+                    destination,
+                    path,
+                    field,
+                    value,
+                    ..
+                } = &operation.kind
+                {
+                    let target = match field {
+                        Some(field) => selected_field(module, machine, *destination, path, *field)?,
+                        None => path.clone(),
+                    };
+                    require_exact(
+                        &places,
+                        &places.argument(value),
+                        &places.at(*destination, &target),
+                        "a structural store does not deliver its destination's exact domains",
+                    )?;
+                }
+                continue;
+            };
+            let result_type = result.map(|result| result.structural_type);
+            match &operation.kind {
+                OperationKind::MoveStructuralField {
+                    source,
+                    path,
+                    field: Some(field),
+                } => {
+                    let selected = selected_field(module, machine, *source, path, *field)?;
+                    if !field_keeps_domains(
+                        operation,
+                        Some(*field),
+                        &places.at(*source, &selected),
+                        &produced,
+                    ) {
+                        return malformed(
+                            id,
+                            "a structural move does not keep its source's exact domains",
+                        );
+                    }
+                }
+                OperationKind::StructuralLeafCopy { source, path }
+                | OperationKind::MoveStructuralField {
+                    source,
+                    path,
+                    field: None,
+                } => require_exact(
+                    &places,
+                    &places.at(*source, path),
+                    &produced,
+                    "a structural copy does not keep its source's exact domains",
+                )?,
+                OperationKind::MoveStructuralValue { source } => {
+                    if !field_keeps_domains(operation, None, &places.argument(source), &produced) {
+                        return malformed(
+                            id,
+                            "a structural move does not keep its source's exact domains",
+                        );
+                    }
+                }
+                OperationKind::EstablishRecord { fields }
+                | OperationKind::EstablishStructuralCase { fields, .. } => {
+                    let case = match &operation.kind {
+                        OperationKind::EstablishStructuralCase { result_case, .. } => {
+                            Some(*result_case)
+                        }
+                        _ => None,
+                    };
+                    if !produced.whole.is_empty() {
+                        return malformed(id, "a structural literal cannot establish a domain");
+                    }
+                    let mut covered = Vec::new();
+                    for initializer in fields {
+                        let Some(segments) = result_type
+                            .and_then(|ty| field_segments(module, ty, case, initializer.field))
+                        else {
+                            return malformed(id, "a structural literal names an absent field");
+                        };
+                        let expected = produced.beneath(&segments);
+                        let actual = match initializer.value.as_structural() {
+                            Some(argument) => places.argument(argument),
+                            None => Memberships::default(),
+                        };
+                        if !field_keeps_domains(
+                            operation,
+                            Some(initializer.field),
+                            &expected,
+                            &actual,
+                        ) {
+                            return malformed(
+                                id,
+                                "a structural literal's field does not deliver its declared domains",
+                            );
+                        }
+                        covered.push(segments);
+                    }
+                    if produced.projected.iter().any(|row| {
+                        // Other cases retain their conditional field domains
+                        // in the result type, but supply no storage in this
+                        // literal. validate_declared checked their full paths.
+                        let inactive_case = matches!(
+                            (case, row.path.first()),
+                            (Some(active), Some(StructuralPathSegment::Case(declared)))
+                                if active != *declared
+                        );
+                        !inactive_case
+                            && !covered
+                                .iter()
+                                .any(|segments| row.path.starts_with(segments))
+                    }) {
+                        return malformed(
+                            id,
+                            "a structural literal declares a domain no field initializer supplies",
+                        );
+                    }
+                }
+                OperationKind::EstablishStructuralArray { elements } => {
+                    if !produced.whole.is_empty()
+                        || produced.projected.iter().any(|row| {
+                            row.path.first() != Some(&StructuralPathSegment::AllElements)
+                        })
+                    {
+                        return malformed(
+                            id,
+                            "a collection literal can declare only the domains of its elements",
+                        );
+                    }
+                    let expected = produced.beneath(&[StructuralPathSegment::AllElements]);
+                    for element in elements {
+                        require_exact(
+                            &places,
+                            &places.argument(element),
+                            &expected,
+                            "a collection element does not deliver its declared domains",
+                        )?;
+                    }
+                }
+                OperationKind::EstablishElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::EstablishMutableElementView {
+                    source,
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                }
+                | OperationKind::ElementViewSubslice { source, .. } => {
+                    let mut expected = Memberships::default();
+                    if let Some((_, root, memberships)) = places.row(source.place)
+                        && !memberships.projected.is_empty()
+                        && let Some(StructuralTypeShape::ElementView { element, .. }) = result_type
+                            .and_then(|id| module.structural_type(id))
+                            .map(|row| &row.shape)
+                        && let Some(collection) = crate::runtime_structural_path_tip(
+                            module.types.structural_types.iter(),
+                            *root,
+                            &source.path,
+                        )
+                        && crate::collection_backing(
+                            module.types.structural_types.iter(),
+                            collection.id,
+                            *element,
+                        )
+                        .is_some()
+                    {
+                        // A window keeps the domains of each element. The
+                        // backing's own domains do not describe the descriptor.
+                        expected.projected = memberships.beneath(&source.path).projected;
+                        expected
+                            .projected
+                            .retain(StructuralPathQualification::is_element_membership);
+                    }
+                    require_exact(
+                        &places,
+                        &expected,
+                        &produced,
+                        "an element view does not keep its source elements' exact domains",
+                    )?;
+                }
+                OperationKind::BorrowAt { .. } if !produced.is_empty() => {
+                    return Err(StructuralQualificationError {
+                        machine: id,
+                        detail: "a native address carries no domain membership for its referent; establish the domain through its declared route",
+                        violation: Some(QualificationViolation::Operation {
+                            machine: machine.id,
+                            operation: operation.id,
+                        }),
+                    });
+                }
+                // The same referent and projected fields remain qualified when
+                // only the descriptor's access changes.
+                OperationKind::UpgradeMutability { source } => require_exact(
+                    &places,
+                    &places.argument(source),
+                    &produced,
+                    "upgrading mutability must preserve the source borrow's exact domains",
+                )?,
+                // A reference carries the source's exact memberships at
+                // the referent, including the source's whole-value domains.
+                OperationKind::EstablishReference { source, .. } => {
+                    let lent = places.argument(source);
+                    let mut expected = Memberships::default();
+                    expected
+                        .projected
+                        .extend(
+                            lent.whole
+                                .into_iter()
+                                .map(|domain| StructuralPathQualification {
+                                    path: vec![StructuralPathSegment::Referent],
+                                    domain,
+                                }),
+                        );
+                    for row in lent.projected {
+                        let mut path = vec![StructuralPathSegment::Referent];
+                        path.extend(row.path);
+                        expected.projected.push(StructuralPathQualification {
+                            path,
+                            domain: row.domain,
+                        });
+                    }
+                    let expected = Memberships::of(&expected.whole, &expected.projected);
+                    require_exact(
+                        &places,
+                        &expected,
+                        &produced,
+                        "a reference does not keep its referent's exact domains",
+                    )?;
+                }
+                // A reserved home holds nothing until a store fills it; the
+                // store delivers its domains.
+                OperationKind::EstablishStructuralLocal {} => {}
+                OperationKind::EstablishZeroedStructural {} => {
+                    let carrier = result_type.ok_or(StructuralQualificationError {
+                        violation: None,
+                        machine: id,
+                        detail: "zero provisioning has no declared result carrier",
+                    })?;
+                    let byte_projected = produced.projected.iter().filter(|row| {
+                        domain(module, row.domain)
+                            .is_some_and(|domain| domain.byte_predicate.is_some())
+                    });
+                    let byte_defaults_hold =
+                        crate::structural::zeroed_structural::zeroed_byte_qualifications_hold(
+                            module.types.structural_types.iter(),
+                            module.types.structural_domains.iter(),
+                            carrier,
+                            produced
+                                .whole
+                                .iter()
+                                .map(|domain| (&[][..], *domain))
+                                .chain(byte_projected.map(|row| (row.path.as_slice(), row.domain))),
+                        );
+                    if !byte_defaults_hold
+                        || produced
+                            .projected
+                            .iter()
+                            .filter(|row| {
+                                domain(module, row.domain)
+                                    .is_none_or(|domain| domain.byte_predicate.is_none())
+                            })
+                            .any(|row| !zero_admits(module, row))
+                    {
+                        return malformed(
+                            id,
+                            "zero provisioning cannot establish a structural domain",
+                        );
+                    }
+                }
+                _ if produced.is_empty() => {}
+                // Byte and content domains have their own judgment
+                // (`bytes`, `content_transformations`).
+                _ if produced
+                    .whole
+                    .iter()
+                    .chain(produced.projected.iter().map(|row| &row.domain))
+                    .all(|domain| judged_elsewhere(module, *domain)) => {}
+                _ => {
+                    return malformed(
+                        id,
+                        "an ordinary structural operation cannot establish a declared domain",
+                    );
+                }
+            }
+        }
+    }
+    if used.iter().any(|used| !used) {
+        return malformed(
+            id,
+            "a structural qualification change names no successor argument",
+        );
+    }
+    Ok(byte_establishments)
+}
+
+/// The path to `field` of the value at `path` beneath `root`.
+pub(super) fn selected_field(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    root: PlaceId,
+    path: &[StructuralPathSegment],
+    field: StructuralFieldId,
+) -> Judged<Vec<StructuralPathSegment>> {
+    let id = Some(machine.id);
+    let Some(root_type) = machine.structural_place_type(root) else {
+        return malformed(id, "a structural field access has no declared root");
+    };
+    let Some(owner) =
+        crate::qualification_path_carrier(module.types.structural_types.iter(), root_type, path)
+    else {
+        return malformed(id, "a structural field access has no declared owner");
+    };
+    let Some(segments) = field_segments(module, owner, None, field) else {
+        return malformed(id, "a structural field access names an absent field");
+    };
+    let mut selected = path.to_vec();
+    selected.extend(segments);
+    Ok(selected)
+}
+
+pub(super) fn validate_arguments(
+    module: &TerminalModule,
+    places: &Declared<'_>,
+    inputs: terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
+    produced: Option<&Memberships>,
+) -> Judged<()> {
+    let id = places.machine();
+    let (formals, result) = match inputs.callee {
+        TargetMachineCallable::Machine(callee) => {
+            let Some(contract) =
+                module.invocation_machine_contract(callee, inputs.required_contract)
+            else {
+                return malformed(id, "a structural call lost its exact declared contract");
+            };
+            (
+                contract.structural_parameters.as_slice(),
+                contract.result.structural().map(|result| {
+                    Memberships::of(&result.qualifications, &result.projected_qualifications)
+                }),
+            )
+        }
+        TargetMachineCallable::Boundary(boundary) => {
+            let Some(boundary) = module.boundary_machine(boundary) else {
+                return malformed(id, "a structural call lost its boundary declaration");
+            };
+            (
+                boundary.structural_parameters.as_slice(),
+                match &boundary.result {
+                    terminal_psi::BoundaryMachineResult::Structural(result) => Some(
+                        Memberships::of(&result.qualifications, &result.projected_qualifications),
+                    ),
+                    _ => None,
+                },
+            )
+        }
+    };
+    validate_call_memberships(
+        places,
+        inputs.structural_arguments,
+        formals,
+        result,
+        produced,
+    )
+}
+
+pub(super) fn validate_call_memberships(
+    places: &Declared<'_>,
+    arguments: &[terminal_psi::StructuralArgument],
+    formals: &[terminal_psi::StructuralParameterDeclaration],
+    result: Option<Memberships>,
+    produced: Option<&Memberships>,
+) -> Judged<()> {
+    let id = places.machine();
+    if formals.len() != arguments.len() {
+        return malformed(id, "a structural call has a different formal roster");
+    }
+    for (argument, formal) in arguments.iter().zip(formals) {
+        require_exact(
+            places,
+            &places.argument(argument),
+            &Memberships::of(&formal.qualifications, &formal.projected_qualifications),
+            "a structural call argument does not deliver its formal's exact domains",
+        )?;
+    }
+    if let Some(produced) = produced {
+        require_exact(
+            places,
+            produced,
+            &result.unwrap_or_default(),
+            "a structural call result differs from its callee's declared domains",
+        )?;
+    }
+    Ok(())
+}

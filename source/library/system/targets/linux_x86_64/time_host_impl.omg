@@ -1,3 +1,5 @@
+use calling.omg as abi;
+use posix_byte_view_calling.omg as byte_views;
 use time_host.omg as time_host;
 use linux_x86_64_time_host.omg as adapter;
 
@@ -27,7 +29,7 @@ use linux_x86_64_time_host.omg as adapter;
 
 // Per-target raw seam. `LinuxClockWait` and `LinuxArmClockWait` are the
 // one-member clock-wait traits; this trait owns the time-host read and wait.
-boundary trait LinuxX64TimeRead {
+boundary trait LinuxX64TimeRead: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine clock_gettime(clock_id: u32, instant: @mutable |adapter|::LinuxX64TimeHostInstant) -> i64
     reaches |time_host|::TimeHost
     crashes none;

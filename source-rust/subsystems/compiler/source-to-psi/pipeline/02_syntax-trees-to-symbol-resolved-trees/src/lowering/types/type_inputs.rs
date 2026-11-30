@@ -7,7 +7,7 @@
     its typed probe consumer; ordinary resolved trees retain no probe metadata.
 */
 
-use crate::resolution::lowering::lowerer::RootWatermarks;
+use crate::lowering::lowerer::RootWatermarks;
 use crate::source_resolved::SymbolResolvedTrees;
 use symbols::SymbolHandle;
 use syntax_trees::types::TypeReferenceHandle;
@@ -29,7 +29,7 @@ pub(crate) struct TypeInputScope {
 }
 
 impl TypeInputScope {
-    pub(crate) fn new(lowerer: &crate::resolution::lowering::lowerer::Lowerer) -> Self {
+    pub(crate) fn new(lowerer: &crate::lowering::lowerer::Lowerer) -> Self {
         Self {
             roots: RootWatermarks::capture(&lowerer.symbol_resolved_trees),
             argument_frontier: lowerer.encountered_pending_type_arguments.len(),
@@ -38,7 +38,7 @@ impl TypeInputScope {
 
     pub(crate) fn finish(
         self,
-        lowerer: &mut crate::resolution::lowering::lowerer::Lowerer,
+        lowerer: &mut crate::lowering::lowerer::Lowerer,
         owner: SymbolHandle,
     ) {
         let mut arguments =

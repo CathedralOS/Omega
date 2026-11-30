@@ -1,8 +1,7 @@
-pub use target::{ExecutableImageEmissionRequest, ImageApplicationMetadataError};
+pub use target::ExecutableImageEmissionRequest;
 
 use diagnostics::Diagnostic;
 use image::{EmittedImageOutput, emitted_direct_executable_output};
-use native_object::ObjectContainerOutput;
 use target::{Architecture, NativeTarget, NormalizedElfInterpreterPlan, ObjectFormat};
 use terminal_psi::TerminalPsiIdentity;
 
@@ -165,13 +164,7 @@ pub fn emit_executable_image(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObjectContainer {
-    pub psi: TerminalPsiIdentity,
-    pub output: ObjectContainerOutput,
-}
-
-pub fn can_emit_executable_image(target: NativeTarget) -> bool {
+fn can_emit_executable_image(target: NativeTarget) -> bool {
     target.pointer_size == 8
         && target.pointer_alignment == 8
         && matches!(

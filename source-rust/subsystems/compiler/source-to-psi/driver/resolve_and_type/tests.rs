@@ -1,7 +1,7 @@
 use super::*;
 use crate::driver::judge_lowered_source;
 use symbol_resolved_trees_to_typed_trees as typing;
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 use typed_trees_to_prepared_typed_trees as preparation;
 
 fn deferred(
@@ -21,7 +21,7 @@ fn deferred(
         .unwrap();
     let syntax =
         crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
-    let frontier = resolution::resolve_deferred(resolution::ResolutionRequest {
+    let frontier = resolution::resolve(resolution::ResolutionRequest {
         syntax,
         sources: Some(Arc::clone(&sources)),
         top_level_bindings: Vec::new(),

@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn internet_export_bytes_and_effects_match_the_published_exports() {
         let encoded = encode_windows_internet_provider(
-            entry_planning::windows_internet::plan_windows_internet_provider(),
+            entry_planning::test_support::windows_internet::plan_windows_internet_provider(),
         )
         .unwrap();
         for (body, expected) in [

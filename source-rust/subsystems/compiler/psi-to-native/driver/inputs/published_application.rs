@@ -1,9 +1,7 @@
 //! Receive source and saved Psi publications for the ordinary native driver.
 use artifacts::compile_timings::{CompileTimings, StageMeta};
 use diagnostics::Diagnostic;
-use provider_realization::published_application::{
-    NativeApplicationSettings, bind_published_application,
-};
+use provider_realization::NativeApplicationSettings;
 use std::sync::Arc;
 
 /// A saved publication carries its declaration custody, not the source
@@ -172,7 +170,10 @@ pub fn review_source_providers(
     )?;
     let admitted = native_inputs::admit(authorization.into(), issued)
         .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
-    let selected = provider_realization::select_published_providers(admitted, components)?;
+    let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
+        demand: admitted,
+        components,
+    })?;
     let artifact = selected.published_authorization().shared_artifact();
     let interfaces = &artifact.semantic_module().interfaces;
     let has_candidates = interfaces
@@ -299,7 +300,14 @@ fn prepare_issued_program<Publisher>(
         .collect();
     let (terminal, permissions) = timings.record_result(
         StageMeta::new("Native 01 binding", "AdmittedNativeInputs", "BoundProgram"),
-        || bind_published_application(admitted, settings, descriptions, behavior_exclusions),
+        || {
+            provider_realization::bind(provider_realization::PublishedApplicationBinding {
+                demand: admitted,
+                settings,
+                components: descriptions,
+                behavior_exclusions,
+            })
+        },
     )?;
     Ok(crate::NativeProgram {
         terminal,

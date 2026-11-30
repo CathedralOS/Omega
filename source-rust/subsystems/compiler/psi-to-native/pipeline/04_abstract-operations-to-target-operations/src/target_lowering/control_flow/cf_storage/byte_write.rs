@@ -148,6 +148,7 @@ fn writable_field(
         destination,
         path,
         field,
+        true,
         |carrier| {
             matches!(
                 carrier,
@@ -186,6 +187,7 @@ pub(crate) fn replace_view_descriptor(
             *destination,
             path,
             *field,
+            false,
             |carrier| carrier == shared_view,
         )?,
         None => {
@@ -247,6 +249,7 @@ fn writable_byte_field(
     destination: PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
+    require_disjoint_memberships: bool,
     carrier_admitted: impl Fn(terminal_psi::ByteSequenceCarrier) -> bool,
 ) -> Result<terminal_psi::StructuralArgument, LoweringError> {
     let reference_destination = super::references::referent_projection(
@@ -325,14 +328,18 @@ fn writable_byte_field(
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         (home.qualifications(), home.projected_qualifications())
     };
-    let mut written = path.to_vec();
-    written.push(StructuralPathSegment::Field(selected.identity));
-    if !terminal_semantics::structural_memberships_disjoint_from_write(whole, projected, &written) {
-        return Err(LoweringError::InvalidStructuralValueInput {
-            machine: function.machine,
-            place: root,
-            reason: "byte field write overlaps a standing carrier membership",
-        });
+    if require_disjoint_memberships {
+        let mut written = path.to_vec();
+        written.push(StructuralPathSegment::Field(selected.identity));
+        if !terminal_semantics::structural_memberships_disjoint_from_write(
+            whole, projected, &written,
+        ) {
+            return Err(LoweringError::InvalidStructuralValueInput {
+                machine: function.machine,
+                place: root,
+                reason: "byte field write overlaps a standing carrier membership",
+            });
+        }
     }
     Ok(terminal_psi::StructuralArgument {
         place: root,

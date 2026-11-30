@@ -1,5 +1,29 @@
 //! Prepare typed source for lowering. Specialization binds static calls, then the
 //! domain pass resolves the declarations used by those bodies.
+//!
+//! Output representation types are imported directly from `prepared-source`
+//! rather than re-exported through Stage 04:
+//!
+//! ```compile_fail,E0432
+//! use typed_trees_to_prepared_typed_trees::PreparedTypedTrees;
+//! ```
+//! ```compile_fail,E0432
+//! use typed_trees_to_prepared_typed_trees::EntryApplication;
+//! ```
+//! ```compile_fail,E0432
+//! use typed_trees_to_prepared_typed_trees::PreparedValue;
+//! ```
+//! ```compile_fail,E0432
+//! use typed_trees_to_prepared_typed_trees::TargetInputs;
+//! ```
+//! ```compile_fail,E0432
+//! use typed_trees_to_prepared_typed_trees::ValueInputs;
+//! ```
+//!
+//! Internal preparation passes stay private:
+//! ```compile_fail,E0603
+//! use typed_trees_to_prepared_typed_trees::passes;
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -12,9 +36,6 @@ use source_symbol_table::source_symbols;
 use typed_trees::source_state;
 
 mod passes;
-pub use prepared_source::{
-    EntryApplication, PreparedTypedTrees, PreparedValue, TargetInputs, ValueInputs,
-};
 
 use crate::source_state::TypedTrees;
 use diagnostics::Diagnostic;
@@ -33,7 +54,7 @@ pub struct SelectedProvider {
 #[derive(Clone, Copy)]
 pub enum SelectedDeclaration {
     Provider(SelectedProvider),
-    MachineApplication(EntryApplication),
+    MachineApplication(prepared_source::EntryApplication),
 }
 
 /// Prepare the typed program that stage 05 will lower.
@@ -48,17 +69,19 @@ pub enum SelectedDeclaration {
 /// ```
 pub fn prepare_typed_trees(
     mut program: TypedTrees,
-    values: &[ValueInputs],
+    values: &[prepared_source::ValueInputs],
     selected: &[SelectedDeclaration],
-) -> Result<PreparedTypedTrees, Vec<Diagnostic>> {
+) -> Result<prepared_source::PreparedTypedTrees, Vec<Diagnostic>> {
     passes::integer_families::prepare(&mut program)
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // The evaluated argument now has a different application identity from
     // the expression typing saw. Calls and conformance rows share this view.
-    if values
-        .iter()
-        .any(|input| matches!(input.value, PreparedValue::StaticArgument { .. }))
-    {
+    if values.iter().any(|input| {
+        matches!(
+            input.value,
+            prepared_source::PreparedValue::StaticArgument { .. }
+        )
+    }) {
         let signatures = program.applied_callable_signature_requests(program.applied_trait_roots());
         signatures
             .apply(&mut program)
@@ -85,7 +108,7 @@ pub fn prepare_typed_trees(
     // Retain the data members at those new occurrences while the typed trees are mutable.
     typed_trees::data_applications::prepare_from(&mut program, first_domain_type)
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    PreparedTypedTrees::new(PREPARATION, program, values, entries, domain_schemas)
+    prepared_source::PreparedTypedTrees::new(PREPARATION, program, values, entries, domain_schemas)
 }
 
 #[cfg(test)]

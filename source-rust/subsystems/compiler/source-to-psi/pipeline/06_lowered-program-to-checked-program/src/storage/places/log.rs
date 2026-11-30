@@ -342,15 +342,15 @@ impl<'a> Storage<'a> {
                     }
                     _ => return Err(self.foreign(concerns, "atomic result differs from its event")),
                 }
-                if !matches!(
+                if matches!(
                     event,
-                    terminal_psi::AtomicAccessEvent::Load { .. }
-                        | terminal_psi::AtomicAccessEvent::Store { .. }
+                    terminal_psi::AtomicAccessEvent::ReadModifyWrite { .. }
                 ) && !matches!(cell.scalar_type(), ScalarType::Integer(_))
                 {
-                    return Err(
-                        self.foreign(concerns, "atomic update requires an integer resident")
-                    );
+                    return Err(self.foreign(
+                        concerns,
+                        "atomic read-modify-write requires an integer resident",
+                    ));
                 }
                 if event.modifies_resident() {
                     rows.push((leaf, Stored::Established));
@@ -598,6 +598,7 @@ impl<'a> Storage<'a> {
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::EstablishReference { .. }
+            | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }
             | OperationKind::EstablishMutableElementView { .. } => {
                 rows.push((fresh()?, Stored::Established));
@@ -886,10 +887,36 @@ impl<'a> Storage<'a> {
                         }
                     }
                 }
+                let preserves_extent_descriptor =
+                    if let OperationKind::BoundaryCall { boundary, .. } = kind {
+                        self.module
+                            .boundary_machine(*boundary)
+                            .and_then(|decl| decl.declaration.as_ref())
+                            .is_some_and(|decl| {
+                                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+                            })
+                    } else {
+                        false
+                    };
                 for argument in kind.structural_arguments() {
                     match argument.access {
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
-                            rows.push((self.argument(argument, concerns)?, Stored::Established));
+                            let backed = self.argument(argument, concerns)?;
+                            let only_extent_descriptors = preserves_extent_descriptor
+                                && backed.address_count() > 0
+                                && (0..backed.address_count()).all(|index| {
+                                    let root = backed.address(index).root;
+                                    self.lowered
+                                        .structural_place_type(root)
+                                        .and_then(|ty| self.module.structural_type(ty))
+                                        .is_some_and(|decl| {
+                                            self.module.identities.text(decl.declaration_identity)
+                                                == Some("toolchain::Extent")
+                                        })
+                                });
+                            if !only_extent_descriptors {
+                                rows.push((backed, Stored::Established));
+                            }
                         }
                         StructuralAccess::SharedBorrow if upgrade => {
                             rows.push((
@@ -928,7 +955,7 @@ impl<'a> Storage<'a> {
                             "a call argument carries references whose referents have no exact paths",
                         )
                     })?;
-                    for referent in referents {
+                    for referent in referents.exact {
                         rows.push((beneath(&lent, &referent)?, Stored::Established));
                     }
                 }

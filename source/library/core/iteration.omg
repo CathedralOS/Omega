@@ -1,5 +1,6 @@
 public trait ElementStep<Element> {
     machine apply(element: @mutable Element)
+    crashes none
     terminates;
 }
 

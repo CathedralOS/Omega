@@ -108,9 +108,12 @@ pub(crate) use native_object::{
     RelocationFreeObjectTextSection, RelocationFreeObjectUnresolvedForeignCall, RelocationKind,
     RelocationOrigin, RelocationPlan, RelocationRecord, SectionKind, SectionPlan, SymbolKind,
     SymbolPlan, SymbolSection, canonical_normalized_foreign_import_symbol_name,
-    canonical_private_machine_symbol_name, entry_symbol_name, invocation_relocation_origin,
-    object_function_reference, object_symbol_handle_by_import_locator, object_target_policy,
+    canonical_private_machine_symbol_name, entry_symbol_name, object_target_policy,
     private_function_symbol_name, validate_relocation_free_object,
+};
+#[cfg(feature = "test-support")]
+pub(crate) use native_object::{
+    invocation_relocation_origin, object_function_reference, object_symbol_handle_by_import_locator,
 };
 pub(crate) use published_object::{
     ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectForeignCall, ObjectPublication,

@@ -1,58 +1,21 @@
 //! Typed callable applications retain the selected declaration, its scope and its substituted signature.
 
-#[path = "arguments/canonical_values.rs"]
-mod canonical_arguments;
-#[path = "arguments/closed_operands.rs"]
-pub(crate) mod closed_operands;
-#[path = "arguments/selected_operands.rs"]
-pub(crate) mod selected_operands;
-
-#[path = "requirements/instances.rs"]
-pub(crate) mod requirement_instances;
-
-#[path = "scopes/conformances.rs"]
-pub(crate) mod conformance_scopes;
-#[path = "scopes/domains.rs"]
-pub(crate) mod domain_scopes;
-#[path = "scopes/namespaces.rs"]
-pub(crate) mod namespaces;
-#[path = "scopes/traits.rs"]
-pub(crate) mod trait_scopes;
-
-#[path = "selection/call_targets.rs"]
-pub(crate) mod call_targets;
-#[path = "selection/declaration_invocations.rs"]
-mod declaration_invocations;
-#[path = "selection/machines.rs"]
-pub(crate) mod machine_selections;
-
-#[path = "signatures/contract_views.rs"]
-mod contract_views;
-#[path = "signatures/substitution.rs"]
-pub(crate) mod signatures;
-
-#[path = "specialization_regions.rs"]
+mod arguments;
+mod requirements;
+mod scopes;
+mod selection;
+mod signatures;
 mod specialization_regions;
-
-#[path = "static_callback_contracts.rs"]
 mod static_callback_contracts;
-
-#[path = "storage/application_rows.rs"]
-pub(crate) mod table;
-
-#[path = "substitution/callable.rs"]
-mod callable_substitution;
-#[path = "substitution/payloads.rs"]
-pub(crate) mod payloads;
-#[path = "substitution/types.rs"]
-mod type_substitution;
-
+mod storage;
+mod substitution;
 #[cfg(test)]
-#[path = "tests/canonical_record_arguments.rs"]
-mod canonical_record_argument_tests;
-#[cfg(test)]
-#[path = "tests/invocation_owners.rs"]
-mod invocation_owner_walk_tests;
+mod tests;
+
+pub(crate) use requirements::instances as requirement_instances;
+pub(crate) use scopes::traits as trait_scopes;
+pub(crate) use selection::call_targets;
+pub(crate) use storage::application_rows as table;
 
 pub use static_callback_contracts::AppliedStaticCallbackRequirement;
 

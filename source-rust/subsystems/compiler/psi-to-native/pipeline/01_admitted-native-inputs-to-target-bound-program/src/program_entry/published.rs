@@ -43,9 +43,6 @@ impl PublishedEntryNomination {
     pub fn source_signature(&self) -> &program_entry_contracts::SelectedProgramEntrySignature {
         self.selected.source_signature()
     }
-    pub fn nominal_root(&self) -> Result<terminal_psi::PreparedNominalRoot, Vec<Diagnostic>> {
-        self.selected.nominal_root()
-    }
     pub fn schema_declaration(&self) -> terminal_psi::TerminalIdentityIndex {
         self.schema_declaration
     }
@@ -87,12 +84,13 @@ pub fn plan_published_entry_calling_conventions(
         .root_application_identity()
         .ok_or_else(|| refuse("entry schema has no exact root application identity".into()))?;
     let policy = super::entry_calling_policy(module, declaring_schema, owner).map_err(refuse)?;
-    let admitted_providers = target_provider_admission::TerminalTargetProviderSelection::from_plans(
-        providers.to_vec(),
-        artifact.view(),
-    )
-    .and_then(|selected| selected.admit(artifact.view(), slot.owner.target_name()))
-    .map_err(refuse)?;
+    let admitted_providers =
+        target_provider_admission::TerminalTargetProviderSelection::from_plans(
+            providers.to_vec(),
+            artifact.view(),
+        )
+        .and_then(|selected| selected.admit(artifact.view(), slot.owner.target_name()))
+        .map_err(refuse)?;
     let admission = build_model::admission::admit_compiler_evaluation(
         artifact.view(),
         slot.owner.target_name(),

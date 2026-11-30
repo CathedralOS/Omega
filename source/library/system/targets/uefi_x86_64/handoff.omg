@@ -1,4 +1,5 @@
 use {omega}/language/core/never.omg;
+use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
 use targets/uefi_x86_64/tables.omg;
 use uefi_x86_64_handoff.omg as handoff;
 
@@ -107,15 +108,15 @@ machine uefi_os_handoff_cycle_attempt_exit(uefi_os_handoff_cycle: @mutable |hand
 }
 
 machine uefi_os_handoff_cycle_firmware_return(uefi_os_handoff_cycle: @mutable |handoff|::UefiOsHandoffCycle, status: u64) -> |never|::Never
-    reaches |handoff|::UefiOsHandoffTermination
-    invokes |handoff|::UefiOsHandoffTermination
+    reaches |handoff_termination|::UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff|::uefi_os_handoff_terminal_firmware_return(@mutable uefi_os_handoff_cycle.terminal, status);
 }
 
 machine uefi_os_handoff_cycle_transfer(uefi_os_handoff_cycle: @mutable |handoff|::UefiOsHandoffCycle) -> |never|::Never
-    reaches |handoff|::UefiOsHandoffTermination
-    invokes |handoff|::UefiOsHandoffTermination
+    reaches |handoff_termination|::UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff|::uefi_os_handoff_terminal_transfer(@mutable uefi_os_handoff_cycle.terminal);
 }

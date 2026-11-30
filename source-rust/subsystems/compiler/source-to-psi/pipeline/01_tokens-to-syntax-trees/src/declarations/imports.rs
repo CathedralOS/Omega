@@ -44,16 +44,25 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
             .first()
             .is_some_and(|token| token.kind == TokenKind::Identifier)
         {
-            return Err(at_alias.error_here("expected a file import alias"));
+            return Err(at_alias.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidImport,
+                "expected a file import alias",
+            ));
         }
         let (alias, next) = at_alias.take_identifier()?;
         rest = next;
         alias
     } else {
-        stem.ok_or_else(|| rest.error_here("this filename needs an explicit file alias (as name)"))?
+        stem.ok_or_else(|| {
+            rest.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidImport,
+                "this filename needs an explicit file alias (as name)",
+            )
+        })?
     };
     if symbols::BuiltinTypeAtom::is_builtin_type_spelling(alias.as_str(trees)) {
-        return Err(ParseError::at_source_span(
+        return Err(ParseError::with_kind(
+            diagnostics::ParseRefusalKind::InvalidImport,
             format!("file alias `{}` names a builtin type", alias.as_str(trees)),
             alias.source_span(),
         ));
@@ -86,7 +95,10 @@ fn file_component<'tokens, 'source>(
         rest = rest.expect_token()?.1;
     }
     if end.is_none() {
-        return Err(input.error_here("expected a logical filename component"));
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidImport,
+            "expected a logical filename component",
+        ));
     }
     Ok((input.name_until(rest), rest))
 }
@@ -123,7 +135,8 @@ pub(crate) fn reject_packed_contract_imports(
             }
         };
         if names_contracts {
-            return Err(ParseError::at_source_span(
+            return Err(ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidImport,
                 "core `assembly_packed_integer.omg` holds the checked asm instruction contracts; \
                  write the instruction in an `asm { ... }` region instead of importing the file",
                 import.span,
@@ -193,7 +206,8 @@ pub(crate) fn check_file_aliases(
         let name = pair[0].as_str(trees);
         if name == pair[1].as_str(trees) {
             let first = source_text::SourcePosition::of(source, pair[0].source_span().span.start);
-            return Err(ParseError::at_source_span(
+            return Err(ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidImport,
                 format!(
                     "duplicate file import alias `{name}`, first imported at line {}, column {}",
                     first.line, first.column

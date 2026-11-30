@@ -9,8 +9,7 @@ use main.omg as app;
 use {omega}/language/core/device.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "device_extent_access" };
-    Build::accept_boundary::<|device|::DeviceLoanProvider>(builder);
     Build::select_representation::<|device|::DeviceLoan, |app|::DeviceLoanRepresentation>(builder);
     Build::select_representation::<|device|::DeviceOrderingEvent, |app|::DeviceOrderingEventRepresentation>(builder);
-    Build::bind(builder, macos_arm64::ProgramEntry, Main::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_main);
 }

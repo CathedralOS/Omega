@@ -71,6 +71,15 @@ impl Writer {
         self.bytes.extend_from_slice(bytes);
     }
 
+    pub fn reserve(&mut self, additional: usize) {
+        self.bytes.reserve(additional);
+    }
+
+    pub fn append_encoded(&mut self, bytes: &[u8], types: crate::EncodedIntegerTypes) {
+        self.bytes.extend_from_slice(bytes);
+        self.closed_types.borrow_mut().merge(types);
+    }
+
     pub fn u8(&mut self, value: u8) {
         self.bytes.push(value);
     }

@@ -22,12 +22,12 @@
 mod program;
 
 use build_model::values::BuildTimeValue;
+use prepared_source::PreparedValue;
 use program::{
     INITIALIZERS, Initializer, MACHINES, declared_value, extent_uses, literal_extents, path,
     prepare,
 };
 use source_compiler::representations::source_state::types::FixedArrayLength;
-use source_compiler::test_support::preparation::PreparedValue;
 use source_completion_accounting::{PureEvaluationRecord, PureTerminalEvaluationOutcome};
 
 #[test]
@@ -86,8 +86,12 @@ fn each_extent_arrives_with_its_own_declaration_and_length() {
                 );
                 let declaration = trees.const_declaration_by_symbol(extent.selected).unwrap();
                 assert_eq!(declared_value(declaration), Some(length), "{initializer:?}");
-                assert!(matches!(extent.form, FixedArrayLength::ConstParameter { symbol, .. }
-                    if symbol == extent.selected), "{:?}", extent.form);
+                assert!(
+                    matches!(extent.form, FixedArrayLength::ConstParameter { symbol, .. }
+                    if symbol == extent.selected),
+                    "{:?}",
+                    extent.form
+                );
             }
             assert_eq!(eastern.written, "|east|::N");
             assert_eq!(western.written, "|west|::N");

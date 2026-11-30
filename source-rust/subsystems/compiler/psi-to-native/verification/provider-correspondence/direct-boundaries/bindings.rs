@@ -56,7 +56,10 @@ impl TryFrom<terminal_psi::CheckedBoundaryExecution> for DirectBindingSource {
 
 impl DirectBoundaryLeaf {
     pub fn matches_any_requirement(&self, requirements: &std::collections::BTreeSet<&str>) -> bool {
-        self.plan.rows.iter().any(|row| requirements.contains(self.plan.identities.text(row.requirement_identity)))
+        self.plan
+            .rows
+            .iter()
+            .any(|row| requirements.contains(self.plan.identities.text(row.requirement_identity)))
     }
 
     /// Keep the closed callable tied to its original method and complete ABI
@@ -70,10 +73,27 @@ impl DirectBoundaryLeaf {
             .and_then(|boundary| boundary.declaration.as_ref())
             .ok_or("direct binding lost its checked callable declaration")?;
         let abi = module.boundary_calling_abi(id)?;
-        if !declaration
-            .matches_calling_abi(&module.identities, &abi.identity(&module.identities)?)?
-        {
+        let abi_identity = abi.identity(&module.identities)?;
+        if !declaration.matches_calling_abi(&module.identities, &abi_identity)? {
             return Err("direct binding has another declaration's calling ABI".into());
+        }
+        // Only declared native callback binders may be omitted from `abi.operands`.
+        for ordinal in 0..declaration.method_arguments.len() {
+            let in_operands = abi
+                .operands
+                .iter()
+                .any(|operand| usize::try_from(operand.ordinal).ok() == Some(ordinal));
+            if !in_operands
+                && !abi.formals.iter().any(|formal| {
+                    usize::try_from(formal.ordinal).ok() == Some(ordinal)
+                        && formal.callback.is_some()
+                })
+            {
+                return Err(
+                    "direct binding omitted a non-callback static operand from its calling ABI"
+                        .into(),
+                );
+            }
         }
         Ok(abi)
     }
@@ -101,7 +121,11 @@ impl DirectBoundaryLeaf {
         let service = boundary
             .owning_service
             .ok_or("direct foreign requirement has no owning service application")?;
-        let mut services = module.interfaces.services.iter().filter(|row| row.id == service);
+        let mut services = module
+            .interfaces
+            .services
+            .iter()
+            .filter(|row| row.id == service);
         let (Some(service), None) = (services.next(), services.next()) else {
             return Err("direct foreign requirement has no unique service application".into());
         };
@@ -191,21 +215,26 @@ impl DirectBoundaryLeaf {
         &self,
         module: &'module terminal_psi::TerminalModule,
     ) -> Result<Option<&'module terminal_psi::BoundaryMachineDeclaration>, String> {
-        let mut declarations = module.interfaces.boundary_machines.iter().filter(|boundary| {
-            boundary.declaration.as_ref().is_some_and(|declaration| {
-                module.identities.text(
-                    if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-                        || declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
-                    {
-                        declaration.source.semantic_declaration
-                    } else {
-                        declaration.source.machine.identity()
-                    },
-                ) == Some(self.declaration_identity.as_str())
-                    && module.identities.text(declaration.source.callable)
-                        == Some(self.callable_identity.as_str())
-            })
-        });
+        let mut declarations = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter(|boundary| {
+                boundary.declaration.as_ref().is_some_and(|declaration| {
+                    module.identities.text(
+                        if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+                            || declaration.execution
+                                != terminal_psi::CheckedBoundaryExecution::Provider
+                        {
+                            declaration.source.semantic_declaration
+                        } else {
+                            declaration.source.machine.identity()
+                        },
+                    ) == Some(self.declaration_identity.as_str())
+                        && module.identities.text(declaration.source.callable)
+                            == Some(self.callable_identity.as_str())
+                })
+            });
         let boundary = declarations.next();
         if declarations.next().is_some() {
             return Err("direct boundary leaf has multiple exact Terminal declarations".into());
@@ -390,23 +419,27 @@ impl DirectBoundaryLeaf {
             .plan
             .identities
             .text(self.plan.rows[0].requirement_identity);
-        let mut matching = module.interfaces.boundary_machines.iter().filter(|boundary| {
-            module.identities.text(boundary.identity) == Some(route)
-                && boundary.declaration.as_ref().is_some_and(|declaration| {
-                    module.identities.text(
-                        if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-                            || declaration.execution
-                                != terminal_psi::CheckedBoundaryExecution::Provider
-                        {
-                            declaration.source.semantic_declaration
-                        } else {
-                            declaration.source.machine.identity()
-                        },
-                    ) == Some(self.declaration_identity.as_str())
-                        && module.identities.text(declaration.source.callable)
-                            == Some(self.callable_identity.as_str())
-                })
-        });
+        let mut matching = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter(|boundary| {
+                module.identities.text(boundary.identity) == Some(route)
+                    && boundary.declaration.as_ref().is_some_and(|declaration| {
+                        module.identities.text(
+                            if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+                                || declaration.execution
+                                    != terminal_psi::CheckedBoundaryExecution::Provider
+                            {
+                                declaration.source.semantic_declaration
+                            } else {
+                                declaration.source.machine.identity()
+                            },
+                        ) == Some(self.declaration_identity.as_str())
+                            && module.identities.text(declaration.source.callable)
+                                == Some(self.callable_identity.as_str())
+                    })
+            });
         let boundary = matching
             .next()
             .ok_or("direct callable route has no exact receiving declaration")?;

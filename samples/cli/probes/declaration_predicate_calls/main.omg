@@ -2,6 +2,7 @@
 // functions as machine contracts; qualification carries no runtime payload.
 use helpers/helpers.omg;
 use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/byte_observation/byte_observation.omg;
 let small(value: u64): |proof|::Strict<0> = embed(value) <= 100;
 data Bounded [copy] { amount: u64; }
 domain Bounded::Small requires embed(self.amount) <= 100;
@@ -35,7 +36,7 @@ data SignedWrapped [copy] requires embed(left - right) == 127 {
     right: i8 in Wrapping;
 }
 data Text [copy] { bytes: [u8; 3]; tag: u8; }
-domain Text::Ready requires ascii_only(self.bytes) && self.tag == 1;
+domain Text::Ready requires |byte_observation|::ascii_only(@self.bytes[..]) && self.tag == 1;
 domain Mixed::Valid
 requires self.child in Bounded::Small, self.tag == 1;
 domain<T> T::Accepted requires |proof|::Identity::<T>(self, self);
@@ -62,7 +63,7 @@ machine changed_bytes_are_ascii() -> bool {
     let mutable text: Text = Text { bytes: "go!", tag: 1 };
     transition { _ -> observe(@mutable text, 0) }
     machine observe(text: @mutable Text, phase: u8) -> bool {
-        let ascii: bool = ascii_only(text.bytes);
+        let ascii: bool = |byte_observation|::ascii_only(@text.bytes[..]);
         transition phase == 0 {
             true -> overwrite(text, ascii),
             _ -> ascii

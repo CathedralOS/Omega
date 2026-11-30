@@ -604,14 +604,14 @@ fn integer_float_exact_uses_checked_integer_equality_and_refuses_wrong_sources()
     let proof = ProofNode {
         conclusion: goal.clone(),
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(ProofNode {
+            premise: std::sync::Arc::new(ProofNode {
                 conclusion: computed,
                 rule: ProofRule::IntegerFloatExact,
             }),
-            equalities: vec![ProofNode {
+            equalities: vec![std::sync::Arc::new(ProofNode {
                 conclusion: equation.clone(),
                 rule: ProofRule::SemanticAxiom { index: 0 },
-            }],
+            })],
         },
     };
     let accepted = accept_certificate(&context, &goal, &[], &[equation], &proof).unwrap();

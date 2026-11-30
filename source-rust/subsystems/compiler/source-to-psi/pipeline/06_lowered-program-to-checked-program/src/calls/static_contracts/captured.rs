@@ -15,9 +15,78 @@ pub(super) fn checking_header<'a>(
     question: &'a StaticConformanceQuestion,
     selected: CallableContractView<'_>,
 ) -> Checked<Cow<'a, CallableHeader>> {
+    let boundary_established_result_domain = |header: &CallableHeader| -> Option<(
+        semantic_vocabulary::PlaceId,
+        &terminal_psi::BoundaryMachineDeclaration,
+    )> {
+        let source = question.provider.as_ref()?;
+        let boundary = elaboration.module.boundary_machine(source.boundary)?;
+        let result_place = header.result.structural().map(|result| result.place)?;
+        let has_established = header.proof.membership_ensures.iter().any(|row| {
+            matches!(
+                row,
+                terminal_psi::RuntimeDomainMembership::Structural {
+                    root,
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    domain,
+                    ..
+                } if *root == result_place
+                    && elaboration
+                        .module
+                        .types
+                        .structural_domains
+                        .iter()
+                        .any(|decl| {
+                            decl.id == *domain
+                                && decl.authorizes_boundary_requirement(
+                                    boundary.identity,
+                                    boundary
+                                        .declaration
+                                        .as_ref()
+                                        .map(|callable| &callable.source.state),
+                                )
+                        })
+            )
+        });
+        has_established.then_some((result_place, boundary))
+    };
+
     let captured = &question.captured_scalars;
-    if captured.is_empty() {
+    let established = boundary_established_result_domain(&question.required);
+    if captured.is_empty() && established.is_none() {
         return Ok(Cow::Borrowed(&question.required));
+    }
+    let mut header = question.required.clone();
+    if let Some((result_place, boundary)) = established {
+        header.proof.membership_ensures.retain(|row| {
+            !matches!(
+                row,
+                terminal_psi::RuntimeDomainMembership::Structural {
+                    root,
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    domain,
+                    ..
+                } if *root == result_place
+                    && elaboration
+                        .module
+                        .types
+                        .structural_domains
+                        .iter()
+                        .any(|decl| {
+                            decl.id == *domain
+                                && decl.authorizes_boundary_requirement(
+                                    boundary.identity,
+                                    boundary
+                                        .declaration
+                                        .as_ref()
+                                        .map(|callable| &callable.source.state),
+                                )
+                        })
+            )
+        });
+    }
+    if captured.is_empty() {
+        return Ok(Cow::Owned(header));
     }
     let site = RefusalSite::Declaration(question.declaration);
     let StaticImplementation::Machine(machine) = question.implementation else {
@@ -43,7 +112,6 @@ pub(super) fn checking_header<'a>(
             "callback application differs from its scalar static formals",
         ));
     }
-    let mut header = question.required.clone();
     let mut last = declarations(&header)
         .iter()
         .map(|(id, _)| id.get())

@@ -2,7 +2,7 @@
 
 use crate::preparation::LegalizationError as Error;
 use crate::preparation::legalization::runtime_indices::retained_operands;
-use crate::preparation::legalization_source::scalar_graph::instruction::{
+use crate::preparation::legalization::source::scalar_graph::instruction::{
     call_instructions, project_fixed_array, project_reference, storage_instructions as storage,
 };
 use legalized_operations::LegalizedScalarInstructionKind as Kind;
@@ -206,7 +206,7 @@ pub(crate) fn project(
                 || result_home.scalar_type != declared.scalar_type
                 || !matches!(result_home.scalar_type, ScalarType::Callable(_))
                 || Some(result_home.shape)
-                    != crate::preparation::legalization::scalar_graph_input::scalar_shape(
+                    != crate::preparation::legalization::scalar_graph::scalar_shape(
                         result_home.scalar_type,
                     )
             {
@@ -374,6 +374,70 @@ pub(crate) fn project(
             covered_case: *covered_case,
             rejected_case: *rejected_case,
             layout: sum(result_home)?,
+        },
+        Operation::SplitRun {
+            result_home,
+            source,
+            cut,
+            source_base_offset,
+            source_length_offset,
+            source_count_offset,
+            left_base_offset,
+            left_length_offset,
+            left_count_offset,
+            right_base_offset,
+            right_length_offset,
+            right_count_offset,
+            result_byte_size,
+            result_alignment,
+            ..
+        } => Kind::SplitRun {
+            result: result(result_home)?,
+            source: source.clone(),
+            cut: cut.source_value(),
+            source_base_offset: *source_base_offset,
+            source_length_offset: *source_length_offset,
+            source_count_offset: *source_count_offset,
+            left_base_offset: *left_base_offset,
+            left_length_offset: *left_length_offset,
+            left_count_offset: *left_count_offset,
+            right_base_offset: *right_base_offset,
+            right_length_offset: *right_length_offset,
+            right_count_offset: *right_count_offset,
+            result_byte_size: *result_byte_size,
+            result_alignment: *result_alignment,
+        },
+        Operation::MergeRun {
+            result_home,
+            left,
+            right,
+            left_base_offset,
+            left_length_offset,
+            left_count_offset,
+            right_base_offset,
+            right_length_offset,
+            right_count_offset,
+            result_base_offset,
+            result_length_offset,
+            result_count_offset,
+            result_byte_size,
+            result_alignment,
+            ..
+        } => Kind::MergeRun {
+            result: result(result_home)?,
+            left: left.clone(),
+            right: right.clone(),
+            left_base_offset: *left_base_offset,
+            left_length_offset: *left_length_offset,
+            left_count_offset: *left_count_offset,
+            right_base_offset: *right_base_offset,
+            right_length_offset: *right_length_offset,
+            right_count_offset: *right_count_offset,
+            result_base_offset: *result_base_offset,
+            result_length_offset: *result_length_offset,
+            result_count_offset: *result_count_offset,
+            result_byte_size: *result_byte_size,
+            result_alignment: *result_alignment,
         },
         Operation::EstablishNativeCodeLayout {
             result_home,
@@ -681,7 +745,7 @@ pub(crate) fn project(
             return Err(Error::custody());
         }
     };
-    crate::preparation::legalization_source::scalar_graph::instruction::with_metadata(
+    crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
         source, kind, types,
     )
 }
@@ -912,7 +976,7 @@ fn scalar(
                 let ScalarType::Integer(integer) = scalar_type else {
                     return Err(Error::custody());
                 };
-                let form = crate::preparation::legalization::scalar_graph_input::trapping_form(
+                let form = crate::preparation::legalization::scalar_graph::trapping_form(
                     integer,
                     *operand_type,
                     *primitive,
@@ -921,10 +985,11 @@ fn scalar(
                 if *primitive == terminal_psi::TrappingIntegerPrimitive::Convert {
                     Kind::TrappingConvert {
                         form,
-                        source: crate::preparation::legalization::scalar_graph_input::saturating_carrier(
-                            *operand_type,
-                        )
-                        .ok_or_else(Error::custody)?,
+                        source:
+                            crate::preparation::legalization::scalar_graph::physical_trapping_carrier(
+                                *operand_type,
+                            )
+                            .ok_or_else(Error::custody)?,
                         operand: integer_operand(left)?,
                     }
                 } else {
@@ -969,7 +1034,7 @@ fn arithmetic_instruction(
         (Policy::Wrapping, Operator::Multiply) => Kind::WrappingMultiply { left, right },
         (Policy::Wrapping, operator @ (Operator::Divide | Operator::Remainder)) => {
             let (obligation, accepted_fact) = fact()?;
-            if target_vocabulary::arithmetic::fixed_integer_word(scalar_type).is_none() {
+            if target_vocabulary::arithmetic::fixed_integer_carrier(scalar_type).is_none() {
                 return Err(Error::custody());
             }
             if operator == Operator::Divide {

@@ -1,23 +1,39 @@
-//! Multiword width-indexed integers (`N > 64`) on Psi checking and
-//! interpretation, plus resource refusal for widths above the compiler limit.
+//! Multiword width-indexed integers (`65..=4096` bits) on native/Psi agreement
+//! and all five hosted targets, plus resource refusal above the compiler limit.
+use std::process::Command;
+
 use super::program;
 
-fn assert_psi_silent_return(source: &str) {
-    let (output, detail) = program::invoke(source, &["run"]);
-    assert!(output.status.success(), "Psi run failed:\n{detail}");
+fn assert_trap_agreement(source: &str) {
+    let (psi_output, psi_detail) = program::invoke(source, &["run"]);
     assert!(
-        output.stdout.is_empty(),
-        "expected silent stdout:\n{detail}"
+        !psi_output.status.success(),
+        "expected Psi trapping crash:\n{psi_detail}"
     );
+
+    let scratch = program::project::stage("omega-wide-trapping-native", &[("main.omg", source)]);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .arg("build")
+        .arg("main.omg")
+        .current_dir(scratch.path());
+    let result = program::project::build_and_run_command(&mut command);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("Psi exit 0"),
-        "expected Psi exit 0:\n{detail}"
+        result.compiler.status.success(),
+        "expected native build to succeed for trapping program:\n{:?}\n{}",
+        result.compiler,
+        result.report
+    );
+    let execution = result.execution.expect("compiled trapping binary must run");
+    assert!(
+        !execution.status.success(),
+        "expected native trapping crash, got exit 0:\n{execution:?}"
     );
 }
 
 #[test]
-fn wide_width_literals_arithmetic_shifts_bitwise_and_conversions_run_on_psi() {
-    assert_psi_silent_return(
+fn wide_width_literals_arithmetic_shifts_bitwise_and_conversions_agree_natively_and_on_psi() {
+    program::assert_silent_return(
         r"
 machine add_u257(a: u257, b: u257) -> u257 crashes none {
     ((a as +Wrapping) + b) as -Wrapping
@@ -98,8 +114,8 @@ machine main() crashes Trap {
 }
 
 #[test]
-fn wide_width_records_arrays_and_generics_run_on_psi() {
-    assert_psi_silent_return(
+fn wide_width_records_arrays_and_generics_agree_natively_and_on_psi() {
+    program::assert_silent_return(
         r"
 data WidePair {
     low: u129;
@@ -141,8 +157,57 @@ machine main() crashes Trap {
 }
 
 #[test]
-fn wide_width_trapping_overflow_crashes_on_psi() {
-    let (output, detail) = program::invoke(
+fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_natively_and_on_psi() {
+    program::assert_silent_return(
+        r"
+machine choose_u128(flag: bool, a: u128, b: u128) -> u128 crashes none {
+    match flag {
+        true -> a,
+        false -> b,
+    }
+}
+
+machine signed_div_i129(a: i129, b: i129) -> i129 crashes Trap {
+    ((a as +Trapping) / b) as -Trapping
+}
+
+machine signed_rem_i129(a: i129, b: i129) -> i129 crashes Trap {
+    ((a as +Trapping) % b) as -Trapping
+}
+
+machine sat_mul_u65(a: u65, b: u65) -> u65 crashes none {
+    ((a as +Saturating) * b) as -Saturating
+}
+
+machine main() crashes Trap {
+    let lo: u128 = 18446744073709551615u128;
+    let hi: u128 = ((lo as +Wrapping) + 2u128) as -Wrapping;
+    let picked: u128 = choose_u128(true, hi, lo);
+    let picked_other: u128 = choose_u128(false, hi, lo);
+
+    let q: i129 = signed_div_i129(-100i129, 7i129);
+    let r: i129 = signed_rem_i129(-100i129, 7i129);
+
+    let max_u65: u65 = ((0u65 as +Wrapping) - 1u65) as -Wrapping;
+    let clamped: u65 = sat_mul_u65(max_u65, 3u65);
+
+    match picked == hi
+        && picked_other == lo
+        && q == -14i129
+        && r == -2i129
+        && clamped == max_u65 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+",
+    );
+}
+
+#[test]
+fn wide_width_trapping_overflow_crashes_natively_and_on_psi() {
+    let cases = [
+        // u257 trapping add overflow
         r"
 machine trap_add(a: u257, b: u257) -> u257 crashes Trap {
     ((a as +Trapping) + b) as -Trapping
@@ -152,12 +217,66 @@ machine main() crashes Trap {
     let _boom: u257 = trap_add(max_u257, 1u257);
 }
 ",
-        &["run"],
-    );
-    assert!(
-        !output.status.success(),
-        "expected trapping u257 overflow to crash:\n{detail}"
-    );
+        // u128 trapping divide by zero
+        r"
+machine trap_div(a: u128, b: u128) -> u128 crashes Trap {
+    ((a as +Trapping) / b) as -Trapping
+}
+machine main() crashes Trap {
+    let _boom: u128 = trap_div(100u128, 0u128);
+}
+",
+        // u129 trapping shift out of range
+        r"
+machine trap_shl(a: u129, c: u64) -> u129 crashes Trap {
+    ((a as +Trapping) << c) as -Trapping
+}
+machine main() crashes Trap {
+    let _boom: u129 = trap_shl(1u129, 129u64);
+}
+",
+    ];
+    for case in cases {
+        assert_trap_agreement(case);
+    }
+}
+
+#[test]
+fn wide_width_builds_natively_for_all_hosted_targets() {
+    let source = r"
+machine add_u128(a: u128, b: u128) -> u128 crashes none {
+    ((a as +Wrapping) + b) as -Wrapping
+}
+machine add_u257(a: u257, b: u257) -> u257 crashes none {
+    ((a as +Wrapping) + b) as -Wrapping
+}
+machine wrap_shift_i200(v: i200, count: i64) -> i200 crashes none {
+    ((v as +Wrapping) >> count) as -Wrapping
+}
+machine main() crashes Trap {
+    let a: u128 = 340282366920938463463374607431768211455u128;
+    let b: u128 = add_u128(a, 1u128);
+    let c: u257 = add_u257(1u257, 2u257);
+    let d: i200 = wrap_shift_i200(-1i200, 1i64);
+    match b == 0u128 && c == 3u257 && d == -1i200 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+";
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let (output, detail) = program::invoke(source, &["build", "--target", target]);
+        assert!(
+            output.status.success(),
+            "native build failed for target `{target}`:\n{detail}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,193 @@
+//! Track joined loan-authority choices along predecessor edges for returned
+//! and reborrowed descriptors.
+
+use super::{
+    DescriptorFlowEdge, DescriptorFlowStep, DescriptorLifetime, DescriptorLocation,
+    DescriptorPosition,
+};
+use semantic_vocabulary::{EdgeId, ObligationId};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
+
+/// The descriptor carries exactly one loan on each predecessor. A node
+/// keeps the edge that selected its parent even after later moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DescriptorLoanChoice {
+    pub root: LoanChoiceLocation,
+    pub nodes: BTreeMap<LoanChoiceLocation, LoanChoice>,
+}
+
+impl DescriptorLoanChoice {
+    /// Each distinct candidate must come from the complete source family
+    /// of the same call and returned field. Two live loans by themselves
+    /// do not establish that either lends the value being used here.
+    pub(crate) fn returned(
+        root: LoanChoiceLocation,
+        parents: &[(ObligationId, &DescriptorLifetime)],
+    ) -> Option<Self> {
+        let (_, first) = parents.first()?;
+        let family = first.returned_origin.as_ref()?;
+        if parents.len() != family.alternatives {
+            return None;
+        }
+        let mut ordinals = BTreeSet::new();
+        let mut loans = Vec::with_capacity(parents.len());
+        for &(id, life) in parents {
+            let origin = life.returned_origin.as_ref()?;
+            if origin.leaf != family.leaf
+                || origin.alternatives != family.alternatives
+                || !ordinals.insert(origin.source)
+            {
+                return None;
+            }
+            loans.push(id);
+        }
+        Some(Self {
+            nodes: BTreeMap::from([(
+                root.clone(),
+                LoanChoice::CallResult {
+                    leaf: family.leaf.clone(),
+                    loans,
+                },
+            )]),
+            root,
+        })
+    }
+
+    pub fn includes_incoming(&self) -> bool {
+        self.nodes
+            .values()
+            .any(|node| matches!(node, LoanChoice::Incoming(_)))
+    }
+
+    pub fn loans(&self) -> impl Iterator<Item = ObligationId> + '_ {
+        self.nodes.values().flat_map(|node| {
+            let loans: &[ObligationId] = match node {
+                LoanChoice::Loan(parent) => std::slice::from_ref(parent),
+                LoanChoice::CallResult { loans, .. } => loans,
+                LoanChoice::Incoming(_) | LoanChoice::Arrivals(_) => &[],
+            };
+            loans.iter().copied()
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoanChoice {
+    /// Permission carried from an original incoming view on this arrival.
+    Incoming(DescriptorLocation),
+    Loan(ObligationId),
+    Arrivals(Vec<LoanChoiceArrival>),
+    CallResult {
+        leaf: LoanChoiceLocation,
+        loans: Vec<ObligationId>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoanChoiceArrival {
+    /// Internal steps and genuine Terminal edges use the same flow.
+    /// A genuine edge keeps its identity even if another edge has the
+    /// same starting position and target.
+    pub edge: Option<EdgeId>,
+    pub source: LoanChoiceLocation,
+}
+
+pub(crate) fn joined_loan_authority(
+    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    location: LoanChoiceLocation,
+    candidates: &[(ObligationId, &DescriptorLifetime)],
+    incoming: Option<(&DescriptorLocation, &DescriptorLifetime)>,
+) -> Option<DescriptorLoanChoice> {
+    let sources = || {
+        candidates
+            .iter()
+            .map(|(id, life)| (LoanChoice::Loan(*id), *life))
+            .chain(incoming.map(|(input, life)| (LoanChoice::Incoming(input.clone()), life)))
+    };
+    let mut predecessors =
+        BTreeMap::<DescriptorPosition, Vec<(DescriptorPosition, &DescriptorFlowEdge)>>::new();
+    for (position, step) in steps {
+        for edge in &step.successors {
+            predecessors
+                .entry(edge.target)
+                .or_default()
+                .push((*position, edge));
+        }
+    }
+
+    let mut without_choice = BTreeSet::new();
+    let mut pending = vec![(location.clone(), false)];
+    let mut nodes = BTreeMap::new();
+    while let Some((requested, leaving)) = pending.pop() {
+        if leaving {
+            without_choice.remove(&requested);
+            continue;
+        }
+        if without_choice.contains(&requested) {
+            // A cycle without a known loan at its header does not
+            // establish that every arrival owns the descriptor.
+            return None;
+        }
+        if nodes.contains_key(&requested) {
+            continue;
+        }
+
+        let (at, descriptor) = &requested;
+        let mut reaching = sources().filter(|(_, lifetime)| {
+            lifetime
+                .surviving
+                .get(at)
+                .is_some_and(|names| names.contains(descriptor))
+        });
+        let (identity, lifetime) = reaching.next()?;
+        if reaching.next().is_none()
+            && lifetime.live.contains(at)
+            && lifetime
+                .authorized
+                .get(at)
+                .is_some_and(|names| names.contains(descriptor))
+        {
+            nodes.insert(requested, identity);
+            continue;
+        }
+
+        let mut arrivals = Vec::new();
+        for &(from, edge) in predecessors.get(at)? {
+            let names = sources()
+                .filter_map(|(_, lifetime)| lifetime.surviving.get(&from))
+                .flatten()
+                .collect::<BTreeSet<_>>();
+            let mut matching = names.into_iter().filter(|source| {
+                let before = BTreeSet::from([(*source).clone()]);
+                let after = steps[&from].transport_authority(&before, false);
+                edge.transport_locations(&after, false, false)
+                    .contains(descriptor)
+            });
+            let source = matching.next()?.clone();
+            if matching.next().is_some() {
+                return None;
+            }
+            arrivals.push(LoanChoiceArrival {
+                edge: edge.edge,
+                source: (from, source),
+            });
+        }
+        if arrivals.is_empty() {
+            return None;
+        }
+        without_choice.insert(requested.clone());
+        pending.push((requested.clone(), true));
+        pending.extend(
+            arrivals
+                .iter()
+                .map(|arrival| (arrival.source.clone(), false)),
+        );
+        nodes.insert(requested, LoanChoice::Arrivals(arrivals));
+    }
+    Some(DescriptorLoanChoice {
+        root: location,
+        nodes,
+    })
+}

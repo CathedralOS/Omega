@@ -84,11 +84,14 @@ impl ClauseBindings for AssemblyClauseBindings<'_> {
 }
 
 impl Lowering<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_assembly_graph(
         &mut self,
         scratch_slots: &[usize],
+        hardware_registers: &[(usize, language_core::inline_assembly::AsmRegisterView)],
         scalar_clause_slots: &[usize],
         structural_clause_slots: &[usize],
+        result_type: Option<ValueType>,
         blocks: &[AssemblyGraphBlock],
         source: SourceOrigin,
     ) -> Checked<Reached<()>> {
@@ -125,6 +128,7 @@ impl Lowering<'_> {
                     visit_edge(Some(target));
                     visit_edge(fallthrough);
                 }
+                AssemblyGraphExit::Return => {}
             }
         }
 
@@ -503,6 +507,46 @@ impl Lowering<'_> {
                             (taken_dest, taken_args),
                             block.source,
                         )?;
+                    }
+                }
+                AssemblyGraphExit::Return => {
+                    if let Some(expected_result) = result_type {
+                        let initialized: Vec<_> = hardware_registers
+                            .iter()
+                            .copied()
+                            .filter(|(slot, _)| {
+                                matches!(self.slots.get(*slot), Some(Some(Bound::Scalar(_))))
+                            })
+                            .collect();
+                        let chosen = initialized
+                            .iter()
+                            .copied()
+                            .find(|(_, view)| matches!(view.name(), "eax" | "w0"))
+                            .or_else(|| (initialized.len() == 1).then_some(initialized[0]));
+                        let Some((slot, _view)) = chosen else {
+                            return Err(crate::reject(
+                                self.id,
+                                block.source,
+                                "checked assembly return needs an initialized scalar return register",
+                            ));
+                        };
+                        let slot_type = self.slot_type(slot)?;
+                        if slot_type.scalar() != expected_result.scalar() {
+                            return Err(crate::reject(
+                                self.id,
+                                block.source,
+                                "the initialized register's scalar type does not agree with the assembly machine's declared result",
+                            ));
+                        }
+                        let value = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Slot(slot),
+                            result: Some(expected_result),
+                            source: block.source,
+                        };
+                        self.complete_value(&value)?;
+                    } else {
+                        self.return_unit(block.source)?;
                     }
                 }
             }

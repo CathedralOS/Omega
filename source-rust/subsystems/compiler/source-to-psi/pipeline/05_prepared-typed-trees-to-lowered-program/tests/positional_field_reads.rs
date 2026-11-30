@@ -17,6 +17,7 @@
 #[path = "../../03_symbol-resolved-trees-to-typed-trees/tests/support/positional_fields.rs"]
 mod program;
 
+use prepared_source::PreparedTypedTrees;
 use program::{
     FieldRead, MACHINES, MAIN, PACKAGE, field, field_reads, let_pattern, let_pattern_handle, typed,
 };
@@ -24,7 +25,7 @@ use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::expression::{ExpressionNode, MemberSelection};
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
+use source_compiler::test_support::preparation;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test,
 };

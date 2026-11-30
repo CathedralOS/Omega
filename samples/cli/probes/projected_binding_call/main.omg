@@ -11,6 +11,7 @@
 // Compile-checked only: no standard-library dependency.
 
 
+use {omega}/language/core/drop.omg;
 public data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: @mutable Receipt) {}
 
@@ -21,7 +22,7 @@ public boundary trait Settlement {
 Settler satisfies Settlement {
     machine settle(prefix: i32, receipt: Receipt, suffix: i32) -> i32 {
         let code: i32 = receipt.code;
-        drop(receipt);
+        |drop|::drop(receipt);
         (((prefix as +Wrapping) + (code as +Wrapping)) + (suffix as +Wrapping)) as i32
     }
 }

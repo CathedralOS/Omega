@@ -1,11 +1,11 @@
 /* Expected types from constant/local declarations and assignments. */
 use super::super::{ExpressionNode, Item, StatementNode, SyntaxTrees};
-use crate::resolution::declarations::generic_data::uses::{
+use crate::declarations::generic_data::uses::{
     ConstructorFrontier, concrete_state_local_types, relabel_data_literal_for_expected_type,
 };
 
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::generic_data::Instantiation;
+use crate::declarations::declaration_selection;
+use crate::declarations::generic_data::Instantiation;
 
 /*
     A constant's declared type constrains its constructors before the value is
@@ -15,7 +15,7 @@ use crate::resolution::declarations::generic_data::Instantiation;
     name cannot substitute an unrelated template. Retained authored initializers
     need the same closed identity for independent evaluation replay.
 */
-pub(in crate::resolution::declarations::generic_data) fn relabel_closed_data_uses_in_constants(
+pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_constants(
     syntax: &mut SyntaxTrees,
     instances: &[Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -73,7 +73,7 @@ pub(in crate::resolution::declarations::generic_data) fn relabel_closed_data_use
     generic literal only when that type is available directly from a local or
     parameter; computed targets remain fail-closed.
 */
-pub(in crate::resolution::declarations::generic_data) fn relabel_closed_data_uses_in_exact_assignments(
+pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_assignments(
     syntax: &mut SyntaxTrees,
     instances: &[Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,

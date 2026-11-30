@@ -18,7 +18,7 @@ pub(crate) fn builtin_type_atom_by_symbol_name(symbol_name: &str) -> Option<Buil
     live facts are never lexical declaration bindings. Stop at a shadowing cohort,
     including ambiguity; root/module visibility remains the ordinary lookup's job.
 */
-pub(in crate::resolution::names) fn lexical_declaration_lookup(
+pub(in crate::names) fn lexical_declaration_lookup(
     symbols: &SymbolTable,
     scope: SymbolHandle,
     name: &str,
@@ -27,7 +27,7 @@ pub(in crate::resolution::names) fn lexical_declaration_lookup(
     symbols.lexical_declaration_lookup(scope, name, kinds)
 }
 
-pub(in crate::resolution::names) fn diagnostic_path_source_span(
+pub(in crate::names) fn diagnostic_path_source_span(
     members: &[DiagnosticName],
 ) -> source_text::SourceSpan {
     let Some(first) = members.first() else {
@@ -70,7 +70,7 @@ pub(crate) fn domain_name_reaches(
     same-spelled machine is a value, so it competes with nothing
     (`wiki/spec/language/modules.md#builtin-type-names`).
 */
-pub(in crate::resolution::names) fn top_level_type_symbol_for_source(
+pub(in crate::names) fn top_level_type_symbol_for_source(
     symbols: &SymbolTable,
     name: &DiagnosticName,
 ) -> SymbolHandle {
@@ -80,7 +80,7 @@ pub(in crate::resolution::names) fn top_level_type_symbol_for_source(
         .unwrap_or_else(SymbolHandle::invalid)
 }
 
-pub(in crate::resolution::names) fn top_level_symbol_for_source(
+pub(in crate::names) fn top_level_symbol_for_source(
     symbols: &SymbolTable,
     kind: SymbolKind,
     name: &DiagnosticName,
@@ -186,7 +186,7 @@ pub(crate) fn qualified_payload_free_case_type<'name>(
     Ok(is_payload_free_variant(symbols, case_symbol).then_some((owner, case_symbol, case)))
 }
 
-pub(in crate::resolution::names) fn is_payload_free_variant(
+pub(in crate::names) fn is_payload_free_variant(
     symbols: &SymbolTable,
     selected: SymbolHandle,
 ) -> bool {
@@ -199,7 +199,7 @@ pub(in crate::resolution::names) fn is_payload_free_variant(
 
 /// Once a payload-free constructor stands in a pattern, its head denotes the
 /// case declaration. Keep the written application on the pattern separately.
-pub(in crate::resolution::names) fn normalize_payload_free_head(
+pub(in crate::names) fn normalize_payload_free_head(
     symbols: &SymbolTable,
     expressions: &mut crate::source_resolved::expression::ExpressionTable,
     head: crate::source_resolved::expression::ExpressionHandle,
@@ -239,7 +239,7 @@ pub(in crate::resolution::names) fn normalize_payload_free_head(
     Some((selector, application))
 }
 
-pub(in crate::resolution::names) fn top_level_symbol_by_kinds(
+pub(in crate::names) fn top_level_symbol_by_kinds(
     symbols: &SymbolTable,
     kinds: &[SymbolKind],
     name: &str,
@@ -247,7 +247,7 @@ pub(in crate::resolution::names) fn top_level_symbol_by_kinds(
     child_symbol_by_kinds(symbols, symbols.root(), kinds, name)
 }
 
-pub(in crate::resolution::names) fn child_symbol_by_kinds(
+pub(in crate::names) fn child_symbol_by_kinds(
     symbols: &SymbolTable,
     parent: SymbolHandle,
     kinds: &[SymbolKind],
@@ -262,7 +262,7 @@ pub(in crate::resolution::names) fn child_symbol_by_kinds(
     child_symbol_by_kinds_matching(symbols, parent, kinds, name)
 }
 
-pub(in crate::resolution::names) fn child_or_attached_data_child_symbol_by_kinds(
+pub(in crate::names) fn child_or_attached_data_child_symbol_by_kinds(
     symbols: &SymbolTable,
     parent: SymbolHandle,
     kinds: &[SymbolKind],
@@ -297,7 +297,7 @@ pub(in crate::resolution::names) fn child_or_attached_data_child_symbol_by_kinds
     child_symbol_by_kinds(symbols, attached_data, kinds, name)
 }
 
-pub(in crate::resolution::names) fn child_indexed_symbol_by_kinds(
+pub(in crate::names) fn child_indexed_symbol_by_kinds(
     symbols: &SymbolTable,
     parent: SymbolHandle,
     kinds: &[SymbolKind],
@@ -319,7 +319,7 @@ fn indexed_member_name(name: &str, index: i64) -> String {
     format!("{name}[{index}]")
 }
 
-pub(in crate::resolution::names) fn call_target_for_attached_data(
+pub(in crate::names) fn call_target_for_attached_data(
     symbols: &SymbolTable,
     attached_data: &str,
     target_name: &str,
@@ -480,7 +480,7 @@ mod tests {
     use symbols::{SymbolKind, SymbolNameRef};
 
     use super::child_indexed_symbol_by_kinds;
-    use crate::resolution::names::paths::resolve_state_scoped_members;
+    use crate::names::paths::resolve_state_scoped_members;
 
     /*
         A constant index selects the child whose name is the canonical

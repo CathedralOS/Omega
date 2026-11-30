@@ -6,41 +6,23 @@ layouts, owned block homes, primitive locals, records, references, scalar/struct
 arrays and locals, storage origins, and zeroed structurals.
 */
 
-pub(crate) mod activation_storage_input;
+pub(crate) mod aggregates;
+pub(crate) mod bytes;
+pub(crate) mod references;
+pub(crate) mod storage;
 
-pub(crate) mod address_join_input;
-
-pub(crate) mod aggregate_result_input;
-
-pub(crate) mod arrival_parameter_input;
-
-pub(crate) mod byte_concatenation_input;
-
-pub(crate) mod byte_owner_input;
-
-pub(crate) mod established_view_input;
-
-pub(crate) mod literal_compare_input;
-
-pub(crate) mod native_code_layout_input;
-
-pub(crate) mod owned_block_home_input;
-
-pub(crate) mod primitive_local_input;
-
-pub(crate) mod record_input;
-
-pub(crate) mod reference_input;
-
-pub(crate) mod scalar_array_input;
-
-pub(crate) mod storage_origin_input;
-
-pub(crate) mod structural_array_input;
-
-pub(crate) mod structural_local_input;
-
-pub(crate) mod zeroed_structural_input;
+pub(crate) use aggregates::{
+    aggregate_result_input, record_input, scalar_array_input, structural_array_input,
+    zeroed_structural_input,
+};
+pub(crate) use bytes::{
+    byte_concatenation_input, byte_owner_input, established_view_input, literal_compare_input,
+};
+pub(crate) use references::{address_join_input, arrival_parameter_input, reference_input};
+pub(crate) use storage::{
+    activation_storage_input, native_code_layout_input, owned_block_home_input,
+    primitive_local_input, storage_origin_input, structural_local_input,
+};
 
 #[cfg(test)]
 mod parameter_home_tests;

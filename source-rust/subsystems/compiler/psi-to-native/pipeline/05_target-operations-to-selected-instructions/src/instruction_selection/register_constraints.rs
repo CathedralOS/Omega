@@ -18,22 +18,24 @@ pub(crate) fn selection_constraints(
             if !required.contains(&parameter.value) {
                 continue;
             }
-            if let [
-                calling_conventions::ValueLocation::Register {
-                    register,
-                    value_byte_offset: 0,
-                    byte_size: _,
-                },
-            ] = parameter.placement.locations.as_slice()
-            {
-                push_fixed_input(
-                    &mut fixed_inputs,
-                    environment,
-                    function.machine,
-                    parameter.value,
-                    index,
-                    *register,
-                );
+            for location in &parameter.placement.locations {
+                match location {
+                    calling_conventions::ValueLocation::Register { register, .. }
+                    | calling_conventions::ValueLocation::Indirect {
+                        pointer: calling_conventions::IndirectPointerLocation::Register(register),
+                        ..
+                    } => {
+                        push_fixed_input(
+                            &mut fixed_inputs,
+                            environment,
+                            function.machine,
+                            parameter.value,
+                            index,
+                            *register,
+                        );
+                    }
+                    _ => {}
+                }
             }
         }
     }

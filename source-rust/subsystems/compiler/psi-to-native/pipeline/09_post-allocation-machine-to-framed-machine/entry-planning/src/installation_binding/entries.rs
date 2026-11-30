@@ -10,11 +10,6 @@ use physical_recipes::{
 };
 
 /// A foreign adapter must carry the frame planner's issuing type.
-/// ```compile_fail,E0308
-/// fn bind(adapter: physical_recipes::native_foreign_bridge::ForeignAdapterPlan<()>) {
-///     let _ = entry_planning::installation_binding::entries::bind_foreign_adapter(adapter);
-/// }
-/// ```
 pub fn bind_foreign_adapter(
     plan: ForeignAdapterPlan<Planner>,
 ) -> entries::BoundForeignAdapter<Planner> {

@@ -14,7 +14,7 @@ use arena::{Arena, HandleSpan, OrderedRootArena};
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
 
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::declaration_selection::ConstantSelection;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::operator::OperatorDefinition;
 use crate::source_resolved::types::TypeReference;

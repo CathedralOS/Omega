@@ -15,13 +15,13 @@
 #[path = "../../06_lowered-program-to-checked-program/tests/support/source_handoff.rs"]
 mod program;
 
+use prepared_source::PreparedTypedTrees;
 use program::{Program, returned, scalar};
 use semantic_vocabulary::{
     CrashCause, IntegerValue, InvocationSite, MachineId, ObligationId, Proposition, ScalarTerm,
     ValueId,
 };
 use source_compiler::representations::source_state::expression::ExpressionNode;
-use source_compiler::test_support::preparation::PreparedTypedTrees;
 use terminal_check_tables::edges::{Actual, Callee};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_psi::{

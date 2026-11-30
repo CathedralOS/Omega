@@ -310,6 +310,15 @@ pub fn encode_boundary_execution_identity(
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::EmptyRunRelease) => {
             bytes.push(9)
         }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunPartition(
+            operation,
+        )) => {
+            bytes.push(13);
+            bytes.push(match operation {
+                language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
+                language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
+            });
+        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::StaticInterrupt {
             boundary,
             operation,
@@ -391,6 +400,13 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
         }
         BoundarySettlementRealization::Builtin(realization) => match realization {
             BoundaryRealization::EmptyRunRelease => bytes.push(12),
+            BoundaryRealization::RunPartition(operation) => {
+                bytes.push(14);
+                bytes.push(match operation {
+                    language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
+                    language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
+                });
+            }
             BoundaryRealization::StaticInterrupt {
                 boundary,
                 operation,
@@ -463,46 +479,4 @@ pub fn encode_accessor_scalar_demand(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        BoundaryExecutionBinding, CompilerBuiltinExecution, encode_boundary_execution_identity,
-    };
-    use semantic_vocabulary::BoundaryMachineId;
-    use terminal_psi::TerminalAccessLifecycleOperation;
-
-    #[test]
-    fn lifecycle_execution_identity_binds_boundary_and_operation() {
-        let encode = |boundary, operation| {
-            let mut bytes = Vec::new();
-            encode_boundary_execution_identity(
-                &mut bytes,
-                BoundaryExecutionBinding::CompilerBuiltin(
-                    CompilerBuiltinExecution::AccessLifecycle {
-                        boundary: BoundaryMachineId::new(boundary).expect("boundary"),
-                        operation,
-                    },
-                ),
-            );
-            bytes
-        };
-        let initialize = encode(1, TerminalAccessLifecycleOperation::Initialize);
-        assert_eq!(
-            initialize,
-            encode(1, TerminalAccessLifecycleOperation::Initialize)
-        );
-        assert_ne!(
-            initialize,
-            encode(2, TerminalAccessLifecycleOperation::Initialize)
-        );
-        assert_ne!(
-            initialize,
-            encode(1, TerminalAccessLifecycleOperation::MoveOut)
-        );
-        let mut hosted = Vec::new();
-        encode_boundary_execution_identity(
-            &mut hosted,
-            BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedReadByte),
-        );
-        assert_ne!(initialize, hosted);
-    }
-}
+mod tests;

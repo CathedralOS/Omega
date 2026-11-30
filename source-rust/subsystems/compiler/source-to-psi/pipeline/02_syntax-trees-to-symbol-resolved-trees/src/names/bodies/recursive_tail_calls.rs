@@ -10,17 +10,17 @@
     operands, invocation contracts, ownership and exact authored call markers.
 */
 
-use crate::resolution::tables::body_statements;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_resolved::machine::Machine;
 use crate::source_resolved::statement::{
     StatementNode, TableNamePath, TableTransition, TransitionTargetHandle, TransitionTargetNode,
 };
+use crate::tables::body_statements;
 use arena::HandleSpan;
 use symbols::SymbolHandle;
 
-use crate::resolution::names::scopes::{AttachedMachines, attached_machines};
+use crate::names::scopes::{AttachedMachines, attached_machines};
 
 #[derive(Clone, Copy)]
 struct RecursiveEntry {

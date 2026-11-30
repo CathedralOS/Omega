@@ -182,31 +182,81 @@ pub(super) fn apply_requirement(
     {
         // A named, closed implementation supplies its trait arguments
         // even when the call does not write a type application.
-        let member = match site.call(program) {
-            Some(StaticArgumentCall::Expression(_, call)) => {
-                program.named_conformance_call_member(call)
-            }
+        let receiver_symbol = match site.call(program) {
+            Some(StaticArgumentCall::Expression(_, call)) => program
+                .expression_table
+                .name_path_node(call.receiver)
+                .map(|path| path.symbol),
             Some(StaticArgumentCall::Statement(call))
                 if call.static_requirement_dispatch.is_none() =>
             {
-                program.named_conformance_member(call.receiver_symbol, applied.target)
+                Some(call.receiver_symbol)
             }
-            _ => Ok(None),
+            _ => None,
+        };
+        let resolved_receiver = receiver_symbol.map(|symbol| {
+            if program.const_declaration_by_symbol(symbol).is_some()
+                && let Ok(selected) = program.named_record_selection(symbol)
+            {
+                match selected.target {
+                    crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                        conformance,
+                    ) => conformance,
+                    crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                        slot,
+                        ..
+                    } => slot,
+                }
+            } else {
+                symbol
+            }
+        });
+        if let Some(slot) = resolved_receiver
+            .and_then(|symbol| program.trait_definition_by_symbol(symbol))
+            .filter(|declaration| declaration.is_boundary && declaration.type_parameters.is_empty())
+        {
+            let owner = program
+                .trait_machine_signature(applied.target)
+                .map(|(owner, _)| owner.symbol)
+                .ok_or(unserved("boundary slot call lost its declaring trait"))?;
+            Some(
+                crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(slot)
+                    .declaring_scope(program, owner)
+                    .map(|scope| scope.environment())
+                    .ok_or(unserved(
+                        "boundary slot call lost its inherited declaring trait application",
+                    ))?,
+            )
+        } else {
+            let member = match site.call(program) {
+                Some(StaticArgumentCall::Expression(_, call)) => {
+                    program.named_conformance_call_member(call)
+                }
+                Some(StaticArgumentCall::Statement(call))
+                    if call.static_requirement_dispatch.is_none() =>
+                {
+                    program.named_conformance_member(
+                        resolved_receiver.unwrap_or(call.receiver_symbol),
+                        applied.target,
+                    )
+                }
+                _ => Ok(None),
+            }
+            .map_err(unserved)?;
+            member
+                .map(|(conformance, row, _)| {
+                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                        program,
+                        conformance,
+                    )
+                    .and_then(|scope| scope.declaring_scope(program, row.declaring_trait))
+                    .map(|scope| scope.environment())
+                    .ok_or(unserved(
+                        "selected requirement lost its declaring trait application",
+                    ))
+                })
+                .transpose()?
         }
-        .map_err(unserved)?;
-        member
-            .map(|(conformance, row, _)| {
-                crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-                    program,
-                    conformance,
-                )
-                .and_then(|scope| scope.declaring_scope(program, row.declaring_trait))
-                .map(|scope| scope.environment())
-                .ok_or(unserved(
-                    "selected requirement lost its declaring trait application",
-                ))
-            })
-            .transpose()?
     } else {
         None
     };

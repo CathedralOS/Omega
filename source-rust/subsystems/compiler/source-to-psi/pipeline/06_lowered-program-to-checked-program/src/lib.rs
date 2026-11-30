@@ -46,7 +46,7 @@ use source_symbol_table::{source_inputs, source_symbols};
 #[cfg(test)]
 use symbol_resolved_trees_to_typed_trees as typing;
 #[cfg(test)]
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 #[cfg(test)]
 use typed_trees::source_state;
 #[cfg(test)]
@@ -56,7 +56,7 @@ use typed_trees_to_prepared_typed_trees as preparation;
 mod frontend_fixture;
 
 #[cfg(test)]
-fn prepare_fixture(typed: source_state::TypedTrees) -> preparation::PreparedTypedTrees {
+fn prepare_fixture(typed: source_state::TypedTrees) -> prepared_source::PreparedTypedTrees {
     preparation::prepare_typed_trees(typed, &[], &[]).expect("prepare checker fixture")
 }
 
@@ -141,16 +141,16 @@ use terminal_check_tables::{
 
 // Internal crate-root re-exports for sibling modules inside Stage 06.
 pub(crate) use discharge::{
-    Bindings, CaseAnswer, ElaborationView, FormedMachine, Hypotheses, InferenceAnalyses,
-    KnowledgeIndex, MachineStructure, MachineStructures, ModuleReplays, PreparedMachine, Unbound,
-    Unreached, VerifiedAffine, VerifiedArrivalEvidence, at_call_actuals, bound, decide,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals, derive_theorem_obligation,
-    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
-    operation_result, position, prepare_discharge, publish_rankings, push_knowledge, refusal,
-    result_equation, returned_for_result, scalar_actual, scalar_actuals, search_certificate,
-    semantics_refusal, storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
-    terminal_machine, unproved, unproved_conservation, verify, verify_certificate,
-    with_prepared_machine,
+    ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
+    Hypotheses, InferenceAnalyses, KnowledgeIndex, MachineStructure, MachineStructures,
+    ModuleReplays, PreparedMachine, Unbound, Unreached, VerifiedAffine, VerifiedArrivalEvidence,
+    at_call_actuals, bound, decide, decide_identity, decide_indexed, decide_indexed_with_arrivals,
+    derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts, erased_actuals,
+    finish_discharge, goal, hypotheses, operation_result, position, prepare_discharge,
+    publish_rankings, push_knowledge, refusal, result_equation, returned_for_result, scalar_actual,
+    scalar_actuals, search_certificate, semantics_refusal, storage_conjuncts, substitute,
+    substitute_goal, substitute_observed_premise, terminal_machine, unproved,
+    unproved_conservation, verify, verify_certificate, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use discharge::{
@@ -271,6 +271,43 @@ pub use verdict::{
 };
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use verdict::{ObligationSource, UnprovedObligation};
+
+pub(crate) fn is_generated_accessor_boundary(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
+pub(crate) fn boundary_envelope_or_generated(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<&terminal_psi::TerminalCallableEnvelope> {
+    static GENERATED_ACCESSOR_ENVELOPE: terminal_psi::TerminalCallableEnvelope =
+        terminal_psi::TerminalCallableEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends: false,
+            blocks: false,
+            termination: terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
+    module
+        .execution
+        .callables
+        .boundary_envelope(boundary)
+        .or_else(|| {
+            is_generated_accessor_boundary(module, boundary).then_some(&GENERATED_ACCESSOR_ENVELOPE)
+        })
+}
 
 #[cfg(test)]
 pub(crate) use prove::has_rules_for;

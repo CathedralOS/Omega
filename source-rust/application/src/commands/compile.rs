@@ -201,6 +201,7 @@ fn compile_targets(
         snapshot,
         programs,
         network: arguments.network,
+        ..Default::default()
     };
     let subjects: Box<dyn Iterator<Item = (PathBuf, Option<OpenedProduct>)> + '_> =
         if active.is_empty() {
@@ -319,8 +320,7 @@ fn compile_subject(
     // Target preparation now contains the timed projection of each shared source
     // publication. Leave the timeline available to record those nested intervals.
     let preparation_start = started.elapsed().as_micros();
-    let prepared =
-        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage);
+    let prepared = preparation::prepare_targets(arguments, plans.as_ref(), targets);
     timeline.borrow_mut().push(
         "prepare_targets",
         preparation_start,
@@ -631,8 +631,10 @@ fn compile_target(
             advisories = checked.for_target(profile)?;
             test_roster = tests.execute()?;
         }
-        PreparedProduct::Native(deployment) => {
+        PreparedProduct::Native(shared) => {
             kind = "native artifact";
+            let deployment =
+                shared.take_deployment(arguments, planned, profile, declaration_usage, timeline)?;
             let assumptions = arguments
                 .installation_assumptions
                 .iter()
@@ -667,9 +669,19 @@ fn compile_target(
             // Publication consumes the program. Retain its process-exit capability
             // and realized canonical float operations with the report.
             let mut float_realizations = Vec::new();
+            let mut unit_return_excluded = false;
             let can_exit = arguments.report_file.as_ref().and_then(|_| {
                 product.retained_native_program().map(|program| {
                     let module = program.psi_artifact().semantic_module();
+                    if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry
+                    {
+                        unit_return_excluded = matches!(
+                            terminal_semantics::control_graph::normal_completion_possible(
+                                module, entry
+                            ),
+                            Ok(false)
+                        );
+                    }
                     for boundary in &module.interfaces.boundary_machines {
                         if !boundary.declaration.as_ref().is_some_and(|declaration| {
                             declaration.execution
@@ -751,6 +763,9 @@ fn compile_target(
                 let trap = project_build::observations::trap_presentation(profile)
                     .map_or_else(|| "unknown".into(), |status| status.describe());
                 writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+                if unit_return_excluded {
+                    writeln!(process_evidence, "unit-return-excluded").unwrap();
+                }
                 for (operation, summary) in &float_realizations {
                     writeln!(process_evidence, "float-realization {operation}: {summary}").unwrap();
                 }

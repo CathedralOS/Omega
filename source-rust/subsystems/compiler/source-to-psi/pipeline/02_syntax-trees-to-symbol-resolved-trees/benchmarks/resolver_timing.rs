@@ -4,8 +4,8 @@ mod frontend;
 
 use diagnostics::Diagnostic;
 use source_compiler::test_support::resolution::{
-    DeferredResolvedFrontier, ExtensionRequest, ResolutionRequest, resolve, resolve_deferred,
-    resolve_deferred_extension,
+    DeferredResolvedFrontier, ExtensionRequest, ResolutionRequest, resolve,
+    test_support::resolve_complete,
 };
 use source_compiler::representations::source_inputs::SourceMap;
 use symbol_resolved_trees::source_resolved::SymbolResolvedTrees;
@@ -214,17 +214,17 @@ fn measure() -> Result<(), String> {
         "full" => time(
             repeats,
             || Ok(pkg.request()),
-            resolve,
+            resolve_complete,
             |trees| Ok(fingerprint(&trees, std::iter::empty())),
         ),
         "deferred" => time(
             repeats,
             || Ok(pkg.request()),
-            resolve_deferred,
+            resolve,
             |f| Ok(frontier_fingerprint(&f)),
         ),
         "body" => {
-            let frontier = result(resolve_deferred(pkg.request()))?;
+            let frontier = result(resolve(pkg.request()))?;
             let main = frontier
                 .pending_machines()
                 .find(|id| frontier.trees().symbols.name(*id) == "main")
@@ -245,7 +245,7 @@ fn measure() -> Result<(), String> {
             )
         }
         "extension" => {
-            let base = result(resolve_deferred(pkg.request()))?.shared_trees();
+            let base = result(resolve(pkg.request()))?.shared_trees();
             let mut sources = pkg.sources.as_ref().clone();
             let text = "machine generated() { main(); }";
             let id = sources
@@ -267,7 +267,7 @@ fn measure() -> Result<(), String> {
                         top_level_bindings: Vec::new(),
                     })
                 },
-                resolve_deferred_extension,
+                resolve,
                 |ext| {
                     // The public join consumes the extension. Inspection happens after timing.
                     let (_, frontier) = result(

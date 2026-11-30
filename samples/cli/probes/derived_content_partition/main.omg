@@ -4,6 +4,7 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
 
 data Region [linear] dropped by drop_region { start: u64; end: u64; }
 machine drop_region(region: @mutable Region) {}
@@ -30,8 +31,8 @@ machine main() crashes Trap {
     let correct: bool = pieces.left.start == 10 && pieces.left.end == 30
         && pieces.right.start == 30 && pieces.right.end == 90;
     let { left, right } = pieces;
-    drop(left);
-    drop(right);
+    |drop|::drop(left);
+    |drop|::drop(right);
     transition correct { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

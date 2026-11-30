@@ -2,8 +2,8 @@
 //! module. A direct primitive does not require an unrelated selected provider
 //! just to recover that contract's nominal result and progress information.
 
-use language_core::sealed_intrinsics::HostedOperation;
 use build_providers::plans::{ServiceMethod, ServiceSchema, ServiceSurface};
+use language_core::sealed_intrinsics::HostedOperation;
 use semantic_vocabulary::BoundaryMachineId;
 use service_surface::ServiceReceiverApplication;
 use terminal_psi::{CheckedBoundaryExecution, TerminalModule};
@@ -61,7 +61,8 @@ pub fn hosted_requirement_schema(
         .owning_service
         .ok_or("hosted schema lost its declaring service")?;
     let owner_declaration = module
-        .interfaces.services
+        .interfaces
+        .services
         .iter()
         .find(|service| service.id == owner_service)
         .ok_or("hosted schema lost its declaring service")?;
@@ -103,7 +104,8 @@ fn requirement_schema(
     let text = |identity| text(module, identity);
     let service_name = |id| {
         let service = module
-            .interfaces.services
+            .interfaces
+            .services
             .iter()
             .find(|service| service.id == id)
             .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
@@ -143,7 +145,8 @@ fn requirement_schema(
         Ok::<_, String>(names)
     };
     let envelope = module
-        .execution.callables
+        .execution
+        .callables
         .boundary_envelope(boundary.id)
         .ok_or("primitive schema lost its checked invocation contract")?;
     let mut synchronous_invocations = envelope

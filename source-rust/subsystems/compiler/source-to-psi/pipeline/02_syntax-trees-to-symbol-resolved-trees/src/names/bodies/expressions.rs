@@ -5,7 +5,7 @@
 */
 
 /// Resolution may visit an arm again after it has added a membership test.
-pub(in crate::resolution::names) fn leading_domain_membership(
+pub(in crate::names) fn leading_domain_membership(
     table: &crate::source_resolved::expression::ExpressionTable,
     mut condition: crate::source_resolved::expression::ExpressionHandle,
     domain: symbols::SymbolHandle,
@@ -26,12 +26,12 @@ pub(in crate::resolution::names) fn leading_domain_membership(
 mod references;
 mod traversal;
 
-pub(in crate::resolution::names) use references::{
+pub(in crate::names) use references::{
     NameRole, assign_member_symbol, assign_membership_symbol, assign_name_symbol,
     assign_struct_literal_symbols, lexical_value_head, normalize_qualified_case_value,
     retain_unresolved_call, unresolved_call_name,
 };
-pub(in crate::resolution::names) use traversal::{
+pub(in crate::names) use traversal::{
     assign_expression_span_symbols, assign_expression_table_symbols,
     assign_expression_with_declaration_references, assign_pattern_head_symbols,
     assign_statement_expression_symbols, assign_static_arguments_type_symbols,

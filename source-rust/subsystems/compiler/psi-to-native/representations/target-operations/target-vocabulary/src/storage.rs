@@ -181,4 +181,7 @@ pub enum ScalarParameterLocation {
     IncomingStack {
         byte_offset: u32, // Byte offset in the ABI's incoming stack-argument area, excluding return-address bias.
     },
+    /// Multiword fixed integer (`65..=4096` bits) placed across multiple
+    /// registers, stack words, or an indirect pointer in `CallPlan`.
+    Multiword,
 }

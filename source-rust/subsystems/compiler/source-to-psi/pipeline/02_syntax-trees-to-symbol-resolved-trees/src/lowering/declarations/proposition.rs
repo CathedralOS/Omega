@@ -3,10 +3,10 @@
     transparent bodies.
 */
 
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::state::lower_state_parameters;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::state::lower_state_parameters;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::data::DataProperties;
 use crate::source_resolved::proposition::{
     PropositionBinder, PropositionBinderKind, PropositionBody, PropositionDefinition,
@@ -39,7 +39,7 @@ pub(crate) fn lower_proposition_definition(
 
     Ok(PropositionDefinition {
         symbol: SymbolHandle::invalid(),
-        name: crate::resolution::lowering::name::lower_name(syntax_trees, &proposition.name),
+        name: crate::lowering::name::lower_name(syntax_trees, &proposition.name),
         is_public: proposition.is_public,
         binders,
         parameters,
@@ -94,7 +94,7 @@ fn lower_proposition_binders(
         };
         lowered.push(PropositionBinder {
             symbol: SymbolHandle::invalid(),
-            name: crate::resolution::lowering::name::lower_name(syntax_trees, &binder.name),
+            name: crate::lowering::name::lower_name(syntax_trees, &binder.name),
             kind,
             bounds: DataProperties {
                 multiplicity: binder.bounds.multiplicity,

@@ -19,6 +19,10 @@ impl EncodedIntegerTypes {
         Ok(())
     }
 
+    pub fn merge(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
     /// A raw input must name a descriptor this module actually retains.
     /// Independently constructed native constants use the core closed types.
     pub fn integer(&self, integer: IntegerType) -> Result<ClosedIntegerType, CodecError> {

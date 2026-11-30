@@ -1,0 +1,860 @@
+pub(crate) mod component_binding;
+pub(crate) mod component_return;
+
+pub(crate) use component_binding::ComponentBindings;
+pub use component_binding::TerminalComponentBinding;
+pub(crate) use component_return::ComponentOwnedReturn;
+
+mod errors;
+pub use errors::{TerminalBindingRejection, TerminalInstanceCloseError, TerminalInstanceError};
+pub(crate) mod discard;
+pub use discard::{TerminalDiscardStatus, TerminalOutstandingCustody};
+pub(crate) mod storage_observation;
+pub use storage_observation::{
+    TerminalObservationRoot, TerminalStorageObservationError, TerminalStorageObservationValue,
+};
+
+use semantic_vocabulary::BoundaryMachineId;
+use terminal_work::ExecutionMeter;
+
+use crate::boundary::effects::byte_buffers::TerminalBoundaryByteBuffer;
+use crate::boundary::effects::results::TerminalEffectResult;
+use crate::boundary::effects::storage_inputs::TerminalBoundaryStorageBuffer;
+use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalEffectRejection};
+use crate::boundary::errors::TerminalInterpretError;
+use crate::boundary::results::TerminalExecutionStatus;
+use crate::boundary::values::TerminalScalarValue;
+use crate::embedding::adapters::TerminalImportAdapter;
+use crate::embedding::program::TerminalProgram;
+use crate::engine::execution::TerminalExecution;
+
+pub(crate) struct SimulatedProcessDomain;
+
+pub struct TerminalProcessExitAdmission {
+    program: terminal_psi::TerminalPsiIdentity,
+    domain: std::sync::Arc<SimulatedProcessDomain>,
+    demand: crate::engine::capabilities::TerminalExternalCompletionDemand,
+}
+
+impl TerminalProcessExitAdmission {
+    pub fn admit_isolated_simulated_domain(
+        instance: &TerminalInstance<'_, '_>,
+        boundary: BoundaryMachineId,
+    ) -> Result<Self, TerminalBindingRejection> {
+        if instance.closed {
+            return Err(TerminalBindingRejection::InstanceClosed);
+        }
+        let execution = instance
+            .execution
+            .as_ref()
+            .ok_or(TerminalBindingRejection::InstanceClosed)?;
+        if !execution.access_view_occurrences.is_empty()
+            || execution
+                .call_stack
+                .values()
+                .any(|frame| !frame.access_view_occurrences.is_empty())
+        {
+            return Err(TerminalBindingRejection::DomainDeathCrossingAdmissionMissing { boundary });
+        }
+        let demand = execution
+            .external_demands
+            .iter()
+            .find(|demand| demand.boundary == boundary)
+            .copied()
+            .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
+        match demand.kind {
+            semantic_vocabulary::ExternalCompletionKind::ProcessExit => {}
+        }
+        Ok(Self {
+            program: instance.program.terminal_psi(),
+            domain: std::sync::Arc::clone(&instance.process_domain),
+            demand,
+        })
+    }
+
+    pub(crate) fn answers(
+        &self,
+        program: terminal_psi::TerminalPsiIdentity,
+        domain: Option<&std::sync::Arc<SimulatedProcessDomain>>,
+        demand: crate::engine::capabilities::TerminalExternalCompletionDemand,
+    ) -> bool {
+        self.program == program
+            && self.demand == demand
+            && domain.is_some_and(|domain| std::sync::Arc::ptr_eq(domain, &self.domain))
+    }
+}
+
+struct TerminalImportBinding<'host> {
+    adapter: Box<dyn TerminalImportAdapter + 'host>,
+}
+
+pub struct TerminalInstance<'host, 'artifact> {
+    program: TerminalProgram<'artifact>,
+    entry: semantic_vocabulary::MachineId,
+    process_domain: std::sync::Arc<SimulatedProcessDomain>,
+    execution: Option<TerminalExecution<'artifact>>,
+    required_imports: Vec<BoundaryMachineId>,
+    bindings: BoundarySlots<TerminalImportBinding<'host>>,
+    storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
+    components: ComponentBindings<'host, 'artifact>,
+    checked_progress: Option<psi_provider_selections::ProgressScope>,
+    invoked: bool,
+    closed: bool,
+    discard: Option<discard::DiscardCustody>,
+}
+
+impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
+    pub(crate) fn new(
+        program: TerminalProgram<'artifact>,
+        mut execution: TerminalExecution<'artifact>,
+        required_imports: Vec<BoundaryMachineId>,
+    ) -> Self {
+        let process_domain = std::sync::Arc::new(SimulatedProcessDomain);
+        execution.process_domain = Some(std::sync::Arc::clone(&process_domain));
+        Self {
+            program,
+            entry: execution.current_machine,
+            process_domain,
+            execution: Some(execution),
+            required_imports,
+            bindings: BoundarySlots::new(),
+            storage_resolver: None,
+            components: BoundarySlots::new(),
+            checked_progress: None,
+            invoked: false,
+            closed: false,
+            discard: None,
+        }
+    }
+
+    pub fn program(&self) -> &TerminalProgram<'artifact> {
+        &self.program
+    }
+
+    pub(super) fn install_compiler_observations(
+        &mut self,
+        issued: Option<Box<crate::layout_target::IssuedLayoutTarget>>,
+        calls: &[crate::TerminalCallObservation],
+    ) -> Result<(), TerminalInterpretError> {
+        if !calls.is_empty() && !self.required_imports.is_empty() {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "compiler call observation requires an invocation without host imports",
+            ));
+        }
+        let execution =
+            self.execution
+                .as_mut()
+                .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "compiler observations require an unopened invocation",
+                ))?;
+        execution.select_call_observations(calls)?;
+        execution.issued_layout_target = issued;
+        Ok(())
+    }
+
+    pub fn take_call_observations(&mut self) -> Vec<crate::ObservedTerminalCall> {
+        self.execution
+            .as_mut()
+            .and_then(|execution| execution.call_observations.as_mut())
+            .filter(|observations| observations.complete)
+            .map(|observations| std::mem::take(&mut observations.records))
+            .unwrap_or_default()
+    }
+
+    pub fn bind_storage_resolver(
+        &mut self,
+        resolver: std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>,
+    ) -> Result<(), String> {
+        if self.invoked || self.closed || self.storage_resolver.is_some() {
+            return Err("provider storage resolver is already frozen or instance is closed".into());
+        }
+        self.storage_resolver = Some(resolver);
+        Ok(())
+    }
+
+    pub fn import(
+        &self,
+        slot: BoundaryMachineId,
+    ) -> Option<&terminal_psi::BoundaryMachineDeclaration> {
+        if self.closed || !self.required_imports.contains(&slot) {
+            return None;
+        }
+        self.program.program.boundary_machines().get(&slot)
+    }
+
+    pub fn bind_import(
+        &mut self,
+        slot: BoundaryMachineId,
+        adapter: impl TerminalImportAdapter + 'host,
+    ) -> Result<(), TerminalBindingRejection> {
+        if self.closed || self.discard.is_some() {
+            return Err(TerminalBindingRejection::InstanceClosed);
+        }
+        if self
+            .program
+            .program
+            .boundary_machines()
+            .get(&slot)
+            .is_some_and(|declaration| {
+                matches!(
+                    declaration.completion,
+                    terminal_psi::BoundaryCompletion::External(_)
+                )
+            })
+        {
+            return Err(
+                TerminalBindingRejection::ExternalCompletionRequiresDomainAdmission {
+                    boundary: slot,
+                },
+            );
+        }
+        if self.execution.as_ref().is_some_and(|execution| {
+            matches!(
+                execution.boundary_supplies.get(&slot),
+                Some(
+                    crate::boundary::effects::AdmittedBoundarySupply::ComponentProvider { .. }
+                        | crate::boundary::effects::AdmittedBoundarySupply::DeferredComponent
+                )
+            )
+        }) {
+            return Err(TerminalBindingRejection::ProviderRealized { boundary: slot });
+        }
+        let Some(declaration) = self.import(slot) else {
+            return if self.execution.as_ref().is_some_and(|execution| {
+            matches!(
+                execution.boundary_supplies.get(&slot),
+                Some(
+                    crate::boundary::effects::AdmittedBoundarySupply::CheckedProvider(_)
+                        | crate::boundary::effects::AdmittedBoundarySupply::ComponentProvider { .. }
+                )
+            )
+        }) {
+            Err(TerminalBindingRejection::ProviderRealized { boundary: slot })
+        } else if self.program.program.boundary_machines().contains_key(&slot) {
+            Err(TerminalBindingRejection::NotRequiredImport { boundary: slot })
+        } else {
+            Err(TerminalBindingRejection::UnknownImport { boundary: slot })
+        };
+        };
+        if self.bindings.contains_key(&slot) {
+            return Err(TerminalBindingRejection::DuplicateBinding { boundary: slot });
+        }
+        let signature = crate::embedding::adapters::TerminalImportSignature::from(declaration);
+        if adapter.implemented_signature() != signature {
+            return Err(TerminalBindingRejection::SignatureMismatch { boundary: slot });
+        }
+        if !adapter.serves_contained_execution() && self.program.is_contained() {
+            return Err(TerminalBindingRejection::UncontainedAdapter { boundary: slot });
+        }
+        self.bindings.insert(
+            slot,
+            TerminalImportBinding {
+                adapter: Box::new(adapter),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn bind_component(
+        &mut self,
+        binding: TerminalComponentBinding<'host, 'artifact>,
+    ) -> Result<(), String> {
+        let selected = binding.selected();
+        let boundary = selected.receiving_boundary();
+        if self.program.is_contained() {
+            return Err(
+                "a guest admitted without producer trust takes no component bindings".into(),
+            );
+        }
+        if self.closed
+            || selected.receiver() != self.program.execution_identity()
+            || !self.required_imports.contains(&boundary)
+            || self.bindings.contains_key(&boundary)
+            || self.components.contains_key(&boundary)
+        {
+            return Err(
+                "component binding names another, inactive or already bound receiver slot".into(),
+            );
+        }
+        let expected = crate::boundary::effects::AdmittedBoundarySupply::ComponentProvider {
+            provider: selected.provider(),
+            provider_boundary: selected.provider_boundary(),
+            candidate: selected.candidate(),
+        };
+        let execution = self
+            .execution
+            .as_mut()
+            .ok_or("component receiver is closed")?;
+        let deferred = execution.boundary_supplies.get(&boundary)
+            == Some(&crate::boundary::effects::AdmittedBoundarySupply::DeferredComponent);
+        if self.invoked
+            && (!deferred
+                || !execution
+                    .awaiting_effect
+                    .as_ref()
+                    .is_some_and(|pending| pending.park.is_some())
+                || execution.failure.is_some())
+        {
+            return Err(
+                "component installation requires its reserved slot and a checked readiness pause"
+                    .into(),
+            );
+        }
+        if !deferred && execution.boundary_supplies.get(&boundary) != Some(&expected) {
+            return Err(
+                "component binding differs from the receiver's exact admitted supply".into(),
+            );
+        }
+        binding.require_ready()?;
+        execution.boundary_supplies.insert(boundary, expected);
+        self.components.insert(boundary, binding);
+        self.checked_progress = None;
+        Ok(())
+    }
+
+    pub fn bind_external_completion(
+        &mut self,
+        boundary: BoundaryMachineId,
+        admission: TerminalProcessExitAdmission,
+    ) -> Result<(), TerminalBindingRejection> {
+        if self.closed {
+            return Err(TerminalBindingRejection::InstanceClosed);
+        }
+        let execution = self
+            .execution
+            .as_mut()
+            .ok_or(TerminalBindingRejection::InstanceClosed)?;
+        let demand = execution
+            .external_demands
+            .iter()
+            .find(|demand| demand.boundary == boundary)
+            .copied()
+            .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
+        if !admission.answers(
+            self.program.terminal_psi(),
+            Some(&self.process_domain),
+            demand,
+        ) {
+            return Err(TerminalBindingRejection::ExternalCompletionDomainMismatch { boundary });
+        }
+        if execution.external_bindings.contains_key(&boundary) {
+            return Err(TerminalBindingRejection::DuplicateBinding { boundary });
+        }
+        execution.external_bindings.insert(boundary, admission);
+        Ok(())
+    }
+
+    pub fn unbound_external_completions(
+        &self,
+    ) -> impl Iterator<Item = crate::engine::capabilities::TerminalExternalCompletionDemand> + '_
+    {
+        self.execution.iter().flat_map(|execution| {
+            execution
+                .external_demands
+                .iter()
+                .copied()
+                .filter(|demand| !execution.external_bindings.contains_key(&demand.boundary))
+        })
+    }
+
+    pub fn external_completion(
+        &self,
+    ) -> Option<&crate::boundary::results::TerminalExternalCompletion> {
+        self.execution
+            .as_ref()
+            .and_then(|execution| execution.external_completion.as_ref())
+    }
+
+    pub fn established_erased_fields(
+        &self,
+    ) -> &[crate::boundary::structural_inputs::TerminalEstablishedErasedField] {
+        self.execution.as_ref().map_or(&[], |execution| {
+            execution.established_erased_fields.as_slice()
+        })
+    }
+
+    pub fn unbound_imports(&self) -> impl Iterator<Item = BoundaryMachineId> + '_ {
+        let closed = self.closed;
+        self.required_imports.iter().copied().filter(move |slot| {
+            !closed && !self.bindings.contains_key(slot) && !self.components.contains_key(slot)
+        })
+    }
+
+    /// Active calls, from the immediate caller out to the entry. A no-return
+    /// call keeps its edge; cleanup has no authored call operation.
+    pub fn caller_sites(
+        &self,
+    ) -> impl Iterator<Item = (semantic_vocabulary::MachineId, terminal_psi::CallSite)> + '_ {
+        use crate::engine::execution::SuspendedCallResult;
+        use terminal_psi::CallSite;
+
+        self.execution.iter().flat_map(|frame| {
+            frame.call_stack.callers().filter_map(|caller| {
+                let site = match caller.result {
+                    SuspendedCallResult::NoNormal { edge, .. }
+                    | SuspendedCallResult::ExternalCompletion { edge, .. } => CallSite::Edge(edge),
+                    SuspendedCallResult::OwnedCleanups { .. } => return None,
+                    SuspendedCallResult::Scalar(_)
+                    | SuspendedCallResult::Unit
+                    | SuspendedCallResult::Structural { .. } => {
+                        let index = caller.next_operation.checked_sub(1)?;
+                        let operation = self
+                            .program
+                            .module()
+                            .machine(caller.current_machine)?
+                            .block(&caller.current)?
+                            .operations
+                            .get(index)?;
+                        operation.declared_invocation()?;
+                        CallSite::Operation(operation.id)
+                    }
+                };
+                Some((caller.current_machine, site))
+            })
+        })
+    }
+
+    pub fn invoke(
+        &mut self,
+        meter: &mut dyn ExecutionMeter,
+    ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
+        self.invoke_in_scope(meter, psi_provider_selections::ProgressScope::Executable)
+    }
+
+    /// Poll the admitted provider only if this exact visit is still parked.
+    /// A stale notification leaves both the instance and the meter alone.
+    /// A matching notification does not itself mean the provider is ready.
+    pub fn recheck_suspension(
+        &mut self,
+        suspension: &crate::TerminalSuspension,
+        meter: &mut dyn ExecutionMeter,
+    ) -> Result<Option<TerminalExecutionStatus>, TerminalInstanceError> {
+        if self.is_parked_at(suspension) {
+            self.invoke(meter).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn is_parked_at(&self, suspension: &crate::TerminalSuspension) -> bool {
+        // A component call forwards the child's wait. Follow only the
+        // instruction actually stopped on; unrelated bindings cannot answer it.
+        let mut current = self;
+        loop {
+            let Some(execution) = current.execution.as_ref() else {
+                return false;
+            };
+            if current.closed || current.discard.is_some() || execution.failure.is_some() {
+                return false;
+            }
+            if let Some(call) = execution.awaiting_effect.as_ref() {
+                return call.park == Some(suspension.occurrence) && call.site == suspension.site;
+            }
+            let op = execution
+                .program
+                .machines()
+                .get(&execution.current_machine)
+                .and_then(|machine| machine.block(&execution.current))
+                .and_then(|block| block.operations.get(execution.next_operation));
+            let Some(op) = op else { return false };
+            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &op.kind else {
+                return false;
+            };
+            let Some(child) = current
+                .components
+                .get(boundary)
+                .and_then(|binding| binding.active_instance(op.id))
+            else {
+                return false;
+            };
+            current = child;
+        }
+    }
+
+    fn invoke_in_scope(
+        &mut self,
+        meter: &mut dyn ExecutionMeter,
+        scope: psi_provider_selections::ProgressScope,
+    ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
+        if self.closed {
+            return Err(TerminalInstanceError::Closed);
+        }
+        if self.discard.is_some() {
+            return Err(TerminalInstanceError::Discarded);
+        }
+        let missing = self
+            .unbound_imports()
+            .filter(|boundary| {
+                self.execution
+                    .as_ref()
+                    .and_then(|execution| execution.boundary_supplies.get(boundary))
+                    != Some(&crate::boundary::effects::AdmittedBoundarySupply::DeferredComponent)
+            })
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(TerminalInstanceError::UnboundImports { missing });
+        }
+        let missing = self.unbound_external_completions().collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(TerminalInstanceError::UnboundExternalCompletions { missing });
+        }
+        let execution = self
+            .execution
+            .as_mut()
+            .ok_or(TerminalInstanceError::Closed)?;
+        if self.checked_progress != Some(scope) {
+            if let Some(failure) = self
+                .program
+                .invocation_progress_failure(
+                    execution,
+                    self.entry,
+                    scope,
+                    self.components
+                        .values()
+                        .map(TerminalComponentBinding::selected),
+                )
+                .map_err(TerminalInstanceError::Execution)?
+            {
+                return Err(TerminalInstanceError::Synchronization(failure));
+            }
+            self.checked_progress = Some(scope);
+        }
+        self.invoked = true;
+        let status = execution
+            .resume_with_components(
+                meter,
+                &mut ImportDispatch {
+                    bindings: &mut self.bindings,
+                    storage_resolver: self.storage_resolver.as_deref(),
+                },
+                &mut self.components,
+            )
+            .map_err(TerminalInstanceError::Execution);
+        if let Some(observations) = execution.call_observations.as_mut() {
+            match &status {
+                Ok(TerminalExecutionStatus::Complete(_)) => {
+                    observations
+                        .finish(execution.account.as_ref())
+                        .map_err(TerminalInstanceError::Execution)?;
+                }
+                Ok(TerminalExecutionStatus::SponsorExhausted(_)) => {}
+                _ => execution.call_observations = None,
+            }
+        }
+        status
+    }
+
+    pub fn observe_private_entry_ram(&self) -> Result<Vec<(u32, Vec<u8>)>, TerminalInstanceError> {
+        self.execution
+            .as_ref()
+            .ok_or(TerminalInstanceError::Closed)?
+            .observe_private_entry_ram()
+            .map_err(TerminalInstanceError::Execution)
+    }
+
+    pub fn bind_provider_storage(
+        &mut self,
+        input: crate::TerminalProviderStorageInput,
+    ) -> Result<(), crate::TerminalProviderStorageRejection> {
+        match self.execution.as_mut() {
+            Some(execution) => execution.bind_provider_storage(input),
+            None => Err(crate::TerminalProviderStorageRejection {
+                input,
+                reason: "provider storage cannot bind a closed instance".into(),
+            }),
+        }
+    }
+
+    pub fn take_returned_provider_storage(
+        &mut self,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> Result<crate::TerminalReturnedProviderStorage, String> {
+        self.execution
+            .as_mut()
+            .ok_or("provider storage cannot return from a closed instance")?
+            .take_returned_provider_storage(path)
+    }
+
+    pub fn active_component_invocation_count(&self) -> usize {
+        self.components
+            .values()
+            .filter(|binding| binding.has_pending_invocation())
+            .count()
+    }
+
+    pub fn effects(&self) -> &[TerminalEffect] {
+        self.execution
+            .as_ref()
+            .map(|execution| execution.effects())
+            .unwrap_or(&[])
+    }
+
+    pub fn result(&self) -> Option<&crate::boundary::results::TerminalExecutionResult> {
+        self.execution
+            .as_ref()
+            .and_then(|execution| execution.result())
+    }
+
+    pub fn processor_state(&self) -> Option<&crate::TerminalProcessorStateEnvironment> {
+        self.execution
+            .as_ref()
+            .and_then(|execution| execution.processor_state())
+    }
+
+    pub fn x86_flags(&self) -> Option<crate::TerminalX86FlagsEnvironment> {
+        self.execution
+            .as_ref()
+            .and_then(|execution| execution.x86_flags())
+    }
+
+    pub fn observed_entry_result(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        result: semantic_vocabulary::ValueId,
+    ) -> Result<crate::TerminalScalarValue, TerminalInstanceError> {
+        self.execution
+            .as_ref()
+            .ok_or(TerminalInstanceError::Closed)?
+            .observed_entry_result(machine, result)
+            .map_err(TerminalInstanceError::Execution)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.execution
+            .as_ref()
+            .is_none_or(|execution| execution.is_finished())
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Close a settled instance. A discarded instance closes once every
+    /// outstanding provider operation has settled; until then it is `Busy`
+    /// and keeps custody of the operation and the storage it holds.
+    pub fn close(&mut self) -> Result<(), TerminalInstanceCloseError> {
+        if self.closed {
+            return Ok(());
+        }
+        if self.discard.is_some() {
+            if self.discard() != TerminalDiscardStatus::Settled {
+                return Err(TerminalInstanceCloseError::Busy);
+            }
+            self.discard = None;
+        } else if self.invoked
+            && self
+                .execution
+                .as_ref()
+                .is_some_and(|execution| !execution.is_finished())
+        {
+            return Err(TerminalInstanceCloseError::Busy);
+        }
+        self.execution = None;
+        self.bindings.clear();
+        self.components.clear();
+        self.closed = true;
+        Ok(())
+    }
+}
+
+struct ImportDispatch<'a, 'host> {
+    bindings: &'a mut BoundarySlots<TerminalImportBinding<'host>>,
+    storage_resolver: Option<&'a (dyn crate::TerminalProviderStorageResolver + 'host)>,
+}
+
+impl<'a, 'host> ImportDispatch<'a, 'host> {
+    fn adapter_at(
+        &mut self,
+        boundary: BoundaryMachineId,
+    ) -> Result<&mut (dyn TerminalImportAdapter + 'host), TerminalEffectRejection> {
+        Ok(&mut *self
+            .bindings
+            .get_mut(&boundary)
+            .ok_or_else(|| {
+                TerminalEffectRejection::new("boundary call reached an unbound import slot")
+            })?
+            .adapter)
+    }
+
+    fn adapter_for(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<&mut (dyn TerminalImportAdapter + 'host), TerminalEffectRejection> {
+        match effect {
+            TerminalEffect::BoundaryCall { site, .. } => self.adapter_at(site.boundary),
+            TerminalEffect::ComponentCall { .. } => Err(TerminalEffectRejection::new(
+                "a component completion receipt is not a host effect request",
+            )),
+            TerminalEffect::MemoryFence { .. } => Err(TerminalEffectRejection::new(
+                "completed ordering observations are not host effect requests",
+            )),
+            TerminalEffect::PortWrite { .. } => Err(TerminalEffectRejection::new(
+                "port output requires an admitted target-environment provider",
+            )),
+        }
+    }
+}
+
+impl TerminalEffectHandler for ImportDispatch<'_, '_> {
+    fn resolve_provider_storage(
+        &mut self,
+        request: &crate::TerminalProviderStorageRequest,
+    ) -> Result<Option<crate::TerminalProviderStorageSupply>, TerminalEffectRejection> {
+        match self.storage_resolver {
+            Some(resolver) => resolver.resolve(request),
+            None => Ok(None),
+        }
+    }
+    fn poll_host_computation(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<bool, TerminalEffectRejection> {
+        self.adapter_for(effect)?.poll_host_computation(effect)
+    }
+
+    fn poll_effect_readiness(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<bool, TerminalEffectRejection> {
+        self.adapter_for(effect)?.poll_effect_readiness(effect)
+    }
+
+    fn request_effect_cancellation(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<crate::TerminalAbandonedEffect, TerminalEffectRejection> {
+        self.adapter_for(effect)?
+            .request_effect_cancellation(effect)
+    }
+
+    fn settle_abandoned_effect(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<crate::TerminalAbandonedEffect, TerminalEffectRejection> {
+        self.adapter_for(effect)?.settle_abandoned_effect(effect)
+    }
+
+    fn accepts_reference_results(&self, boundary: BoundaryMachineId) -> bool {
+        self.bindings
+            .get(&boundary)
+            .is_some_and(|binding| binding.adapter.accepts_reference_results(boundary))
+    }
+
+    fn storage_requirements(
+        &self,
+        boundary: BoundaryMachineId,
+        scalar_arguments: &[TerminalScalarValue],
+    ) -> crate::TerminalCallStorageRequirements<'_> {
+        self.bindings.get(&boundary).map_or_else(
+            crate::TerminalCallStorageRequirements::default,
+            |binding| {
+                binding
+                    .adapter
+                    .storage_requirements(boundary, scalar_arguments)
+            },
+        )
+    }
+
+    fn prepare_original_storage(
+        &mut self,
+        boundary: BoundaryMachineId,
+        requests: &[crate::boundary::effects::original_storage::TerminalOriginalStorageRequest],
+    ) -> Result<
+        crate::boundary::effects::original_storage::TerminalOriginalScalarBackings,
+        TerminalEffectRejection,
+    > {
+        self.bindings
+            .get_mut(&boundary)
+            .ok_or_else(|| TerminalEffectRejection::new("original storage names no bound import"))?
+            .adapter
+            .prepare_original_storage(boundary, requests)
+    }
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.adapter_for(effect)?
+            .handle_effect_with_buffers(effect, byte_buffers, storage_buffers)
+    }
+
+    fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+        self.adapter_for(effect)?.handle_effect(effect)
+    }
+
+    fn handle_effect_with_byte_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.adapter_for(effect)?
+            .handle_effect_with_byte_buffers(effect, byte_buffers)
+    }
+
+    fn handle_effect_result(
+        &mut self,
+        effect: &TerminalEffect,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.adapter_for(effect)?.handle_effect_result(effect)
+    }
+}
+
+/// Compact sorted slot table keyed by `BoundaryMachineId`.
+///
+/// An instance binds only the boundary imports required by its module, so a
+/// small sorted vector avoids per-entry BTree node allocations while
+/// preserving exact slot lookup and deterministic iteration.
+pub(crate) struct BoundarySlots<T>(Vec<(BoundaryMachineId, T)>);
+
+impl<T> Default for BoundarySlots<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> BoundarySlots<T> {
+    pub(crate) const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn contains_key(&self, key: &BoundaryMachineId) -> bool {
+        self.0.binary_search_by_key(key, |(id, _)| *id).is_ok()
+    }
+
+    pub(crate) fn get(&self, key: &BoundaryMachineId) -> Option<&T> {
+        self.0
+            .binary_search_by_key(key, |(id, _)| *id)
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &BoundaryMachineId) -> Option<&mut T> {
+        self.0
+            .binary_search_by_key(key, |(id, _)| *id)
+            .ok()
+            .map(|index| &mut self.0[index].1)
+    }
+
+    pub(crate) fn insert(&mut self, key: BoundaryMachineId, value: T) -> Option<T> {
+        match self.0.binary_search_by_key(&key, |(id, _)| *id) {
+            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
+            Err(index) => {
+                self.0.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().map(|(_, value)| value)
+    }
+
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(|(_, value)| value)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}

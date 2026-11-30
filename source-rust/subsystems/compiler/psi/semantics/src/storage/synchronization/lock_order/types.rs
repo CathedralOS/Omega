@@ -1,0 +1,256 @@
+use super::*;
+
+/// A fixed-path lock subject relative to one structural parameter of a machine.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LockSubject {
+    pub parameter: usize,
+    pub path: Vec<StructuralPathSegment>,
+}
+
+impl LockSubject {
+    pub(in crate::storage::synchronization) fn from_spin_subject(
+        subject: &super::super::spin::Subject,
+    ) -> Option<Self> {
+        let path = subject.fixed_path()?;
+        Some(Self {
+            parameter: subject.parameter,
+            path,
+        })
+    }
+
+    pub(in crate::storage::synchronization) fn to_spin_subject(
+        &self,
+    ) -> Option<super::super::spin::Subject> {
+        super::super::spin::Subject::from_fixed(self.parameter, &self.path)
+    }
+
+    pub fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if !suffix.iter().all(|seg| {
+            matches!(
+                seg,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Referent
+            )
+        }) {
+            return None;
+        }
+        let mut path = self.path.clone();
+        path.extend_from_slice(suffix);
+        Some(Self {
+            parameter: self.parameter,
+            path,
+        })
+    }
+}
+
+/// Resolved lock identity within a machine body or concurrent composition.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LockResource {
+    Formal(LockSubject),
+    Local {
+        allocation: usize,
+        path: Vec<StructuralPathSegment>,
+    },
+}
+
+impl LockResource {
+    pub fn formal(parameter: usize, path: Vec<StructuralPathSegment>) -> Self {
+        Self::Formal(LockSubject { parameter, path })
+    }
+
+    pub fn local(allocation: usize, path: Vec<StructuralPathSegment>) -> Self {
+        Self::Local { allocation, path }
+    }
+
+    pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if !suffix.iter().all(|seg| {
+            matches!(
+                seg,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::Referent
+            )
+        }) {
+            return None;
+        }
+        Some(match self {
+            Self::Formal(subject) => Self::Formal(subject.extended(suffix)?),
+            Self::Local { allocation, path } => {
+                let mut extended = path.clone();
+                extended.extend_from_slice(suffix);
+                Self::Local {
+                    allocation: *allocation,
+                    path: extended,
+                }
+            }
+        })
+    }
+
+    pub(super) fn as_formal(&self) -> Option<&LockSubject> {
+        match self {
+            Self::Formal(subject) => Some(subject),
+            Self::Local { .. } => None,
+        }
+    }
+}
+
+/// Strict lock-ordering constraint: `before` may be held while waiting to acquire `after`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockOrderEdge<R = LockSubject> {
+    pub before: R,
+    pub after: R,
+    pub machine: MachineId,
+    pub operation: OperationId,
+}
+
+/// One ordered synchronization event performed by a machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
+    /// Exclusive lock acquisition on `subject` (blocking while `while_value` matches).
+    AcquireLock {
+        subject: R,
+        while_value: SpinCondition,
+        machine: MachineId,
+        operation: OperationId,
+    },
+    /// Read-only spin-wait on `subject` while `while_value` matches.
+    /// `held_locks` records every lock that may be held in the CFG at this wait point.
+    WaitSignal {
+        subject: R,
+        while_value: SpinCondition,
+        held_locks: Vec<R>,
+        machine: MachineId,
+        operation: OperationId,
+    },
+    /// Atomic store publishing a literal `value` to `subject` (signal publish, reset, or lock release).
+    /// `guaranteed` is `true` only when every crash-free path from entry must execute this write.
+    WriteSignal {
+        subject: R,
+        value: Scalar,
+        guaranteed: bool,
+    },
+    /// Non-literal atomic store or read-modify-write (`Swap`/`CompareExchange`/`Fetch*`)
+    /// that may reset a signal back into its wait state.
+    MayResetSignal { subject: R },
+}
+
+/// Returned owned guard whose cleanup releases one or more formal locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) struct ReturnedGuardLock {
+    pub(in crate::storage::synchronization) cleanup: MachineId,
+    pub(in crate::storage::synchronization) references: Vec<ReturnedGuardReference>,
+    pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnedGuardReference {
+    pub field: Vec<StructuralPathSegment>,
+    pub source: LockSubject,
+}
+
+/// Compact, normalized lock-order summary for one machine body.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LockOrderSummary {
+    /// Formal lock subjects that this machine may wait to acquire.
+    pub acquires: Vec<LockSubject>,
+    /// Formal lock subjects that may still be held when this machine returns normally,
+    /// paired with their blocking spin condition when known.
+    pub(in crate::storage::synchronization) holds_on_return: Vec<(LockSubject, SpinCondition)>,
+    /// Formal lock subjects definitely written with a literal scalar on every normal return.
+    pub(in crate::storage::synchronization) definite_stores: Vec<(LockSubject, Scalar)>,
+    /// Strict ordering constraints `before < after` among formal lock subjects.
+    pub constraints: Vec<LockOrderEdge<LockSubject>>,
+    /// Formal lock subjects that may be held while maskable interrupts are enabled,
+    /// paired with the witnessing `(machine, operation)`.
+    pub held_while_unmasked: Vec<(LockSubject, MachineId, OperationId)>,
+    /// Whether this machine may enable maskable interrupts (directly or via callees).
+    pub enables_interrupts: bool,
+    /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
+    pub masks_on_return: bool,
+    /// If this machine returns an owned guard, the locks its cleanup releases.
+    pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
+    /// Ordered read-only signal waits and literal atomic signal publications.
+    pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
+    /// First unresolved call encountered while a lock may be held.
+    pub unknown_while_holding: Option<(MachineId, OperationId)>,
+    /// First unresolved runtime callback encountered anywhere in this machine
+    /// (even when no lock is held at the call site).
+    pub(in crate::storage::synchronization) unknown_call: Option<(MachineId, OperationId)>,
+}
+
+impl LockOrderSummary {
+    /// Whether this summary acquires, waits on, or constrains any formal lock or signal.
+    pub fn has_lock_behavior(&self) -> bool {
+        !self.acquires.is_empty()
+            || !self.holds_on_return.is_empty()
+            || !self.constraints.is_empty()
+            || !self.held_while_unmasked.is_empty()
+            || self.returned_guard.is_some()
+            || !self.protocol_events.is_empty()
+    }
+
+    pub(in crate::storage::synchronization) fn map_subjects(
+        &mut self,
+        mut translate: impl FnMut(&mut super::super::spin::Subject) -> Option<()>,
+    ) -> Option<()> {
+        let mut map_one = |subject: &mut LockSubject| -> Option<()> {
+            let mut spin_subject = subject.to_spin_subject()?;
+            translate(&mut spin_subject)?;
+            *subject = LockSubject::from_spin_subject(&spin_subject)?;
+            Some(())
+        };
+        for subject in &mut self.acquires {
+            map_one(subject)?;
+        }
+        self.acquires.sort();
+        self.acquires.dedup();
+
+        for (subject, _) in &mut self.holds_on_return {
+            map_one(subject)?;
+        }
+        self.holds_on_return.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (subject, _) in &mut self.definite_stores {
+            map_one(subject)?;
+        }
+        self.definite_stores.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for edge in &mut self.constraints {
+            map_one(&mut edge.before)?;
+            map_one(&mut edge.after)?;
+        }
+        dedup_edges(&mut self.constraints);
+
+        for (subject, _, _) in &mut self.held_while_unmasked {
+            map_one(subject)?;
+        }
+        dedup_unmasked(&mut self.held_while_unmasked);
+
+        if let Some(guard) = &mut self.returned_guard {
+            for (subject, _) in &mut guard.cleanup_stores {
+                map_one(subject)?;
+            }
+            guard.cleanup_stores.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+
+        for event in &mut self.protocol_events {
+            match event {
+                ProtocolEvent::AcquireLock { subject, .. }
+                | ProtocolEvent::WriteSignal { subject, .. }
+                | ProtocolEvent::MayResetSignal { subject } => map_one(subject)?,
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    held_locks,
+                    ..
+                } => {
+                    map_one(subject)?;
+                    for lock in held_locks {
+                        map_one(lock)?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}

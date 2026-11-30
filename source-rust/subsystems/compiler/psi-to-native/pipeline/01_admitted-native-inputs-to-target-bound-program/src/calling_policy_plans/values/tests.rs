@@ -80,31 +80,34 @@ fn machine() -> TerminalMachine {
 fn echo_record() -> terminal_codec::CanonicalTerminalArtifact {
     let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
     let mut labels = terminal_psi::TerminalIdentityTableBuilder::default();
-    module.types.structural_types.push(StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id: type_id(),
-        identity: labels.intern("PolicySignature"),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        requires: Vec::new(),
-        shape: StructuralTypeShape::Record {
-            fields: vec![StructuralFieldDeclaration {
-                declaration_identity: Default::default(),
-                inline_carrier: None,
-                id: StructuralFieldId::new(1).unwrap(),
-                identity: labels.intern("available"),
-                relevance: Default::default(),
-                field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
-                storage: None,
-            }],
-            storage: StructuralRecordStorage::Packed,
-        },
-    });
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: type_id(),
+            identity: labels.intern("PolicySignature"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: labels.intern("available"),
+                    relevance: Default::default(),
+                    field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        });
     module.machines.push(machine());
     module.identities = labels.build();
     let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();

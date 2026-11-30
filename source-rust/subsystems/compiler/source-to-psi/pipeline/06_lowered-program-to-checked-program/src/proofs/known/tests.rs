@@ -404,7 +404,7 @@ fn application_transport_keeps_the_available_equation_prefix_and_carrier() {
         ScalarTerm::Boolean(true),
     );
     let facts = [Fact {
-        conjunction_proof: OnceCell::new(),
+        cached_proof: Arc::new(OnceLock::new()),
         proposition: Cow::Borrowed(&proposition),
         origin: Origin::Assumption(0),
         axiom: None,
@@ -474,7 +474,11 @@ fn branch_preparations_borrow_the_authored_disjunctions_and_nested_conjuncts() {
         &values,
         Some(&mut root),
     );
-    let mut branch = BranchPreparation::new(Some((&parent.facts, &root.prepared)));
+    let mut branch = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
     let selected = Proposition::Truth;
     let child = Known::prepare(
         &context,
@@ -590,4 +594,250 @@ fn symmetric_value_equalities_do_not_cycle_definitions() {
         "symmetric equalities `a == b` and `b == a` must not cycle `definitions` and block normalization of `cond == true`"
     );
     check_all(&known, &context, &assumptions, &axioms);
+}
+
+#[test]
+fn chained_transport_facts_share_arc_nodes_in_linear_work() {
+    let depth = 24usize;
+    let value_count = (depth + 1) * 2;
+    let cond_count = depth * 2;
+    let mut rows = Vec::with_capacity(value_count + cond_count);
+    let mut context_types = Vec::with_capacity(value_count + cond_count);
+    let value_ids: Vec<ValueId> = (1..=(value_count as u64))
+        .map(|id| ValueId::new(id).unwrap())
+        .collect();
+    let cond_ids: Vec<ValueId> = ((value_count as u64 + 1)..=((value_count + cond_count) as u64))
+        .map(|id| ValueId::new(id).unwrap())
+        .collect();
+    for (pos, &id) in value_ids.iter().chain(cond_ids.iter()).enumerate() {
+        rows.push((
+            id,
+            ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter {
+                    position: pos as u32,
+                },
+                rigid: None,
+            },
+        ));
+        context_types.push((id, ScalarType::Boolean));
+    }
+    let values = IdTable::from_rows(rows).unwrap();
+    let context = PropositionContext::from_value_types(context_types).unwrap();
+    let a = |i: usize| ScalarTerm::value(value_ids[i * 2], ScalarType::Boolean);
+    let b = |i: usize| ScalarTerm::value(value_ids[i * 2 + 1], ScalarType::Boolean);
+    let cond_a = |i: usize| ScalarTerm::value(cond_ids[i * 2], ScalarType::Boolean);
+    let cond_b = |i: usize| ScalarTerm::value(cond_ids[i * 2 + 1], ScalarType::Boolean);
+    let yes = ScalarTerm::Boolean(true);
+    // Diamond transport chain: `cond_a_k == (a_{k+1} == (a_k == b_k))` and
+    // `cond_b_k == (b_{k+1} == (a_k == b_k))` with `cond_*_k == true` down to
+    // `a_0 == true, b_0 == true`. Each derived `a_{k+1} == true` and
+    // `b_{k+1} == true` transports through both `a_k == true` and `b_k == true`
+    // (2^24 unshared paths).
+    let mut assumptions = Vec::with_capacity(2 + cond_count);
+    let mut axioms = Vec::with_capacity(cond_count);
+    assumptions.push(Proposition::Equal(a(0), yes.clone()));
+    assumptions.push(Proposition::Equal(b(0), yes.clone()));
+    for k in 0..depth {
+        let eq_prev = ScalarTerm::BooleanEqual {
+            left: Box::new(a(k)),
+            right: Box::new(b(k)),
+        };
+        axioms.push(Proposition::Equal(
+            cond_a(k),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(a(k + 1)),
+                right: Box::new(eq_prev.clone()),
+            },
+        ));
+        axioms.push(Proposition::Equal(
+            cond_b(k),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(b(k + 1)),
+                right: Box::new(eq_prev),
+            },
+        ));
+        assumptions.push(Proposition::Equal(cond_a(k), yes.clone()));
+        assumptions.push(Proposition::Equal(cond_b(k), yes.clone()));
+    }
+    let known = Known::new(&context, &assumptions, &axioms, &values);
+    let final_eq = Proposition::Equal(a(depth), yes);
+    let final_fact = known
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &final_eq)
+        .expect("normalization derives final diamond value == true");
+    let mut work = FactProofWork::default();
+    let proof = final_fact.proof_with_work(&known.facts, &mut work);
+    assert!(
+        work.nodes < depth * 12,
+        "shared transport diamond should materialize in linear work, got {} nodes",
+        work.nodes
+    );
+    proof_admission::accept_certificate(&context, &final_eq, &assumptions, &axioms, &proof)
+        .unwrap();
+}
+
+#[test]
+fn sibling_branches_share_ambient_transport_proof_arcs_and_isolate_local_assumptions() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let input = ValueId::new(1).unwrap();
+    let alias = ValueId::new(2).unwrap();
+    let extra = ValueId::new(3).unwrap();
+    let values = IdTable::from_rows([
+        (
+            input,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 0 },
+                rigid: None,
+            },
+        ),
+        (
+            alias,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 1 },
+                rigid: None,
+            },
+        ),
+        (
+            extra,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 2 },
+                rigid: None,
+            },
+        ),
+    ])
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types([(input, u64_ty), (alias, u64_ty), (extra, u64_ty)])
+            .unwrap();
+    let input_term = ScalarTerm::value(input, u64_ty);
+    let alias_term = ScalarTerm::value(alias, u64_ty);
+    let extra_term = ScalarTerm::value(extra, u64_ty);
+    let lit = |value: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let axioms = [Proposition::Equal(alias_term.clone(), input_term.clone())];
+    let base_assumptions = [Proposition::LessOrEqual(alias_term, lit(5))];
+    let transported = Proposition::LessOrEqual(input_term.clone(), lit(5));
+
+    let mut root = BranchPreparation::new(None);
+    let parent = Known::prepare(
+        &context,
+        base_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut root),
+    );
+
+    let left_assumption = Proposition::LessOrEqual(extra_term.clone(), lit(1));
+    let mut left_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let left_assumptions = [base_assumptions[0].clone(), left_assumption];
+    let left = Known::prepare(
+        &context,
+        left_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut left_prep),
+    );
+
+    let right_assumption = Proposition::LessOrEqual(extra_term.clone(), lit(2));
+    let mut right_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let right_assumptions = [base_assumptions[0].clone(), right_assumption];
+    let right = Known::prepare(
+        &context,
+        right_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut right_prep),
+    );
+
+    let left_fact = left
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported)
+        .expect("left branch inherits transported ambient bound");
+    let right_fact = right
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &transported)
+        .expect("right branch inherits transported ambient bound");
+    let mut left_work = FactProofWork::default();
+    let left_arc = left_fact.proof_arc_with_work(&left.facts, &mut left_work);
+    assert!(left_work.nodes > 0);
+    let mut right_work = FactProofWork::default();
+    let right_arc = right_fact.proof_arc_with_work(&right.facts, &mut right_work);
+    assert_eq!(
+        right_work.nodes, 0,
+        "sibling branch should reuse cached ambient proof without rebuilding nodes"
+    );
+    assert!(
+        Arc::ptr_eq(&left_arc, &right_arc),
+        "sibling branches should share one Arc<ProofNode> for an ambient transported fact"
+    );
+    proof_admission::accept_certificate(
+        &context,
+        &transported,
+        &base_assumptions,
+        &axioms,
+        &right_arc,
+    )
+    .unwrap();
+
+    // A branch that adds a local equation `input == extra` re-transports the
+    // bound using that branch-local assumption and must NOT share the parent's
+    // cache.
+    let local_eq = Proposition::Equal(input_term, extra_term.clone());
+    let local_assumptions = [base_assumptions[0].clone(), local_eq];
+    let mut local_prep = BranchPreparation::new(Some((
+        &parent.facts,
+        &root.prepared,
+        parent.definitions.family(),
+    )));
+    let local = Known::prepare(
+        &context,
+        local_assumptions.iter(),
+        &axioms,
+        &values,
+        Some(&mut local_prep),
+    );
+    let local_reduced = Proposition::LessOrEqual(extra_term, lit(5));
+    let local_fact = local
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &local_reduced)
+        .expect("branch-local equation further normalizes the bound");
+    let local_arc = local_fact.proof_arc(&local.facts);
+    assert!(!Arc::ptr_eq(&local_arc, &left_arc));
+    proof_admission::accept_certificate(
+        &context,
+        &local_reduced,
+        &local_assumptions,
+        &axioms,
+        &local_arc,
+    )
+    .unwrap();
+    assert!(
+        proof_admission::accept_certificate(
+            &context,
+            &local_reduced,
+            &base_assumptions,
+            &axioms,
+            &local_arc,
+        )
+        .is_err(),
+        "branch-local transported proof must still depend on the local assumption"
+    );
 }

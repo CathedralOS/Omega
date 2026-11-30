@@ -1,0 +1,296 @@
+pub(crate) use psi_callable_encoding::signatures::{ParameterKind, StructuralParameter};
+#[cfg(test)]
+pub(crate) use psi_declaration_encoding::access::mode::decode_structural_access;
+pub(crate) use psi_declaration_encoding::access::mode::encode_structural_access;
+pub(crate) use psi_declaration_encoding::results::CallResult;
+
+use psi_declaration_encoding::access::mode::decode_structural_access_tag;
+use semantic_vocabulary::{ContentPlaceSegment, ContentPlaceVersion};
+use terminal_psi::{
+    BoundaryCompletion, BoundaryContentGuarantee, BoundaryDeclarationRole,
+    BoundaryMachineDeclaration, BoundaryRequirementKind, CheckedBoundaryCallable,
+    CheckedBoundaryExecution, ExternalCompletionKind, ProgramLocalRootIntroductionSchema,
+    RetainedBorrowContentProjection, RetainedBorrowCustody, RetainedBorrowPlace,
+    RetainedBorrowPlaceRoot, ScalarDomainRequirement, StructuralAccess,
+    StructuralDomainRequirement,
+};
+
+use super::CodecError;
+use super::wire::{Reader, Writer};
+use super::wire_fields::{
+    Access, ContentAlgebra, ContentExpression, ContentProjection, CrashRoutes, Digest, Field, Flag,
+    Id, Ids, Index, List, MachineDeclaration, Multiplicity, Nominal, Optional, OptionalId, Path,
+    ProjectionIdentity, Proposition, QualificationPath, ReachArgument, Scalar, Text, U32, U64,
+    delegated_fields, wire_enum, wire_record,
+};
+
+pub(crate) mod reference_outputs;
+
+type ReferenceOutputs = List<reference_outputs::ReferenceOutput>;
+
+wire_record! {
+    BoundaryMachine: BoundaryMachineDeclaration {
+        id: Id,
+        declaration: Optional<Callable>,
+        numeric_intrinsic: NumericIntrinsic,
+        identity: Index,
+        owner: Nominal,
+        role: Role,
+        kind: RequirementKind,
+        completion: Completion,
+        unconditional_termination: Flag,
+        attachment: OptionalId,
+        parameter_order: List<ParameterKind>,
+        scalar_parameters: List<Scalar>,
+        crash_routes: CrashRoutes,
+        structural_parameters: List<StructuralParameter>,
+        result: CallResult,
+        result_reference_regions: ReferenceRegions,
+        result_lifetimes: Optional<List<crate::module_wire::closed_conformance_wire::ResultLifetime>>,
+        requires: List<DomainRequirement>,
+        normal_qualifications: List<DomainRequirement>,
+        membership_requires: List<super::contract_wire::Membership>,
+        membership_ensures: List<super::contract_wire::Membership>,
+        scalar_domain_requirements: List<ScalarDomain>,
+        scalar_requires: List<Proposition>,
+        scalar_ensures: List<Proposition>,
+        reference_outputs: ReferenceOutputs,
+        program_local_root_introductions: List<RootIntroduction>,
+        content_guarantees: List<ContentGuarantee>,
+        fixed_service_reach: Ids,
+        service_reach_is_installation_bound: Flag,
+        owning_service: OptionalId,
+        published_service_ceiling: Ids,
+        published_synchronous_entries: Ids,
+    }
+    Callable: CheckedBoundaryCallable {
+        service_declaration: Digest,
+        source: MachineDeclaration,
+        method_arguments: List<ReachArgument>,
+        execution: Execution,
+    }
+    DomainRequirement: StructuralDomainRequirement {
+        argument_index: U32,
+        path: QualificationPath,
+        domain: Id,
+    }
+    ScalarDomain: ScalarDomainRequirement { argument_index: U32, domain: Id }
+    RootIntroduction: ProgramLocalRootIntroductionSchema {
+        argument_index: U32,
+        source_parameter_position: U32,
+        qualification: Id,
+        carrier: Id,
+        projection: ProjectionIdentity,
+        algebra: ContentAlgebra,
+        capacity: ContentExpression,
+        compatibility_report_identity: U64,
+    }
+    BorrowPlace: RetainedBorrowPlace {
+        version: PlaceVersion,
+        root: PlaceRoot,
+        segments: List<PlaceSegment>,
+    }
+    BorrowProjection: RetainedBorrowContentProjection {
+        semantic_domain: Id,
+        carrier_identity: Index,
+        projection: ContentProjection,
+    }
+    BorrowCustody: RetainedBorrowCustody {
+        callable_identity: Index,
+        source: BorrowPlace,
+        result: BorrowPlace,
+        access: Access,
+        callable_lifetime_parameter_count: U32,
+        callable_lifetime_parameter_ordinal: U32,
+        result_nominal_identity: Index,
+        result_multiplicity: Multiplicity,
+        result_lifetime_argument_count: U32,
+        result_lifetime_argument_ordinal: U32,
+        result_lifetime_slot_is_erased: Flag,
+        retained_semantic_domain: Id,
+        source_projection: BorrowProjection,
+        result_projection: BorrowProjection,
+    }
+}
+
+struct HostedOperationWire;
+impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperationWire {
+    fn write(
+        writer: &mut Writer,
+        value: &language_core::sealed_intrinsics::HostedOperation,
+    ) -> Result<(), CodecError> {
+        match value {
+            language_core::sealed_intrinsics::HostedOperation::ProcessExit => {
+                writer.u8(0);
+                Ok(())
+            }
+            _ => Err(CodecError::InvalidTag("hosted primitive operation", 255)),
+        }
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<language_core::sealed_intrinsics::HostedOperation, CodecError> {
+        match reader.u8()? {
+            0 => Ok(language_core::sealed_intrinsics::HostedOperation::ProcessExit),
+            tag => Err(CodecError::InvalidTag("hosted primitive operation", tag)),
+        }
+    }
+}
+
+use language_core::sealed_intrinsics::{ActivationOperation, RunPartitionOperation};
+wire_enum! {
+    ActivationOp: ActivationOperation, "activation control operation" { 0 => Park, 2 => Prepare, 3 => StepFixed, 4 => Resume }
+    RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
+    Execution: CheckedBoundaryExecution, "checked boundary execution" {
+        0 => Provider,
+        1 => AccessInitialize,
+        2 => AccessMoveOut,
+        3 => AccessView,
+        4 => EmptyRunRelease,
+        5 => AccessRelocate,
+        6 => StaticInterruptInstall,
+        7 => StaticInterruptContext,
+        8 => StaticInterruptBeginCompletion,
+        9 => StaticInterruptFinishCompletion,
+        10 => HostedPrimitive { operation: HostedOperationWire, requirement: Id },
+        11 => NumericPrimitive,
+        12 => LayoutTargetFacts,
+        13 => OwnedActivation(operation: ActivationOp),
+        14 => RunPartition(operation: RunPartitionOp),
+    }
+    Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
+    RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
+        0 => Machine,
+        1 => Trait,
+        2 => Operator,
+    }
+    ContentGuarantee: BoundaryContentGuarantee, "BoundaryContentGuarantee" {
+        1 => Conservation(guarantee: super::content_wire::Guarantee),
+        2 => RetainedBorrow(custody: BorrowCustody),
+    }
+    PlaceVersion: ContentPlaceVersion, "ContentPlaceVersion" { 1 => Entry, 2 => Current }
+    PlaceRoot: RetainedBorrowPlaceRoot, "RetainedBorrowPlaceRoot" {
+        1 => Parameter { position: U32, identity: Index },
+        2 => Result,
+    }
+    PlaceSegment: ContentPlaceSegment, "ContentPlaceSegment" {
+        1 => Case(identity: Text),
+        2 => Field(identity: Text),
+        3 => FixedIndex(index: U64),
+    }
+}
+
+struct NumericIntrinsic;
+impl Field<Option<numerics::intrinsics::NumericIntrinsic>> for NumericIntrinsic {
+    fn write(
+        writer: &mut Writer,
+        value: &Option<numerics::intrinsics::NumericIntrinsic>,
+    ) -> Result<(), CodecError> {
+        writer.boolean(value.is_some());
+        if let Some(meaning) = value {
+            let bytes =
+                meaning
+                    .canonical_encoding()
+                    .ok_or(CodecError::MalformedStructuralFoundation(
+                        "unsupported numeric intrinsic meaning",
+                    ))?;
+            writer.bytes(&bytes);
+        }
+        Ok(())
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Option<numerics::intrinsics::NumericIntrinsic>, CodecError> {
+        if !reader.boolean()? {
+            return Ok(None);
+        }
+        let bytes = reader.array::<{ numerics::intrinsics::NumericIntrinsic::ENCODED_SIZE }>()?;
+        numerics::intrinsics::NumericIntrinsic::from_canonical_encoding(bytes)
+            .map(Some)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "invalid numeric intrinsic meaning",
+            ))
+    }
+}
+
+pub(crate) struct Completion;
+impl Field<BoundaryCompletion> for Completion {
+    fn write(writer: &mut Writer, value: &BoundaryCompletion) -> Result<(), CodecError> {
+        writer.u8(match value {
+            BoundaryCompletion::NormalReturn => 0,
+            BoundaryCompletion::External(ExternalCompletionKind::ProcessExit) => 1,
+        });
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<BoundaryCompletion, CodecError> {
+        match reader.u8()? {
+            0 => Ok(BoundaryCompletion::NormalReturn),
+            1 => Ok(BoundaryCompletion::External(
+                ExternalCompletionKind::ProcessExit,
+            )),
+            tag => Err(CodecError::InvalidTag("BoundaryCompletion", tag)),
+        }
+    }
+}
+
+delegated_fields! {
+    ReferenceRegions: Vec<terminal_psi::TerminalDynamicReferenceRegion>
+        => super::module_wire::dynamic_dispatch_wire::encode_reference_regions,
+           super::module_wire::dynamic_dispatch_wire::decode_reference_regions;
+}
+
+pub(crate) fn decode_optional_structural_access(
+    reader: &mut Reader<'_>,
+) -> Result<Option<StructuralAccess>, CodecError> {
+    match reader.u8()? {
+        0 => Ok(None),
+        tag => Ok(Some(decode_structural_access_tag(tag)?)),
+    }
+}
+
+#[cfg(test)]
+mod execution_tag_tests {
+    use super::*;
+
+    #[test]
+    fn release_relocation_and_interrupt_terminal_tags_do_not_alias() {
+        for (value, tag) in [
+            (CheckedBoundaryExecution::EmptyRunRelease, 4),
+            (CheckedBoundaryExecution::AccessRelocate, 5),
+            (CheckedBoundaryExecution::StaticInterruptInstall, 6),
+            (CheckedBoundaryExecution::StaticInterruptContext, 7),
+            (CheckedBoundaryExecution::StaticInterruptBeginCompletion, 8),
+            (CheckedBoundaryExecution::StaticInterruptFinishCompletion, 9),
+        ] {
+            let mut writer = Writer::default();
+            Execution::write(&mut writer, &value).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes, [tag]);
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(Execution::read(&mut reader).unwrap(), value);
+            assert_eq!(reader.remaining(), 0);
+        }
+        for (value, expected) in [
+            (
+                CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Split),
+                [14_u8, 0],
+            ),
+            (
+                CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge),
+                [14_u8, 1],
+            ),
+        ] {
+            let mut writer = Writer::default();
+            Execution::write(&mut writer, &value).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes, expected);
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(Execution::read(&mut reader).unwrap(), value);
+            assert_eq!(reader.remaining(), 0);
+        }
+        assert!(Execution::read(&mut Reader::new(&[])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[14])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[14, 2])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[255])).is_err());
+    }
+}

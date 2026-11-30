@@ -106,20 +106,22 @@ fn selected_cells_check_ordering_and_keep_the_event_and_its_result() {
         assert!(event.result_custody.is_valid_for(event.ordering));
         if matches!(
             event.ordering,
-            AtomicOrderingPlan::CompareExchange { .. } | AtomicOrderingPlan::CompareExchangeOnce { .. }
+            AtomicOrderingPlan::CompareExchange { .. }
+                | AtomicOrderingPlan::CompareExchangeOnce { .. }
         ) {
             let [expected, replacement] = typed.atomic_exchange_operands(event).unwrap();
             for (operand, value) in [(expected, 0), (replacement, 1)] {
-                assert!(matches!(typed.expression_table.expression(operand), TypedNode::Integer(literal)
-                    if literal.magnitude_u128() == Some(value)));
+                assert!(
+                    matches!(typed.expression_table.expression(operand), TypedNode::Integer(literal)
+                    if literal.magnitude_u128() == Some(value))
+                );
             }
         }
         assert_eq!(
             event.result.is_valid(),
             matches!(
                 event.ordering,
-                AtomicOrderingPlan::ReadModifyWrite(_)
-                    | AtomicOrderingPlan::Swap(_)
+                AtomicOrderingPlan::ReadModifyWrite(_) | AtomicOrderingPlan::Swap(_)
             )
         );
     }

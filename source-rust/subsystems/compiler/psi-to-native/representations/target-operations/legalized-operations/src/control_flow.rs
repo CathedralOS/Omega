@@ -1,6 +1,5 @@
 //! Prepared scalar control graphs use shared arithmetic and operand records.
 
-#[path = "control_flow_scalar_graph.rs"]
 mod scalar_graph;
 pub use scalar_graph::{
     LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,

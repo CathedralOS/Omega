@@ -16,10 +16,10 @@
 #[path = "../../../../../../../../tests/support/frontend.rs"]
 mod frontend;
 
+use prepared_source::PreparedTypedTrees;
 use semantic_vocabulary::{OperationId, PackageKeyIdentity, StructuralTypeId};
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::PreparedTypedTrees;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,
@@ -134,7 +134,7 @@ pub fn prepare() -> Prepared {
     let syntax = frontend::parse_syntax_trees_with_id(id, &tokens).unwrap();
     let mut request = resolution::ResolutionRequest::new(syntax);
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     let typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let entries: Vec<_> = ENTRIES
         .iter()

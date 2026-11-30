@@ -1,7 +1,22 @@
 // The uefi_x86_64 target emits PE32+. Firmware supplies the system table
 // through the entry parameters.
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use {system}/uefi_x86_64_entry.omg as firmware;
 
-machine build(builder: @mutable BuildPlan) {
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_hello" };
     builder.subsystem = Subsystem::EfiApplication;
+    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled {
+        name: "system"
+    }));
+    let binding: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|app|::TextOutput::output_string::this),
+        field: |reflect|::field(|app|::EfiTextOutputProtocol::output_string),
+    };
+    Build::bind_native::<|app|::TextOutput::output_string>(builder, uefi_x86_64, binding);
+    Build::select_provider::<|firmware|::UefiPhysicalEntry, |app|::UefiHelloPhysicalEntry>(builder, uefi_x86_64);
+    Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::entry);
 }

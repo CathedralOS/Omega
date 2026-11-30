@@ -54,50 +54,63 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
         }
         map
     };
-    let mut functions = Vec::with_capacity(source.functions.len());
-    for function in &source.functions {
-        let mut calls: Vec<_> = function.calls.iter().collect();
-        calls.sort_unstable_by_key(|call| call.instruction);
-        if let Some(duplicate) = calls
-            .windows(2)
-            .find(|pair| pair[0].instruction == pair[1].instruction)
-        {
-            return Err(MachineEffectError::ConstraintEffectMismatch {
-                instruction: duplicate[0].instruction,
-            });
-        }
-        let mut blocks = Vec::with_capacity(function.blocks.len());
-        for block in &function.blocks {
-            let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-            for instruction in &block.instructions {
+    let compute_one =
+        |function: &SelectedFunction| -> Result<FunctionMachineEffects, MachineEffectError> {
+            let mut calls: Vec<_> = function.calls.iter().collect();
+            calls.sort_unstable_by_key(|call| call.instruction);
+            if let Some(duplicate) = calls
+                .windows(2)
+                .find(|pair| pair[0].instruction == pair[1].instruction)
+            {
+                return Err(MachineEffectError::ConstraintEffectMismatch {
+                    instruction: duplicate[0].instruction,
+                });
+            }
+            let mut blocks = Vec::with_capacity(function.blocks.len());
+            for block in &function.blocks {
+                let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
+                for instruction in &block.instructions {
+                    instructions.push(compute_instruction(
+                        function,
+                        instruction,
+                        &calls,
+                        physical,
+                        constraints,
+                        &declarations_by_key,
+                    )?);
+                }
+                let terminator = selected_instructions::terminator_instruction(&block.terminator);
                 instructions.push(compute_instruction(
                     function,
-                    instruction,
+                    terminator,
                     &calls,
                     physical,
                     constraints,
                     &declarations_by_key,
                 )?);
+                blocks.push(BlockMachineEffects {
+                    block: block.id,
+                    instructions,
+                });
             }
-            let terminator = selected_instructions::terminator_instruction(&block.terminator);
-            instructions.push(compute_instruction(
-                function,
-                terminator,
-                &calls,
-                physical,
-                constraints,
-                &declarations_by_key,
-            )?);
-            blocks.push(BlockMachineEffects {
-                block: block.id,
-                instructions,
-            });
-        }
-        functions.push(FunctionMachineEffects {
-            machine: function.machine,
-            blocks,
-        });
-    }
+            Ok(FunctionMachineEffects {
+                machine: function.machine,
+                blocks,
+            })
+        };
+    let functions = if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
+        use rayon::prelude::*;
+        (0..source.functions.len())
+            .into_par_iter()
+            .map(|index| compute_one(&source.functions[index]))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        source
+            .functions
+            .iter()
+            .map(compute_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(PreAllocationMachineEffectPlan {
         selected: selected.shared_selected_plan(),
         optimization_unit: selected.optimization_unit_identity(),

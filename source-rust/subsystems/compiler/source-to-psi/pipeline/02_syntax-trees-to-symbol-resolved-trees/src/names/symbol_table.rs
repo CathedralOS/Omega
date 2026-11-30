@@ -17,14 +17,14 @@ use crate::source_symbols::{
 };
 use symbols::{FixedCoreDeclaration, SymbolKind, SymbolNameRef};
 
-use crate::resolution::names::symbol_table::children::{
+use crate::names::symbol_table::children::{
     insert_builtin_type_symbol_children, insert_conformance_symbol_children,
     insert_data_symbol_children, insert_domain_symbol_children, insert_machine_symbol_children,
     insert_mathematical_symbol_children, insert_measure_symbol_children,
     insert_operator_symbol_children, insert_proposition_symbol_children,
     insert_trait_symbol_children, insert_type_alias_symbol_children,
 };
-use crate::resolution::names::symbol_table::names::{
+use crate::names::symbol_table::names::{
     machine_symbol_seed, measure_symbol_name, measure_symbol_seed, operator_symbol_name,
     operator_symbol_seed, symbol_seed,
 };
@@ -34,8 +34,8 @@ pub(super) fn extend_symbol_table(
     program: &mut SymbolResolvedTrees,
     sources: Arc<SourceMap>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    roots: crate::resolution::lowering::lowerer::RootWatermarks,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    roots: crate::lowering::lowerer::RootWatermarks,
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
 ) {
     let has_sources = true;
     // Homing can append signatures to a retained domain, outside the new-root
@@ -201,7 +201,7 @@ pub(super) fn build_symbol_table(
     program: &mut SymbolResolvedTrees,
     sources: Option<Arc<SourceMap>>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
 ) -> SymbolTable {
     let has_sources = sources.is_some();
     let root_operator_names = program
@@ -485,7 +485,7 @@ pub(super) fn append_body_symbols(
             "body symbol completion requires an existing machine declaration",
         )]);
     }
-    let selected = crate::resolution::SelectedMachines::new(selected_machines);
+    let selected = crate::resolver::SelectedMachines::new(selected_machines);
     let has_sources = program.symbols.source_files().next().is_some();
     let mut new_states = Vec::new();
     let declarations = &mut program.tables.declarations;

@@ -13,4 +13,5 @@ To give a Build a live UDP sender, pass `--allow Network --network-peer 127.0.0.
 | [evaluation](evaluation/README.md) | Admit and interpret the authored Build with its services. [Authority](evaluation/authority) limits filesystem access and service use. [Accounting](model/accounting/README.md) records grants and charges. |
 | [settings](settings/README.md) | Decode the returned value into target settings, [optimization requests](settings/optimizations/requests.rs) and [behavior exclusions](model/behavior_exclusions.rs). |
 | [providers](providers) | Record the receiver’s [acceptance](providers/acceptance.rs), the provider’s [plan](providers/plans.rs) and the [selected plans](providers/selections). |
+| [planning](planning/mod.rs) | Prepare build sources, open products, review package policies (`authority_review`, `declaration_review`, `provider_review`), record observations, and plan registered tests. |
 | [publication](publication/publication.rs) | Publish the selected product to an [owned output directory](publication/output_directory.rs) and retain the native output with its canonical Psi artifact. |

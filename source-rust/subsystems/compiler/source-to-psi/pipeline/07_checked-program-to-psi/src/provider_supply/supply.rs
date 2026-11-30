@@ -6,8 +6,9 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::TerminalModule;
 
 use super::validation::{
-    explicit_build_requirements, is_direct_compiler_primitive, locate_checked_float_machine,
-    names_requirement, refuse, require_numeric_support, unplanned_boundary, unplanned_demands,
+    explicit_build_requirements, is_direct_compiler_primitive, is_generated_accessor_boundary,
+    locate_checked_float_machine, names_requirement, refuse, require_numeric_support,
+    unplanned_boundary, unplanned_demands,
 };
 use super::{ClosedLogicalProviderReach, JudgedProvider, ReachedBoundaryRequirement};
 
@@ -208,7 +209,10 @@ impl PreparedTargetSupply {
             .interfaces
             .boundary_machines
             .iter()
-            .filter(|boundary| !is_direct_compiler_primitive(boundary))
+            .filter(|boundary| {
+                !is_direct_compiler_primitive(boundary)
+                    && !is_generated_accessor_boundary(module, boundary.id)
+            })
             .count();
         if provider_declarations != declared.len() {
             refusals.push(refuse(
@@ -222,6 +226,17 @@ impl PreparedTargetSupply {
             SupplyPurpose::CompilerInvocation => Vec::new(),
         };
         let mut roots = roots.to_vec();
+        for callback in &module.interfaces.callback_applications {
+            if callback.entry_admitted
+                && let Some(machine) = module
+                    .machines
+                    .iter()
+                    .find(|machine| machine.declaration.as_ref() == Some(&callback.body))
+                && !roots.contains(&machine.id)
+            {
+                roots.push(machine.id);
+            }
+        }
         // Every boundary the walk has met, demanded or refused, so each is
         // decided once; `resolved` holds the ones the walk continues through.
         let mut met = Vec::<BoundaryMachineId>::new();
@@ -256,7 +271,8 @@ impl PreparedTargetSupply {
                 }
                 met.push(boundary);
                 if let Some(declaration) = module.boundary_machine(boundary)
-                    && is_direct_compiler_primitive(declaration)
+                    && (is_direct_compiler_primitive(declaration)
+                        || is_generated_accessor_boundary(module, boundary))
                 {
                     if purpose == SupplyPurpose::Product
                         && declaration.numeric_intrinsic.is_some()

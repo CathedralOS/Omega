@@ -153,6 +153,7 @@ fn domain_without_requirements() -> PackagePolicyDomainShape {
         classification: None,
         semantic_roles: vec![],
         issuance: None,
+        access_plan: None,
     }
 }
 
@@ -186,6 +187,7 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
         issuance: Some(vec![PackageReviewDomainEstablishmentRoute::ExactMachine {
             machine_identity: identity("issue"),
         }]),
+        access_plan: None,
     };
     let mut encodings = std::collections::BTreeSet::new();
     for requirements in [
@@ -264,6 +266,7 @@ fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
         declaration: identity("Marked"),
         arguments: vec![PackageReviewTypeIdentity { canonical: foreign }],
         issuance: None,
+        access_plan: None,
     }]);
     policy.public_api.domains.push(alias);
     assert_eq!(recover(&policy), Ok(policy.clone()));
@@ -803,4 +806,113 @@ fn saved_applied_providers_keep_static_arguments_and_check_owner_membership() {
         missing.error(),
         crate::encoding::PackagePolicyMembershipError::UnknownPackage { package: foreign }
     );
+}
+
+#[test]
+fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes() {
+    use crate::record::{
+        PackageReviewDomainAccessCaller, PackageReviewDomainAccessCallerRule,
+        PackageReviewDomainAccessExposure, PackageReviewDomainAccessPlan,
+        PackageReviewDomainAccessRegion, PackageReviewDomainExternalRead,
+        PackageReviewDomainFieldObservation, PackageReviewDomainObservationDemand,
+        PackageReviewDomainRequirements::Alias,
+    };
+
+    let plan = PackageReviewDomainAccessPlan {
+        policy: identity("RegisterAccess"),
+        readers: vec![PackageReviewDomainAccessCallerRule {
+            region: PackageReviewDomainAccessRegion::Subject,
+            callers: vec![PackageReviewDomainAccessCaller {
+                route: PackageReviewDomainEstablishmentRoute::ExactMachine {
+                    machine_identity: identity("observe"),
+                },
+                application: None,
+            }],
+        }],
+        writers: vec![PackageReviewDomainAccessCallerRule {
+            region: PackageReviewDomainAccessRegion::Field {
+                case_name: None,
+                field_name: "transmit".into(),
+            },
+            callers: vec![PackageReviewDomainAccessCaller {
+                route: PackageReviewDomainEstablishmentRoute::ExactMachine {
+                    machine_identity: identity("mutate"),
+                },
+                application: Some("mutate<u8>".into()),
+            }],
+        }],
+        observations: vec![
+            PackageReviewDomainFieldObservation {
+                case_name: None,
+                field_name: "hidden".into(),
+                demand: None,
+            },
+            PackageReviewDomainFieldObservation {
+                case_name: None,
+                field_name: "status".into(),
+                demand: Some(PackageReviewDomainObservationDemand::External {
+                    read: PackageReviewDomainExternalRead::Read,
+                    write: false,
+                    exposure: PackageReviewDomainAccessExposure::Exported,
+                }),
+            },
+            PackageReviewDomainFieldObservation {
+                case_name: None,
+                field_name: "transmit".into(),
+                demand: Some(PackageReviewDomainObservationDemand::Stable {
+                    read: true,
+                    take: false,
+                    write: true,
+                    swap: false,
+                    exposure: PackageReviewDomainAccessExposure::BindingPrivate,
+                }),
+            },
+        ],
+    };
+
+    let mut baseline = policy(Some(vec![1, 3]));
+    let mut domain = domain_without_requirements();
+    domain.access_plan = Some(plan.clone());
+    baseline.public_api.domains.push(domain);
+    assert_eq!(recover(&baseline), Ok(baseline.clone()));
+
+    let mut alias_baseline = policy(Some(vec![1, 3]));
+    let mut alias = domain_without_requirements();
+    alias.requirements = Alias(vec![PackageReviewDomainAtom {
+        declaration: identity("Placed"),
+        arguments: Vec::new(),
+        issuance: None,
+        access_plan: Some(plan.clone()),
+    }]);
+    alias_baseline.public_api.domains.push(alias);
+    assert_eq!(recover(&alias_baseline), Ok(alias_baseline.clone()));
+
+    // An alias cannot declare its own direct access plan.
+    alias_baseline.public_api.domains[0].access_plan = Some(plan.clone());
+    assert!(alias_baseline.validate_canonical_structure().is_err());
+
+    // An empty access plan (no readers, writers, or observations) is rejected.
+    let mut empty_plan = baseline.clone();
+    empty_plan.public_api.domains[0].access_plan = Some(PackageReviewDomainAccessPlan {
+        policy: identity("EmptyAccess"),
+        readers: Vec::new(),
+        writers: Vec::new(),
+        observations: Vec::new(),
+    });
+    assert!(empty_plan.validate_canonical_structure().is_err());
+
+    // Older schema versions cannot record domain access plans.
+    let mut historical = baseline.clone();
+    historical.schema_version = crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH;
+    assert!(historical.validate_canonical_structure().is_err());
+
+    // Unsorted observations fail canonical validation.
+    let mut unsorted = baseline.clone();
+    unsorted.public_api.domains[0]
+        .access_plan
+        .as_mut()
+        .unwrap()
+        .observations
+        .reverse();
+    assert!(unsorted.validate_canonical_structure().is_err());
 }

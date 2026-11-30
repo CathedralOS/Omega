@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 // Core uninhabited data has an ordinary source declaration and predicate.
 // It has no competing source-free type identity in this roster.
-pub const BUILTIN_TYPE_COUNT: usize = 20;
+pub const BUILTIN_TYPE_COUNT: usize = 26;
 
 /*
     Closed semantic identity for every compiler-installed source-free type.
@@ -42,6 +42,12 @@ pub enum BuiltinTypeAtom {
         underlying primitive.
     */
     AtomicBool,
+    AtomicI8,
+    AtomicI16,
+    AtomicI32,
+    AtomicI64,
+    AtomicU8,
+    AtomicU16,
     AtomicU32,
     AtomicU64,
     UnboundedInteger(IntegerSign),
@@ -77,6 +83,12 @@ impl BuiltinTypeAtom {
         Self::UInt,
         Self::Int,
         Self::AtomicBool,
+        Self::AtomicI8,
+        Self::AtomicI16,
+        Self::AtomicI32,
+        Self::AtomicI64,
+        Self::AtomicU8,
+        Self::AtomicU16,
         Self::AtomicU32,
         Self::AtomicU64,
     ];
@@ -140,6 +152,12 @@ impl BuiltinTypeAtom {
             Self::AtomicU64 => 13,
             Self::UnboundedInteger(IntegerSign::Signed) => 14,
             Self::UnboundedInteger(IntegerSign::Unsigned) => 15,
+            Self::AtomicI8 => 16,
+            Self::AtomicI16 => 17,
+            Self::AtomicI32 => 18,
+            Self::AtomicI64 => 19,
+            Self::AtomicU8 => 20,
+            Self::AtomicU16 => 21,
         }
     }
 
@@ -160,7 +178,18 @@ impl BuiltinTypeAtom {
         prefix.
     */
     pub const fn is_atomic(self) -> bool {
-        matches!(self, Self::AtomicBool | Self::AtomicU32 | Self::AtomicU64)
+        matches!(
+            self,
+            Self::AtomicBool
+                | Self::AtomicI8
+                | Self::AtomicI16
+                | Self::AtomicI32
+                | Self::AtomicI64
+                | Self::AtomicU8
+                | Self::AtomicU16
+                | Self::AtomicU32
+                | Self::AtomicU64
+        )
     }
 
     /*
@@ -207,6 +236,12 @@ impl BuiltinTypeAtom {
         (Self::UInt, "uint", "UInt"),
         (Self::Int, "int", "Int"),
         (Self::AtomicBool, "atomic-bool", "AtomicBool"),
+        (Self::AtomicI8, "atomic-i8", "AtomicI8"),
+        (Self::AtomicI16, "atomic-i16", "AtomicI16"),
+        (Self::AtomicI32, "atomic-i32", "AtomicI32"),
+        (Self::AtomicI64, "atomic-i64", "AtomicI64"),
+        (Self::AtomicU8, "atomic-u8", "AtomicU8"),
+        (Self::AtomicU16, "atomic-u16", "AtomicU16"),
         (Self::AtomicU32, "atomic-u32", "AtomicU32"),
         (Self::AtomicU64, "atomic-u64", "AtomicU64"),
     ];

@@ -1,0 +1,63 @@
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionFragment {
+    pub machine: MachineId,
+    pub attachment: Option<semantic_vocabulary::StructuralTypeId>,
+    pub provenance: TerminalPsiProvenance,
+    pub byte_count: u64,
+    pub bytes: Vec<u8>,
+    pub blocks: Vec<FunctionFragmentBlockSpan>,
+}
+
+impl FunctionFragment {
+    pub fn instructions(&self) -> impl Iterator<Item = &FunctionFragmentInstructionSpan> + '_ {
+        self.blocks.iter().flat_map(|block| &block.instructions)
+    }
+
+    pub fn instruction_span(
+        &self,
+        instruction: SelectedInstructionId,
+    ) -> Option<&FunctionFragmentInstructionSpan> {
+        self.instructions()
+            .find(|span| span.instruction == instruction)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionFragmentBlockSpan {
+    pub block: SelectedBlockId,
+    pub offset: u64,
+    pub byte_count: u64,
+    pub instructions: Vec<FunctionFragmentInstructionSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionFragmentInstructionSpan {
+    pub instruction: SelectedInstructionId,
+    pub alternative: MachineAlternativeKey,
+    pub offset: u64,
+    pub bytes: Vec<u8>,
+    pub branch: Option<Box<super::FunctionFragmentBranchEvidence>>,
+    pub internal_machine_fixup: Option<Box<FunctionFragmentInternalMachineFixup>>,
+    pub normalized_foreign_call_fixup: Option<Box<FunctionFragmentNormalizedForeignCallFixup>>,
+    pub image_address_fixup: Option<Box<crate::FunctionFragmentImageAddressFixup>>,
+    pub provenance: SelectedInstructionProvenance,
+    pub control: FunctionFragmentControlProvenance,
+}
+
+impl FunctionFragmentInstructionSpan {
+    pub fn internal_machine_fixup(&self) -> Option<FunctionFragmentInternalMachineFixup> {
+        self.internal_machine_fixup.as_deref().copied()
+    }
+
+    pub fn normalized_foreign_call_fixup(
+        &self,
+    ) -> Option<&FunctionFragmentNormalizedForeignCallFixup> {
+        self.normalized_foreign_call_fixup.as_deref()
+    }
+
+    pub fn image_address_fixup(&self) -> Option<crate::FunctionFragmentImageAddressFixup> {
+        self.image_address_fixup.as_deref().copied()
+    }
+}

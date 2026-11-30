@@ -1,0 +1,487 @@
+//! Selecting and inferring call candidates, closed call families, and call-result selections.
+
+use diagnostics::Diagnostic;
+use symbols::SymbolHandle;
+
+use super::expression_owner;
+use super::inference::{infer_at_destination, infer_operand_bindings_recording};
+use super::operand_types::unify;
+use crate::declaration_selection::AuthoredDeclarationSelectionKind;
+use crate::source_state::TypedTrees;
+use crate::source_state::data::TypeParameterKind;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::name::Identifier;
+use crate::source_state::types::TypeReferenceHandle;
+
+/// Every call position asks the same application question; only its operand
+/// arenas and the place where the answer is retained differ.
+pub(super) struct CallInput {
+    pub(super) target: SymbolHandle,
+    pub(super) name: Identifier,
+    pub(super) application:
+        crate::source_state::static_applications::StaticMachineApplicationHandle,
+    pub(super) explicit: bool,
+    pub(super) ordinary: bool,
+    pub(super) selection: Option<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
+    pub(super) source_span: source_text::SourceSpan,
+    pub(super) arguments: Vec<ExpressionHandle>,
+    pub(super) expected_result: Option<TypeReferenceHandle>,
+    pub(super) binding: Option<crate::declaration_selection::ResolvedAuthoredCallBinding>,
+}
+
+impl CallInput {
+    pub(super) fn expression(
+        program: &TypedTrees,
+        expression: ExpressionHandle,
+        expected_result: Option<TypeReferenceHandle>,
+    ) -> Option<Self> {
+        let call = program.expression_table.call_node(expression)?;
+        Some(CallInput {
+            target: call.target_symbol,
+            name: call.target.clone(),
+            application: call.authored_machine_application,
+            explicit: !call.machine_arguments.is_empty(),
+            ordinary: call.is_ordinary_positional_call(),
+            selection: call.authored_call_selection,
+            source_span: program.expression_table.source_span(expression),
+            expected_result,
+            binding: call.authored_call_binding,
+            arguments: program
+                .expression_table
+                .expression_handles(call.arguments)
+                .to_vec(),
+        })
+    }
+}
+
+/// The existing destination walk owns this source-scoped selection context.
+/// It chooses a result-domain overload; it grants no domain membership.
+pub(crate) struct CallResultSelections<'a> {
+    source: &'a crate::source_resolved::SymbolResolvedTrees,
+    owners: &'a crate::expressions::operand_owners::CohortOperandOwners,
+}
+
+impl<'a> CallResultSelections<'a> {
+    pub(crate) fn new(
+        source: &'a crate::source_resolved::SymbolResolvedTrees,
+        owners: &'a crate::expressions::operand_owners::CohortOperandOwners,
+    ) -> Self {
+        Self { source, owners }
+    }
+
+    pub(crate) fn source(&self) -> &'a crate::source_resolved::SymbolResolvedTrees {
+        self.source
+    }
+
+    pub(crate) fn select(
+        &self,
+        program: &mut TypedTrees,
+        expression: ExpressionHandle,
+        expected: Option<TypeReferenceHandle>,
+        mutated: &mut Vec<ExpressionHandle>,
+    ) -> Result<(), Diagnostic> {
+        let Some(caller) = expression_owner(program, self.owners, expression) else {
+            return Ok(());
+        };
+        let Some(mut input) = CallInput::expression(program, expression, expected) else {
+            return Ok(());
+        };
+        let previous = input.target;
+        select_call(self.source, program, &mut input, caller, mutated)?;
+        let application = infer_call(program, &mut input, caller, mutated)?;
+        if application.is_some() || input.target != previous {
+            mutated.push(expression);
+        }
+        if let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) {
+            call.target_symbol = input.target;
+            if let Some(application) = application {
+                call.authored_machine_application = application;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn select_call(
+    source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &mut TypedTrees,
+    call: &mut CallInput,
+    caller: SymbolHandle,
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<(), Diagnostic> {
+    // Token operators are already selected by their operand types. A later
+    // walk sees their lowered call form, but its result keeps that selection.
+    if call
+        .selection
+        .and_then(|id| program.authored_declaration_selections().get(id))
+        .is_some_and(|selection| {
+            selection.kind() == AuthoredDeclarationSelectionKind::Operator
+                && selection
+                    .target()
+                    .as_resolved()
+                    .is_some_and(|target| target.selected_symbol() == call.target)
+        })
+    {
+        return Ok(());
+    }
+    if call.target.is_valid()
+        && call.ordinary
+        && let Some(machine) = program.machine_by_own_or_state_symbol(call.target)
+        && program.machine_type_parameters(machine).is_empty()
+        && !machine.has_data_owner()
+        && !program
+            .symbols
+            .get(machine.symbol)
+            .declaration_owner
+            .is_valid()
+        && let Some(state) = program
+            .state_by_symbol(call.target)
+            .or_else(|| program.machine_states(machine).first())
+    {
+        let actual = program.normalized_result_dispatch_set(state.return_type);
+        let expected = program.normalized_result_dispatch_set(
+            call.expected_result
+                .unwrap_or_else(TypeReferenceHandle::invalid),
+        );
+        if actual != expected {
+            program.record_deferred_refusal_with_detail(
+                caller,
+                crate::source_state::deferred_refusals::DeferredRequest::CallResultDomainMismatch,
+                call.source_span,
+                format!(
+                    "declared result domains `{}`; expected `{}`",
+                    actual.identity(),
+                    expected.identity()
+                ),
+            );
+        }
+        return Ok(());
+    }
+    let source_owner = if program.symbols.get(caller).kind == symbols::SymbolKind::State {
+        program.symbols.get(caller).parent
+    } else {
+        caller
+    };
+    // The declared input retains trait-default lexical context before typing
+    // drops that template-only field. An unresolved bare call there still needs
+    // its public requirement dispatcher, not an unrelated root declaration.
+    let ordinary_scope = call.name.as_str().contains("::")
+        || source.machine(source_owner).is_some_and(|owner| {
+            owner.trait_default_origin.trait_source.is_empty()
+                && !owner.trait_default_origin.declaring_trait.is_valid()
+        });
+    if !call.target.is_valid()
+        && !call.application.is_valid()
+        && call.binding.is_none()
+        && call.ordinary
+        && ordinary_scope
+        && let Some(target) =
+            select_closed_call(program, call, caller, call.expected_result, mutated)?
+    {
+        if let Some(occurrence) = call.selection {
+            crate::expressions::call_and_product_selections::bind_generated_call_selection(
+                program, occurrence, target,
+            )?;
+        }
+        call.target = target;
+    }
+    Ok(())
+}
+
+pub(super) fn infer_call(
+    program: &mut TypedTrees,
+    call: &mut CallInput,
+    caller: SymbolHandle,
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<
+    Option<crate::source_state::static_applications::StaticMachineApplicationHandle>,
+    Diagnostic,
+> {
+    let supplied = if call.application.is_valid() {
+        program
+            .expression_table
+            .static_machine_application_arguments(call.application)
+    } else if call.explicit {
+        // A different source context owns arguments that were not retained
+        // as an ordinary application.
+        return Ok(None);
+    } else {
+        &[]
+    };
+    let (parameters, formals, result) =
+        if let Some((owner, signature)) = program.trait_machine_signature(call.target) {
+            if !owner.type_parameters.is_empty()
+                || !owner.lifetime_parameters.is_empty()
+                || !signature.lifetime_parameters.is_empty()
+            {
+                return Ok(None);
+            }
+            (
+                program.state_signature_type_parameters(signature).to_vec(),
+                program.state_signature_parameters(signature).to_vec(),
+                signature.return_type,
+            )
+        } else {
+            // The retained declaration owns the written prefix. Complete
+            // that application before specialization asks for its bindings.
+            if !call.application.is_valid() {
+                return Ok(None);
+            }
+            let application = program
+                .expression_table
+                .static_machine_application(call.application);
+            let Some(machine) = program.machine_by_symbol(application.binding_declaration) else {
+                return Ok(None);
+            };
+            let state = if call.target == machine.symbol {
+                program.machine_states(machine).first()
+            } else {
+                program
+                    .state_by_symbol(call.target)
+                    .filter(|state| program.symbols.get(state.symbol).parent == machine.symbol)
+            };
+            let Some(state) = state else {
+                return Ok(None);
+            };
+            if machine.type_parameters.len() <= supplied.len() {
+                return Ok(None);
+            }
+            (
+                program.machine_callable_parameters(machine),
+                program.state_parameters(state).to_vec(),
+                state.return_type,
+            )
+        };
+    let Some(omitted) = parameters.get(supplied.len()..) else {
+        return Ok(None);
+    };
+    if omitted.is_empty()
+        || omitted.iter().any(|parameter| {
+            !matches!(
+                parameter.kind,
+                TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
+            )
+        })
+        || formals.len() != call.arguments.len()
+    {
+        return Ok(None);
+    }
+    let mut arguments = supplied.to_vec();
+    let mut inferred = vec![None; omitted.len()];
+    for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
+        infer_operand_bindings_recording(
+            program,
+            formal.type_reference,
+            argument,
+            omitted,
+            &mut inferred,
+            &mut Vec::new(),
+            Some(mutated),
+        )
+        .map_err(|error| error.with_source_span(call.source_span))?;
+    }
+    // A borrowed view can name its type only in the result. Its destination
+    // then supplies the argument that the operands leave open.
+    if let Some(expected) = call.expected_result
+        && inferred.iter().any(Option::is_none)
+        && program.type_reference_table.contains_type_reference(result)
+        && program
+            .type_reference_table
+            .contains_type_reference(expected)
+    {
+        unify(program, result, expected, omitted, &mut inferred)
+            .map_err(|error| error.with_source_span(call.source_span))?;
+    }
+    let Some(inferred) = inferred.into_iter().collect::<Option<Vec<_>>>() else {
+        return Ok(None);
+    };
+    arguments.extend(
+        inferred
+            .into_iter()
+            .map(|type_reference| StaticMachineArgument {
+                type_reference,
+                ..Default::default()
+            }),
+    );
+    let application = if call.application.is_valid() {
+        program
+            .expression_table
+            .set_static_machine_application_arguments(call.application, &arguments);
+        call.application
+    } else {
+        let application = program.expression_table.retain_static_machine_application(
+            call.target,
+            call.name.clone(),
+            &arguments,
+        );
+        program
+            .expression_table
+            .static_machine_application_mut(application)
+            .lexical_owner = caller;
+        application
+    };
+    Ok(Some(application))
+}
+
+/// The complete family allowed by this exact occurrence's ordinary source
+/// scope. Existence distinguishes an unserved choice from an unknown name;
+/// it never supplies a selected body, contract or invocation permission.
+/// `None` retains an unserved required-contract scope; an empty family means
+/// that no ordinary declaration has the name in this occurrence's scope.
+pub(crate) fn source_call_candidates(
+    program: &TypedTrees,
+    owner: SymbolHandle,
+    name: &str,
+    source: source_text::SourceSpan,
+) -> Option<Vec<SymbolHandle>> {
+    use symbols::SymbolKind;
+    if !program.symbols.symbols().nodes().is_valid(owner) {
+        return None;
+    }
+    let kinds = &[
+        SymbolKind::Machine,
+        SymbolKind::Operator,
+        SymbolKind::Proposition,
+        SymbolKind::MathematicalDefinition,
+    ];
+    let owner = if program.symbols.get(owner).kind == SymbolKind::State {
+        program.symbols.get(owner).parent
+    } else {
+        owner
+    };
+    let lexical = program
+        .symbols
+        .lexical_declaration_candidates(owner, name, kinds);
+    if !lexical.is_empty() {
+        return Some(lexical);
+    }
+    if !name.contains("::") {
+        // A missing ordinary declaration in a required-contract scope is not
+        // permission to borrow an unrelated root name. Its dispatch owner
+        // must retain the original public requirement/application first.
+        let mut scope = program.symbols.authored_origin(owner);
+        for _ in 0..program.symbols.symbols().nodes().len() {
+            if !program.symbols.symbols().nodes().is_valid(scope) {
+                break;
+            }
+            let symbol = program.symbols.get(scope);
+            if symbol.declaration_owner.is_valid()
+                || matches!(symbol.kind, SymbolKind::Trait | SymbolKind::Conformance)
+            {
+                return None;
+            }
+            if !matches!(symbol.kind, SymbolKind::Machine | SymbolKind::State) {
+                break;
+            }
+            scope = symbol.parent;
+        }
+    }
+    Some(
+        program
+            .symbols
+            .top_level_candidates_from_source(name, kinds, source),
+    )
+}
+
+// A family is not an invocation target. Read every source-visible declaration
+// and the whole actual operand list before retaining one exact public header.
+// Unsupported members keep the family unresolved; they cannot be discarded to
+// make another member win. The lowered checker still judges the selected call.
+pub(super) fn select_closed_call(
+    program: &mut TypedTrees,
+    call: &CallInput,
+    caller: SymbolHandle,
+    expected_result: Option<TypeReferenceHandle>,
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<Option<SymbolHandle>, Diagnostic> {
+    let Some(candidates) =
+        source_call_candidates(program, caller, call.name.as_str(), call.source_span)
+    else {
+        return Ok(None);
+    };
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let expected_dispatch = program.normalized_result_dispatch_set(
+        expected_result.unwrap_or_else(TypeReferenceHandle::invalid),
+    );
+    let mut headers = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let Some(machine) = program.machine_by_symbol(candidate) else {
+            return Ok(None);
+        };
+        let Some(state) = program.machine_states(machine).first() else {
+            return Ok(None);
+        };
+        let parameters = program.state_parameters(state);
+        if parameters.len() != call.arguments.len()
+            || program.normalized_result_dispatch_set(state.return_type) != expected_dispatch
+        {
+            continue;
+        }
+        // Lifetime names do not choose a carrier overload. The existing
+        // carrier identity compares type, access and domains; ordinary call
+        // formation must still instantiate and check the selected lifetimes.
+        if !program.machine_type_parameters(machine).is_empty()
+            || machine.has_data_owner()
+            || program.symbols.get(candidate).declaration_owner.is_valid()
+        {
+            return Ok(None);
+        }
+        let identity = program.machine_callable_identity(machine);
+        if !identity.is_valid() {
+            return Ok(None);
+        }
+        headers.push((
+            candidate,
+            parameters
+                .iter()
+                .map(|parameter| parameter.type_reference)
+                .collect::<Vec<_>>(),
+        ));
+    }
+    let mut selected = None;
+    for (candidate, parameters) in headers {
+        let mut compatible = true;
+        for (argument, expected) in call.arguments.iter().zip(&parameters) {
+            let actual = infer_at_destination(
+                program,
+                *argument,
+                *expected,
+                &mut Vec::new(),
+                Some(mutated),
+            )?;
+            compatible &= actual.is_some_and(|actual| same_closed_type(program, actual, *expected));
+        }
+        if !compatible {
+            continue;
+        }
+        if selected.is_some_and(|previous| previous != candidate) {
+            return Err(Diagnostic::error(
+                "the complete argument types select more than one declared machine",
+            )
+            .with_source_span(call.source_span));
+        }
+        selected = Some(candidate);
+    }
+    Ok(selected)
+}
+
+pub(super) fn same_closed_type(
+    program: &TypedTrees,
+    actual: TypeReferenceHandle,
+    expected: TypeReferenceHandle,
+) -> bool {
+    if !program.type_reference_table.contains_type_reference(actual)
+        || !program
+            .type_reference_table
+            .contains_type_reference(expected)
+    {
+        return false;
+    }
+    let actual = program.normalized_type_identity(actual);
+    let expected = program.normalized_type_identity(expected);
+    actual.is_valid() && expected.is_valid() && actual == expected
+}

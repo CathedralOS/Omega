@@ -428,11 +428,7 @@ pub fn verify_behavior_exclusions(
         )]);
     }
     let module = inputs.artifact.semantic_module();
-    let reconstructed_psi = terminal_codec::terminal_psi_identity(module).map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "cannot derive semantic subject identity for behavior exclusions: {error}"
-        ))]
-    })?;
+    let reconstructed_psi = inputs.artifact.view().identity();
     if reconstructed_psi != inputs.artifact.manifest().semantic() {
         return Err(vec![Diagnostic::error(
             "saved Psi semantic subject differs from its manifest identity",
@@ -482,14 +478,7 @@ pub fn verify_saved_publication_exclusions(
             "stale behavior exclusion receipt: saved publication artifact identity differs",
         )]);
     }
-    let reconstructed_psi = terminal_codec::terminal_psi_identity(
-        inputs.artifact.semantic_module(),
-    )
-    .map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "cannot derive saved publication semantic identity: {error}"
-        ))]
-    })?;
+    let reconstructed_psi = inputs.artifact.view().identity();
     if claimed.terminal_psi != reconstructed_psi {
         return Err(vec![Diagnostic::error(
             "stale behavior exclusion receipt: saved publication semantic subject differs",

@@ -2,7 +2,7 @@
 
 use super::super::generic_data::closed_argument_identity;
 use super::*;
-use crate::resolution::tables::syntax_items;
+use crate::tables::syntax_items;
 use type_equations::type_reference_parameter_mentions;
 
 pub(super) fn complete_arguments(

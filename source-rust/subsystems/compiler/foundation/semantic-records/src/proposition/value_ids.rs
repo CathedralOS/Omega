@@ -145,7 +145,15 @@ fn walk(
                 | Proposition::IntegerIeeeFloatExact { source, .. } => {
                     pending.push(Pending::Scalar(source))
                 }
-                crate::scalar_comparison_operands!(left, right) => {
+                crate::scalar_comparison_operands!(left, right)
+                | Proposition::PortWritten {
+                    port: left,
+                    byte: right,
+                }
+                | Proposition::ModelSpecificWritten {
+                    index: left,
+                    value: right,
+                } => {
                     pending.push(Pending::Scalar(right));
                     pending.push(Pending::Scalar(left));
                 }

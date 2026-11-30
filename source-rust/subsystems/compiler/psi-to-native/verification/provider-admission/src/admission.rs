@@ -223,10 +223,27 @@ pub fn admit_native_providers<'request>(
     let mut settlements = settlements;
     settlements.extend(interrupt_settlements);
     mechanisms.extend(interrupt_mechanisms);
-    let (builtin_settlements, builtin_mechanisms) =
-        compiler_builtins::settle_compiler_builtins(input, request, &compiler_builtins)?;
+    let selected_provider_calls: Vec<_> = installation
+        .as_ref()
+        .map(|row| row.terminal_selection().providers().collect())
+        .unwrap_or_default();
+    let (builtin_settlements, builtin_mechanisms) = compiler_builtins::settle_compiler_builtins(
+        input,
+        request,
+        &compiler_builtins,
+        &selected_provider_calls,
+    )?;
     settlements.extend(builtin_settlements);
     mechanisms.extend(builtin_mechanisms);
+    let (accessor_settlements, accessor_mechanisms) = access_lifecycles::settle_native_accessors(
+        input,
+        &reached_operations,
+        &settlements,
+        &selected_provider_calls,
+        request.terminal_authority_policy,
+    )?;
+    settlements.extend(accessor_settlements);
+    mechanisms.extend(accessor_mechanisms);
     settlements.extend(native_settlements);
     mechanisms.extend(native_mechanisms);
     for settlement in &settlements {
@@ -465,7 +482,12 @@ fn require_reached_providers(
         .filter_map(|boundary| {
             let declaration = plan.boundary_machine(*boundary)?;
             if declaration.declaration.as_ref().is_some_and(|row| {
-                matches!(row.execution, terminal_psi::CheckedBoundaryExecution::EmptyRunRelease | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                matches!(
+                    row.execution,
+                    terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                        | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                        | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                )
             }) {
                 return None;
             }
@@ -492,6 +514,7 @@ fn require_reached_providers(
                 .as_ref()
                 .and_then(|declaration| declaration.execution.placement_operation())
                 .is_some()
+                || access_lifecycles::is_generated_accessor_boundary(input.module(), *boundary)
             {
                 return None;
             }

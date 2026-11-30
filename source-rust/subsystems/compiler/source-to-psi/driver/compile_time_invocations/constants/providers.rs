@@ -5,9 +5,8 @@
 use crate::compile_time_invocations::{
     ConstantProviderInputs, PreparedBuildMachineEntry, PreparedBuildMachineProgram,
 };
-use checked_program_to_psi::AcceptedTerminalSource;
-use checked_program_to_psi::provider_supply::{
-    PreparedTargetSupply, SupplyPurpose, TargetSupplyRequest,
+use checked_program_to_psi::{
+    AcceptedTerminalSource, PreparedTargetSupply, SupplyPurpose, TargetSupplyRequest,
 };
 use diagnostics::Diagnostic;
 use provider_choice_inputs::ProviderSelection;

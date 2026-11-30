@@ -1,0 +1,410 @@
+//! One lifetime given the loans of two places. Read from source and run in
+//! the Psi interpreter: the products of `samples/cli/facts/extended/
+//! build_activation_borrow` choose between two cells their caller lent
+//! separately, `selected<'storage>(left: @'storage mutable Cell, right: @'storage
+//! mutable Cell, first)`.
+//!
+//! A loan is formed where the program forms it and lives within the storage
+//! it lends (loans.md: a loan resource has its "captured place" and its
+//! "parent lifetime"), so its region is some region inside the lent place's.
+//! Two loans given to one lifetime share a region inside both places, and
+//! lifetimes.md, "Returned views", keeps both as sources: "every reference
+//! leaf carrying the selected lifetime remains a possible source". No named
+//! region is ordered against another by this: a loan passes for a named
+//! lifetime only when that lifetime is the lent place's own.
+
+use crate::tests::build_purpose::judge_build;
+use crate::tests::*;
+
+const CELLS: &str = r#"
+data Cell { before: u64; value: u64; after: u64; }
+data Carrier<'storage> { cell: @'storage mutable Cell; }
+data View<'storage> { cell: @'storage Cell; }
+"#;
+
+/// The sample's chooser: a carrier of whichever cell `first` selects.
+const SELECTED: &str = r#"
+machine selected<'storage>(left: @'storage mutable Cell, right: @'storage mutable Cell, first: bool) -> Carrier<'storage> {
+    transition first {
+        true -> Carrier { cell: left },
+        false -> Carrier { cell: right }
+    }
+}
+"#;
+
+/// The entry every program here ends with: two cells with distinct
+/// neighbours, `journey` run once for each choice, and a trap unless each
+/// run wrote 73 to the cell it chose and nothing else changed. An inverted
+/// choice, a write to the other cell, or a write confined to a copy takes
+/// the trapping arm.
+const ENTRY: &str = r#"
+machine entry() crashes Trap {
+    let mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
+    let mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
+    journey(@mutable left, @mutable right, true);
+    let first_correct: bool = left.value == 73 && right.value == 9
+        && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29;
+    journey(@mutable left, @mutable right, false);
+    transition first_correct && left.value == 73 && right.value == 73
+        && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+"#;
+
+/// The Product `text` judged from its `entry`, published and run: `Ok` with
+/// how it ended, or the refusal's text.
+fn run(text: &str) -> Result<terminal_interpreter::TerminalExecutionStatus, String> {
+    let typed = crate::tests::boundary_calls::typed(text);
+    let entry = crate::tests::boundary_calls::entry(&typed);
+    let elaborated = crate::lowering::elaborate_for(
+        &typed,
+        crate::lowering::Compilation {
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+            calling: None,
+            providers: None,
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    );
+    let accepted = match crate::judge(elaborated) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        Ok(RouteVerdict::FallBack(refusal)) | Err(refusal) => return Err(refusal.detail),
+        Ok(other) => return Err(format!("{other:?}")),
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    Ok(instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap())
+}
+
+#[test]
+fn a_forwarded_view_element_keeps_its_lender_and_actual_value() {
+    let source = r#"
+data Cell [copy] { value: u32; }
+data Pair { cells: [Cell; 2]; }
+
+machine forward(cells: @[Cell]) -> @Cell
+requires cells.length == 2u64 {
+    transition { _ -> second(cells) }
+
+    machine second(cells: @[Cell]) -> @Cell
+    requires cells.length == 2u64 {
+        transition { _ -> @cells[1u64] }
+    }
+}
+
+machine entry() crashes Trap {
+    let mutable pair: Pair;
+    pair.cells[0u64].value = 7u32;
+    pair.cells[1u64].value = 34u32;
+    let selected: @Cell = forward(@pair.cells[..]);
+    transition selected.value == 34u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    assert_eq!(
+        run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let conflict = source.replace(
+        "    transition selected.value",
+        "    pair.cells[1u64].value = 11u32;\n    transition selected.value",
+    );
+    let refused = run(&conflict).unwrap_err();
+    assert!(refused.contains("ChangeWhileBorrowed"), "{refused}");
+}
+
+fn completes(journey: &str) {
+    assert_eq!(
+        run(&format!("{CELLS}{journey}{ENTRY}")),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        )),
+        "{journey}"
+    );
+}
+
+/// What the checker says of the Build program `build`: `accepted`, or the
+/// refusal's text.
+fn verdict(build: &str) -> String {
+    match judge_build(build) {
+        Err(crate::CompilationRefusal::Elaboration(refusal))
+        | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
+        // A program the compiler rejects reads as its one violation.
+        Ok(RouteVerdict::Rejected { violations, .. }) if violations.len() == 1 => {
+            violations[0].statement.clone()
+        }
+        Ok(RouteVerdict::Accepted(accepted)) => {
+            accepted.publish_invocation().unwrap();
+            "accepted".to_owned()
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The caller's two formals elide their lifetimes, so they are two regions,
+/// and the call gives `'storage` a loan of each. The callee writes both
+/// cells, and the entry sees both writes in the cells it lent.
+#[test]
+fn a_call_gives_one_lifetime_the_loans_of_two_places() {
+    completes(
+        r#"
+machine both<'storage>(left: @'storage mutable Cell, right: @'storage mutable Cell, first: bool) {
+    transition first {
+        true -> write(left),
+        false -> write(right)
+    }
+    machine write(cell: @mutable Cell) { cell.value = 73; }
+}
+machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {
+    both(left, right, first);
+}
+"#,
+    );
+}
+
+/// A reference field given a loan of one formal holds a loan of that
+/// formal's region only when the two are stated to be one region: elided,
+/// the holder's region is its own and the loan is within the other formal's.
+/// lifetimes.md: "A signature does not authorize returning unrelated storage
+/// merely because its type has the same lifetime spelling".
+#[test]
+fn a_loan_is_stored_only_where_its_place_region_is_the_holders() {
+    let stashed = |binders: &str, holder: &str, cell: &str| {
+        format!(
+            r#"{CELLS}
+machine build_entry{binders}(holder: @mutable View{holder}, cell: @{cell}Cell) {{
+    holder.cell = cell;
+}}
+"#
+        )
+    };
+    assert_eq!(
+        verdict(&stashed("", "", "")),
+        "this view is of the region of another lifetime of the machine than the place it is assigned to names: nothing relates two lifetimes of one machine while reading the body of `build_entry`"
+    );
+    // Stated as one region the store is typed; what stops it then is the
+    // checker's own question about a reference kept in storage the caller
+    // lent, which no slice answers yet.
+    assert_eq!(
+        verdict(&stashed("<'s>", "<'s>", "'s ")),
+        "a reference retained in caller storage needs its checked output-loan correspondence \
+         in machine `build_entry`"
+    );
+}
+
+/// What the shared region is not: it is no named lifetime of the machine. A
+/// view that may hold a loan of `right` is not returned as a view of
+/// `left`'s lifetime.
+#[test]
+fn a_shared_loan_region_is_no_named_lifetime_of_the_machine() {
+    assert_eq!(
+        verdict(&format!(
+            r#"{CELLS}
+machine pick<'a, 'b>(left: @'a Cell, right: @'b Cell) -> View<'a> {{
+    let mutable view: View = View {{ cell: left }};
+    view.cell = right;
+    view
+}}
+machine build_entry(left: @Cell, right: @Cell) {{
+    let view: View = pick(left, right);
+}}
+"#
+        )),
+        "typing arm value type while reading the body of `pick`"
+    );
+}
+
+/// A loan of a local is within that local's storage, which no lifetime of
+/// the machine names: it is not returned for one.
+#[test]
+fn a_loan_of_a_local_is_not_returned_for_a_lifetime_of_the_machine() {
+    let source = format!(
+        r#"{CELLS}
+machine leak<'a>(cell: @'a Cell) -> View<'a> {{
+    let local: Cell = Cell {{ before: 1, value: 2, after: 3 }};
+    View {{ cell: @local }}
+}}
+machine build_entry(cell: @Cell) {{
+    let view: View = leak(cell);
+    let observed: bool = view.cell.value == 2;
+}}
+"#,
+    );
+    let judged = judge_build(&source);
+    let Ok(RouteVerdict::Rejected { violations, .. }) = judged else {
+        panic!("expected a lifetime rejection: {judged:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one lifetime violation: {violations:?}");
+    };
+    let borrow = source.find("@local").unwrap();
+    assert_eq!(
+        violation.site,
+        Some(source_text::SourceSpan::new(
+            source_text::SourceId(1),
+            source_text::Span::new(borrow, borrow + 1),
+        ))
+    );
+    assert_eq!(
+        violation.statement,
+        "this view borrows storage owned by the current invocation, but the field it initializes \
+         requires one of the machine's declared lifetimes: local storage cannot establish that \
+         promise, even for an empty view while reading the body of `leak`"
+    );
+    assert_eq!(verdict(&source.replacen("@local", "cell", 1)), "accepted");
+}
+
+#[test]
+fn a_specialized_machine_cannot_return_local_bytes_for_its_declared_lifetime() {
+    let source = r#"
+machine view<'input, const N: u64>(input: @'input [u8; N]) -> @'input [u8] {
+    let local: [u8; 2] = [99u8, 100u8];
+    @local[..]
+}
+machine build_entry() {
+    let bytes: [u8; 2] = [31u8, 47u8];
+    let borrowed: @[u8] = view(@bytes);
+}
+"#;
+    let Ok(RouteVerdict::Rejected { violations, .. }) = judge_build(source) else {
+        panic!("expected rejection for returning a view of local bytes");
+    };
+    assert!(violations.iter().any(|violation| {
+        violation
+            .statement
+            .contains("this view borrows storage owned by the current invocation")
+    }));
+    assert_eq!(
+        verdict(&source.replace("@local[..]", "@input[..]")),
+        "accepted"
+    );
+}
+
+/// Returning the carrier keeps both possible input loans. At execution the
+/// write follows the chosen one, as for a selection inside the caller.
+#[test]
+fn a_returned_reference_can_borrow_either_of_two_inputs() {
+    let returned = run(&format!(
+        r#"{CELLS}{SELECTED}
+machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
+    let mutable carrier: Carrier = selected(left, right, first);
+    carrier.cell.value = 73;
+}}
+{ENTRY}"#
+    ));
+    assert_eq!(
+        returned,
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let joined = run(&format!(
+        r#"{CELLS}
+machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
+    let mutable carrier: Carrier = match first {{
+        true -> Carrier {{ cell: left }},
+        false -> Carrier {{ cell: right }}
+    }};
+    carrier.cell.value = 73;
+}}
+{ENTRY}"#
+    ));
+    assert_eq!(
+        joined,
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+}
+
+#[test]
+fn neither_candidate_can_be_written_behind_its_live_returned_borrow() {
+    for competing in ["left", "right"] {
+        let source = format!(
+            r#"{CELLS}{SELECTED}
+machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) {{
+    let mutable carrier: Carrier = selected(left, right, first);
+    {competing}.value = 19;
+    carrier.cell.value = 73;
+}}
+{ENTRY}"#
+        );
+        let refused = run(&source).expect_err("both possible lenders must stay borrowed");
+        assert!(refused.contains("ChangeWhileBorrowed"), "{refused}");
+    }
+}
+
+#[test]
+fn sum_store_changes_only_the_element_selected_by_a_returned_loan() {
+    let text = r#"
+data Tag [copy] { case Empty; case Present; }
+data Room { value: Tag; }
+data Level { rooms: [Room; 2]; }
+
+machine select(level: @mutable Level, second: bool) -> @mutable Room {
+    let rooms: @mutable [Room] = @mutable level.rooms[..];
+    transition second { true -> @mutable rooms[1], false -> @mutable rooms[0] }
+}
+machine change(level: @mutable Level, second: bool) {
+    let room: @mutable Room = select(level, second);
+    room.value = Tag::Present;
+}
+machine entry() crashes Trap {
+    let mutable level: Level;
+    change(@mutable level, true);
+    let preserved: bool = level.rooms[0].value == Tag::Empty;
+    let changed: bool = level.rooms[1].value == Tag::Present;
+    transition preserved && changed { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    assert_eq!(
+        run(text),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let conflict = text
+        .replace(
+            "    change(@mutable level, true);",
+            "    let held: @Room = @level.rooms[1];\n    change(@mutable level, true);",
+        )
+        .replace(
+            "let changed: bool = level.rooms[1].value",
+            "let changed: bool = held.value",
+        );
+    let refused = run(&conflict).unwrap_err();
+    assert!(refused.contains("ChangeWhileBorrowed"), "{refused}");
+}
+
+#[test]
+fn a_returned_case_keeps_its_payloads_input_lifetime() {
+    let source = r#"
+data Found<'a> { bytes: @'a [u8]; }
+data Maybe<T> { case Present(value: T); case Missing; }
+machine relay<'a, 'b>(first: Maybe<Found<'a>>, second: Maybe<Found<'b>>) -> Maybe<Found<'a>> {
+    first
+}
+machine build_entry() {}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let wrong = source.replace("    first\n", "    second\n");
+    assert!(verdict(&wrong).contains("another lifetime of the machine than its result names"));
+}

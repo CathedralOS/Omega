@@ -21,7 +21,4 @@ pub use carriers::{
 pub(crate) use carriers::{
     ObjectCompilerPrivateFunction, ObjectPortEffect, ObjectScalarStack, ObjectUnitStack,
 };
-pub use published_object::{
-    ObjectForeignCall, derive_normalized_foreign_call_custody, fragment_instruction_span,
-    place_foreign_call, resolve_instruction_sequence,
-};
+pub use published_object::{ObjectForeignCall, place_foreign_call};

@@ -1,11 +1,18 @@
-mod atomic;
 mod byte_loops;
+mod calls;
+mod control;
 mod float_forms;
+mod hosted;
 mod memory;
-mod normalized_foreign_call;
 mod packed_integer;
-pub(crate) mod register_access;
-mod scalar_call;
+mod system;
+
+pub(crate) use calls::system_call;
+use calls::{normalized_foreign_call, scalar_call, table_call};
+use control::{branch_forms, jump};
+pub(crate) use hosted::{hosted_exit_process, hosted_read_byte, hosted_write_byte};
+pub(crate) use system::register_access;
+use system::{atomic, installed_interrupt, memory_fence, port_write};
 
 use byte_loops::{
     compare_byte_sequences, copy_bytes, encoded_scalar, scan_byte_sequence, zero_bytes,
@@ -137,26 +144,6 @@ pub(crate) mod emit;
 pub(crate) mod request_validation;
 
 mod scalar_forms;
-
-pub(crate) mod memory_fence;
-
-pub(crate) mod port_write;
-
-mod branch_forms;
-
-mod jump;
-
-pub(crate) mod hosted_exit_process;
-
-pub(crate) mod hosted_read_byte;
-
-pub(crate) mod hosted_write_byte;
-
-pub(crate) mod installed_interrupt;
-
-pub(crate) mod system_call;
-
-pub(crate) mod table_call;
 
 pub(crate) mod materialization;
 

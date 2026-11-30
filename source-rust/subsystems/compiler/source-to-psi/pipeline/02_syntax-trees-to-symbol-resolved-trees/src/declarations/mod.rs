@@ -12,7 +12,7 @@
     substitutions, and evaluation scratch are not program representations.
 */
 
-pub(in crate::resolution::declarations) mod callable_signatures;
+pub(in crate::declarations) mod callable_signatures;
 
 pub(crate) mod assembly;
 mod builtin_type_names;

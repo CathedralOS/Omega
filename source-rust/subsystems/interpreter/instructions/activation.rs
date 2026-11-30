@@ -1,12 +1,8 @@
 //! Hand control back to the owner of a producer when its checked park call runs.
 
-#[path = "activation/driver.rs"]
 mod driver;
-#[path = "activation/funding.rs"]
 mod funding;
-#[path = "activation/results.rs"]
 mod results;
-#[path = "activation/spills.rs"]
 mod spills;
 
 use crate::engine::execution::CompletedReturn;

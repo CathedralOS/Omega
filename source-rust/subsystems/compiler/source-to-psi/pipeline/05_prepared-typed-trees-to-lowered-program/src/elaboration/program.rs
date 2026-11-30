@@ -61,7 +61,6 @@ pub fn lower_generic(
         Some(entry),
         bodies,
         body::Signatures {
-            inferred_inputs: None,
             theorems: &[],
             declarations: &IdTable::default(),
             declaration_aliases: None,
@@ -651,6 +650,52 @@ pub(super) fn lower_program_with_parallel<'source>(
         }
         lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
         let lowered_id = lowered.machine.id;
+        if let Some(source) = declarations
+            && let Some(&symbol) = source.symbols.get(lowered_id)
+            && let Some(src_machine) = source.typed.machine_by_symbol(symbol)
+            && let Ok(Some((_, requirement))) =
+                source.conformer_requirement(lowered_id, src_machine)
+        {
+            let req_template = source
+                .typed
+                .closed_requirement_application(requirement.symbol)
+                .map_or(requirement.symbol, |closed| closed.template);
+            let is_ack_completion = source.typed.core_vocabulary(req_template)
+                == Some(
+                    language_core::core_vocabulary::CoreVocabulary::InterruptAcknowledgementCompletionComplete,
+                );
+            let has_hardware_completion_write = lowered.machine.operations().any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::PortWrite { .. }
+                        | terminal_psi::OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                            ..
+                        }
+                )
+            });
+            if is_ack_completion
+                && has_hardware_completion_write
+                && matches!(
+                    lowered.machine.result,
+                    terminal_psi::TerminalMachineResult::Unit
+                )
+            {
+                for param in &lowered.machine.structural_parameters {
+                    if param.access == terminal_psi::StructuralAccess::Owned
+                        && param.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                    {
+                        module.proofs.assembly_linear_disposals.push(
+                            terminal_psi::AssemblyLinearDisposal {
+                                machine: lowered_id,
+                                parameter: param.place,
+                            },
+                        );
+                    }
+                }
+            }
+        }
         module.machines.push(lowered.machine);
         // Machines are lowered in identity order and each machine's heads in
         // block order, which is the order the module's roster requires.
@@ -920,6 +965,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             tables,
             sources,
             boundaries: IdTable::default(),
+            boundary_owners: IdTable::default(),
             names: IdTable::default(),
             domain_sources: qualifications.domain_sources,
             machines: IdTable::default(),
@@ -1002,7 +1048,6 @@ mod publication_scope_tests {
                 &bodies,
                 &components,
                 body::Signatures {
-                    inferred_inputs: None,
                     theorems: &[],
                     declarations: &IdTable::default(),
                     declaration_aliases: None,

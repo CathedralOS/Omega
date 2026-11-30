@@ -29,8 +29,15 @@ use crate::record::PackagePolicyDomainShape;
 use crate::record::PackagePolicyOperatorShape;
 use crate::record::PackagePolicyTraitShape;
 use crate::record::PackageReviewDataKind;
+use crate::record::PackageReviewDomainAccessCallerRule;
+use crate::record::PackageReviewDomainAccessExposure;
+use crate::record::PackageReviewDomainAccessPlan;
+use crate::record::PackageReviewDomainAccessRegion;
 use crate::record::PackageReviewDomainClassification;
 use crate::record::PackageReviewDomainEstablishmentRoute;
+use crate::record::PackageReviewDomainExternalRead;
+use crate::record::PackageReviewDomainFieldObservation;
+use crate::record::PackageReviewDomainObservationDemand;
 use crate::record::PackageReviewDomainRequirements;
 use crate::record::PackageReviewDomainSemanticRole;
 
@@ -113,7 +120,10 @@ pub(in crate::encoding::encode) fn trait_shape(
                 )?;
             }
             encode_callable_behavior_tail!(encoder, requirement, optional)?;
-            encoder.u64_field("admitted_same_stack_bytes", requirement.admitted_same_stack_bytes)?;
+            encoder.u64_field(
+                "admitted_same_stack_bytes",
+                requirement.admitted_same_stack_bytes,
+            )?;
             encoder.field("returned_borrow_origins", |encoder| {
                 encoder.sequence(
                     &requirement.returned_borrow_origins,
@@ -213,7 +223,11 @@ pub(in crate::encoding::encode) fn domain_shape(
                     encoder.field("arguments", |encoder| {
                         encoder.sequence(&atom.arguments, Encoder::static_argument)
                     })?;
-                    encode_domain_issuance(encoder, atom.issuance.as_deref())
+                    encode_domain_issuance(encoder, atom.issuance.as_deref())?;
+                    if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
+                        encode_domain_access_plan(encoder, atom.access_plan.as_ref())?;
+                    }
+                    Ok(())
                 })
             })?;
         }
@@ -243,7 +257,11 @@ pub(in crate::encoding::encode) fn domain_shape(
             Ok(())
         })
     })?;
-    encode_domain_issuance(encoder, shape.issuance.as_deref())
+    encode_domain_issuance(encoder, shape.issuance.as_deref())?;
+    if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
+        encode_domain_access_plan(encoder, shape.access_plan.as_ref())?;
+    }
+    Ok(())
 }
 
 fn encode_domain_issuance(
@@ -254,6 +272,153 @@ fn encode_domain_issuance(
         encoder.option(issuance, |encoder, routes| {
             encoder.sequence(routes, encode_domain_establishment_route)
         })
+    })
+}
+
+fn encode_domain_access_plan(
+    encoder: &mut Encoder,
+    plan: Option<&PackageReviewDomainAccessPlan>,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field("access_plan", |encoder| {
+        encoder.option(plan, |encoder, plan| {
+            encoder.field_by("policy", &plan.policy, encode_nominal)?;
+            encoder.sequence_field("readers", &plan.readers, encode_domain_access_caller_rule)?;
+            encoder.sequence_field("writers", &plan.writers, encode_domain_access_caller_rule)?;
+            encoder.sequence_field(
+                "observations",
+                &plan.observations,
+                encode_domain_field_observation,
+            )
+        })
+    })
+}
+
+fn encode_domain_access_caller_rule(
+    encoder: &mut Encoder,
+    rule: &PackageReviewDomainAccessCallerRule,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field("region", |encoder| match &rule.region {
+        PackageReviewDomainAccessRegion::Subject => {
+            encoder.tag("subject", 0);
+            Ok(())
+        }
+        PackageReviewDomainAccessRegion::Field {
+            case_name,
+            field_name,
+        } => {
+            encoder.tag("field", 1);
+            encoder.option_field("case_name", case_name.as_deref(), |encoder, name| {
+                encoder.string(name)
+            })?;
+            encoder.field_by("field_name", field_name.as_str(), |encoder, name| {
+                encoder.string(name)
+            })
+        }
+    })?;
+    encoder.sequence_field("callers", &rule.callers, |encoder, caller| {
+        encoder.field_by("route", &caller.route, encode_domain_establishment_route)?;
+        encoder.option_field(
+            "application",
+            caller.application.as_deref(),
+            |encoder, value| encoder.string(value),
+        )
+    })
+}
+
+fn encode_domain_access_exposure(
+    encoder: &mut Encoder,
+    exposure: PackageReviewDomainAccessExposure,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field("exposure", |encoder| {
+        match exposure {
+            PackageReviewDomainAccessExposure::Exported => encoder.tag("exported", 0),
+            PackageReviewDomainAccessExposure::BindingPrivate => encoder.tag("binding_private", 1),
+        }
+        Ok(())
+    })
+}
+
+fn encode_domain_field_observation(
+    encoder: &mut Encoder,
+    observation: &PackageReviewDomainFieldObservation,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.option_field(
+        "case_name",
+        observation.case_name.as_deref(),
+        |encoder, name| encoder.string(name),
+    )?;
+    encoder.field_by(
+        "field_name",
+        observation.field_name.as_str(),
+        |encoder, name| encoder.string(name),
+    )?;
+    encoder.field("demand", |encoder| {
+        encoder.option(
+            observation.demand.as_ref(),
+            |encoder, demand| match *demand {
+                PackageReviewDomainObservationDemand::Stable {
+                    read,
+                    take,
+                    write,
+                    swap,
+                    exposure,
+                } => {
+                    encoder.tag("stable", 0);
+                    encoder.boolean_field("read", read)?;
+                    encoder.boolean_field("take", take)?;
+                    encoder.boolean_field("write", write)?;
+                    encoder.boolean_field("swap", swap)?;
+                    encode_domain_access_exposure(encoder, exposure)
+                }
+                PackageReviewDomainObservationDemand::External {
+                    read,
+                    write,
+                    exposure,
+                } => {
+                    encoder.tag("external", 1);
+                    encoder.field("read", |encoder| {
+                        match read {
+                            PackageReviewDomainExternalRead::None => encoder.tag("none", 0),
+                            PackageReviewDomainExternalRead::Read => encoder.tag("read", 1),
+                            PackageReviewDomainExternalRead::Take => encoder.tag("take", 2),
+                        }
+                        Ok(())
+                    })?;
+                    encoder.boolean_field("write", write)?;
+                    encode_domain_access_exposure(encoder, exposure)
+                }
+                PackageReviewDomainObservationDemand::Atomic {
+                    load,
+                    store,
+                    fetch_add,
+                    fetch_sub,
+                    fetch_xor,
+                    fetch_or,
+                    fetch_and,
+                    swap,
+                    compare_exchange,
+                    compare_exchange_once,
+                    try_exchange,
+                    try_exchange_once,
+                    exposure,
+                } => {
+                    encoder.tag("atomic", 2);
+                    encoder.boolean_field("load", load)?;
+                    encoder.boolean_field("store", store)?;
+                    encoder.boolean_field("fetch_add", fetch_add)?;
+                    encoder.boolean_field("fetch_sub", fetch_sub)?;
+                    encoder.boolean_field("fetch_xor", fetch_xor)?;
+                    encoder.boolean_field("fetch_or", fetch_or)?;
+                    encoder.boolean_field("fetch_and", fetch_and)?;
+                    encoder.boolean_field("swap", swap)?;
+                    encoder.boolean_field("compare_exchange", compare_exchange)?;
+                    encoder.boolean_field("compare_exchange_once", compare_exchange_once)?;
+                    encoder.boolean_field("try_exchange", try_exchange)?;
+                    encoder.boolean_field("try_exchange_once", try_exchange_once)?;
+                    encode_domain_access_exposure(encoder, exposure)
+                }
+            },
+        )
     })
 }
 

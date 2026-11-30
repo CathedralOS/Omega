@@ -90,7 +90,19 @@ pub(crate) fn publish_access_plans(
                 let ValueType::Record(carrier, _, _) = declared.carrier else {
                     return None;
                 };
-                Some((declared.instance, carrier, false, declared.schema_source()))
+                let carrier_qualified = source.records.get(carrier).is_some_and(|record| {
+                    record.authored_layout
+                        || matches!(
+                            record.shape,
+                            crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
+                        )
+                });
+                Some((
+                    declared.instance,
+                    carrier,
+                    carrier_qualified,
+                    declared.schema_source(),
+                ))
             })
             .chain(
                 source
@@ -852,14 +864,17 @@ impl Qualifications {
         let identity =
             domain_identity(typed, sources, symbol, &mut self.identities).map_err(unavailable)?;
         let identity = if source.records.get(carrier).is_some_and(|record| {
-            matches!(record.shape,
-            crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view())
+            record.authored_layout
+                || matches!(
+                    record.shape,
+                    crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
+                )
         }) {
             let carrier_identity = self.identities.intern(
                 &source
                     .records
                     .get(carrier)
-                    .ok_or_else(|| unavailable("byte domain lost its descriptor carrier"))?
+                    .ok_or_else(|| unavailable("domain lost its descriptor carrier"))?
                     .identity,
             );
             crate::lower::places::byte_domain_identity(

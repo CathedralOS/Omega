@@ -1,9 +1,9 @@
 //! Check the nominated direct provider rows against the exact sources of an execution scope.
 use crate::DirectBoundaryLeaf;
-use diagnostics::Diagnostic;
 use build_providers::selections::SelectedProviderPlanFacts;
-use std::{collections::BTreeSet, sync::Arc};
+use diagnostics::Diagnostic;
 use native_execution_reach::ExecutionReach;
+use std::{collections::BTreeSet, sync::Arc};
 
 pub struct VerifiedDirectProviderSelection<'a> {
     module: &'a terminal_psi::TerminalModule,
@@ -114,18 +114,14 @@ fn check_nominees(
 mod tests {
     use super::{VerifiedDirectProviderSelection, check_nominees};
     use build_providers::selections::SelectedProviderPlanFacts;
-    use std::sync::Arc;
     use native_execution_reach::ExecutionReach;
+    use std::sync::Arc;
 
     #[test]
     fn a_receipt_cannot_be_attached_to_another_program_selection_or_reach() {
         let module = terminal_psi::TerminalModule::declarations();
         let source = SelectedProviderPlanFacts::default();
-        let reach = Arc::new(ExecutionReach::new(
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        ));
+        let reach = Arc::new(ExecutionReach::new(Vec::new(), Vec::new(), Vec::new()));
         let verify =
             || VerifiedDirectProviderSelection::check(&module, &source, &[], &reach, &[]).unwrap();
         assert_eq!(

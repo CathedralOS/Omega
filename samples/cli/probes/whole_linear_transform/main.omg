@@ -12,6 +12,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Inventory [linear] dropped by drop_inventory { slots: i32; }
 machine drop_inventory(inventory: @mutable Inventory) {}
 
@@ -22,7 +23,7 @@ machine transform(inventory: Inventory) -> Inventory {
     }
     machine increment(inventory: Inventory) -> Inventory {
         let slots: i32 = inventory.slots;
-        drop(inventory);
+        |drop|::drop(inventory);
         Inventory { slots: ((slots as +Wrapping) + 1) as i32 }
     }
     machine preserve(inventory: Inventory) -> Inventory { inventory }
@@ -41,7 +42,7 @@ machine exercise(main: @mutable Main) {
     let mutable stock: Inventory = Inventory { slots: 41 };
     let observed: i32 = repair(@mutable stock);
     let outcome: bool = observed == 42 && stock.slots == 42;
-    drop(stock);
+    |drop|::drop(stock);
     transition outcome {
         true -> pass(main),
         _ -> fail(main)

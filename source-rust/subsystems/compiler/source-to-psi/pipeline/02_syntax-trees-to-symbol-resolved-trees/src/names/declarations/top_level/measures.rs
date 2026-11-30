@@ -3,9 +3,9 @@ use crate::source_symbols::SymbolTable;
 use symbols::SymbolKind;
 
 use super::next_child_of_kind;
-use crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
+use crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
 
-pub(in crate::resolution::names) fn assign_measure_symbols(
+pub(in crate::names) fn assign_measure_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {

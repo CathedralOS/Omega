@@ -29,6 +29,19 @@ pub fn fixed_integer_word(scalar: impl TryInto<ClosedScalarType>) -> Option<Clos
     (integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64).then_some(integer)
 }
 
+/// Any closed fixed-width integer carrier (`1..=4096` bits), including multiword
+/// widths above 64 bits.
+pub fn fixed_integer_carrier(scalar: impl TryInto<ClosedScalarType>) -> Option<ClosedIntegerType> {
+    let integer = scalar.try_into().ok()?.as_integer()?;
+    (integer.carrier() == IntegerCarrier::Fixed).then_some(integer)
+}
+
+/// A multiword fixed-width integer carrier (`65..=4096` bits).
+pub fn wide_fixed_integer(scalar: impl TryInto<ClosedScalarType>) -> Option<ClosedIntegerType> {
+    let integer = scalar.try_into().ok()?.as_integer()?;
+    (integer.carrier() == IntegerCarrier::Fixed && integer.bits() > 64).then_some(integer)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SaturatingCarrier {
     I8,
@@ -243,78 +256,4 @@ impl TrappingForm {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{SaturatingCarrier, TrappingForm, TrappingOperation};
-
-    #[test]
-    fn a_fixed_word_keeps_each_width_that_fits_one_register() {
-        use super::fixed_integer_word;
-        use semantic_vocabulary::{
-            ClosedIntegerType, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
-            WidthParameter,
-        };
-
-        let parameter = WidthParameter {
-            owner: MachineId::new(1).unwrap(),
-            value: ValueId::new(2).unwrap(),
-        };
-        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
-            for bits in 1..=128 {
-                let integer = IntegerType::new(sign, bits).unwrap();
-                let expected = (bits <= 64).then(|| ClosedIntegerType::try_from(integer).unwrap());
-                assert_eq!(fixed_integer_word(ScalarType::Integer(integer)), expected);
-            }
-            for other in [
-                IntegerType::parameterized(sign, parameter),
-                IntegerType::unbounded(sign),
-            ] {
-                assert_eq!(fixed_integer_word(ScalarType::Integer(other)), None);
-            }
-        }
-        let address = IntegerType::address(64).unwrap();
-        assert_eq!(fixed_integer_word(ScalarType::Integer(address)), None);
-        assert_eq!(fixed_integer_word(ScalarType::Boolean), None);
-    }
-
-    #[test]
-    fn saturation_requires_a_supported_concrete_fixed_carrier() {
-        use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
-        for carrier in SaturatingCarrier::ALL {
-            assert_eq!(
-                SaturatingCarrier::from_integer(carrier.integer_type()),
-                Some(carrier)
-            );
-        }
-        let symbolic = IntegerType::parameterized(
-            IntegerSign::Unsigned,
-            WidthParameter {
-                owner: MachineId::new(1).unwrap(),
-                value: ValueId::new(1).unwrap(),
-            },
-        );
-        assert_eq!(SaturatingCarrier::from_integer(symbolic), None);
-        assert_eq!(
-            SaturatingCarrier::from_integer(IntegerType::new(IntegerSign::Unsigned, 13).unwrap()),
-            None
-        );
-        assert_eq!(
-            SaturatingCarrier::from_integer(IntegerType::address(64).unwrap()),
-            None
-        );
-    }
-
-    #[test]
-    fn every_form_has_a_distinct_dense_ordinal() {
-        for (index, form) in TrappingForm::ALL.iter().enumerate() {
-            assert_eq!(usize::from(form.ordinal()), index);
-            assert_eq!(TrappingForm::from_ordinal(form.ordinal()), Some(*form));
-        }
-        assert_eq!(TrappingForm::COUNT, 72);
-        assert_eq!(TrappingForm::from_ordinal(72), None);
-        for operation in TrappingOperation::ALL {
-            for carrier in SaturatingCarrier::ALL {
-                assert!(TrappingForm::ALL.contains(&TrappingForm { operation, carrier }));
-            }
-        }
-    }
-}
+mod tests;

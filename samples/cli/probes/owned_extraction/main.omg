@@ -1,6 +1,7 @@
 // Expected exit: 0. An applied generic provider result retains its exact
 // payload types through a generic wrapper and ordinary case extraction.
 
+use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: @mutable Token) {}
 data OwnedExtraction<Value> { case Moved(value: Value); }
@@ -54,11 +55,11 @@ machine main() reaches ExtractionProvider crashes Trap {
     let owned: OwnedExtraction<Token> = OwnedExtraction::Moved { value: Token { value: 71 } };
     let retired: Token = retire::<Token>(owned);
     let owned_correct: bool = retired.value == 71;
-    drop(retired);
+    |drop|::drop(retired);
     let alternative: Extraction<Token, u64> = Extraction::Held { storage: Token { value: 79 }, value: 83 };
     let returned: Returned<Token, u64> = unpack::<Token, u64>(alternative);
     let alternative_correct: bool = returned.storage.value == 79 && returned.value == 83 && !returned.moved;
-    drop(returned.storage);
+    |drop|::drop(returned.storage);
     transition direct.storage == 17 && direct.value == 29
         && forwarded.storage == 31 && forwarded.value == 43 && direct.moved && !forwarded.moved
         && borrowed(@backing, true) && borrowed(@backing, false) && owned_correct && alternative_correct {

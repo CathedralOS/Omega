@@ -3,14 +3,14 @@ use super::super::{
     ExpressionNode, HandleSpan, HashSet, Identifier, SyntaxTrees, TypeReferenceHandle,
     TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::uses::{
+use crate::declarations::generic_data::uses::{
     closed_constructor_carrier, collect_statement_expression_handles, concrete_state_local_types,
     constructor_carrier_span, constructor_path_name, expected_instance, selected_constructor,
 };
 
-use crate::resolution::declarations::generic_data::Instantiation;
+use crate::declarations::generic_data::Instantiation;
 
-use crate::resolution::declarations::declaration_selection;
+use crate::declarations::declaration_selection;
 use syntax_trees::expression::TableMembershipExpression;
 use syntax_trees::item::ItemHandle;
 
@@ -20,7 +20,7 @@ use syntax_trees::item::ItemHandle;
     that annotation selects the corresponding closed case identity even when
     another closed instance of the same generic sum exists in the program.
 */
-pub(in crate::resolution::declarations::generic_data) fn relabel_closed_sum_memberships_from_local_types(
+pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from_local_types(
     syntax: &mut SyntaxTrees,
     instances: &[Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -206,7 +206,7 @@ fn membership_subject_type(
     TypeReferenceHandle::default()
 }
 
-pub(in crate::resolution::declarations::generic_data) fn named_type_name(
+pub(in crate::declarations::generic_data) fn named_type_name(
     syntax: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
 ) -> Option<String> {
@@ -221,7 +221,7 @@ pub(in crate::resolution::declarations::generic_data) fn named_type_name(
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn closed_sum_path(
+pub(in crate::declarations::generic_data) fn closed_sum_path(
     syntax: &mut SyntaxTrees,
     closed: Identifier,
     carrier_span: source_text::SourceSpan,

@@ -40,8 +40,28 @@ impl TypeSlot {
     }
 }
 
+/// Root-independent slot inventory template for one `(StructuralTypeId, kind, scope)` tuple.
+pub(crate) struct SlotInventoryTemplate {
+    pub(crate) slots: Vec<Vec<DescriptorPathSegment>>,
+    pub(crate) unknown_contents: Vec<(
+        Vec<DescriptorPathSegment>,
+        crate::descriptors::replay::UnknownContentsKind,
+    )>,
+}
+
+const SLOT_INVENTORY_KEYS_PER_TYPE: usize = 8;
+
 /// Pre-indexed view over a module's structural type declarations so descriptor
 /// replay resolves types, inline carriers, leaf carriers and representation
+/// Lifetime-free structural type lookup tables detached from a module slice.
+pub(crate) struct ReusableStructuralTypeIndex {
+    len: usize,
+    dense: Option<Vec<TypeSlot>>,
+    sparse: Vec<(StructuralTypeId, TypeSlot)>,
+    leaf_indices: Vec<usize>,
+    slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
+}
+
 /// views in O(1) instead of scanning the full declaration slice on every step.
 pub struct StructuralTypeIndex<'a> {
     types: &'a [StructuralTypeDeclaration],
@@ -49,9 +69,38 @@ pub struct StructuralTypeIndex<'a> {
     sparse: Vec<(StructuralTypeId, TypeSlot)>,
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
     leaf_indices: Vec<usize>,
+    /// Lazily populated per-type slot inventory templates keyed by
+    /// `position * SLOT_INVENTORY_KEYS_PER_TYPE + key`.
+    slot_inventories: Box<[std::sync::OnceLock<Option<SlotInventoryTemplate>>]>,
 }
 
 impl<'a> StructuralTypeIndex<'a> {
+    pub(crate) fn into_reusable(self) -> ReusableStructuralTypeIndex {
+        ReusableStructuralTypeIndex {
+            len: self.types.len(),
+            dense: self.dense,
+            sparse: self.sparse,
+            leaf_indices: self.leaf_indices,
+            slot_inventories: self.slot_inventories,
+        }
+    }
+
+    pub(crate) fn from_reusable(
+        types: &'a [StructuralTypeDeclaration],
+        carried: ReusableStructuralTypeIndex,
+    ) -> Self {
+        if types.len() != carried.len {
+            return Self::new(types);
+        }
+        Self {
+            types,
+            dense: carried.dense,
+            sparse: carried.sparse,
+            leaf_indices: carried.leaf_indices,
+            slot_inventories: carried.slot_inventories,
+        }
+    }
+
     pub fn new(types: &'a [StructuralTypeDeclaration]) -> Self {
         let mut max_id = 0u64;
         let mut leaf_indices = Vec::new();
@@ -64,6 +113,9 @@ impl<'a> StructuralTypeIndex<'a> {
                 leaf_indices.push(index);
             }
         }
+        let slot_inventories = (0..types.len().saturating_mul(SLOT_INVENTORY_KEYS_PER_TYPE))
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
         if max_id <= dense_limit {
             let mut dense = vec![TypeSlot::Empty; (max_id as usize) + 1];
@@ -75,6 +127,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 dense: Some(dense),
                 sparse: Vec::new(),
                 leaf_indices,
+                slot_inventories,
             }
         } else {
             let mut entries: Vec<(StructuralTypeId, usize)> = types
@@ -98,6 +151,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 dense: None,
                 sparse,
                 leaf_indices,
+                slot_inventories,
             }
         }
     }
@@ -125,6 +179,18 @@ impl<'a> StructuralTypeIndex<'a> {
 
     pub(crate) fn position(&self, id: StructuralTypeId) -> Option<usize> {
         self.slot(id).first()
+    }
+
+    pub(crate) fn unique_position(&self, id: StructuralTypeId) -> Option<usize> {
+        self.slot(id).unique()
+    }
+
+    pub(crate) fn slot_inventory_cell(
+        &self,
+        position: usize,
+        key: usize,
+    ) -> &std::sync::OnceLock<Option<SlotInventoryTemplate>> {
+        &self.slot_inventories[position * SLOT_INVENTORY_KEYS_PER_TYPE + key]
     }
 
     pub(crate) fn get(&self, position: usize) -> &'a StructuralTypeDeclaration {
@@ -540,7 +606,9 @@ pub fn view_element_descriptor_prefix(
                 };
                 Some(referent)
             }
-            DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
+            DescriptorPathSegment::FixedIndex(_)
+            | DescriptorPathSegment::RuntimeIndex { .. }
+            | DescriptorPathSegment::AnyElement
                 if case_fields.is_none() =>
             {
                 match owner.shape {

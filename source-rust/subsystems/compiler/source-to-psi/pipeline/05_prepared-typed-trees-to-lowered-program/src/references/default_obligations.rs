@@ -3,7 +3,7 @@
 //! after reference origins and lifetime ends have been published.
 
 use crate::{Unserved, refuse};
-use arena::IdTable;
+use arena::{IdTable, NumericId};
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 use terminal_check_tables::program::MachineSources;
@@ -59,7 +59,9 @@ pub(crate) fn install(
         .machines
         .iter()
         .zip(&defaults)
-        .filter(|(_, required)| required.needs_borrowed_storage())
+        .filter(|(_, required)| {
+            required.needs_borrowed_storage() || required.has_borrowed_call_result()
+        })
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
         let mut refused = refuse(
@@ -89,8 +91,16 @@ pub(crate) fn install(
          source: &mut MachineSources,
          references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'_>|
          -> Checked<()> {
+            use crate::lower::places::contents::{
+                append_resolved_storage_contents, interned_place, structural_path_to_segments,
+            };
             let unavailable =
                 |detail| refuse(machine.id, Construct::Machine, Unserved::Machine(detail));
+            let types = &module.types.structural_types;
+            let resolve_reads = required.has_borrowed_call_result();
+            let mut extra_demands = Vec::new();
+            let mut extra_clauses = Vec::new();
+            let mut existing_contents: Option<Vec<bool>> = None;
             for block in &machine.blocks {
                 let mut at = ProgramPoint::BlockEntry(block.id);
                 for (position, operation) in block.operations.iter().enumerate() {
@@ -110,6 +120,78 @@ pub(crate) fn install(
                             )
                             .with_source_span(origin.authored_span())
                         })?;
+                    if !matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::EstablishZeroedStructural {}
+                    ) {
+                        for item in &clauses {
+                            if let Some(&exact_root) = machine_tables.roots.get(item.root)
+                                && let Some(root_type) = machine.structural_place_type(item.root)
+                                && let Some(segments) =
+                                    structural_path_to_segments(types, root_type, &item.path)
+                                && interned_place(&machine_tables.places, exact_root, &segments)
+                                    .is_none()
+                            {
+                                let clause = required
+                                    .clause(item)
+                                    .map_err(|error| unavailable(error.detail))?;
+                                extra_clauses.push((item.root, segments, item.carrier, clause));
+                            }
+                        }
+                    }
+                    if resolve_reads
+                        && let Some(scalar) = operation.result.scalar_ref()
+                        && let Some((read_root, read_path)) =
+                            referent_read_path(machine, types, &operation.kind)
+                    {
+                        for (backing_root, backing_path) in required.resolved_read_backings(
+                            read_root,
+                            &read_path,
+                            (block.id, position),
+                            references,
+                        ) {
+                            let Some(&exact_root) = machine_tables.roots.get(backing_root) else {
+                                continue;
+                            };
+                            let Some(root_type) = machine.structural_place_type(backing_root)
+                            else {
+                                continue;
+                            };
+                            let Some(segments) =
+                                structural_path_to_segments(types, root_type, &backing_path)
+                            else {
+                                continue;
+                            };
+                            let named = interned_place(
+                                &machine_tables.places,
+                                exact_root,
+                                &segments,
+                            )
+                            .is_some_and(|leaf| {
+                                let present = existing_contents.get_or_insert_with(|| {
+                                    let mut present = vec![false; machine_tables.places.len()];
+                                    for row in machine_tables.values.values() {
+                                        if let terminal_check_tables::values::ValueOrigin::StorageContent {
+                                            place,
+                                            ..
+                                        } = row.origin
+                                            && let Some(slot) = present.get_mut((place.get() - 1) as usize)
+                                        {
+                                            *slot = true;
+                                        }
+                                    }
+                                    present
+                                });
+                                present
+                                    .get((leaf.get() - 1) as usize)
+                                    .copied()
+                                    .unwrap_or(false)
+                            });
+                            if !named {
+                                extra_demands.push((backing_root, segments, scalar.scalar_type));
+                            }
+                        }
+                    }
                     for clause in 0..clauses.len() {
                         let clause = u32::try_from(clause)
                             .map_err(|_| unavailable("default restoration has too many clauses"))?;
@@ -128,6 +210,16 @@ pub(crate) fn install(
                     }
                     at = ProgramPoint::AfterOperation(operation.id);
                 }
+            }
+            if !extra_demands.is_empty() || !extra_clauses.is_empty() {
+                append_resolved_storage_contents(
+                    module,
+                    machine,
+                    &required,
+                    machine_tables,
+                    &extra_demands,
+                    &extra_clauses,
+                )?;
             }
             Ok(())
         };
@@ -181,4 +273,63 @@ pub(crate) fn install(
         }
     }
     Ok(Some(analyses.into_reusable()))
+}
+
+fn referent_read_path(
+    machine: &terminal_psi::TerminalMachine,
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    kind: &terminal_psi::OperationKind,
+) -> Option<(
+    semantic_vocabulary::PlaceId,
+    Vec<terminal_psi::StructuralPathSegment>,
+)> {
+    use semantic_vocabulary::CanonicalStructuralPathSegment as Canonical;
+    use terminal_check_tables::bindings::Segment;
+    use terminal_psi::{OperationKind, StructuralPathSegment};
+
+    let canonical_to_segment = |step: Canonical| match step {
+        Canonical::Field(field) => Segment::Field(field),
+        Canonical::Case(case) => Segment::Case(case),
+        Canonical::FixedIndex(index) => Segment::FixedIndex(index),
+        Canonical::Referent => Segment::Referent,
+    };
+
+    match kind {
+        OperationKind::PrimitiveScalarRead { source, path }
+        | OperationKind::StructuralLeafCopy { source, path }
+            if path.contains(&StructuralPathSegment::Referent) =>
+        {
+            Some((*source, path.clone()))
+        }
+        OperationKind::ScalarStructuralField {
+            source,
+            path,
+            field,
+        }
+        | OperationKind::BooleanStructuralField {
+            source,
+            path,
+            field,
+        } if path.contains(&Canonical::Referent) => {
+            let root_type = machine.structural_place_type(*source)?;
+            let mut segments: Vec<Segment> =
+                path.iter().copied().map(canonical_to_segment).collect();
+            segments.push(Segment::Field(*field));
+            let resolved = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                types, root_type, &segments,
+            )?;
+            Some((*source, resolved))
+        }
+        OperationKind::StructuralCaseLeafCopy { source, path }
+            if path.contains(&Canonical::Referent) =>
+        {
+            let root_type = machine.structural_place_type(*source)?;
+            let segments: Vec<Segment> = path.iter().copied().map(canonical_to_segment).collect();
+            let resolved = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                types, root_type, &segments,
+            )?;
+            Some((*source, resolved))
+        }
+        _ => None,
+    }
 }

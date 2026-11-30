@@ -2,13 +2,13 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{SymbolTableAppender, SymbolTableBuilder};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::symbol_table::names::symbol_seed;
+use crate::names::symbol_table::names::symbol_seed;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::trait_definition::TraitDefinition;
 
-pub(in crate::resolution::names::symbol_table) fn insert_trait_symbol_children(
+pub(in crate::names::symbol_table) fn insert_trait_symbol_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     trait_symbol: SymbolHandle,
     trait_definition: &TraitDefinition,

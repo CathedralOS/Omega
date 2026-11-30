@@ -3,9 +3,7 @@ use super::{
     Diagnostic, Identifier, SignatureInputs, SourceSpan, SyntaxTrees, TypeAliasDefinition,
     TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::{
-    collect_expression_handles, visit_expression_type_inputs,
-};
+use crate::declarations::generic_data::{collect_expression_handles, visit_expression_type_inputs};
 use arena::HandleSpan;
 use std::collections::HashSet;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};

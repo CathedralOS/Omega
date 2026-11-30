@@ -6,12 +6,12 @@
     neither the initializer roster nor a probe stand-in supplies that extent.
 */
 
-use crate::resolution::constants::requires_const_initializer_evaluation;
-use crate::resolution::declarations::declaration_selection::{
+use crate::constants::requires_const_initializer_evaluation;
+use crate::declarations::declaration_selection::{
     GenericApplicationSubstitution, has_deferred_const_argument, substituted_generic_arguments,
     type_mentions_parameters,
 };
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_type_references;
 use source_text::{SourceSpan, Span};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -75,13 +75,13 @@ fn effective_member_type(
 pub(crate) fn pending_const_initializer_leaves(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
-    selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+    selection: &crate::declarations::declaration_selection::ConstantSelection,
 ) -> Result<Vec<PendingConstInitializerLeaf>, String> {
     use syntax_trees::expression::ExpressionNode;
 
     fn collect(
         syntax: &SyntaxTrees,
-        selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+        selection: &crate::declarations::declaration_selection::ConstantSelection,
         expression: syntax_trees::expression::ExpressionHandle,
         type_reference: TypeReferenceHandle,
         substitution: &GenericApplicationSubstitution,
@@ -265,7 +265,7 @@ pub(crate) fn pending_const_initializer_leaves(
     */
     fn structured_leaf(
         syntax: &SyntaxTrees,
-        selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+        selection: &crate::declarations::declaration_selection::ConstantSelection,
         expression: syntax_trees::expression::ExpressionHandle,
     ) -> bool {
         match syntax.expressions.expression(expression) {
@@ -294,12 +294,12 @@ pub(crate) fn pending_const_initializer_leaves(
 
     fn same_constructor_application(
         syntax: &SyntaxTrees,
-        selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+        selection: &crate::declarations::declaration_selection::ConstantSelection,
         declared: &DataDefinition,
         constructed: &DataDefinition,
         substitution: &GenericApplicationSubstitution,
     ) -> bool {
-        use crate::resolution::declarations::generic_data::{
+        use crate::declarations::generic_data::{
             ClosedArgumentIdentity, closed_argument_identity, closed_parameter_argument_identity,
         };
         if std::ptr::eq(declared, constructed) {
@@ -339,7 +339,7 @@ pub(crate) fn pending_const_initializer_leaves(
 
     fn collect_literal_fields(
         syntax: &SyntaxTrees,
-        selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+        selection: &crate::declarations::declaration_selection::ConstantSelection,
         literal: &syntax_trees::expression::TableStructLiteral,
         declared: &DataDefinition,
         substitution: &GenericApplicationSubstitution,
@@ -449,7 +449,7 @@ pub(crate) fn pending_const_initializer_leaves(
     generic or lifetime-carrying owners cannot produce one materialized value.
 */
 fn require_closed_data<'syntax>(
-    selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+    selection: &crate::declarations::declaration_selection::ConstantSelection,
     syntax: &'syntax SyntaxTrees,
     name: &Identifier,
 ) -> Result<&'syntax syntax_trees::item::DataDefinition, String> {
@@ -467,7 +467,7 @@ fn require_closed_data<'syntax>(
 */
 fn name_selects_const(
     syntax: &SyntaxTrees,
-    selection: &crate::resolution::declarations::declaration_selection::ConstantSelection,
+    selection: &crate::declarations::declaration_selection::ConstantSelection,
     path: arena::HandleSpan<Identifier>,
 ) -> bool {
     let members = syntax.expressions.identifier_path_members(path);

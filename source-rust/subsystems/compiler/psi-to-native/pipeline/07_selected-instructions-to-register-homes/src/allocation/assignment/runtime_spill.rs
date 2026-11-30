@@ -128,6 +128,7 @@ pub(crate) enum RuntimeSpillStepRewrite {
     Split(ValidatedRuntimeSplit),
     Spill(ValidatedRuntimeSpill),
     Rematerialization(ValidatedRuntimeRematerialization),
+    Merged(selected_instructions::SelectedProgram),
 }
 
 impl RuntimeSpillStepRewrite {
@@ -139,6 +140,7 @@ impl RuntimeSpillStepRewrite {
             Self::Rematerialization(_) => {
                 PostAllocationSelectedTransformation::RuntimeRematerialization
             }
+            Self::Merged(_) => unreachable!("merged recovery records per-step transformations"),
         }
     }
 
@@ -148,6 +150,7 @@ impl RuntimeSpillStepRewrite {
             Self::Split(rewrite) => rewrite.transformed(),
             Self::Spill(rewrite) => rewrite.transformed(),
             Self::Rematerialization(rewrite) => rewrite.transformed(),
+            Self::Merged(program) => program.plan(),
         }
     }
 
@@ -157,6 +160,7 @@ impl RuntimeSpillStepRewrite {
             Self::Split(rewrite) => SelectedProgramRef::new(rewrite),
             Self::Spill(rewrite) => SelectedProgramRef::new(rewrite),
             Self::Rematerialization(rewrite) => SelectedProgramRef::new(rewrite),
+            Self::Merged(program) => SelectedProgramRef::new(program),
         }
     }
 }

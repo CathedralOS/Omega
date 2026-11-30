@@ -118,8 +118,8 @@ pub(super) struct ResolvedStaticOperand {
 */
 pub(super) fn bind(
     program: &mut SymbolResolvedTrees,
-    first_storage: crate::resolution::lowering::lowerer::StorageWatermarks,
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_storage: crate::lowering::lowerer::StorageWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
 ) -> Result<(), Diagnostic> {
     let expressions = program
         .tables
@@ -527,7 +527,7 @@ mod requirement_handoff_tests {
     use super::*;
 
     fn resolve(text: &str) -> SymbolResolvedTrees {
-        crate::resolution::resolve(crate::resolution::tests::source_request(text)).unwrap()
+        crate::resolver::resolve_complete(crate::tests::source_request(text)).unwrap()
     }
 
     #[test]

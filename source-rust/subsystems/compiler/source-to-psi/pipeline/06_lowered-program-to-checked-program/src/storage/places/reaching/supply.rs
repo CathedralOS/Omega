@@ -1,0 +1,820 @@
+use super::super::*;
+
+impl<'a> Storage<'a> {
+    pub(in crate::storage::places) fn block(&self, id: BlockId) -> Checked<&'a Block> {
+        self.lowered
+            .blocks
+            .get(index(id.get()))
+            .filter(|block| block.id == id)
+            .ok_or_else(|| self.foreign(Construct::Block(id), "a block is not at its position"))
+    }
+
+    /// What one reaching store supplies to the place asked about.
+    pub(in crate::storage::places) fn supplied(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        mut row_index: usize,
+        asked: Asked<'_>,
+        watched: &Backing,
+        budget: &mut Reaching,
+        concerns: Construct,
+    ) -> Checked<Supply> {
+        let mut weakened = false;
+        loop {
+            let row = &self.log[row_index];
+            if matches!(row.stored, Stored::MayChange { .. }) {
+                let prior = self.reaching_backing_supply(
+                    references,
+                    tables,
+                    asked,
+                    watched,
+                    (row.block, row.position - 1),
+                    0,
+                    budget,
+                    concerns,
+                )?;
+                return Ok(prior.without_identity());
+            }
+            if budget.initialization == Initialization::WholeArray {
+                // A partial transfer can introduce an unavailable element;
+                // a vacancy, unknown alias effect or non-array producer has
+                // no whole-array proof. Let the caller judge individual cells.
+                if !row.backing.definitely_contains(watched)
+                    || !matches!(
+                        row.stored,
+                        Stored::Moved(_) | Stored::Zeroed | Stored::Established
+                    )
+                {
+                    return Ok(Supply::Direct(Reached::Unestablished));
+                }
+            }
+            if matches!(
+                row.stored,
+                Stored::ViewPayload | Stored::UnknownPayloadWrite { .. }
+            ) {
+                return Ok(Supply::Direct(Reached::Unknown));
+            }
+            // A window asks only which store a path met last: the one that
+            // opened it, or one that closed it.
+            if let Asked::Window { by, .. } = asked {
+                return Ok(Supply::Direct(if row.operation == by {
+                    Reached::Open
+                } else {
+                    Reached::Closed
+                }));
+            }
+            // Only a store into the place or above it replaces it whole; one
+            // beneath it or beside it leaves contents this route cannot name.
+            // A whole replacement by another case either misses this fixed
+            // array cell or cannot supply its selected payload. Retain earlier
+            // suppliers without granting a value or type boundary here.
+            if !weakened
+                && matches!(asked, Asked::Contents(_))
+                && budget.observations == Observations::Boundary
+                && matches!(row.stored, Stored::Case(_) | Stored::Moved(_))
+                && let Some(selected) = budget.selected_payload_case
+                && let Some(sum) =
+                    self.selected_payload_cell_family(&row.backing, watched, selected, concerns)?
+                && matches!(self.shape(&row.destination, concerns)?,
+                    Shape::Typed(destination) if destination == sum)
+            {
+                let before = row.position - 1;
+                let stored = match &row.stored {
+                    Stored::Case(case) => Some(*case),
+                    Stored::Moved(source)
+                        if source.segments.is_empty()
+                            && matches!(self.shape(source, concerns)?,
+                            Shape::Typed(source_type) if source_type == sum) =>
+                    {
+                        match self.root_kind(source.root, concerns)? {
+                            StructuralPlaceKind::OperationResult { producer, .. } => {
+                                let produced =
+                                    self.graph.locate(ProgramPoint::AfterOperation(producer))?;
+                                let declared_case = match &self.operation(producer, concerns)?.kind
+                                {
+                                    OperationKind::EstablishScalarCase { result_case, .. }
+                                    | OperationKind::EstablishStructuralCase {
+                                        result_case, ..
+                                    } if produced.0 == row.block && produced.1 <= before => {
+                                        Some(*result_case)
+                                    }
+                                    _ => None,
+                                };
+                                if produced == (row.block, before) {
+                                    declared_case
+                                } else if declared_case.is_some() {
+                                    // A fresh constructor may have been overwritten
+                                    // before transfer; ask the existing prestate walk.
+                                    let mut cases = self.budget();
+                                    cases.remaining = budget.remaining;
+                                    match self.reaching(
+                                        references,
+                                        tables,
+                                        Asked::Case(source, None),
+                                        (row.block, before),
+                                        &mut cases,
+                                        concerns,
+                                    )? {
+                                        Reached::Case(case) => Some(case),
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(stored) = stored
+                    && stored != selected
+                    && matches!(&self.declaration(sum, concerns)?.shape,
+                        StructuralTypeShape::Sum { cases } if cases.iter().any(|case| case.id == stored))
+                {
+                    return self.reaching_backing_supply(
+                        references,
+                        tables,
+                        asked,
+                        watched,
+                        (row.block, before),
+                        0,
+                        budget,
+                        concerns,
+                    );
+                }
+            }
+            let beneath = if let Some(suffix) = row
+                .backing
+                .relative_suffix(watched, &budget.crossed_entries)
+            {
+                Some(suffix)
+            } else if matches!(asked, Asked::Contents(_)) {
+                if let Some(suffix) =
+                    self.stored_scalar_suffix(tables, row, watched, budget, concerns)?
+                {
+                    Some(suffix)
+                } else if !matches!(
+                    row.stored,
+                    Stored::Vacated
+                        | Stored::MayChange { .. }
+                        | Stored::ViewPayload
+                        | Stored::UnknownPayloadWrite { .. }
+                ) {
+                    self.proved_index_suffix(row, watched, budget)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let Some(beneath) = beneath else {
+                if self.row_disjoint_from_watched(row, watched, budget) {
+                    return self.reaching_backing_supply(
+                        references,
+                        tables,
+                        asked,
+                        watched,
+                        (row.block, row.position - 1),
+                        0,
+                        budget,
+                        concerns,
+                    );
+                }
+                if matches!(row.stored, Stored::Vacated) {
+                    if self.vacancy_closed_before_use(references, tables, row, budget, concerns)? {
+                        return Ok(self
+                            .reaching_backing_supply(
+                                references,
+                                tables,
+                                asked,
+                                watched,
+                                (row.block, row.position - 1),
+                                0,
+                                budget,
+                                concerns,
+                            )?
+                            .without_identity());
+                    }
+                    return Ok(Supply::Direct(Reached::Unestablished));
+                }
+                // A constructor first establishes its whole case, then its
+                // fields at the same operation. Follow earlier stores of that
+                // operation before crossing its observation point.
+                let earlier = self.log[..row_index]
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .take_while(|(_, previous)| {
+                        previous.block == row.block && previous.position == row.position
+                    })
+                    .find(|(_, previous)| {
+                        asked.observed_storage(budget.initialization).ended_by(
+                            watched,
+                            previous,
+                            &budget.crossed_entries,
+                        )
+                    });
+                if let Some((index, _)) = earlier {
+                    row_index = index;
+                    weakened = true;
+                    continue;
+                }
+                if watched.has_alternatives() {
+                    // This row can supply one address without supplying the
+                    // others. Let each address find its own last store.
+                    let joined = budget.add_equation();
+                    for captured in watched.captured_regions() {
+                        let supply = self.reaching_backing_supply(
+                            references,
+                            tables,
+                            asked,
+                            &captured,
+                            (row.block, row.position),
+                            0,
+                            budget,
+                            concerns,
+                        )?;
+                        budget.add_supply(joined, supply.without_identity());
+                    }
+                    return Ok(Supply::transfer(joined));
+                }
+                return Ok(self
+                    .reaching_backing_supply(
+                        references,
+                        tables,
+                        asked,
+                        watched,
+                        (row.block, row.position - 1),
+                        0,
+                        budget,
+                        concerns,
+                    )?
+                    .without_identity());
+            };
+            let reached = match (&row.stored, asked) {
+                (
+                    Stored::MayChange { .. }
+                    | Stored::ViewPayload
+                    | Stored::UnknownPayloadWrite { .. },
+                    _,
+                ) => Reached::Unknown,
+                (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
+                (Stored::Vacated, Asked::Case(..)) => Reached::Unknown,
+                (Stored::Vacated, Asked::Window { .. }) => {
+                    unreachable!("windows are handled above")
+                }
+                (Stored::Value(value), Asked::Contents(_)) if beneath.is_empty() => {
+                    Reached::Value(*value)
+                }
+                (Stored::Value(_), _) => Reached::Unknown,
+                (Stored::ErasedScalar(index), Asked::Contents(_)) if beneath.is_empty() => {
+                    Reached::ErasedTerm(*index)
+                }
+                (Stored::ErasedScalar(_), _) => Reached::Unknown,
+                (Stored::Case(case), Asked::Case(_, excluded)) if beneath.is_empty() => {
+                    case_selection(*case, excluded)
+                }
+                // The payload leaves of a construction have stores of their
+                // own, which come after this one; what is left is the sum's
+                // discriminator, or a payload of another case.
+                (Stored::Case(_), _) => Reached::Unknown,
+                // A zero establishment holds the first declared case of every
+                // sum of the zero value. The zero operation's fresh destination
+                // supplies its type; the checked backing suffix supplies the
+                // queried path, independently of a borrowed logical subject.
+                (Stored::Zeroed, Asked::Case(_, excluded)) => self
+                    .zero_case(row.destination.root, beneath, concerns)?
+                    .map_or(Reached::Unknown, |case| case_selection(case, excluded)),
+                (Stored::Zeroed, Asked::Contents(_)) => self
+                    .zero_scalar(row.destination.root, beneath, concerns)?
+                    .map_or(Reached::Unknown, Reached::Zero),
+                (Stored::Established, Asked::Contents(_))
+                    if let Observations::BytePredicate(predicate) = budget.observations
+                        && beneath.is_empty()
+                        && let OperationKind::EstablishByteSequenceLiteral {
+                            destination,
+                            bytes,
+                            ..
+                        } = &self.operation(row.operation, concerns)?.kind
+                        && *destination == row.destination.root
+                        && row.destination.segments.is_empty() =>
+                {
+                    Reached::BytePredicate(predicate.holds_for(bytes))
+                }
+                (Stored::Established, Asked::Contents(_))
+                    if beneath == [Segment::Extent]
+                        && matches!(
+                            self.operation(row.operation, concerns)?.kind,
+                            OperationKind::ByteSequenceSubslice { .. }
+                                | OperationKind::ElementViewSubslice { .. }
+                                | OperationKind::EstablishByteSequenceLiteral { .. }
+                                | OperationKind::EstablishElementView { .. }
+                                | OperationKind::EstablishMutableElementView { .. }
+                                | OperationKind::EstablishStructuralArray { .. }
+                        ) =>
+                {
+                    Reached::Extent(row.operation)
+                }
+                (Stored::Established, Asked::Contents(_))
+                    if budget.observations == Observations::WholeInput
+                        && beneath.is_empty()
+                        && row.destination.segments.is_empty() =>
+                {
+                    Reached::Input(row.destination.root)
+                }
+                (Stored::Established, Asked::Contents(leaf)) => {
+                    let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
+                        Ok(self
+                            .interned(tables, candidate, concerns)?
+                            .and_then(|place| {
+                                self.boundaries
+                                    .calls
+                                    .get(index(row.operation.get()))
+                                    .and_then(|values| {
+                                        values
+                                            .binary_search_by_key(&place, |(place, _)| *place)
+                                            .ok()
+                                            .map(|found| values[found].1)
+                                    })
+                            }))
+                    };
+                    let mut named = if budget.observations != Observations::None {
+                        lookup(leaf)?
+                    } else {
+                        None
+                    };
+                    // A callee's `ensures` names the storage through the call's
+                    // displayed argument place (such as a domain-weakened view).
+                    // When that argument uniquely resolves to this exact backing,
+                    // the postcondition value supplies the backing's leaf too.
+                    if named.is_none()
+                        && budget.observations != Observations::None
+                        && row.backing.single_place().is_some()
+                        && row.destination != row.backing.place
+                    {
+                        let mut displayed = row.destination.clone();
+                        displayed.segments.extend_from_slice(beneath);
+                        named = lookup(&displayed)?;
+                    }
+                    if let Some(named) = named {
+                        let supply = Supply::Boundary {
+                            value: named,
+                            depth: beneath.len(),
+                        };
+                        return Ok(if weakened {
+                            supply.without_identity()
+                        } else {
+                            supply
+                        });
+                    } else if row.backing.place.segments.is_empty()
+                        && matches!(self.root_kind(leaf.root, concerns)?,
+                            StructuralPlaceKind::OperationResult { producer, .. }
+                                if producer == row.operation)
+                        && self
+                            .operation(row.operation, concerns)?
+                            .kind
+                            .declared_invocation()
+                            .is_some()
+                    {
+                        Reached::Established(beneath.len())
+                    } else {
+                        Reached::Unknown
+                    }
+                }
+                // Established storage holds the case its names at this
+                // call's return stand for. What the callee's `ensures`
+                // says of them is a proposition the caller assumes there.
+                (Stored::Established, Asked::Case(sum, _)) => {
+                    match self.boundaries.call_cases.get(index(row.operation.get())) {
+                        Some(names) => {
+                            self.named_case(tables, sum, Some(row.operation), names, concerns)?
+                        }
+                        None => Reached::Unknown,
+                    }
+                }
+                // A window is answered by the row alone, above.
+                (Stored::Zeroed | Stored::Established, Asked::Window { .. }) => {
+                    return Err(
+                        self.foreign(concerns, "a window is followed into a store's contents")
+                    );
+                }
+                (Stored::Moved(source), _) => {
+                    let carry_depth = !weakened
+                        && budget.observations == Observations::Boundary
+                        && matches!(asked, Asked::Contents(_))
+                        && !matches!(budget.used, Some(ProgramPoint::BeforeCleanup { .. }))
+                        && budget.crossed_entries.get(index(row.block.get())) == Some(&false)
+                        && !beneath.is_empty()
+                        && beneath.iter().all(|step| {
+                            matches!(
+                                step,
+                                Segment::Field(_) | Segment::Case(_) | Segment::FixedIndex(_)
+                            )
+                        });
+                    let mut leaf = source.clone();
+                    leaf.segments.extend_from_slice(beneath);
+                    let asked = match asked {
+                        Asked::Contents(_) => Asked::Contents(&leaf),
+                        Asked::Case(_, excluded) => Asked::Case(&leaf, excluded),
+                        Asked::Window { .. } => {
+                            return Err(self.foreign(concerns, "a window is followed into a copy"));
+                        }
+                    };
+                    // Follow the source at the transfer's prestate. Only
+                    // the operand's own selectors can justify its typing;
+                    // the suffix from the destination must be static.
+                    let before = row.position - 1;
+                    let supply = if carry_depth {
+                        let backing =
+                            self.backing(references, &leaf, row.block, before, concerns)?;
+                        let at = (row.block, before);
+                        let depth = self.borrowed_transfer_depth(
+                            tables,
+                            &leaf,
+                            &backing,
+                            source,
+                            &row.destination,
+                            at,
+                            concerns,
+                        )?;
+                        self.reaching_backing_supply(
+                            references, tables, asked, &backing, at, depth, budget, concerns,
+                        )?
+                    } else {
+                        self.reaching_supply(
+                            references, tables, asked, row.block, before, budget, concerns,
+                        )?
+                    }
+                    .within(beneath.len());
+                    return Ok(if weakened {
+                        supply.without_identity()
+                    } else {
+                        supply
+                    });
+                }
+            };
+            return Ok(Supply::Direct(if weakened {
+                reached.without_identity()
+            } else {
+                reached
+            }));
+        }
+    }
+
+    /// Follow a branch's Boolean value back to a membership observation in
+    /// the same block. Matching a Boolean literal compares against that
+    /// literal, so the matching edge can either affirm or refute the test.
+    pub(in crate::storage::places) fn membership_test(
+        &self,
+        tables: &MachineTables,
+        (mut value, mut holds): (ValueId, bool),
+        block: BlockId,
+        concerns: Construct,
+    ) -> Checked<Option<(&'a Operation, usize, bool)>> {
+        let producer = |value| {
+            let origin = tables.values.checked(value, self.machine, concerns)?.origin;
+            match origin {
+                ValueOrigin::Operation(id) => self.operation(id, concerns).map(Some),
+                _ => Ok(None),
+            }
+        };
+        let literal = |value| -> Checked<Option<bool>> {
+            Ok(match producer(value)?.map(|operation| &operation.kind) {
+                Some(OperationKind::BooleanConstant { value }) => Some(*value),
+                _ => None,
+            })
+        };
+        let mut before = usize::MAX;
+        while let Some(operation) = producer(value)? {
+            let (owner, after) = self
+                .graph
+                .locate(ProgramPoint::AfterOperation(operation.id))?;
+            if owner != block || after >= before {
+                return Ok(None);
+            }
+            before = after;
+            match operation.kind {
+                OperationKind::StructuralCaseMembership { .. } => {
+                    return Ok(Some((operation, after, holds)));
+                }
+                OperationKind::BooleanNot { operand } => {
+                    value = operand;
+                    holds = !holds;
+                }
+                OperationKind::BooleanEqual { left, right } => {
+                    let (operand, expected) = match (literal(left)?, literal(right)?) {
+                        (Some(expected), None) => (right, expected),
+                        (None, Some(expected)) => (left, expected),
+                        _ => return Ok(None),
+                    };
+                    value = operand;
+                    holds = holds == expected;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    /// What taking an edge from `from` into `into` establishes about the
+    /// case of `sum`, when it establishes anything.
+    /// structural_access.md: "A dominating membership test or dispatch
+    /// supplies that fact."
+    ///
+    /// - An edge of a `StructuralCase` on exactly this place establishes
+    ///   its case. When several of its edges enter the block, as into a
+    ///   wildcard arm, no one case is established.
+    /// - A conditional edge that affirms a membership test of this place
+    ///   establishes the case. A refuting edge excludes it. The test must
+    ///   stand in the branching block with no intervening write to the sum
+    ///   or a place above it.
+    ///
+    /// A membership whose path crosses a runtime element reads "some
+    /// element": it "names no canonical sum and keys no case fact"
+    /// (structural_access.md, case observation), so its true edge
+    /// establishes nothing either.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn case_on_edge(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        watched: &Backing,
+        excluded: Option<StructuralCaseId>,
+        (from, into): (BlockId, BlockId),
+        crossed: &[bool],
+        concerns: Construct,
+    ) -> Checked<Option<Reached>> {
+        let sum = &watched.place;
+        match &self.block(from)?.terminator {
+            Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } => {
+                if self.stored_at(*source, path, concerns)? != *sum {
+                    return Ok(None);
+                }
+                let mut entering = cases.iter().filter(|edge| edge.target == into);
+                Ok(entering.next().map(|first| {
+                    entering.fold(case_selection(first.case, excluded), |reached, edge| {
+                        reached.merge(case_selection(edge.case, excluded))
+                    })
+                }))
+            }
+            Terminator::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => {
+                let taken = match (when_true.target == into, when_false.target == into) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ => return Ok(None),
+                };
+                let Some((
+                    Operation {
+                        kind: OperationKind::StructuralCaseMembership { source, path, case },
+                        ..
+                    },
+                    after,
+                    selected,
+                )) = self.membership_test(tables, (*condition, taken), from, concerns)?
+                else {
+                    return Ok(None);
+                };
+                let fact = if selected {
+                    case_selection(*case, excluded)
+                } else if excluded == Some(*case) {
+                    Reached::ExcludedCase
+                } else {
+                    return Ok(None);
+                };
+                if self.stored_at(*source, path, concerns)? != *sum
+                    || sum
+                        .segments
+                        .iter()
+                        .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+                {
+                    return Ok(None);
+                }
+                let tested = self.backing_access(
+                    references,
+                    sum,
+                    from,
+                    after
+                        .checked_sub(1)
+                        .ok_or_else(|| self.foreign(concerns, "a case test has no prestate"))?,
+                    concerns,
+                )?;
+                if !tested.storage.same_single_region(watched)
+                    && !(tested.storage.current_subject_contains(watched, crossed)
+                        && watched.current_subject_contains(&tested.storage, crossed))
+                {
+                    return Ok(None);
+                }
+                let retired = self.log.iter().any(|row| {
+                    row.block == from
+                        && row.position > after
+                        && (Asked::Case(sum, excluded).ended_by(&tested.storage, row, crossed)
+                            || tested
+                                .pointers
+                                .iter()
+                                .any(|pointer| overlap(&row.backing, pointer)))
+                });
+                Ok((!retired).then_some(fact))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// What the place asked about holds on every path to the point `up_to`
+    /// of `block`: the one reaching walk. It answers what a scalar leaf
+    /// holds and which case a sum is established as; the two differ only in
+    /// which rows end a path and in what an edge can establish.
+    /// A helper can change a slice's bytes while keeping its original window.
+    /// Preserve a length fact only after proving the same descriptor survives
+    /// every normal return through each overlapping loan.
+    pub(in crate::storage::places) fn call_preserves_extent(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        asked: Asked<'_>,
+        row: &Logged,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let (Stored::Established, Asked::Contents(leaf)) = (&row.stored, asked) else {
+            return Ok(false);
+        };
+        let Some((Segment::Extent, parent)) = leaf.segments.split_last() else {
+            return Ok(false);
+        };
+        let descriptor = Lineage {
+            root: leaf.root,
+            segments: parent.to_vec(),
+        };
+        let operation = self.operation(row.operation, concerns)?;
+        if crate::call_contracts::operation_inputs(operation).is_none() {
+            return Ok(false);
+        }
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let position = after
+            .checked_sub(1)
+            .ok_or_else(|| self.foreign(concerns, "call observation has no operation position"))?;
+        let at = (
+            block,
+            u32::try_from(position)
+                .map_err(|_| self.foreign(concerns, "call observation position exceeds u32"))?,
+        );
+        let watched = self.backing(references, &descriptor, block, position, concerns)?;
+        let mut covered = false;
+        let mut boundary_preserves = None;
+        for (parameter, argument) in operation.kind.structural_arguments().iter().enumerate() {
+            if !matches!(
+                argument.access,
+                terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow
+            ) {
+                continue;
+            }
+            let actual = self.argument(argument, concerns)?;
+            let actual = self.backing(references, &actual, block, position, concerns)?;
+            if !overlap(&watched, &actual) {
+                continue;
+            }
+            // Replacing one element leaves its enclosing sequence's length
+            // intact. A deeper projection can traverse an embedded descriptor.
+            if matches!(
+                watched.relative_suffix(&actual, &[]),
+                Some([Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }])
+            ) {
+                covered = true;
+                continue;
+            }
+            let Some(suffix) = actual.relative_suffix(&watched, &[]) else {
+                return Ok(false);
+            };
+            let relative = Lineage {
+                root: watched.place.root,
+                segments: suffix.to_vec(),
+            };
+            let Some(relative) = relative.descriptor_location() else {
+                return Ok(false);
+            };
+            let preserves = if matches!(operation.kind, OperationKind::BoundaryCall { .. }) {
+                // The boundary contract preserves a whole descriptor's shape;
+                // its payload contents still receive the call's write row.
+                relative.path.is_empty()
+                    && *boundary_preserves.get_or_insert_with(|| {
+                        terminal_semantics::descriptor_results::boundary_call_preserves_descriptor_storage(
+                            self.module,
+                            self.lowered,
+                            operation,
+                        )
+                    })
+            } else {
+                references
+                    .call_preserves_descriptor_storage(self.machine, at, parameter, &relative.path)
+                    .map_err(|detail| self.unsupported(concerns, detail))?
+            };
+            if !preserves {
+                return Ok(false);
+            }
+            covered = true;
+        }
+        Ok(covered)
+    }
+
+    /// Whether `block` is the machine entry or belongs to a control-flow
+    /// cycle: at such a block incoming facts do not dominate across backedges,
+    /// so head contracts and input inference name the block's entry snapshots.
+    pub(in crate::storage::places) fn cuts_incoming_facts(&self, block: BlockId) -> Checked<bool> {
+        Ok(block == self.graph.entry() || self.graph.in_cycle(block)?)
+    }
+
+    /// Whether a window on a block formal is closed at a point outside the
+    /// formal's scope. A block formal names storage only in its own block and
+    /// the blocks that block dominates; an edge that passes it on renames it
+    /// to the receiving block's formal. Walk forward from the formal's block:
+    /// an edge that passes the formal on whole is a whole use that consumes
+    /// the window, so the clause is proved there (dependent_values.md,
+    /// "Invariant windows"), and the receiving formal's binding establishes a
+    /// whole value, so that path ends; an edge into a dominated block keeps
+    /// the formal in scope and the walk continues. When the opening write
+    /// lies in the walked scope, the asked point does not, and no edge leaves
+    /// the scope without passing the formal, every path from the opening
+    /// write to the point is closed: a path that never enters the scope never
+    /// passed the opening write. Any other shape, including a dispatch arm
+    /// that binds the formal, keeps the ordinary walk, which refuses a
+    /// backing it cannot name.
+    pub(in crate::storage::places) fn window_handed_off(
+        &self,
+        place: &Lineage,
+        opened_by: OperationId,
+        (block, up_to): (BlockId, usize),
+        used: Option<ProgramPoint>,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let StructuralPlaceKind::BlockParameter { block: owner, .. } =
+            self.root_kind(place.root, concerns)?
+        else {
+            return Ok(false);
+        };
+        let used = match used {
+            Some(used) => used,
+            None => {
+                let operations = &self.block(block)?.operations;
+                match up_to.min(operations.len()).checked_sub(1) {
+                    Some(last) => ProgramPoint::AfterOperation(operations[last].id),
+                    None => ProgramPoint::BlockEntry(block),
+                }
+            }
+        };
+        let scope = ProgramPoint::BlockEntry(owner);
+        if self.graph.dominates(scope, used)? {
+            return Ok(false);
+        }
+        let (opened_in, _) = self.graph.locate(ProgramPoint::AfterOperation(opened_by))?;
+        let mut walked = vec![false; self.graph.block_count()];
+        let mut pending = vec![owner];
+        while let Some(current) = pending.pop() {
+            let slot = walked
+                .get_mut(index(current.get()))
+                .ok_or_else(|| self.foreign(concerns, "a block is outside its machine"))?;
+            if std::mem::replace(slot, true) {
+                continue;
+            }
+            let terminator = &self.block(current)?.terminator;
+            let successors = terminator.successor_edges();
+            let bindings = terminator.successor_block_arguments();
+            if successors.len() != bindings.len() {
+                return Err(self.foreign(concerns, "an edge has no complete binding roster"));
+            }
+            // Only a jump's arguments are a whole use that consumes the
+            // window (`touches`); a dispatch arm's binding is not.
+            let consumes = matches!(terminator, Terminator::Jump { .. });
+            for ((edge, into), arguments) in successors.into_iter().zip(bindings) {
+                let mut passed = false;
+                for argument in arguments.iter().filter(|_| consumes) {
+                    let argument = self.argument(argument, Construct::Edge(edge))?;
+                    passed |= argument.root == place.root
+                        && place.segments.starts_with(&argument.segments);
+                }
+                if passed {
+                    continue;
+                }
+                if into == owner
+                    || !self
+                        .graph
+                        .dominates(scope, ProgramPoint::BlockEntry(into))?
+                {
+                    return Ok(false);
+                }
+                pending.push(into);
+            }
+        }
+        Ok(walked.get(index(opened_in.get())).copied().unwrap_or(false))
+    }
+}

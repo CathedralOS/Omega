@@ -1,5 +1,15 @@
 use crate::*;
 
+/// A checked machine implementing a consuming boundary-trait requirement
+/// (such as `InterruptAcknowledgementCompletion::complete`) that terminally
+/// disposes of an owned linear parameter on normal exit once every path to
+/// normal return executes a checked hardware completion effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssemblyLinearDisposal {
+    pub machine: semantic_vocabulary::MachineId,
+    pub parameter: semantic_vocabulary::PlaceId,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProgramProofs {
     pub theorem_parameters: Vec<TheoremParameter>,
@@ -15,4 +25,5 @@ pub struct ProgramProofs {
     pub scalar_block_invariants: Vec<ScalarBlockInvariant>,
     pub operation_crash_contracts: Vec<TerminalOperationCrashContract>,
     pub closed_conformance_applications: Vec<ClosedConformanceApplication>,
+    pub assembly_linear_disposals: Vec<AssemblyLinearDisposal>,
 }

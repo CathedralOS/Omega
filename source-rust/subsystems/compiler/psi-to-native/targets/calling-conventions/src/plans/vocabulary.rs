@@ -138,16 +138,21 @@ impl ValueShape {
     }
 
     /// Physical parameter and result of an ordinary Omega call. A fixed integer
-    /// fitting a register travels in the smallest supported whole-word carrier.
-    /// Memory layouts and foreign calling policies select their own shapes.
+    /// fitting a register travels in the smallest supported whole-word carrier;
+    /// a multiword fixed integer (`65..=4096` bits) travels as `ceil(N / 64)`
+    /// 64-bit limbs (8-byte aligned). Memory layouts and foreign calling
+    /// policies select their own shapes.
     pub fn for_internal_scalar(scalar: impl Into<ScalarType>) -> Option<Self> {
         let closed = ClosedScalarType::try_from(scalar.into()).ok()?;
         if let ClosedScalarType::Integer(integer) = closed
             && integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-            && integer.bits() <= 64
         {
-            let bytes = integer.bits().next_power_of_two().max(8) / 8;
-            return Some(Self::integer(u32::from(bytes), bytes));
+            if integer.bits() <= 64 {
+                let bytes = integer.bits().next_power_of_two().max(8) / 8;
+                return Some(Self::integer(u32::from(bytes), bytes));
+            }
+            let limbs = integer.bits().div_ceil(64);
+            return Some(Self::integer(u32::from(limbs) * 8, 8));
         }
         Self::for_closed_scalar(closed)
     }
@@ -483,6 +488,21 @@ impl CallingPolicy {
         }
     }
 
+    pub const fn matches_program_entry_convention(
+        self,
+        convention: target::ProgramEntryCallingConvention,
+    ) -> bool {
+        match convention {
+            target::ProgramEntryCallingConvention::MicrosoftX64 => {
+                matches!(self, Self::MicrosoftX64)
+            }
+            target::ProgramEntryCallingConvention::Aapcs64 => self.is_aapcs64(),
+            target::ProgramEntryCallingConvention::SystemVAMD64 => {
+                matches!(self, Self::SystemVAMD64)
+            }
+        }
+    }
+
     pub const fn native_for_target(target: target::NativeTarget) -> Self {
         use language_core::native_call::NativeCallingConvention as Native;
         match Native::for_target(target.architecture, target.object_format) {
@@ -777,12 +797,14 @@ mod integer_shape_tests {
                     Some(ValueShape::integer(bytes, bytes as u16))
                 );
             }
-            assert_eq!(
-                ValueShape::for_internal_scalar(ScalarType::Integer(
-                    IntegerType::new(sign, 65).unwrap()
-                )),
-                None
-            );
+            for (bits, limbs) in [(65, 2), (128, 2), (129, 3), (257, 5), (4096, 64)] {
+                assert_eq!(
+                    ValueShape::for_internal_scalar(ScalarType::Integer(
+                        IntegerType::new(sign, bits).unwrap()
+                    )),
+                    Some(ValueShape::integer(limbs * 8, 8))
+                );
+            }
         }
     }
 

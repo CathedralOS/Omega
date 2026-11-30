@@ -108,191 +108,197 @@ pub(crate) fn install(
     // Note: re-planning reads `sources_ref` only when a machine's `plan` errors.
     // The inserted `ReleaseReference` ops are unpositioned, and `sources_ref` is
     // unchanged for existing operations, so `sources_ref` stays exact during `plan`.
-    let (carried, dirty) = crate::lower::machine_order::plan_then_apply_with_reusable_and_types(
-        module,
-        nominal_calls,
-        parallel,
-        carried,
-        &[],
-        |walks, machine| plan_machine_reference_ends(walks, machine, &candidates, sources_ref),
-        |planned| match planned {
-            Ok(Some(plan)) => Some(plan.graphed_machines.as_slice()),
-            Ok(None) => Some(&[]),
-            Err(_) => None,
-        },
-        |machine, structural_types, planned| {
-            let owner = machine.id;
-            let plan = match planned {
-                Ok(Some(plan)) => plan,
-                Ok(None) => return Ok(false),
-                Err(refused) if refused.reason == RefusalReason::Unsupported => {
-                    unsupported.push(refused);
+    let (carried, dirty) =
+        crate::lower::machine_order::plan_then_apply_filtered_with_reusable_and_types(
+            module,
+            nominal_calls,
+            parallel,
+            carried,
+            &[],
+            |machine| candidates.get(machine.id).is_none_or(|c| !c.is_empty()),
+            |walks, machine| plan_machine_reference_ends(walks, machine, &candidates, sources_ref),
+            |planned| match planned {
+                Ok(Some(plan)) => Some(plan.graphed_machines.as_slice()),
+                Ok(None) => Some(&[]),
+                Err(_) => None,
+            },
+            |machine, structural_types, planned| {
+                let owner = machine.id;
+                let plan = match planned {
+                    Ok(Some(plan)) => plan,
+                    Ok(None) => return Ok(false),
+                    Err(refused) if refused.reason == RefusalReason::Unsupported => {
+                        unsupported.push(refused);
+                        return Ok(false);
+                    }
+                    Err(refused) => return Err(refused),
+                };
+                let source = sources_ref.get(owner).ok_or_else(|| {
+                    refuse(
+                        owner,
+                        Construct::Machine,
+                        Unserved::Machine("reference disposition lost its source correspondence"),
+                    )
+                })?;
+                let machine_tables = tables.machines.get_mut(owner).ok_or_else(|| {
+                    refuse(
+                        owner,
+                        Construct::Machine,
+                        Unserved::Machine("reference disposition lost its storage tables"),
+                    )
+                })?;
+                if plan.reference_ends.is_empty() {
                     return Ok(false);
                 }
-                Err(refused) => return Err(refused),
-            };
-            let source = sources_ref.get(owner).ok_or_else(|| {
-                refuse(
-                    owner,
-                    Construct::Machine,
-                    Unserved::Machine("reference disposition lost its source correspondence"),
-                )
-            })?;
-            let machine_tables = tables.machines.get_mut(owner).ok_or_else(|| {
-                refuse(
-                    owner,
-                    Construct::Machine,
-                    Unserved::Machine("reference disposition lost its storage tables"),
-                )
-            })?;
-            if plan.reference_ends.is_empty() {
-                return Ok(false);
-            }
-            let mut ends = plan.reference_ends.into_iter().peekable();
-            let mut relocated = Vec::new();
-            let mut new_operations = Vec::new();
-            for block in &mut machine.blocks {
-                let mut before = ProgramPoint::BlockEntry(block.id);
-                let old = std::mem::take(&mut block.operations);
-                let mut operations = Vec::with_capacity(old.len());
-                let count = old.len();
-                let mut old = old.into_iter();
-                for position in 0..=count {
-                    let at = (
-                        block.id,
-                        u32::try_from(position).map_err(|_| {
-                            refuse(
-                                owner,
-                                Construct::Block(block.id),
-                                Unserved::Machine("reference end position overflows"),
-                            )
-                        })?,
-                    );
-                    let mut revised_before = before;
-                    while ends.peek().is_some_and(|end| end.at == at) {
-                        let end = ends.next().expect("peeked reference end");
-                        let argument = end.source;
-                        let id = semantic_vocabulary::OperationId::new(
-                            u64::try_from(source.operations.len() + new_operations.len() + 1)
-                                .expect("operation identity fits u64"),
-                        )
-                        .expect("nonzero operation identity");
-                        new_operations.push(
-                            SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into(),
+                let mut ends = plan.reference_ends.into_iter().peekable();
+                let mut relocated = Vec::new();
+                let mut new_operations = Vec::new();
+                for block in &mut machine.blocks {
+                    let mut before = ProgramPoint::BlockEntry(block.id);
+                    let old = std::mem::take(&mut block.operations);
+                    let mut operations = Vec::with_capacity(old.len());
+                    let count = old.len();
+                    let mut old = old.into_iter();
+                    for position in 0..=count {
+                        let at = (
+                            block.id,
+                            u32::try_from(position).map_err(|_| {
+                                refuse(
+                                    owner,
+                                    Construct::Block(block.id),
+                                    Unserved::Machine("reference end position overflows"),
+                                )
+                            })?,
                         );
-                        let path = terminal_semantics::canonical_inline_region(
-                            structural_types.iter(),
-                            end.structural_type,
-                            &argument.path,
-                        )
-                        .ok_or_else(|| {
-                            refuse(
-                                owner,
-                                Construct::Operation(id),
-                                Unserved::Machine("reference end has no exact owned path"),
+                        let mut revised_before = before;
+                        while ends.peek().is_some_and(|end| end.at == at) {
+                            let end = ends.next().expect("peeked reference end");
+                            let argument = end.source;
+                            let id = semantic_vocabulary::OperationId::new(
+                                u64::try_from(source.operations.len() + new_operations.len() + 1)
+                                    .expect("operation identity fits u64"),
                             )
-                        })?;
-                        // Intern the released region like every other
-                        // region an operation names, so the place table the
-                        // checker receives covers it. The path walk also
-                        // refuses a release that crosses borrowed storage.
-                        let mut place =
-                            *machine_tables.roots.get(argument.place).ok_or_else(|| {
+                            .expect("nonzero operation identity");
+                            new_operations.push(
+                                SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into(),
+                            );
+                            let path = terminal_semantics::canonical_inline_region(
+                                structural_types.iter(),
+                                end.structural_type,
+                                &argument.path,
+                            )
+                            .ok_or_else(|| {
                                 refuse(
                                     owner,
                                     Construct::Operation(id),
-                                    Unserved::Machine("reference end lost its exact root"),
+                                    Unserved::Machine("reference end has no exact owned path"),
                                 )
                             })?;
-                        for segment in path {
-                            let segment = match segment {
-                                CanonicalStructuralPathSegment::Field(field) => {
-                                    Segment::Field(field)
-                                }
-                                CanonicalStructuralPathSegment::FixedIndex(index) => {
-                                    Segment::FixedIndex(index)
-                                }
-                                CanonicalStructuralPathSegment::Case(case) => Segment::Case(case),
-                                CanonicalStructuralPathSegment::Referent => {
-                                    return Err(refuse(
+                            // Intern the released region like every other
+                            // region an operation names, so the place table the
+                            // checker receives covers it. The path walk also
+                            // refuses a release that crosses borrowed storage.
+                            let mut place =
+                                *machine_tables.roots.get(argument.place).ok_or_else(|| {
+                                    refuse(
                                         owner,
                                         Construct::Operation(id),
-                                        Unserved::Machine("reference end crosses borrowed storage"),
-                                    ));
-                                }
-                            };
-                            place = bindings::intern_projection(
-                                owner,
-                                &mut machine_tables.places,
-                                place,
-                                segment,
-                            )?;
+                                        Unserved::Machine("reference end lost its exact root"),
+                                    )
+                                })?;
+                            for segment in path {
+                                let segment = match segment {
+                                    CanonicalStructuralPathSegment::Field(field) => {
+                                        Segment::Field(field)
+                                    }
+                                    CanonicalStructuralPathSegment::FixedIndex(index) => {
+                                        Segment::FixedIndex(index)
+                                    }
+                                    CanonicalStructuralPathSegment::Case(case) => {
+                                        Segment::Case(case)
+                                    }
+                                    CanonicalStructuralPathSegment::Referent => {
+                                        return Err(refuse(
+                                            owner,
+                                            Construct::Operation(id),
+                                            Unserved::Machine(
+                                                "reference end crosses borrowed storage",
+                                            ),
+                                        ));
+                                    }
+                                };
+                                place = bindings::intern_projection(
+                                    owner,
+                                    &mut machine_tables.places,
+                                    place,
+                                    segment,
+                                )?;
+                            }
+                            operations.push(Operation::unsuspended(
+                                id,
+                                OperationResult::Unit,
+                                OperationKind::ReleaseReference {
+                                    source: argument.place,
+                                    path: argument.path,
+                                },
+                            ));
+                            revised_before = ProgramPoint::AfterOperation(id);
                         }
-                        operations.push(Operation::unsuspended(
-                            id,
-                            OperationResult::Unit,
-                            OperationKind::ReleaseReference {
-                                source: argument.place,
-                                path: argument.path,
-                            },
-                        ));
-                        revised_before = ProgramPoint::AfterOperation(id);
+                        if revised_before != before {
+                            relocated.push((before, revised_before));
+                        }
+                        let Some(operation) = old.next() else {
+                            break;
+                        };
+                        before = ProgramPoint::AfterOperation(operation.id);
+                        operations.push(operation);
                     }
-                    if revised_before != before {
-                        relocated.push((before, revised_before));
-                    }
-                    let Some(operation) = old.next() else {
-                        break;
-                    };
-                    before = ProgramPoint::AfterOperation(operation.id);
-                    operations.push(operation);
+                    block.operations = operations;
                 }
-                block.operations = operations;
-            }
-            relocated.sort_unstable_by_key(|(before, _)| *before);
-            let obligations: Vec<_> = machine_tables
-                .obligations
-                .iter()
-                .filter_map(|(id, row)| {
-                    row.kind
-                        .precedes_execution()
-                        .then(|| {
-                            relocated
-                                .binary_search_by_key(&row.created_at, |(before, _)| *before)
-                                .ok()
-                                .map(|position| (id, relocated[position].1))
-                        })
-                        .flatten()
-                })
-                .collect();
-            for (id, point) in obligations {
-                machine_tables
+                relocated.sort_unstable_by_key(|(before, _)| *before);
+                let obligations: Vec<_> = machine_tables
                     .obligations
-                    .get_mut(id)
-                    .ok_or_else(|| {
-                        refuse(
-                            owner,
-                            Construct::Obligation(id),
-                            Unserved::Machine(
-                                "reference disposition lost its relocated obligation",
-                            ),
-                        )
-                    })?
-                    .created_at = point;
-            }
-            if ends.next().is_some() {
-                return Err(refuse(
-                    owner,
-                    Construct::Machine,
-                    Unserved::Machine("reference end has no owning operation boundary"),
-                ));
-            }
-            if !new_operations.is_empty() {
-                pending_sources.push((owner, new_operations));
-            }
-            Ok(true)
-        },
-    )?;
+                    .iter()
+                    .filter_map(|(id, row)| {
+                        row.kind
+                            .precedes_execution()
+                            .then(|| {
+                                relocated
+                                    .binary_search_by_key(&row.created_at, |(before, _)| *before)
+                                    .ok()
+                                    .map(|position| (id, relocated[position].1))
+                            })
+                            .flatten()
+                    })
+                    .collect();
+                for (id, point) in obligations {
+                    machine_tables
+                        .obligations
+                        .get_mut(id)
+                        .ok_or_else(|| {
+                            refuse(
+                                owner,
+                                Construct::Obligation(id),
+                                Unserved::Machine(
+                                    "reference disposition lost its relocated obligation",
+                                ),
+                            )
+                        })?
+                        .created_at = point;
+                }
+                if ends.next().is_some() {
+                    return Err(refuse(
+                        owner,
+                        Construct::Machine,
+                        Unserved::Machine("reference end has no owning operation boundary"),
+                    ));
+                }
+                if !new_operations.is_empty() {
+                    pending_sources.push((owner, new_operations));
+                }
+                Ok(true)
+            },
+        )?;
     for (owner, new_operations) in pending_sources {
         let source = sources.get_mut(owner).ok_or_else(|| {
             refuse(

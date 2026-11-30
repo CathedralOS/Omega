@@ -336,6 +336,95 @@ pub struct PackageReviewDomainAtom {
     pub arguments: Vec<PackageReviewTypeIdentity>,
     /// Omission permits any issuer. An empty list permits none.
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
+    /// Evaluated access rules from this atom's `access Policy` clause.
+    pub access_plan: Option<PackageReviewDomainAccessPlan>,
+}
+
+/// Evaluated access rules from a domain's `access Policy` clause.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainAccessPlan {
+    /// The named `AccessPolicy` implementation whose `plan` returned these rules.
+    pub policy: PackageReviewNominalIdentity,
+    /// Reader rules; rows intersect. An empty caller list denies the region.
+    pub readers: Vec<PackageReviewDomainAccessCallerRule>,
+    /// Writer rules; rows intersect. An empty caller list denies the region.
+    pub writers: Vec<PackageReviewDomainAccessCallerRule>,
+    /// Authored per-field observation demands (`None` is `Inaccessible`).
+    pub observations: Vec<PackageReviewDomainFieldObservation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewDomainAccessRegion {
+    Subject,
+    Field {
+        case_name: Option<String>,
+        field_name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainAccessCaller {
+    pub route: PackageReviewDomainEstablishmentRoute,
+    /// Full canonical callable identity when static arguments specialize the declaration.
+    pub application: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainAccessCallerRule {
+    pub region: PackageReviewDomainAccessRegion,
+    pub callers: Vec<PackageReviewDomainAccessCaller>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainFieldObservation {
+    pub case_name: Option<String>,
+    pub field_name: String,
+    /// `None` means `Inaccessible`.
+    pub demand: Option<PackageReviewDomainObservationDemand>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewDomainAccessExposure {
+    Exported,
+    BindingPrivate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewDomainExternalRead {
+    None,
+    Read,
+    Take,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewDomainObservationDemand {
+    Stable {
+        read: bool,
+        take: bool,
+        write: bool,
+        swap: bool,
+        exposure: PackageReviewDomainAccessExposure,
+    },
+    External {
+        read: PackageReviewDomainExternalRead,
+        write: bool,
+        exposure: PackageReviewDomainAccessExposure,
+    },
+    Atomic {
+        load: bool,
+        store: bool,
+        fetch_add: bool,
+        fetch_sub: bool,
+        fetch_xor: bool,
+        fetch_or: bool,
+        fetch_and: bool,
+        swap: bool,
+        compare_exchange: bool,
+        compare_exchange_once: bool,
+        try_exchange: bool,
+        try_exchange_once: bool,
+        exposure: PackageReviewDomainAccessExposure,
+    },
 }
 
 pub use language_core::DomainClassification as PackageReviewDomainClassification;

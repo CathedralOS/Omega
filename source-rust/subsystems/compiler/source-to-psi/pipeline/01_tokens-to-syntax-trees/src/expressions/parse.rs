@@ -310,6 +310,7 @@ struct StructLiteralFrame<'tokens, 'source> {
     application_type: TypeReferenceHandle,
     context: ExpressionContext,
     fields: Vec<TableStructLiteralField>,
+    qualifier: Option<Identifier>,
     name: Option<Identifier>,
 }
 
@@ -542,8 +543,13 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 Ok(finish_array_literal(syntax_trees, start, values, input)?)
             }
             Frame::StructLiteral(mut frame) => {
+                let qualifier = frame.qualifier.take();
                 let name = frame.name.take().expect("struct literal field name");
-                frame.fields.push(TableStructLiteralField { name, value });
+                frame.fields.push(TableStructLiteralField {
+                    qualifier,
+                    name,
+                    value,
+                });
                 let input = if input.at_punctuation(PunctuationKind::Comma) {
                     input.take_punctuation(PunctuationKind::Comma, ",")?
                 } else {
@@ -805,7 +811,10 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         end_inclusive: bool,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let separator = input.error_here("inclusive range `..=` requires an end expression");
+        let separator = input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InclusiveRangeMissingEnd,
+            "inclusive range `..=` requires an end expression",
+        );
         let input = take_range_separator(input, end_inclusive)?;
         if input.at_punctuation(PunctuationKind::RightBracket) {
             if end_inclusive {
@@ -1328,6 +1337,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 application_type,
                 context,
                 fields: Vec::new(),
+                qualifier: None,
                 name: None,
             }),
             input,
@@ -1360,8 +1370,19 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             (false, input)
         };
         if !input.at_punctuation(PunctuationKind::RightBrace) {
-            let (name, rest) = input.take_identifier()?;
+            let (qualifier, name, rest) = if let Ok((head, after_head)) = input.take_path_head()
+                && after_head.at_punctuation(PunctuationKind::ColonColon)
+            {
+                let after_colons =
+                    after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                let (name, rest) = after_colons.take_identifier()?;
+                (Some(head), name, rest)
+            } else {
+                let (name, rest) = input.take_identifier()?;
+                (None, name, rest)
+            };
             let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
+            frame.qualifier = qualifier;
             frame.name = Some(name);
             let context = frame.context.value();
             self.frames.push(Frame::StructLiteral(frame));

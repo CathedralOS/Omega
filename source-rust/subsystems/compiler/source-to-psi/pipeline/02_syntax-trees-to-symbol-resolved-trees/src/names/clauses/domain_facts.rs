@@ -4,21 +4,21 @@
     ancestry, including declarations physically stored at root, so authored
     selection custody survives generic equation discharge.
 */
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{JoinedPath, SymbolTable};
+use crate::tables::body_expressions;
+use crate::tables::resolved_declarations;
 use semantic_vocabulary::byte_predicates::ByteSequencePredicate;
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::declaration_selection::CollectionMeasure;
-use crate::resolution::names::expressions::assign_membership_symbol;
-use crate::resolution::names::expressions::assign_struct_literal_symbols;
-use crate::resolution::names::lookup::MembershipSelection;
-use crate::resolution::names::lookup::diagnostic_path_source_span;
-use crate::resolution::names::lookup::membership_selection;
-use crate::resolution::names::targets::resolve_free_call_target_symbol;
-use crate::resolution::names::type_references::{
+use crate::names::expressions::assign_membership_symbol;
+use crate::names::expressions::assign_struct_literal_symbols;
+use crate::names::lookup::MembershipSelection;
+use crate::names::lookup::diagnostic_path_source_span;
+use crate::names::lookup::membership_selection;
+use crate::names::targets::resolve_free_call_target_symbol;
+use crate::names::type_references::{
     assign_type_reference_argument_symbols_with_constraints, bind_named_slot_arguments,
     resolve_value_in_type_symbol,
 };
@@ -49,16 +49,13 @@ mod case_members {
 
     use super::ProofExpressionContext;
 
-    pub(in crate::resolution::names) struct CaseSelection {
+    pub(in crate::names) struct CaseSelection {
         subject: ExpressionHandle,
         variant: SymbolHandle,
     }
 
     impl ProofExpressionContext<'_> {
-        pub(in crate::resolution::names) fn collect_case_selections(
-            &mut self,
-            expression: ExpressionHandle,
-        ) {
+        pub(in crate::names) fn collect_case_selections(&mut self, expression: ExpressionHandle) {
             match self.expression_table.expression(expression).clone() {
                 ExpressionNode::Membership(membership) if membership.case_symbol.is_valid() => {
                     self.case_selections.push(CaseSelection {
@@ -74,7 +71,7 @@ mod case_members {
             }
         }
 
-        pub(in crate::resolution::names) fn assign_guarded_case_member(
+        pub(in crate::names) fn assign_guarded_case_member(
             &mut self,
             expression: ExpressionHandle,
         ) {
@@ -153,7 +150,7 @@ mod case_members {
     }
 }
 
-pub(in crate::resolution::names) fn assign_domain_fact_symbols(
+pub(in crate::names) fn assign_domain_fact_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
@@ -367,7 +364,7 @@ pub(in crate::resolution::names) fn assign_domain_fact_symbols(
                             .get(membership.receiving_application)
                             .name
                             .clone();
-                        crate::resolution::constants::bind_receiving_application(
+                        crate::constants::bind_receiving_application(
                             child_type_references,
                             membership.receiving_application,
                             &retained_name,
@@ -652,7 +649,7 @@ impl ProofExpressionContext<'_> {
                 .child_type_references
                 .get(argument.type_reference)
                 .clone();
-            crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+            crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                 self.symbols,
                 self.child_type_references,
                 self.type_constraints,
@@ -665,7 +662,7 @@ impl ProofExpressionContext<'_> {
             && argument.const_literal.is_none()
             && argument.evidence_projection.is_none()
         {
-            crate::resolution::names::targets::assign_static_argument_symbol(
+            crate::names::targets::assign_static_argument_symbol(
                 self.symbols,
                 SymbolHandle::invalid(),
                 self.local_type_parameters.unwrap_or(&[]),
@@ -753,7 +750,7 @@ impl ProofExpressionContext<'_> {
         if let Some(parameters) = self.local_type_parameters {
             for reference in arguments {
                 let mut target = self.child_type_references.get(reference).clone();
-                crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                     self.symbols,
                     self.child_type_references,
                     self.type_constraints,
@@ -791,7 +788,7 @@ impl ProofExpressionContext<'_> {
                             pattern,
                         ) = component
                         {
-                            crate::resolution::names::expression_paths::assign_pattern_field_symbols(
+                            crate::names::expression_paths::assign_pattern_field_symbols(
                                 self.symbols,
                                 self.expression_table,
                                 pattern,
@@ -835,13 +832,12 @@ impl ProofExpressionContext<'_> {
                 }
                 // A declaration predicate takes the same source-scoped
                 // static namespace as an ordinary body or callable clause.
-                let normalized =
-                    crate::resolution::names::targets::normalize_expression_module_call(
-                        self.symbols,
-                        self.local_type_parameters.unwrap_or_default(),
-                        self.expression_table,
-                        expression,
-                    );
+                let normalized = crate::names::targets::normalize_expression_module_call(
+                    self.symbols,
+                    self.local_type_parameters.unwrap_or_default(),
+                    self.expression_table,
+                    expression,
+                );
                 if normalized.is_none()
                     && !call.receiver.is_valid()
                     && !call.target_symbol.is_valid()
@@ -865,7 +861,7 @@ impl ProofExpressionContext<'_> {
                                 let outcome = if selected.is_valid() {
                                     Default::default()
                                 } else {
-                                    crate::resolution::names::paths::unresolved_scoped_call_name(
+                                    crate::names::paths::unresolved_scoped_call_name(
                                         self.symbols,
                                         SymbolHandle::invalid(),
                                         &[],
@@ -992,16 +988,14 @@ impl ProofExpressionContext<'_> {
             }
             ExpressionNode::Name(path) => {
                 if path.static_application.is_valid() {
-                    if let Some(written) =
-                        crate::resolution::names::propositions::foundation_arguments(
-                            self.symbols,
-                            SymbolHandle::invalid(),
-                            self.local_type_parameters.unwrap_or(&[]),
-                            self.child_type_references,
-                            self.expression_table,
-                            expression,
-                        )
-                    {
+                    if let Some(written) = crate::names::propositions::foundation_arguments(
+                        self.symbols,
+                        SymbolHandle::invalid(),
+                        self.local_type_parameters.unwrap_or(&[]),
+                        self.child_type_references,
+                        self.expression_table,
+                        expression,
+                    ) {
                         for argument in written {
                             self.assign(argument);
                         }
@@ -1014,7 +1008,7 @@ impl ProofExpressionContext<'_> {
                 if self.assign_lexical_subject(path.members, path.member_symbols, expression) {
                     return;
                 }
-                if crate::resolution::names::expressions::normalize_qualified_case_value(
+                if crate::names::expressions::normalize_qualified_case_value(
                     self.symbols,
                     self.expression_table,
                     &path,
@@ -1028,17 +1022,16 @@ impl ProofExpressionContext<'_> {
                 {
                     return;
                 }
-                let (head, symbol) =
-                    crate::resolution::names::paths::resolve_state_scoped_table_path(
-                        self.symbols,
-                        SymbolHandle::invalid(),
-                        SymbolHandle::invalid(),
-                        self.expression_table,
-                        &path,
-                        None,
-                    );
+                let (head, symbol) = crate::names::paths::resolve_state_scoped_table_path(
+                    self.symbols,
+                    SymbolHandle::invalid(),
+                    SymbolHandle::invalid(),
+                    self.expression_table,
+                    &path,
+                    None,
+                );
                 let member_symbols =
-                    crate::resolution::names::paths::resolve_state_scoped_table_path_member_symbols(
+                    crate::names::paths::resolve_state_scoped_table_path_member_symbols(
                         self.symbols,
                         SymbolHandle::invalid(),
                         SymbolHandle::invalid(),
@@ -1046,7 +1039,7 @@ impl ProofExpressionContext<'_> {
                         &path,
                     );
                 if !symbol.is_valid() {
-                    let outcome = crate::resolution::names::paths::unresolved_scoped_name(
+                    let outcome = crate::names::paths::unresolved_scoped_name(
                         self.symbols,
                         SymbolHandle::invalid(),
                         SymbolHandle::invalid(),
@@ -1091,12 +1084,10 @@ fn resolve_domain_symbol(
     name: &str,
     reference: source_text::SourceSpan,
 ) -> SymbolHandle {
-    match crate::resolution::names::lookup::membership_domain_lookup(symbols, name, reference) {
-        crate::resolution::names::lookup::DomainMembership::Unique(symbol) => symbol,
-        crate::resolution::names::lookup::DomainMembership::NotFound
-        | crate::resolution::names::lookup::DomainMembership::Multiple { .. } => {
-            SymbolHandle::invalid()
-        }
+    match crate::names::lookup::membership_domain_lookup(symbols, name, reference) {
+        crate::names::lookup::DomainMembership::Unique(symbol) => symbol,
+        crate::names::lookup::DomainMembership::NotFound
+        | crate::names::lookup::DomainMembership::Multiple { .. } => SymbolHandle::invalid(),
     }
 }
 

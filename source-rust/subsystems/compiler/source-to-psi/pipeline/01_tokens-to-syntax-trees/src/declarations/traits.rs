@@ -120,13 +120,15 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         }
 
         if input.at_contextual("default") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "the `default` keyword is retired: a trait machine with a body IS \
                  the default -- drop the keyword and keep the body",
             ));
         }
         if input.at_contextual("operator") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "the `operator` introducer is retired: a trait requirement binds operator \
                  syntax as an ordinary machine -- write `machine + name(...)`, or \
                  `machine name(...)` without a token",

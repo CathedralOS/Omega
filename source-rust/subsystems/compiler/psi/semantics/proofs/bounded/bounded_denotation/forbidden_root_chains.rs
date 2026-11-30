@@ -1,0 +1,635 @@
+use super::*;
+
+// ============================================================================
+// Correlated forbidden-root chains
+// ============================================================================
+
+#[derive(Clone)]
+pub(super) struct ChainStep {
+    pub(super) definition: TermHandle,
+    pub(super) literal: Option<TermHandle>,
+    pub(super) op: BinaryOp,
+    pub(super) next: TermHandle,
+    pub(super) sibling: TermHandle,
+    pub(super) literal_term: TermHandle,
+    pub(super) literal_value: i128,
+    pub(super) expression: TermHandle,
+    pub(super) current: TermHandle,
+}
+pub(super) enum SolveOutcome {
+    Refuted(TermHandle),
+    Root {
+        equality: TermHandle,
+        quotient: i128,
+        quotient_term: TermHandle,
+    },
+}
+
+impl Denotation {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn chain_congruence(
+        &mut self,
+        int: TermHandle,
+        op: BinaryOp,
+        fixed: TermHandle,
+        fixed_left: bool,
+        from: TermHandle,
+        to: TermHandle,
+        proof: TermHandle,
+        src: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let v = self.var(1);
+        let rw = if fixed_left {
+            self.binary_terms(op, fixed, v)?
+        } else {
+            self.binary_terms(op, v, fixed)?
+        };
+        let (body, base) = (self.id(int, src, rw), self.refl(int, src));
+        Ok(self.id_elim(int, from, to, proof, base, body))
+    }
+
+    pub(super) fn chain_steps(
+        &mut self,
+        branch: &CorrelatedAffineBranchWitness,
+        ity: IntegerType,
+        evs: &[(Proposition, TermHandle)],
+        cur: &mut usize,
+    ) -> Result<Option<Vec<ChainStep>>, BoundedDenotationError> {
+        let mut steps = Vec::with_capacity(branch.steps.len());
+        for step in &branch.steps {
+            let lit_ev = if step.literal_axiom.is_some() {
+                let Some(p) = evs.get(*cur) else {
+                    return Ok(None);
+                };
+                *cur += 1;
+                Some(p.clone())
+            } else {
+                None
+            };
+            let Some((dp, dev)) = evs.get(*cur) else {
+                return Ok(None);
+            };
+            *cur += 1;
+            let Some((current, expr)) = dp.as_equal() else {
+                return Ok(None);
+            };
+            let (op, next, sib) = match expr {
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type: t,
+                    left: l,
+                    right: r,
+                } if *t == ity => (BinaryOp::Add, l.as_ref(), r.as_ref()),
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type: t,
+                    left: l,
+                    right: r,
+                } if *t == ity => (BinaryOp::Sub, l.as_ref(), r.as_ref()),
+                ScalarTerm::ExactIntegerMultiply {
+                    scalar_type: t,
+                    left: l,
+                    right: r,
+                } if *t == ity => (BinaryOp::Mul, l.as_ref(), r.as_ref()),
+                _ => return Ok(None),
+            };
+            let (ct, nt, st) = (
+                self.fixed_scalar_term(current)?,
+                self.fixed_scalar_term(next)?,
+                self.fixed_scalar_term(sib)?,
+            );
+            let et = self.binary_terms(op, nt, st)?;
+            let Some(definition) = self.directed_prop_eq(dp, *dev, ct, et)? else {
+                return Ok(None);
+            };
+            let (lv, lt, lproof) = match lit_ev {
+                None => {
+                    let Some(v) = signed_literal(sib, ity) else {
+                        return Ok(None);
+                    };
+                    (v, st, None)
+                }
+                Some((prop, ev)) => {
+                    let Proposition::Equal(l, r) = &prop else {
+                        return Ok(None);
+                    };
+                    if l != sib {
+                        return Ok(None);
+                    }
+                    let Some(v) = signed_literal(r, ity) else {
+                        return Ok(None);
+                    };
+                    let lt = self.integer_numeral(v)?;
+                    let Some(ev) = self.directed_prop_eq(&prop, ev, st, lt)? else {
+                        return Ok(None);
+                    };
+                    (v, lt, Some(ev))
+                }
+            };
+            steps.push(ChainStep {
+                definition,
+                literal: lproof,
+                op,
+                next: nt,
+                sibling: st,
+                literal_term: lt,
+                literal_value: lv,
+                expression: et,
+                current: ct,
+            });
+        }
+        Ok(Some(steps))
+    }
+
+    pub(super) fn lift_step(&mut self, s: &ChainStep, amt: u32) -> ChainStep {
+        let mut sh = |h| shift(&mut self.arena, h, 0, amt);
+        ChainStep {
+            definition: sh(s.definition),
+            literal: s.literal.map(&mut sh),
+            op: s.op,
+            next: sh(s.next),
+            sibling: sh(s.sibling),
+            literal_term: sh(s.literal_term),
+            literal_value: s.literal_value,
+            expression: sh(s.expression),
+            current: sh(s.current),
+        }
+    }
+
+    pub(super) fn solve_divisor(
+        &mut self,
+        ity: IntegerType,
+        steps: &[ChainStep],
+        target: TermHandle,
+        hyp: TermHandle,
+        mut val: i128,
+        root: TermHandle,
+    ) -> Result<Option<SolveOutcome>, BoundedDenotationError> {
+        let (int, mut cur, mut eq, mut vt) = (
+            self.integer_constant()?,
+            target,
+            hyp,
+            self.integer_numeral(val)?,
+        );
+        for s in steps {
+            let fl = self.symmetry(int, cur, s.expression, s.definition);
+            let mut bd = self.transitivity(int, s.expression, cur, vt, fl, eq);
+            let mut expr = s.expression;
+            if let Some(lit) = s.literal {
+                let rw = self.binary_terms(s.op, s.next, s.literal_term)?;
+                let cg = self.chain_congruence(
+                    int,
+                    s.op,
+                    s.next,
+                    true,
+                    s.sibling,
+                    s.literal_term,
+                    lit,
+                    s.expression,
+                )?;
+                let cg = self.symmetry(int, s.expression, rw, cg);
+                bd = self.transitivity(int, rw, s.expression, vt, cg, bd);
+                expr = rw;
+            }
+            match s.op {
+                BinaryOp::Add | BinaryOp::Sub => {
+                    let (iop, ilaw, nv) = if s.op == BinaryOp::Add {
+                        let Some(v) = val.checked_sub(s.literal_value) else {
+                            return Ok(None);
+                        };
+                        (BinaryOp::Sub, CoreLaw::AddRightInv, v)
+                    } else {
+                        let Some(v) = val.checked_add(s.literal_value) else {
+                            return Ok(None);
+                        };
+                        (BinaryOp::Add, CoreLaw::SubRightInv, v)
+                    };
+                    let (nt, res) = (
+                        self.integer_numeral(nv)?,
+                        self.binary_terms(iop, vt, s.literal_term)?,
+                    );
+                    let inv = self.law(ilaw, &[s.next, s.literal_term, vt, bd])?;
+                    let Some(es) = self.numeral_binary_equation(
+                        iop,
+                        IntegerValue::Signed(val),
+                        IntegerValue::Signed(s.literal_value),
+                        IntegerValue::Signed(nv),
+                        vt,
+                        s.literal_term,
+                        nt,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    eq = self.transitivity(int, s.next, res, nt, inv, es);
+                    val = nv;
+                    vt = nt;
+                }
+                BinaryOp::Mul => {
+                    if s.literal_value == 0 {
+                        return Ok(None);
+                    }
+                    let Some(q) = val.checked_div(s.literal_value) else {
+                        return Ok(None);
+                    };
+                    let (qt, le_pv) = (self.integer_numeral(q)?, self.le_of_eq(expr, vt, bd)?);
+                    let fl = self.symmetry(int, expr, vt, bd);
+                    let le_vp = self.le_of_eq(vt, expr, fl)?;
+                    let pos = s.literal_value > 0;
+                    let Some(sign) = (if pos {
+                        self.integer_le_numeral(
+                            IntegerValue::Signed(1),
+                            IntegerValue::Signed(s.literal_value),
+                        )?
+                    } else {
+                        self.integer_le_numeral(
+                            IntegerValue::Signed(s.literal_value),
+                            IntegerValue::Signed(-1),
+                        )?
+                    }) else {
+                        return Ok(None);
+                    };
+                    let qa = self.apply_integer_operation(
+                        IntegerOperation::exact_divide(ity),
+                        vt,
+                        Some(s.literal_term),
+                    )?;
+                    let (ub, lb) = if pos { (le_pv, le_vp) } else { (le_vp, le_pv) };
+                    let upper = self.law(
+                        CoreLaw::QuotBound {
+                            ty: ity,
+                            upper: true,
+                            positive: pos,
+                        },
+                        &[s.literal_term, vt, s.next, sign, ub],
+                    )?;
+                    let lower = self.law(
+                        CoreLaw::QuotBound {
+                            ty: ity,
+                            upper: false,
+                            positive: pos,
+                        },
+                        &[s.literal_term, vt, s.next, sign, lb],
+                    )?;
+                    let to_q = self.law(CoreLaw::LeAntisym, &[s.next, qa, upper, lower])?;
+                    let Some(num) = self.numeral_quotient(
+                        ity,
+                        IntegerValue::Signed(val),
+                        IntegerValue::Signed(s.literal_value),
+                        IntegerValue::Signed(q),
+                        vt,
+                        s.literal_term,
+                        qt,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    eq = self.transitivity(int, s.next, qa, qt, to_q, num);
+                    if q.checked_mul(s.literal_value) != Some(val) {
+                        let Some(pv) = q.checked_mul(s.literal_value) else {
+                            return Ok(None);
+                        };
+                        let bv = self.var(1);
+                        let pb = self.binary_terms(BinaryOp::Mul, bv, s.literal_term)?;
+                        let body = self.id(int, pb, vt);
+                        let rw = self.id_elim(int, s.next, qt, eq, bd, body);
+                        let pt = self.integer_numeral(pv)?;
+                        let Some(peq) = self.numeral_binary_equation(
+                            BinaryOp::Mul,
+                            IntegerValue::Signed(q),
+                            IntegerValue::Signed(s.literal_value),
+                            IntegerValue::Signed(pv),
+                            qt,
+                            s.literal_term,
+                            pt,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let pa = self.binary_terms(BinaryOp::Mul, qt, s.literal_term)?;
+                        let fl = self.symmetry(int, pa, vt, rw);
+                        let to_p = self.transitivity(int, vt, pa, pt, fl, peq);
+                        let fl2 = self.symmetry(int, vt, pt, to_p);
+                        let (lo, hi, ls) = if pv < val {
+                            (pv, val, true)
+                        } else {
+                            (val, pv, false)
+                        };
+                        let st =
+                            self.literal_order(IntegerValue::Signed(lo), IntegerValue::Signed(hi))?;
+                        let diag = self.ord_subst(true, ls, pt, vt, vt, fl2, st)?;
+                        return Ok(Some(SolveOutcome::Refuted(self.irreflexive(vt, diag)?)));
+                    }
+                    val = q;
+                    vt = qt;
+                }
+            }
+            cur = s.next;
+        }
+        Ok(self
+            .arena
+            .structurally_equal(cur, root)
+            .then_some(SolveOutcome::Root {
+                equality: eq,
+                quotient: val,
+                quotient_term: vt,
+            }))
+    }
+
+    pub(super) fn eval_dividend(
+        &mut self,
+        steps: &[ChainStep],
+        mut eq: TermHandle,
+        root: TermHandle,
+        mut val: i128,
+        divd: TermHandle,
+    ) -> Result<Option<(i128, TermHandle)>, BoundedDenotationError> {
+        let (int, mut inner, mut vt) = (self.integer_constant()?, root, self.integer_numeral(val)?);
+        for s in steps {
+            let src = self.binary_terms(s.op, inner, s.sibling)?;
+            let cg = self.chain_congruence(int, s.op, s.sibling, false, inner, vt, eq, src)?;
+            let esib = self.binary_terms(s.op, vt, s.sibling)?;
+            let mut bd = self.transitivity(int, s.current, s.expression, esib, s.definition, cg);
+            let mut expr = esib;
+            if let Some(lit) = s.literal {
+                let cg = self.chain_congruence(
+                    int,
+                    s.op,
+                    vt,
+                    true,
+                    s.sibling,
+                    s.literal_term,
+                    lit,
+                    esib,
+                )?;
+                let elit = self.binary_terms(s.op, vt, s.literal_term)?;
+                bd = self.transitivity(int, s.current, esib, elit, bd, cg);
+                expr = elit;
+            }
+            let Some(ev) = s.op.eval_i128(val, s.literal_value) else {
+                return Ok(None);
+            };
+            let evt = self.integer_numeral(ev)?;
+            let Some(es) = self.numeral_binary_equation(
+                s.op,
+                IntegerValue::Signed(val),
+                IntegerValue::Signed(s.literal_value),
+                IntegerValue::Signed(ev),
+                vt,
+                s.literal_term,
+                evt,
+            )?
+            else {
+                return Ok(None);
+            };
+            eq = self.transitivity(int, s.current, expr, evt, bd, es);
+            inner = s.current;
+            val = ev;
+            vt = evt;
+        }
+        Ok(self
+            .arena
+            .structurally_equal(inner, divd)
+            .then_some((val, eq)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn endpoint_contradiction(
+        &mut self,
+        below: bool,
+        subj: TermHandle,
+        v: i128,
+        vt: TermHandle,
+        bv: i128,
+        bt: TermHandle,
+        bev: TermHandle,
+        veq: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let tr = self.ord_subst(false, !below, subj, vt, bt, veq, bev)?;
+        let (lo, hi) = if below { (v, bv) } else { (bv, v) };
+        let st = self.literal_order(IntegerValue::Signed(lo), IntegerValue::Signed(hi))?;
+        let c = if below {
+            self.ord_trans(false, true, bt, vt, bt, tr, st)?
+        } else {
+            self.ord_trans(true, false, bt, vt, bt, st, tr)?
+        };
+        self.irreflexive(bt, c)
+    }
+
+    pub(super) fn disjunct_3(&mut self, idx: usize, payload: TermHandle) -> TermHandle {
+        match idx {
+            0 => self.pair(self.two_zero, payload),
+            1 => {
+                let i = self.pair(self.two_zero, payload);
+                self.pair(self.two_one, i)
+            }
+            _ => {
+                let i = self.pair(self.two_one, payload);
+                self.pair(self.two_one, i)
+            }
+        }
+    }
+
+    pub(super) fn correlated_forbidden_roots_evidence(
+        &mut self,
+        w: &IntegerCorrelatedForbiddenRootWitness,
+        chk: &CheckedIntegerCorrelatedForbiddenRoots,
+        ax_ev: &[(Proposition, TermHandle)],
+        bd_ev: &[(Proposition, TermHandle)],
+        concl: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ity = chk.integer_type();
+        if ity.carrier() != IntegerCarrier::Fixed || ity.sign() != IntegerSign::Signed {
+            return Ok(None);
+        }
+        let (Some(IntegerValue::Signed(min)), Some(IntegerValue::Signed(max))) =
+            (ity.minimum_value(), ity.maximum_value())
+        else {
+            return Ok(None);
+        };
+        let Some(min_p1) = min.checked_add(1) else {
+            return Ok(None);
+        };
+        let (int, root_t, divd_t, divr_t, (lo, hi)) = (
+            self.integer_constant()?,
+            self.fixed_scalar_term(chk.root())?,
+            self.fixed_scalar_term(chk.dividend())?,
+            self.fixed_scalar_term(chk.divisor())?,
+            chk.interval(),
+        );
+        let mut cur = 0;
+        let (Some(d_steps), Some(r_steps)) = (
+            self.chain_steps(&w.dividend, ity, ax_ev, &mut cur)?,
+            self.chain_steps(&w.divisor, ity, ax_ev, &mut cur)?,
+        ) else {
+            return Ok(None);
+        };
+        let ok = |s: &Self, xs: &[ChainStep], t: TermHandle| {
+            !xs.is_empty()
+                && s.arena.structurally_equal(xs[0].next, root_t)
+                && xs
+                    .windows(2)
+                    .all(|p| s.arena.structurally_equal(p[0].current, p[1].next))
+                && s.arena
+                    .structurally_equal(xs.last().expect("nonempty").current, t)
+        };
+        if cur != ax_ev.len() || !ok(self, &d_steps, divd_t) || !ok(self, &r_steps, divr_t) {
+            return Ok(None);
+        }
+        let [lo_b, hi_b] = bd_ev else {
+            return Ok(None);
+        };
+        let mut bside =
+            |p: &Proposition,
+             v: i128,
+             rr: bool|
+             -> Result<Option<TermHandle>, BoundedDenotationError> {
+                let d = self.denote(p)?;
+                let Some(IntegerRelation::LessOrEqual { left, right }) = self.integer_relation(d)
+                else {
+                    return Ok(None);
+                };
+                let bt = self.integer_numeral(v)?;
+                let (ep, op) = if rr { (left, right) } else { (right, left) };
+                Ok((self.arena.structurally_equal(ep, bt)
+                    && self.arena.structurally_equal(op, root_t))
+                .then_some(bt))
+            };
+        let (Some(lo_t), Some(hi_t)) = (bside(&lo_b.0, lo, true)?, bside(&hi_b.0, hi, false)?)
+        else {
+            return Ok(None);
+        };
+        let (z_t, one_t, m1_t, m2_t, mp1_t) = (
+            self.integer_numeral(0)?,
+            self.integer_numeral(1)?,
+            self.integer_numeral(-1)?,
+            self.integer_numeral(-2)?,
+            self.integer_numeral(min_p1)?,
+        );
+        let (d0, d1, cb, dlm1) = (
+            self.order_term(false, divr_t, m2_t)?,
+            self.order_term(false, one_t, divr_t)?,
+            self.order_term(false, mp1_t, divd_t)?,
+            self.order_term(false, divr_t, m1_t)?,
+        );
+        let conj = self.sigma(dlm1, cb);
+        let rest = self.tagged_sum(d1, conj);
+        let expected = self.tagged_sum(d0, rest);
+        let goal = self.denote(concl)?;
+        if !self.arena.structurally_equal(expected, goal) {
+            return Ok(None);
+        }
+        let (cm1, c0) = (self.id(int, divr_t, m1_t), self.id(int, divr_t, z_t));
+        let d_lifted: Vec<_> = d_steps.iter().map(|s| self.lift_step(s, 1)).collect();
+        let r_solve: Vec<_> = r_steps.iter().rev().map(|s| self.lift_step(s, 1)).collect();
+        let (lo_ev, hi_ev, hyp) = (
+            shift(&mut self.arena, lo_b.1, 0, 1),
+            shift(&mut self.arena, hi_b.1, 0, 1),
+            self.var(0),
+        );
+
+        let zbody = match self.solve_divisor(ity, &r_solve, divr_t, hyp, 0, root_t)? {
+            None => return Ok(None),
+            Some(SolveOutcome::Refuted(e)) => self.empty_elim(goal, e),
+            Some(SolveOutcome::Root {
+                equality,
+                quotient: q,
+                quotient_term: qt,
+            }) => {
+                if q >= lo && q <= hi {
+                    return Ok(None);
+                }
+                let below = q < lo;
+                let (bv, bt, be) = if below {
+                    (lo, lo_t, lo_ev)
+                } else {
+                    (hi, hi_t, hi_ev)
+                };
+                let e = self.endpoint_contradiction(below, root_t, q, qt, bv, bt, be, equality)?;
+                self.empty_elim(goal, e)
+            }
+        };
+        let zbr = self.lam(c0, zbody);
+        let Some(m1_out) = self.solve_divisor(ity, &r_solve, divr_t, hyp, -1, root_t)? else {
+            return Ok(None);
+        };
+        let bproof = match m1_out {
+            SolveOutcome::Refuted(e) => self.empty_elim(cb, e),
+            SolveOutcome::Root {
+                equality,
+                quotient: q,
+                quotient_term: qt,
+            } => {
+                if q < lo || q > hi {
+                    let below = q < lo;
+                    let (bv, bt, be) = if below {
+                        (lo, lo_t, lo_ev)
+                    } else {
+                        (hi, hi_t, hi_ev)
+                    };
+                    let e =
+                        self.endpoint_contradiction(below, root_t, q, qt, bv, bt, be, equality)?;
+                    self.empty_elim(cb, e)
+                } else {
+                    let Some((ev, eeq)) =
+                        self.eval_dividend(&d_lifted, equality, root_t, q, divd_t)?
+                    else {
+                        return Ok(None);
+                    };
+                    if ev == min {
+                        return Ok(None);
+                    }
+                    let evt = self.integer_numeral(ev)?;
+                    if ev > min && ev <= max {
+                        let Some(ord) = self.integer_le_numeral(
+                            IntegerValue::Signed(min_p1),
+                            IntegerValue::Signed(ev),
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let fl = self.symmetry(int, divd_t, evt, eeq);
+                        self.ord_subst(false, false, evt, divd_t, mp1_t, fl, ord)?
+                    } else {
+                        let below = ev < min;
+                        let (ep, mem) = self.carrier_bound(chk.dividend(), below, &ity)?;
+                        let ept = self.fixed_scalar_term(&ep)?;
+                        let e = self.endpoint_contradiction(
+                            below,
+                            divd_t,
+                            ev,
+                            evt,
+                            if below { min } else { max },
+                            ept,
+                            mem,
+                            eeq,
+                        )?;
+                        self.empty_elim(cb, e)
+                    }
+                }
+            }
+        };
+        let dlm1_ev = self.le_of_eq(divr_t, m1_t, hyp)?;
+        let cpay = self.pair(dlm1_ev, bproof);
+        let (m1b, nb, pb) = (
+            self.disjunct_3(2, cpay),
+            self.disjunct_3(0, hyp),
+            self.disjunct_3(1, hyp),
+        );
+        let (m1br, nbr, pbr) = (self.lam(cm1, m1b), self.lam(d0, nb), self.lam(d1, pb));
+        let split = self.law(CoreLaw::DivisorCaseSplit, &[divr_t])?;
+        let inner = self.tagged_sum(c0, d1);
+        let mid = self.tagged_sum(cm1, inner);
+        let s0 = self.var(0);
+        let (zb2, pb2) = (
+            shift(&mut self.arena, zbr, 0, 2),
+            shift(&mut self.arena, pbr, 0, 2),
+        );
+        let l3 = self.tagged_sum_elim(c0, d1, s0, zb2, pb2, goal);
+        let m1_one = self.lam(inner, l3);
+        let m1l = shift(&mut self.arena, m1br, 0, 1);
+        let l2 = self.tagged_sum_elim(cm1, inner, s0, m1l, m1_one, goal);
+        let top_one = self.lam(mid, l2);
+        Ok(Some(
+            self.tagged_sum_elim(d0, mid, split, nbr, top_one, goal),
+        ))
+    }
+}

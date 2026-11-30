@@ -2,8 +2,8 @@ use crate::source_symbols::SymbolTable;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::child_symbol_by_kinds;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::lookup::child_symbol_by_kinds;
+use crate::names::scopes::MachineScope;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::types::TypeReference;
 
@@ -42,7 +42,7 @@ fn type_reference_symbol(
     }
 }
 
-pub(in crate::resolution::names) fn call_target_for_type_reference(
+pub(in crate::names) fn call_target_for_type_reference(
     machine: &MachineScope<'_>,
     symbols: &SymbolTable,
     child_type_references: &Arena<TypeReference>,

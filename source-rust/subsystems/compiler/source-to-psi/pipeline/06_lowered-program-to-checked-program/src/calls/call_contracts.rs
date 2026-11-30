@@ -499,6 +499,28 @@ impl<'a> MachineCalls<'a> {
 
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
+fn run_partition_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> bool {
+    let Ok(merge) =
+        terminal_semantics::run_merge_contract(&module.types.structural_types, boundary)
+    else {
+        return false;
+    };
+    let [left, right] = boundary.structural_parameters.as_slice() else {
+        return false;
+    };
+    merge.result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        domain.carrier == merge.result.structural_type
+            && left.qualifications.contains(id)
+            && right.qualifications.contains(id)
+    })
+}
+
 fn empty_release_returns_memberships(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
@@ -643,7 +665,8 @@ pub(crate) fn invocation_with_inputs<'a>(
             let boundary = module
                 .boundary_machine(boundary)
                 .ok_or_else(|| refuse("boundary invocation names no published declaration"))?;
-            if boundary.declaration.is_none()
+            if (boundary.declaration.is_none()
+                && !crate::is_generated_accessor_boundary(module, boundary.id))
                 || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
             {
                 return Err(refuse("boundary has no exact callable declaration"));
@@ -678,10 +701,7 @@ pub(crate) fn invocation_with_inputs<'a>(
             // Blocking retains the ordinary stack and loan window. The exact
             // published envelope is still required; suspension needs a separate
             // continuation/carry producer, checked with all call forms below.
-            let envelope = module
-                .execution
-                .callables
-                .boundary_envelope(boundary.id)
+            let envelope = crate::boundary_envelope_or_generated(module, boundary.id)
                 .ok_or_else(|| refuse("boundary has no complete operational envelope"))?;
             if boundary.declaration.as_ref().is_some_and(|declaration| {
                 declaration.source.published_may_suspend != envelope.suspends
@@ -703,7 +723,9 @@ pub(crate) fn invocation_with_inputs<'a>(
                 .iter()
                 .any(|formal| !formal.additional_input_qualifications.is_empty())
                 || matches!(&boundary.result, terminal_psi::BoundaryMachineResult::Structural(result)
-                if !result.qualifications.is_empty() && !empty_release_returns_memberships(module, boundary))
+                if !result.qualifications.is_empty()
+                    && !empty_release_returns_memberships(module, boundary)
+                    && !run_partition_returns_memberships(module, boundary))
             {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,

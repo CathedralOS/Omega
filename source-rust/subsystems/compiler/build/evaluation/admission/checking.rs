@@ -417,7 +417,9 @@ mod tests {
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
         let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(sources);
-        let resolved = source_compiler::test_support::resolution::resolve(request).unwrap();
+        let resolved =
+            source_compiler::test_support::resolution::test_support::resolve_complete(request)
+                .unwrap();
         source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap()
     }
 

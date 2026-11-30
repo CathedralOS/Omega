@@ -144,7 +144,11 @@ pub(super) fn unplanned_demands(module: &TerminalModule) -> Vec<&'static str> {
             "an applied boundary requirement",
         ),
         (
-            !module.interfaces.callback_applications.is_empty()
+            module
+                .interfaces
+                .callback_applications
+                .iter()
+                .any(|cb| !cb.entry_admitted || cb.boundary.is_none())
                 || !module
                     .interfaces
                     .installed_interrupt_registrations
@@ -203,13 +207,34 @@ pub(crate) fn is_direct_compiler_primitive(
             terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
                 | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+                | terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+                | terminal_psi::CheckedBoundaryExecution::AccessView
                 | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptInstall
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptBeginCompletion
                 | terminal_psi::CheckedBoundaryExecution::StaticInterruptFinishCompletion
         )
+    })
+}
+
+/// Compiler-generated accessor boundaries belong to `access_view_plans` rather
+/// than an external provider trait slot.
+pub(crate) fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
     })
 }
 

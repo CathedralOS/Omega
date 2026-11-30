@@ -71,6 +71,8 @@ pub enum SealedIntrinsic {
     FixedImageRequirement(FixedImageOperation),
     /// The bundled `uefi_x86_64` realization of a fixed-image requirement.
     FixedImageRealization(FixedImageOperation),
+    /// A compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
+    UefiHandoffTermination(UefiHandoffOperation),
 }
 
 impl SealedIntrinsic {
@@ -78,7 +80,10 @@ impl SealedIntrinsic {
     pub fn specializes_bodyless_header(self) -> bool {
         matches!(
             self,
-            Self::OwnedActivation(_) | Self::EmptyRunRelease | Self::StaticInterrupt(_)
+            Self::OwnedActivation(_)
+                | Self::EmptyRunRelease
+                | Self::StaticInterrupt(_)
+                | Self::CompilerPrimitive(CompilerPrimitive::RunPartition(_))
         )
     }
 }
@@ -95,6 +100,7 @@ pub enum CompilerPrimitive {
     FloatSemantics,
     NaturalRanking,
     Collection(CollectionPrimitive),
+    RunPartition(RunPartitionOperation),
     NativeBorrow(NativeBorrow),
 }
 
@@ -273,6 +279,13 @@ pub enum CollectionPrimitive {
     ArrayView,
 }
 
+/// Repartition the cells already owned by a live run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunPartitionOperation {
+    Split,
+    Merge,
+}
+
 /// The free placed scalar primitives in core `layout.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlacedPrimitiveOperation {
@@ -318,6 +331,20 @@ pub enum FixedImageOperation {
 
 impl FixedImageOperation {
     /// The target with the physical fixed-image entry and residency contract.
+    pub const TARGET: &'static str = "uefi_x86_64";
+}
+
+/// The compiler-owned terminal edges of a UEFI x86-64 OS handoff invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UefiHandoffOperation {
+    /// Nonreturning transfer into the loaded OS entry after Boot Services exit.
+    Transfer,
+    /// Physical return to UEFI firmware with an `EFI_STATUS` code.
+    FirmwareReturn,
+}
+
+impl UefiHandoffOperation {
+    /// The target with the physical UEFI OS handoff termination contract.
     pub const TARGET: &'static str = "uefi_x86_64";
 }
 
@@ -867,6 +894,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "run.omg",
+        "split",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Split,
+        )),
+    ),
+    row(
+        "run.omg",
+        "merge",
+        BundledFile::CoreRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Merge,
+        )),
+    ),
+    row(
+        "run.omg",
         "Run::initialize_from_profile",
         BundledFile::CoreRun,
         lifecycle(PlacementOperation::Initialize, PlacementContent::Run),
@@ -989,6 +1032,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
         source: BundledFile::CoreTask,
         intrinsic: SealedIntrinsic::TaskRuntimeTryStart,
     },
+    row(
+        "uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::transfer",
+        BundledFile::CoreUefiHandoffTermination,
+        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
+    ),
+    row(
+        "uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::firmware_return",
+        BundledFile::CoreUefiHandoffTermination,
+        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),
+    ),
 ];
 
 /// Coordinates of a declaration known to the shared catalog.
@@ -1044,26 +1099,4 @@ impl SealedIntrinsicCatalog {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bundled_classification_matches_row_paths() {
-        for row in ROWS {
-            assert_eq!(
-                Path::new(row.file),
-                Path::new(row.source.core_relative_path()),
-                "sealed row `{:?}` path must match its BundledFile path",
-                row.intrinsic
-            );
-            let sample = match row.declaration {
-                SealedDeclaration::Exact(path) => path.to_owned(),
-                SealedDeclaration::MemberOf(owner) => format!("{owner}::member"),
-            };
-            assert_eq!(
-                SealedIntrinsicCatalog::classify_bundled(row.source, &sample),
-                Some(row.intrinsic)
-            );
-        }
-    }
-}
+mod tests;

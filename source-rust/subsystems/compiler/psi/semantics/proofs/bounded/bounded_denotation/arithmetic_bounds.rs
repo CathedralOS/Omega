@@ -1,0 +1,1035 @@
+use super::*;
+
+// ============================================================================
+// Parameterized arithmetic bounds, casts, order translation & forbidden roots
+// ============================================================================
+
+pub(super) struct BinaryBoundSpec {
+    pub(super) op: BinaryOp,
+    pub(super) target: TermMatcher,
+    pub(super) is_target_math: fn(&IntegerMathTerm) -> bool,
+    pub(super) right_antitone: bool,
+    pub(super) monotone_law: CoreLaw,
+}
+
+pub(super) const BINARY_BOUND_SPECS: [BinaryBoundSpec; 2] = [
+    BinaryBoundSpec {
+        op: BinaryOp::Add,
+        target: exact_integer_add,
+        is_target_math: is_math_add,
+        right_antitone: false,
+        monotone_law: CoreLaw::AddMonotoneBoth,
+    },
+    BinaryBoundSpec {
+        op: BinaryOp::Sub,
+        target: exact_integer_subtract,
+        is_target_math: is_math_subtract,
+        right_antitone: true,
+        monotone_law: CoreLaw::SubMonotoneAntitone,
+    },
+];
+
+pub(super) struct BinaryBoundChain {
+    pub(super) left_ep: ScalarTerm,
+    pub(super) right_ep: ScalarTerm,
+    pub(super) left_ep_t: TermHandle,
+    pub(super) right_ep_t: TermHandle,
+    pub(super) left_t: TermHandle,
+    pub(super) right_t: TermHandle,
+    pub(super) bound_op: TermHandle,
+    pub(super) operand_op: TermHandle,
+    pub(super) left_ord: TermHandle,
+    pub(super) right_ord: TermHandle,
+}
+
+impl Denotation {
+    pub(super) fn bound_endpoint(
+        &mut self,
+        op: &ScalarTerm,
+        prop: &Proposition,
+        ev: TermHandle,
+        lower: bool,
+        ity: &IntegerType,
+    ) -> Result<Option<(ScalarTerm, TermHandle)>, BoundedDenotationError> {
+        if op.integer_value().is_some() {
+            if prop != &Proposition::Truth {
+                return Ok(None);
+            }
+            let t = self.fixed_scalar_term(op)?;
+            return Ok(Some((op.clone(), self.le_refl(t)?)));
+        }
+        match prop {
+            Proposition::Truth if op.scalar_type() == ScalarType::Integer(*ity) => {
+                self.carrier_bound(op, lower, ity).map(Some)
+            }
+            Proposition::Equal(a, b) => {
+                let lit = if a == op {
+                    b
+                } else if b == op {
+                    a
+                } else {
+                    return Ok(None);
+                };
+                if !matches!(lit.integer_value(), Some((t, _)) if t == *ity) {
+                    return Ok(None);
+                }
+                let (ot, lt) = (self.fixed_scalar_term(op)?, self.fixed_scalar_term(lit)?);
+                let (wf, wt) = if lower { (lt, ot) } else { (ot, lt) };
+                let Some(eq) = self.directed_prop_eq(prop, ev, wf, wt)? else {
+                    return Ok(None);
+                };
+                self.le_of_eq(wf, wt, eq).map(|o| Some((lit.clone(), o)))
+            }
+            Proposition::LessOrEqual(a, b) if a != b => {
+                let bd = if b == op && lower {
+                    a
+                } else if a == op && !lower {
+                    b
+                } else {
+                    return Ok(None);
+                };
+                if !matches!(bd.integer_value(), Some((t, _)) if t == *ity) {
+                    return Ok(None);
+                }
+                Ok(Some((bd.clone(), ev)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn binary_bound_chain(
+        &mut self,
+        spec: &BinaryBoundSpec,
+        l: (&ScalarTerm, &Proposition, TermHandle),
+        r: (&ScalarTerm, &Proposition, TermHandle),
+        lower: bool,
+        ity: &IntegerType,
+    ) -> Result<Option<BinaryBoundChain>, BoundedDenotationError> {
+        let r_lower = if spec.right_antitone { !lower } else { lower };
+        let (Some((left_ep, left_ord)), Some((right_ep, right_ord))) = (
+            self.bound_endpoint(l.0, l.1, l.2, lower, ity)?,
+            self.bound_endpoint(r.0, r.1, r.2, r_lower, ity)?,
+        ) else {
+            return Ok(None);
+        };
+        let (left_ep_t, right_ep_t, left_t, right_t) = (
+            self.fixed_scalar_term(&left_ep)?,
+            self.fixed_scalar_term(&right_ep)?,
+            self.fixed_scalar_term(l.0)?,
+            self.fixed_scalar_term(r.0)?,
+        );
+        let (bound_op, operand_op) = (
+            self.binary_terms(spec.op, left_ep_t, right_ep_t)?,
+            self.binary_terms(spec.op, left_t, right_t)?,
+        );
+        Ok(Some(BinaryBoundChain {
+            left_ep,
+            right_ep,
+            left_ep_t,
+            right_ep_t,
+            left_t,
+            right_t,
+            bound_op,
+            operand_op,
+            left_ord,
+            right_ord,
+        }))
+    }
+
+    pub(super) fn binary_bound_order(
+        &mut self,
+        spec: &BinaryBoundSpec,
+        lower: bool,
+        c: &BinaryBoundChain,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let args = if lower {
+            [
+                c.left_ep_t,
+                c.left_t,
+                c.right_ep_t,
+                c.right_t,
+                c.left_ord,
+                c.right_ord,
+            ]
+        } else {
+            [
+                c.left_t,
+                c.left_ep_t,
+                c.right_t,
+                c.right_ep_t,
+                c.left_ord,
+                c.right_ord,
+            ]
+        };
+        self.law(spec.monotone_law, &args)
+    }
+
+    pub(super) fn direct_binary_bound_evidence(
+        &mut self,
+        spec: &BinaryBoundSpec,
+        prem: &Proposition,
+        ev: TermHandle,
+        w: &IntegerAffineWitness,
+        concl: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Proposition::Conjunction(bs) = prem else {
+            return Ok(None);
+        };
+        let [lb, rb] = bs.as_slice() else {
+            return Ok(None);
+        };
+        let Some((ty, l, r)) = (spec.target)(&w.target) else {
+            return Ok(None);
+        };
+        if ty.carrier() != IntegerCarrier::Fixed
+            || w.root != *l
+            || !w.definition_axioms.is_empty()
+            || !w.literal_axioms.is_empty()
+        {
+            return Ok(None);
+        }
+        let Some((lower, bd, res)) = math_less_or_equal_sides(concl, spec.is_target_math) else {
+            return Ok(None);
+        };
+        let IntegerMathTerm::IntegerLiteral(blit) = bd else {
+            return Ok(None);
+        };
+        let Some(bv) = math_literal_value(*blit) else {
+            return Ok(None);
+        };
+        let (le, re) = (self.fst(ev), self.snd(ev));
+        let Some(c) = self.binary_bound_chain(spec, (l, lb, le), (r, rb, re), lower, ty)? else {
+            return Ok(None);
+        };
+        let rt = self.math_term(res)?;
+        if !self.arena.structurally_equal(rt, c.operand_op) {
+            return Ok(None);
+        }
+        let ord = self.binary_bound_order(spec, lower, &c)?;
+        let (Some((_, lv)), Some((_, rv))) =
+            (c.left_ep.integer_value(), c.right_ep.integer_value())
+        else {
+            return Ok(None);
+        };
+        let bt = self.math_term(bd)?;
+        let Some(eq) =
+            self.numeral_binary_equation(spec.op, lv, rv, bv, c.left_ep_t, c.right_ep_t, bt)?
+        else {
+            return Ok(None);
+        };
+        self.ord_subst(false, lower, c.bound_op, bt, c.operand_op, eq, ord)
+            .map(Some)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn exact_binary_definition_bound_evidence(
+        &mut self,
+        spec: &BinaryBoundSpec,
+        lb: &Proposition,
+        lev: TermHandle,
+        rb: &Proposition,
+        rev: TermHandle,
+        def: &Proposition,
+        dev: TermHandle,
+        concl: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Proposition::LessOrEqual(cl, cr) = concl else {
+            return Ok(None);
+        };
+        let (lit, out, lower) = if cl.integer_value().is_some() {
+            (cl, cr, true)
+        } else if cr.integer_value().is_some() {
+            (cr, cl, false)
+        } else {
+            return Ok(None);
+        };
+        let (dout, expr) = match def {
+            Proposition::Equal(a, b)
+                if matches!(a, ScalarTerm::Value { .. }) && (spec.target)(b).is_some() =>
+            {
+                (a, b)
+            }
+            Proposition::Equal(a, b)
+                if matches!(b, ScalarTerm::Value { .. }) && (spec.target)(a).is_some() =>
+            {
+                (b, a)
+            }
+            _ => return Ok(None),
+        };
+        let Some((ty, l, r)) = (spec.target)(expr) else {
+            return Ok(None);
+        };
+        if ty.carrier() != IntegerCarrier::Fixed
+            || dout != out
+            || out.scalar_type() != ScalarType::Integer(*ty)
+        {
+            return Ok(None);
+        }
+        let Some(c) = self.binary_bound_chain(spec, (l, lb, lev), (r, rb, rev), lower, ty)? else {
+            return Ok(None);
+        };
+        let ord = self.binary_bound_order(spec, lower, &c)?;
+        let (ot, et) = (self.fixed_scalar_term(out)?, self.fixed_scalar_term(expr)?);
+        let res_eq = if self.arena.structurally_equal(et, c.operand_op) {
+            let Some(eq) = self.directed_prop_eq(def, dev, c.operand_op, ot)? else {
+                return Ok(None);
+            };
+            eq
+        } else {
+            let (Some((_, lv)), Some((_, rv)), Some((_, ev))) =
+                (l.integer_value(), r.integer_value(), expr.integer_value())
+            else {
+                return Ok(None);
+            };
+            let Some(br) =
+                self.numeral_binary_equation(spec.op, lv, rv, ev, c.left_t, c.right_t, et)?
+            else {
+                return Ok(None);
+            };
+            let Some(fwd) = self.directed_prop_eq(def, dev, et, ot)? else {
+                return Ok(None);
+            };
+            let int = self.integer_constant()?;
+            self.transitivity(int, c.operand_op, et, ot, br, fwd)
+        };
+        let ord = self.ord_subst(false, !lower, c.operand_op, ot, c.bound_op, res_eq, ord)?;
+        let (Some((_, lv)), Some((_, rv)), Some((_, bv))) = (
+            c.left_ep.integer_value(),
+            c.right_ep.integer_value(),
+            lit.integer_value(),
+        ) else {
+            return Ok(None);
+        };
+        let lt = self.fixed_scalar_term(lit)?;
+        let Some(eq) =
+            self.numeral_binary_equation(spec.op, lv, rv, bv, c.left_ep_t, c.right_ep_t, lt)?
+        else {
+            return Ok(None);
+        };
+        self.ord_subst(false, lower, c.bound_op, lt, ot, eq, ord)
+            .map(Some)
+    }
+
+    pub(super) fn substitute_endpoint_order(
+        &mut self,
+        left_side: bool,
+        eq: Option<(TermHandle, &Proposition)>,
+        old: TermHandle,
+        new: TermHandle,
+        other: TermHandle,
+        ord: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some((ev, prop)) = eq else {
+            return Ok(Some(ord));
+        };
+        let Some(dir) = self.directed_prop_eq(prop, ev, old, new)? else {
+            return Ok(None);
+        };
+        self.ord_subst(false, left_side, old, new, other, dir, ord)
+            .map(Some)
+    }
+
+    pub(super) fn correlated_add_sub_bound_evidence(
+        &mut self,
+        is_add: bool,
+        prem: &Proposition,
+        mut ev: TermHandle,
+        w: &IntegerAffineWitness,
+        concl: &Proposition,
+        defs: &[(Proposition, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some((ty, l, r)) = (if is_add {
+            exact_integer_add(&w.target)
+        } else {
+            exact_integer_subtract(&w.target)
+        }) else {
+            return Ok(None);
+        };
+        if ty.carrier() != IntegerCarrier::Fixed {
+            return Ok(None);
+        }
+        let Some((lower, bd, em)) = math_less_or_equal_sides(
+            concl,
+            if is_add {
+                is_math_add
+            } else {
+                is_math_subtract
+            },
+        ) else {
+            return Ok(None);
+        };
+        let (bv, ev_v) = (eval_closed_math(bd)?, eval_closed_math(em)?);
+        if let (Some(bv), Some(ev_v)) = (&bv, &ev_v) {
+            let (gl, gr, lv, rv) = if lower {
+                (bd, em, bv, ev_v)
+            } else {
+                (em, bd, ev_v, bv)
+            };
+            return match lv.cmp(rv) {
+                Ordering::Less => match (integer_value_of(lv), integer_value_of(rv)) {
+                    (Some(lo), Some(hi)) => {
+                        let (s, lt, rt) = (
+                            self.literal_order(lo, hi)?,
+                            self.math_term(gl)?,
+                            self.math_term(gr)?,
+                        );
+                        self.le_of_lt(lt, rt, s).map(Some)
+                    }
+                    _ => Ok(None),
+                },
+                Ordering::Equal => {
+                    let (lt, rt, int) = (
+                        self.math_term(gl)?,
+                        self.math_term(gr)?,
+                        self.integer_constant()?,
+                    );
+                    let rf = self.refl(int, lt);
+                    self.le_of_eq(lt, rt, rf).map(Some)
+                }
+                Ordering::Greater => {
+                    let Proposition::LessOrEqual(pl, pr) = prem else {
+                        return Ok(None);
+                    };
+                    let (Some((_, plv)), Some((_, prv))) = (pl.integer_value(), pr.integer_value())
+                    else {
+                        return Ok(None);
+                    };
+                    if unbounded_integer(plv) <= unbounded_integer(prv) {
+                        return Ok(None);
+                    }
+                    let (plt, prt, s) = (
+                        self.fixed_scalar_term(pl)?,
+                        self.fixed_scalar_term(pr)?,
+                        self.literal_order(prv, plv)?,
+                    );
+                    let loop_ev = self.ord_trans(true, false, prt, plt, prt, s, ev)?;
+                    let absurd = self.irreflexive(prt, loop_ev)?;
+                    let ty = self.denote(concl)?;
+                    Ok(Some(self.empty_elim(ty, absurd)))
+                }
+            };
+        }
+        if ev_v.is_some() {
+            return Ok(None);
+        }
+        let Some((rexpr, req)) = affine_witness_root_expression(w, defs) else {
+            return Ok(None);
+        };
+        let Some((ity, ep, sib)) = (if is_add {
+            exact_integer_subtract(rexpr)
+        } else {
+            exact_integer_add(rexpr)
+        }) else {
+            return Ok(None);
+        };
+        if ity != ty || sib != r || prem != &affine_root_premise(w, lower, l) {
+            return Ok(None);
+        }
+        let Some((epeq, eplit)) = affine_carrier_endpoint_equality(*ty, lower, ep, defs) else {
+            return Ok(None);
+        };
+        let (lt, rt, ept, rext, roott) = (
+            self.fixed_scalar_term(l)?,
+            self.fixed_scalar_term(r)?,
+            self.fixed_scalar_term(ep)?,
+            self.fixed_scalar_term(rexpr)?,
+            self.fixed_scalar_term(&w.root)?,
+        );
+        let Some(step) = self.substitute_endpoint_order(lower, req, roott, rext, lt, ev)? else {
+            return Ok(None);
+        };
+        ev = step;
+        let (ord, swapped) = if is_add {
+            let (sum, canc) = (
+                self.binary_terms(BinaryOp::Add, lt, rt)?,
+                self.binary_terms(BinaryOp::Add, rext, rt)?,
+            );
+            let args = if lower {
+                [rext, lt, rt, ev]
+            } else {
+                [lt, rext, rt, ev]
+            };
+            let ord = self.law(CoreLaw::AddMonotone, &args)?;
+            let eq = if rexpr.integer_value().is_some() {
+                let (Some((_, dv)), Some((_, rv)), Some((_, evv))) = (
+                    rexpr.integer_value(),
+                    sib.integer_value(),
+                    ep.integer_value(),
+                ) else {
+                    return Ok(None);
+                };
+                let Some(e) =
+                    self.numeral_binary_equation(BinaryOp::Add, dv, rv, evv, rext, rt, ept)?
+                else {
+                    return Ok(None);
+                };
+                e
+            } else {
+                self.law(CoreLaw::AddCancelSub, &[ept, rt])?
+            };
+            (self.ord_subst(false, lower, canc, ept, sum, eq, ord)?, sum)
+        } else {
+            let sum = self.binary_terms(BinaryOp::Add, ept, rt)?;
+            if !self.arena.structurally_equal(rext, sum) {
+                let (Some((_, evv)), Some((_, av)), Some((_, tv))) =
+                    (ep.integer_value(), r.integer_value(), rexpr.integer_value())
+                else {
+                    return Ok(None);
+                };
+                let Some(eq) =
+                    self.numeral_binary_equation(BinaryOp::Add, evv, av, tv, ept, rt, rext)?
+                else {
+                    return Ok(None);
+                };
+                let int = self.integer_constant()?;
+                let eq = self.symmetry(int, sum, rext, eq);
+                ev = self.ord_subst(false, lower, rext, sum, lt, eq, ev)?;
+            }
+            let law = if lower {
+                CoreLaw::SubCancelAddLeft
+            } else {
+                CoreLaw::SubCancelAddRight
+            };
+            (
+                self.law(law, &[ept, lt, rt, ev])?,
+                self.binary_terms(BinaryOp::Sub, lt, rt)?,
+            )
+        };
+        let litt = self.fixed_scalar_term(&eplit)?;
+        self.substitute_endpoint_order(lower, epeq, ept, litt, swapped, ord)
+    }
+
+    pub(super) fn correlated_multiply_bound_evidence(
+        &mut self,
+        prem: &Proposition,
+        ev: TermHandle,
+        w: &IntegerAffineWitness,
+        concl: &Proposition,
+        defs: &[(Proposition, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ScalarTerm::ExactIntegerMultiply {
+            scalar_type: ty,
+            left: l,
+            right: r,
+        } = &w.target
+        else {
+            return Ok(None);
+        };
+        if ty.carrier() != IntegerCarrier::Fixed {
+            return Ok(None);
+        }
+        let Some((lower, bd, prod)) = math_less_or_equal_sides(concl, is_math_multiply) else {
+            return Ok(None);
+        };
+        let IntegerMathTerm::IntegerLiteral(blit) = bd else {
+            return Ok(None);
+        };
+        let Some(epv) = (if lower {
+            ty.minimum_value()
+        } else {
+            ty.maximum_value()
+        }) else {
+            return Ok(None);
+        };
+        if math_literal_value(*blit).map(unbounded_integer) != Some(unbounded_integer(epv)) {
+            return Ok(None);
+        }
+        let Proposition::Conjunction(parts) = prem else {
+            return Ok(None);
+        };
+        let [sign_p, bd_p] = parts.as_slice() else {
+            return Ok(None);
+        };
+        let positive = ScalarTerm::integer(*ty, ty.one())
+            .ok()
+            .is_some_and(|o| sign_p == &Proposition::LessOrEqual(o, (**r).clone()));
+        let negative = ScalarTerm::integer(*ty, IntegerValue::Signed(-2))
+            .ok()
+            .is_some_and(|n| sign_p == &Proposition::LessOrEqual((**r).clone(), n));
+        if (!positive && !negative) || bd_p != &affine_root_premise(w, lower == positive, l) {
+            return Ok(None);
+        }
+        let Some((expr, deq)) = affine_witness_root_expression(w, defs) else {
+            return Ok(None);
+        };
+        let ScalarTerm::ExactIntegerDivide {
+            scalar_type: dty,
+            left: ep,
+            right: div,
+        } = expr
+        else {
+            return Ok(None);
+        };
+        if dty != ty || div != r {
+            return Ok(None);
+        }
+        let Some((epeq, eplit)) = affine_carrier_endpoint_equality(*ty, lower, ep, defs) else {
+            return Ok(None);
+        };
+        let (lt, rt, ept, et, bt, litt, roott) = (
+            self.fixed_scalar_term(l)?,
+            self.fixed_scalar_term(r)?,
+            self.fixed_scalar_term(ep)?,
+            self.fixed_scalar_term(expr)?,
+            self.math_term(bd)?,
+            self.fixed_scalar_term(&eplit)?,
+            self.fixed_scalar_term(&w.root)?,
+        );
+        let (pt, op_prod) = (
+            self.math_term(prod)?,
+            self.binary_terms(BinaryOp::Mul, lt, rt)?,
+        );
+        if !self.arena.structurally_equal(bt, litt) || !self.arena.structurally_equal(pt, op_prod) {
+            return Ok(None);
+        }
+        let (sign, bev) = (self.fst(ev), self.snd(ev));
+        let Some(bev) =
+            self.substitute_endpoint_order(lower == positive, deq, roott, et, lt, bev)?
+        else {
+            return Ok(None);
+        };
+        let zero = self.binary_term(false, 0)?;
+        let sign_t = if positive {
+            sign
+        } else {
+            let (m1, m2, s) = (
+                self.binary_term(true, 1)?,
+                self.binary_term(true, 2)?,
+                self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?,
+            );
+            let step = self.le_of_lt(m2, m1, s)?;
+            self.ord_trans(false, false, rt, m2, m1, sign, step)?
+        };
+        let Some(num) = (if lower {
+            self.integer_le_numeral(epv, IntegerValue::Unsigned(0))
+        } else {
+            self.integer_le_numeral(IntegerValue::Unsigned(0), epv)
+        })?
+        else {
+            return Ok(None);
+        };
+        let Some(eside) = self.substitute_endpoint_order(lower, epeq, litt, ept, zero, num)? else {
+            return Ok(None);
+        };
+        let res = self.law(
+            CoreLaw::DivBound {
+                ty: *ty,
+                lower,
+                positive,
+            },
+            &[ept, rt, eside, sign_t],
+        )?;
+        let (a, b) = if lower == positive {
+            (et, lt)
+        } else {
+            (lt, et)
+        };
+        let mono = self.law(
+            if positive {
+                CoreLaw::MulMonotonePos
+            } else {
+                CoreLaw::MulAntitoneNeg
+            },
+            &[a, b, rt, bev, sign_t],
+        )?;
+        let eprod = self.binary_terms(BinaryOp::Mul, et, rt)?;
+        let comb = if lower {
+            self.ord_trans(false, false, ept, eprod, op_prod, res, mono)?
+        } else {
+            self.ord_trans(false, false, op_prod, eprod, ept, mono, res)?
+        };
+        self.substitute_endpoint_order(lower, epeq, ept, litt, op_prod, comb)
+    }
+
+    pub(super) fn unsigned_subtract_bound_evidence(
+        &mut self,
+        prem: &Proposition,
+        ev: TermHandle,
+        w: &IntegerAffineWitness,
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let ScalarTerm::ExactIntegerSubtract {
+            scalar_type: ty,
+            left: l,
+            right: r,
+        } = &w.target
+        else {
+            return Ok(None);
+        };
+        let direct =
+            |t: &ScalarTerm| matches!(t, ScalarTerm::Value { .. } | ScalarTerm::Integer { .. });
+        if ty.carrier() != IntegerCarrier::Fixed
+            || ty.sign() != IntegerSign::Unsigned
+            || !w.definition_axioms.is_empty()
+            || !w.literal_axioms.is_empty()
+            || &w.root != r.as_ref()
+            || l == r
+            || !direct(l)
+            || !direct(r)
+            || prem != &Proposition::LessOrEqual((**r).clone(), (**l).clone())
+        {
+            return Ok(None);
+        }
+        let (lt, rt, z, gty) = (
+            self.fixed_scalar_term(l)?,
+            self.fixed_scalar_term(r)?,
+            self.binary_term(false, 0)?,
+            self.denote(goal)?,
+        );
+        let Some(IntegerRelation::LessOrEqual { right: diff, .. }) = self.integer_relation(gty)
+        else {
+            unreachable!()
+        };
+        if let (Some((_, IntegerValue::Unsigned(lv))), Some((_, IntegerValue::Unsigned(rv)))) =
+            (l.integer_value(), r.integer_value())
+        {
+            if lv < rv {
+                let ord =
+                    self.literal_order(IntegerValue::Unsigned(lv), IntegerValue::Unsigned(rv))?;
+                let c = self.ord_trans(true, false, lt, rt, lt, ord, ev)?;
+                let absurd = self.irreflexive(lt, c)?;
+                return Ok(Some(self.empty_elim(gty, absurd)));
+            }
+            let s =
+                self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(lv - rv))?;
+            return self.le_of_lt(z, diff, s).map(Some);
+        }
+        let sdiff = self.binary_terms(BinaryOp::Sub, lt, lt)?;
+        let (ord, eq) = (
+            self.law(CoreLaw::SubLeAntitone, &[lt, rt, lt, ev])?,
+            self.law(CoreLaw::SubSelfZero, &[lt])?,
+        );
+        self.ord_subst(false, true, sdiff, z, diff, eq, ord)
+            .map(Some)
+    }
+
+    pub(super) fn sub_below_self(
+        &mut self,
+        minuend: TermHandle,
+        subtrahend: TermHandle,
+        diff: TermHandle,
+        pos_ev: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let z = self.binary_term(false, 0)?;
+        let sz = self.binary_terms(BinaryOp::Sub, minuend, z)?;
+        let (dec, eq) = (
+            self.law(CoreLaw::SubAntitone, &[minuend, z, subtrahend, pos_ev])?,
+            self.law(CoreLaw::SubZero, &[minuend])?,
+        );
+        self.ord_subst(true, false, sz, minuend, diff, eq, dec)
+    }
+
+    pub(super) fn subtraction_evidence(
+        &mut self,
+        diff: &Proposition,
+        dev: TermHandle,
+        pev: TermHandle,
+        goal: &Proposition,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Proposition::Equal(res, sub @ ScalarTerm::ExactIntegerSubtract { left, right, .. }) =
+            diff
+        else {
+            unreachable!()
+        };
+        let (rest, lt, rt, subt, z) = (
+            self.fixed_scalar_term(res)?,
+            self.fixed_scalar_term(left)?,
+            self.fixed_scalar_term(right)?,
+            self.fixed_scalar_term(sub)?,
+            self.binary_term(false, 0)?,
+        );
+        let dec = if let Some((_, v)) = sub.integer_value() {
+            let (_, d) = right.integer_value().expect("evaluated operands");
+            if matches!(d, IntegerValue::Signed(x) if x <= 0) || d == IntegerValue::Unsigned(0) {
+                let absurd = if d == IntegerValue::Signed(0) || d == IntegerValue::Unsigned(0) {
+                    self.irreflexive(z, pev)?
+                } else {
+                    self.order_contradiction(true, z, rt, IntegerValue::Signed(0), d, pev)?
+                };
+                let ty = self.denote(goal)?;
+                return Ok(self.empty_elim(ty, absurd));
+            }
+            self.literal_order(v, left.integer_value().expect("evaluated").1)?
+        } else {
+            self.sub_below_self(lt, rt, subt, pev)?
+        };
+        let int = self.integer_constant()?;
+        let eq = self.symmetry(int, rest, subt, dev);
+        self.ord_subst(true, true, subt, rest, lt, eq, dec)
+    }
+
+    pub(super) fn addition_order_evidence(
+        &mut self,
+        sum: &Proposition,
+        sev: TermHandle,
+        pev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Proposition::Equal(res, add @ ScalarTerm::ExactIntegerAdd { left, right, .. }) = sum
+        else {
+            unreachable!()
+        };
+        if add.integer_value().is_some() {
+            return Ok(None);
+        }
+        let (int, rest, orig, inc, addt) = (
+            self.integer_constant()?,
+            self.fixed_scalar_term(res)?,
+            self.fixed_scalar_term(left)?,
+            self.fixed_scalar_term(right)?,
+            self.fixed_scalar_term(add)?,
+        );
+        let fwd = self.symmetry(int, rest, addt, sev);
+        let inv = self.law(CoreLaw::AddRightInv, &[orig, inc, rest, fwd])?;
+        let diff = self.binary_terms(BinaryOp::Sub, rest, inc)?;
+        let below = self.sub_below_self(rest, inc, diff, pev)?;
+        let back = self.symmetry(int, orig, diff, inv);
+        self.ord_subst(true, true, diff, orig, rest, back, below)
+            .map(Some)
+    }
+
+    pub(super) fn subtraction_antitone_evidence(
+        &mut self,
+        sm: &Proposition,
+        sev: TermHandle,
+        lg: &Proposition,
+        lev: TermHandle,
+        oev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let (
+            Proposition::Equal(
+                sres,
+                low @ ScalarTerm::ExactIntegerSubtract {
+                    left: m,
+                    right: big,
+                    ..
+                },
+            ),
+            Proposition::Equal(lres, high @ ScalarTerm::ExactIntegerSubtract { right: sml, .. }),
+        ) = (sm, lg)
+        else {
+            return Ok(None);
+        };
+        if low.integer_value().is_some() || high.integer_value().is_some() {
+            return Ok(None);
+        }
+        let (int, st, lt, mt, bgt, smt, lot, hit) = (
+            self.integer_constant()?,
+            self.fixed_scalar_term(sres)?,
+            self.fixed_scalar_term(lres)?,
+            self.fixed_scalar_term(m)?,
+            self.fixed_scalar_term(big)?,
+            self.fixed_scalar_term(sml)?,
+            self.fixed_scalar_term(low)?,
+            self.fixed_scalar_term(high)?,
+        );
+        let dec = self.law(CoreLaw::SubAntitone, &[mt, smt, bgt, oev])?;
+        let lb = self.symmetry(int, st, lot, sev);
+        let left = self.ord_subst(true, true, lot, st, hit, lb, dec)?;
+        let hb = self.symmetry(int, lt, hit, lev);
+        self.ord_subst(true, false, hit, lt, st, hb, left).map(Some)
+    }
+
+    pub(super) fn mathematical_order_translation(
+        &mut self,
+        rel: &Proposition,
+        addend: &IntegerMathTerm,
+        ev: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let Proposition::IntegerMathLessOrEqual(l, r) = rel else {
+            return Err(BoundedDenotationError::Certificate(
+                ProofError::RulePremiseMismatch("mathematical integer order translation"),
+            ));
+        };
+        let (lt, rt, at) = (
+            self.math_term(l)?,
+            self.math_term(r)?,
+            self.math_term(addend)?,
+        );
+        let mut res = self.law(CoreLaw::AddMonotone, &[lt, rt, at, ev])?;
+        let (ls, rs) = (
+            self.binary_terms(BinaryOp::Add, lt, at)?,
+            self.binary_terms(BinaryOp::Add, rt, at)?,
+        );
+        let (lr, rr) = (
+            self.math_term(&IntegerMathTerm::Add(
+                Box::new(l.clone()),
+                Box::new(addend.clone()),
+            ))?,
+            self.math_term(&IntegerMathTerm::Add(
+                Box::new(r.clone()),
+                Box::new(addend.clone()),
+            ))?,
+        );
+        for (left_side, sum, target, orig, other) in
+            [(true, ls, lr, lt, rs), (false, rs, rr, rt, lr)]
+        {
+            if !self.arena.structurally_equal(sum, target) {
+                let (Some(a), Some(b), Some(c)) = (
+                    self.closed_math_value(orig),
+                    self.closed_math_value(at),
+                    self.closed_math_value(target),
+                ) else {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "translated numeral exceeds existing numeral evidence",
+                    ));
+                };
+                let eq = self
+                    .numeral_binary_equation_big(BinaryOp::Add, a, b, c, orig, at, target)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "translated numeral lacks exact addition evidence",
+                    ))?;
+                res = self.ord_subst(false, left_side, sum, target, other, eq, res)?;
+            }
+        }
+        Ok(res)
+    }
+
+    pub(super) fn order_antisymmetry_evidence(
+        &mut self,
+        order: &Proposition,
+        fwd: TermHandle,
+        bwd: TermHandle,
+        concl: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (lt, rt) = match order {
+            Proposition::LessOrEqual(left, right) => (
+                self.fixed_scalar_term(left)?,
+                self.fixed_scalar_term(right)?,
+            ),
+            Proposition::IntegerMathLessOrEqual(left, right) => {
+                (self.math_term(left)?, self.math_term(right)?)
+            }
+            _ => return Err(BoundedDenotationError::Unsupported("antisymmetry order")),
+        };
+        let ev = self.law(CoreLaw::LeAntisym, &[lt, rt, fwd, bwd])?;
+        let Some((c, al, ar)) = self.identity_parts(concl) else {
+            return Err(BoundedDenotationError::Unsupported(
+                "antisymmetry conclusion is not an identity",
+            ));
+        };
+        if self.arena.structurally_equal(al, lt) && self.arena.structurally_equal(ar, rt) {
+            Ok(ev)
+        } else if self.arena.structurally_equal(al, rt) && self.arena.structurally_equal(ar, lt) {
+            Ok(self.symmetry(c, lt, rt, ev))
+        } else {
+            Err(BoundedDenotationError::Unsupported(
+                "antisymmetry denotation changed endpoints",
+            ))
+        }
+    }
+
+    pub(super) fn cast_bound_evidence(
+        &mut self,
+        root_bd: &Proposition,
+        root_ev: TermHandle,
+        chain: &CheckedIntegerCastChain,
+        ax_ev: &[TermHandle],
+        axioms: &[Proposition],
+        concl: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let goal = self.denote(concl)?;
+        let (strict, gl, gr) = match self.integer_relation(goal) {
+            Some(IntegerRelation::LessThan { left, right }) => (true, left, right),
+            Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
+            _ => return Ok(None),
+        };
+        let (mut edges, mut vals, mut prev) = (
+            Vec::with_capacity(chain.definition_axioms().len()),
+            vec![chain.root().clone()],
+            self.fixed_scalar_term(chain.root())?,
+        );
+        for (&idx, &ax) in chain.definition_axioms().iter().zip(ax_ev) {
+            let Some((next, def)) = axioms.get(idx).and_then(Proposition::as_equal) else {
+                return Ok(None);
+            };
+            let op = match def {
+                ScalarTerm::IntegerWiden {
+                    source_type: s,
+                    target_type: t,
+                    ..
+                } => IntegerOperation::Unary(UnaryOp::Widen(*t), *s),
+                ScalarTerm::IntegerExactCast {
+                    source_type: s,
+                    target_type: t,
+                    ..
+                } => IntegerOperation::Unary(UnaryOp::ExactCast(*t), *s),
+                _ => return Ok(None),
+            };
+            let (app, nt) = (self.fixed_scalar_term(def)?, self.fixed_scalar_term(next)?);
+            edges.push((op, prev, nt, app, ax));
+            prev = nt;
+            vals.push(next.clone());
+        }
+        let target = self.fixed_scalar_term(chain.target())?;
+        let (mut bd, mut bty, ep, moving, start) = if *root_bd == Proposition::Truth {
+            if strict || vals.len() != chain.carriers().len() {
+                return Ok(None);
+            }
+            let (lower, upper) = (
+                self.arena.structurally_equal(gr, target),
+                self.arena.structurally_equal(gl, target),
+            );
+            if lower == upper {
+                return Ok(None);
+            }
+            let mut sel: Option<(usize, i128)> = None;
+            for (i, c) in chain.carriers().iter().enumerate() {
+                let Some((min, max)) = fixed_native_interval(*c) else {
+                    return Ok(None);
+                };
+                let cand = if lower { min } else { max };
+                if sel.is_none_or(|(_, cur)| if lower { cand > cur } else { cand < cur }) {
+                    sel = Some((i, cand));
+                }
+            }
+            let Some((origin, _)) = sel else {
+                return Ok(None);
+            };
+            let (eps, ev) = self.carrier_bound(&vals[origin], lower, &chain.carriers()[origin])?;
+            let (ep, vt) = (
+                self.fixed_scalar_term(&eps)?,
+                self.fixed_scalar_term(&vals[origin])?,
+            );
+            let bt = if lower {
+                self.order_term(false, ep, vt)?
+            } else {
+                self.order_term(false, vt, ep)?
+            };
+            (ev, bt, ep, usize::from(lower), origin)
+        } else {
+            let rty = self.denote(root_bd)?;
+            let (l, r) = match self.integer_relation(rty) {
+                Some(IntegerRelation::LessThan { left, right }) if strict => (left, right),
+                Some(IntegerRelation::LessOrEqual { left, right }) if !strict => (left, right),
+                _ => return Ok(None),
+            };
+            let root = self.fixed_scalar_term(chain.root())?;
+            let (ep, mv) = if self.arena.structurally_equal(r, root) {
+                (l, 1)
+            } else if self.arena.structurally_equal(l, root) {
+                (r, 0)
+            } else {
+                return Ok(None);
+            };
+            (root_ev, rty, ep, mv, 0)
+        };
+        let int = self.integer_constant()?;
+        for &(op, prev, next, app, def) in &edges[start..] {
+            let id_ev = self.law(CoreLaw::CastId(op), &[prev])?;
+            let fwd = self.transitivity(int, next, app, prev, def, id_ev);
+            let eq_ty = self.id(int, next, prev);
+            let sg = if moving == 1 {
+                self.order_term(strict, ep, next)?
+            } else {
+                self.order_term(strict, next, ep)?
+            };
+            let Some(nb) = self.order_substitution_evidence(bty, bd, eq_ty, fwd, moving, sg)?
+            else {
+                return Ok(None);
+            };
+            bd = nb;
+            bty = sg;
+        }
+        Ok(self.arena.structurally_equal(bty, goal).then_some(bd))
+    }
+}

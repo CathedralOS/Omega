@@ -480,3 +480,280 @@ use {{omega}}/language/core/unsafe.omg as native;
         }
     }
 }
+
+#[test]
+fn board_builds_standalone_and_nested_under_firmware_with_forwarded_layout() {
+    let Some(target) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let host = target.target_name();
+    let scratch = project::stage(
+        "board-standalone-and-nested",
+        &[
+            (
+                "layout/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "layout" };
+}"#,
+            ),
+            (
+                "layout/api.omg",
+                r#"public machine configure_product(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "board" };
+}
+public machine offset() -> u64 ensures result == 19u64 { 19u64 }"#,
+            ),
+            (
+                "board/build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    let layout: DependencyDescription = |dependency|::from_source(Source::Path { location: "../layout" });
+    let service_free: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(plan, layout, @service_free[..]);
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+}"#,
+            ),
+            (
+                "board/configure.omg",
+                r#"use {omega}/build/dependency.omg;
+use {layout}/api.omg as layout;
+machine build(plan: @mutable BuildPlan) {
+    |layout|::configure_product(plan);
+    let layout_input: PackageBinding = |dependency|::input(plan, "layout");
+    _ = |dependency|::add(plan, layout_input);
+}"#,
+            ),
+            (
+                "board/board.omg",
+                r#"use {layout}/api.omg as layout;
+public machine pin_offset() -> u64 { |layout|::offset() + 4u64 }"#,
+            ),
+            (
+                "firmware/build.omg",
+                &format!(
+                    r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "firmware" }};
+    let board: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../board" }});
+    _ = |dependency|::add(plan, board);
+    Build::bind(plan, {host}::ProgramEntry, |app|::main);
+}}"#
+                ),
+            ),
+            (
+                "firmware/main.omg",
+                r#"use {board}/board.omg as board;
+machine main() crashes Trap {
+    transition |board|::pin_offset() {
+        23u64 -> ok(),
+        _ -> fail()
+    }
+    machine ok() {}
+    machine fail() { crash Trap; }
+}"#,
+            ),
+        ],
+    );
+
+    // 1. Standalone board build without firmware knowing about layout.
+    let (ok, report) = project::status(&project::omega(
+        &scratch.path().join("board"),
+        &["build", "build.omg"],
+    ));
+    assert!(ok, "standalone board build failed: {report}");
+
+    // 2. Nested firmware build: both Psi interpretation and native execution agree.
+    let firmware = scratch.path().join("firmware");
+    let (ok, report) = project::status(&project::omega(&firmware, &["run", "build.omg"]));
+    assert!(ok, "nested firmware Psi run failed: {report}");
+
+    let native = project::build_and_run(&firmware, &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "nested firmware native run failed: {}{}",
+        String::from_utf8_lossy(&native.stdout),
+        String::from_utf8_lossy(&native.stderr),
+    );
+
+    // 3. Scope isolation: firmware cannot import board's internal layout dependency.
+    project::write(
+        &firmware,
+        &[(
+            "main.omg",
+            r#"use {layout}/api.omg as layout;
+machine main() { _ = |layout|::offset(); }"#,
+        )],
+    );
+    let (ok, report) = project::status(&project::omega(
+        &firmware,
+        &["--check", "--target", host, "build.omg"],
+    ));
+    assert!(
+        !ok && report.contains("layout"),
+        "firmware must not inherit board's layout alias: {report}"
+    );
+}
+
+#[test]
+fn uefi_staged_build_uses_designated_contract_with_same_named_dependency_and_rejects_missing() {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let library = repo_root.join("source/library");
+    let fake_entry = r#"public data EfiImageHandle { raw: address; }
+public data EfiSystemTable { boot_services: u64; console_out: u64; }
+public data EfiStatus { code: u64; }
+public boundary trait UefiPhysicalEntry {
+    machine enter(image_handle: EfiImageHandle, system_table: @EfiSystemTable) -> EfiStatus
+        reaches none crashes Trap crashes Abort;
+}"#;
+    let scratch = project::stage(
+        "uefi-designated-contract",
+        &[
+            (
+                "fake_system/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "system" };
+}"#,
+            ),
+            ("fake_system/uefi_x86_64_entry.omg", fake_entry),
+            (
+                "fake_system/helper.omg",
+                "public machine marker() -> u64 { 0x8000000000000006u64 }",
+            ),
+            (
+                "firmware/build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {bundled_system}/uefi_x86_64_entry.omg as firmware;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "firmware" };
+    builder.subsystem = Subsystem::EfiApplication;
+    let mutable bundled: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    |dependency|::with_alias(@mutable bundled, "bundled_system");
+    _ = |dependency|::add(builder, bundled);
+    let same_named: DependencyDescription = |dependency|::from_source(Source::Path { location: "../fake_system" });
+    _ = |dependency|::add(builder, same_named);
+    Build::select_provider::<|firmware|::UefiPhysicalEntry, |app|::RejectArrival>(builder, uefi_x86_64);
+    Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::semantic_entry);
+}"#,
+            ),
+            (
+                "firmware/main.omg",
+                r#"use {omega}/language/core/extent.omg as memory;
+use {bundled_system}/uefi_x86_64_entry.omg as firmware;
+use {bundled_system}/uefi_x86_64_handoff.omg as boot;
+use {bundled_system}/uefi_x86_64_integrity.omg as integrity;
+use {system}/helper.omg as other;
+RejectArrival satisfies |firmware|::UefiPhysicalEntry {
+    machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
+    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry crashes none {
+        match |integrity|::validate_system_table(system_table, 0x00020000u32)
+            && system_table.boot_services != 0u64
+            && system_table.console_out != 0u64 {
+            true -> |firmware|::EfiStatus { code: |other|::marker() },
+            false -> |firmware|::EfiStatus { code: 0x8000000000000002 },
+        }
+    }
+}
+machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
+crashes Abort { crash Abort; }"#,
+            ),
+        ],
+    );
+
+    let firmware = scratch.path().join("firmware");
+    assert!(!firmware.join("omega.lock").exists());
+
+    // 1. Positive: designated contract succeeds alongside a same-named `system` dependency,
+    // with no version 4 lock, binding rows, or plugin-approval rows.
+    let out_dir = scratch.path().join("uefi-out");
+    let build = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_LIBRARY_ROOT", &library)
+        .current_dir(&firmware)
+        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .arg(&out_dir)
+        .arg("build.omg")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "UEFI staged build failed: {}{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr),
+    );
+    let image = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&image[pe..pe + 6], b"PE\0\0\x64\x86");
+    let subsystem = u16::from_le_bytes(image[pe + 24 + 68..pe + 24 + 70].try_into().unwrap());
+    assert_eq!(subsystem, 10, "expected IMAGE_SUBSYSTEM_EFI_APPLICATION");
+
+    // 2. Negative: a same-named dependency's UefiPhysicalEntry cannot fill the designated role.
+    let spoof = scratch.path().join("spoof");
+    project::write(
+        &spoof,
+        &[
+            (
+                "build.omg",
+                r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/uefi_x86_64_entry.omg as fake;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "spoof" };
+    builder.subsystem = Subsystem::EfiApplication;
+    let fake_system: DependencyDescription = |dependency|::from_source(Source::Path { location: "../fake_system" });
+    _ = |dependency|::add(builder, fake_system);
+    Build::select_provider::<|fake|::UefiPhysicalEntry, |app|::SpoofArrival>(builder, uefi_x86_64);
+    Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::semantic_entry);
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {omega}/language/core/extent.omg as memory;
+use {system}/uefi_x86_64_entry.omg as fake;
+SpoofArrival satisfies |fake|::UefiPhysicalEntry {
+    machine enter(image_handle: |fake|::EfiImageHandle, system_table: @|fake|::EfiSystemTable) -> |fake|::EfiStatus {
+        |fake|::EfiStatus { code: 0u64 }
+    }
+}
+machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
+crashes Abort { crash Abort; }"#,
+            ),
+        ],
+    );
+    let spoof_out = scratch.path().join("spoof-out");
+    let spoof_build = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_LIBRARY_ROOT", &library)
+        .current_dir(&spoof)
+        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .arg(&spoof_out)
+        .arg("build.omg")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        !spoof_build.status.success(),
+        "same-named UefiPhysicalEntry must not satisfy the designated UEFI contract"
+    );
+
+    // 3. Negative: missing designated contract rejects.
+    let missing_lib = scratch.path().join("missing-library");
+    std::fs::create_dir_all(missing_lib.join("system")).unwrap();
+    let missing_out = scratch.path().join("missing-out");
+    let missing_build = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_LIBRARY_ROOT", &missing_lib)
+        .current_dir(&firmware)
+        .args(["build", "--target", "uefi_x86_64", "--build-dir"])
+        .arg(&missing_out)
+        .arg("build.omg")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        !missing_build.status.success(),
+        "missing designated UEFI contract must reject"
+    );
+}

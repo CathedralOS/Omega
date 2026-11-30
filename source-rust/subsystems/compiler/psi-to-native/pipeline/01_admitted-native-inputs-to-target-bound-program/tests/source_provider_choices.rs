@@ -43,10 +43,10 @@ fn first(diagnostics: Vec<diagnostics::Diagnostic>) -> String {
 /// These programs use their checked provider bodies without native bindings or calling policies.
 fn fixture_inputs(
     module: &terminal_psi::TerminalModule,
-) -> provider_realization::target_supply::TargetSupplyExecutionInputs {
+) -> provider_realization::test_support::TargetSupplyExecutionInputs {
     assert!(module.interfaces.external_providers.is_empty());
     assert!(module.interfaces.calling_policy_requests.is_empty());
-    provider_realization::target_supply::TargetSupplyExecutionInputs {
+    provider_realization::test_support::TargetSupplyExecutionInputs {
         components: None,
         calling_applications: Vec::new(),
         external_bindings: Vec::new(),
@@ -66,7 +66,7 @@ fn execution(
         boundary_call_reach(module, entry, &[], Some(TARGET)).map_err(|error| error.message)?;
     let closed =
         close_providers(module, TARGET, Some(entry), &reached.boundaries).map_err(first)?;
-    provider_realization::plan_target_execution(
+    provider_realization::test_support::plan_target_execution(
         module,
         profile(),
         closed.selection(),
@@ -74,8 +74,12 @@ fn execution(
         fixture_inputs(module),
     )
     .map_err(|error| match error {
-        provider_realization::NativeProgramPlanningError::Supply(error) => error.diagnostic(module),
-        provider_realization::NativeProgramPlanningError::Admission(errors) => first(errors),
+        provider_realization::test_support::NativeProgramPlanningError::Supply(error) => {
+            error.diagnostic(module)
+        }
+        provider_realization::test_support::NativeProgramPlanningError::Admission(errors) => {
+            first(errors)
+        }
     })
 }
 
@@ -158,7 +162,7 @@ fn a_reached_requirement_settles_to_its_one_declared_default() {
     assert_eq!(closed.selection().program(), artifact.view().identity());
     let mut changed = module.clone();
     changed.interfaces.provider_selections.clear();
-    use provider_realization::{NativeProgramPlanningError, plan_target_execution};
+    use provider_realization::test_support::{NativeProgramPlanningError, plan_target_execution};
     let Err(NativeProgramPlanningError::Supply(foreign_program)) = plan_target_execution(
         &changed,
         profile(),
@@ -205,7 +209,7 @@ fn the_build_override_settles_its_reached_provider() {
         panic!("one published provider choice")
     };
     let published_provider = module.identities.text(choice.provider_identity).unwrap();
-    assert_eq!(published_provider, "toolchain::Other");
+    assert_eq!(published_provider, "toolchain::conformance(Other)");
     assert_eq!(plan.provider_type, published_provider);
     let [candidate] = module.interfaces.provider_candidates.as_slice() else {
         panic!("one published implementation of the reached method")

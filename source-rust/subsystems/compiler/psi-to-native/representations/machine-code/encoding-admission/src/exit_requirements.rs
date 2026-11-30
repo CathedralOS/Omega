@@ -22,119 +22,157 @@ pub fn prepare_exit_requirements(
     encoding: &std::sync::Arc<SelectedFormEncoding>,
 ) -> Result<EncodedExitRequirements, WholeFunctionExitContractError> {
     use WholeFunctionExitContractError as Error;
-    let mut rows = encoding.rows().iter();
+    let all_rows = encoding.rows();
     let physical = program.physical();
     let abi = register_environment::TargetExitAbi::from_environment(&program.environment);
     let integer = abi
         .preservation(physical)
         .and_then(|selected| selected.convention.result_views.first())
         .and_then(|view| physical.model().view(*view));
-    let mut functions = Vec::new();
+
+    // Precompute each function's exact row slice so functions can be prepared
+    // in parallel while preserving exact error precedence when rows are short.
+    let mut function_slices: Vec<(
+        &selected_instructions::SelectedFunction,
+        &[SelectedFormEncodingRow],
+    )> = Vec::with_capacity(program.functions.len());
+    let mut cursor = 0usize;
     for function in program.functions.iter() {
-        let machine = program
-            .machine
-            .function(function.machine)
-            .ok_or(Error::FunctionRosterMismatch(function.machine))?;
-        let mut blocks = Vec::new();
-        for block in &function.blocks {
-            let machine_block = machine
-                .blocks
-                .iter()
-                .find(|b| b.block == block.id)
-                .ok_or(Error::BlockRosterMismatch(block.id))?;
-            if machine_block.instructions.len() != block.instructions.len() + 1 {
-                return Err(Error::BlockRosterMismatch(block.id));
-            }
-            let mut instructions = Vec::new();
-            for (instruction, machine) in block
-                .instructions
-                .iter()
-                .chain(std::iter::once(
-                    selected_instructions::terminator_instruction(&block.terminator),
-                ))
-                .zip(&machine_block.instructions)
-            {
-                let row = rows
-                    .next()
-                    .ok_or(Error::MissingInstruction(instruction.id))?;
-                if row.instruction != instruction.id || machine.instruction != instruction.id {
-                    return Err(Error::InstructionRosterMismatch(instruction.id));
+        let count: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let end = cursor.saturating_add(count).min(all_rows.len());
+        function_slices.push((function, &all_rows[cursor..end]));
+        cursor = cursor.saturating_add(count);
+    }
+
+    let prepare_function =
+        |(function, fn_rows): (
+            &selected_instructions::SelectedFunction,
+            &[SelectedFormEncodingRow],
+        )|
+         -> Result<ExitFunctionRequirements, WholeFunctionExitContractError> {
+            let machine = program
+                .machine
+                .function(function.machine)
+                .ok_or(Error::FunctionRosterMismatch(function.machine))?;
+            let mut rows = fn_rows.iter();
+            let mut blocks = Vec::with_capacity(function.blocks.len());
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                let machine_block = machine
+                    .blocks
+                    .get(block_index)
+                    .filter(|b| b.block == block.id)
+                    .or_else(|| machine.blocks.iter().find(|b| b.block == block.id))
+                    .ok_or(Error::BlockRosterMismatch(block.id))?;
+                if machine_block.instructions.len() != block.instructions.len() + 1 {
+                    return Err(Error::BlockRosterMismatch(block.id));
                 }
-                let returned = integer
-                    .ok_or(Error::InvalidConvention)
-                    .and_then(|integer| {
-                        scalar_return_view(
+                let mut instructions = Vec::with_capacity(machine_block.instructions.len());
+                for (instruction, machine) in block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(
+                        selected_instructions::terminator_instruction(&block.terminator),
+                    ))
+                    .zip(&machine_block.instructions)
+                {
+                    let row = rows
+                        .next()
+                        .ok_or(Error::MissingInstruction(instruction.id))?;
+                    if row.instruction != instruction.id || machine.instruction != instruction.id {
+                        return Err(Error::InstructionRosterMismatch(instruction.id));
+                    }
+                    let returned = integer
+                        .ok_or(Error::InvalidConvention)
+                        .and_then(|integer| {
+                            scalar_return_view(
+                                physical,
+                                program.target,
+                                &function.virtual_registers,
+                                instruction,
+                                integer.id,
+                            )
+                        })
+                        .and_then(|view| prepare_return_value(instruction, machine, Some(view)));
+                    let process_exit = match &block.terminator {
+                        SelectedTerminator::HostedExitProcess {
+                            instruction: terminal,
+                            completion_edge,
+                        } if terminal.id == instruction.id => prepare_process_exit(
                             physical,
-                            program.target,
-                            &function.virtual_registers,
+                            function,
+                            block,
+                            *completion_edge,
                             instruction,
-                            integer.id,
+                            machine,
+                        ),
+                        _ => Err(Error::NonReturnControlEffect(instruction.id)),
+                    };
+                    let source = ExitSourceRequirements {
+                        id: instruction.id,
+                        comparison_branch: match instruction.kind {
+                            SelectedInstructionKind::ConditionalBranchU64LessThan => {
+                                Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
+                            }
+                            SelectedInstructionKind::ConditionalBranchI64LessThan => {
+                                Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
+                            }
+                            _ => None,
+                        },
+                        call: instruction.kind.call_target(),
+                        foreign: matches!(
+                            instruction.kind,
+                            SelectedInstructionKind::NormalizedForeignCall { .. }
                         )
-                    })
-                    .and_then(|view| prepare_return_value(instruction, machine, Some(view)));
-                let process_exit = match &block.terminator {
-                    SelectedTerminator::HostedExitProcess {
-                        instruction: terminal,
-                        completion_edge,
-                    } if terminal.id == instruction.id => prepare_process_exit(
-                        physical,
-                        function,
-                        block,
-                        *completion_edge,
-                        instruction,
-                        machine,
-                    ),
-                    _ => Err(Error::NonReturnControlEffect(instruction.id)),
-                };
-                let source = ExitSourceRequirements {
-                    id: instruction.id,
-                    comparison_branch: match instruction.kind {
-                        SelectedInstructionKind::ConditionalBranchU64LessThan => {
-                            Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
-                        }
-                        SelectedInstructionKind::ConditionalBranchI64LessThan => {
-                            Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
-                        }
-                        _ => None,
-                    },
-                    call: instruction.kind.call_target(),
-                    foreign: matches!(
-                        instruction.kind,
-                        SelectedInstructionKind::NormalizedForeignCall { .. }
-                    )
-                    .then_some(instruction.constraint),
-                    returned,
-                    trap: prepare_trap(physical, instruction, machine),
-                    process_exit,
-                    non_return: prepare_non_return(
-                        program.target.architecture,
-                        instruction.id,
-                        instruction.kind,
-                        row,
-                        encoding.encoded(),
-                    ),
-                };
-                instructions.push(ExitRowRequirements {
-                    encoding: ExitInstructionEncoding::from_row(row),
-                    instruction: instruction.id,
-                    alternative: crate::layout_requirements::prepare_alternative(machine)
-                        .alternative,
-                    unit_defs: machine.unit_defs.clone(),
-                    unit_clobbers: machine.unit_clobbers.clone(),
-                    source,
+                        .then_some(instruction.constraint),
+                        returned,
+                        trap: prepare_trap(physical, instruction, machine),
+                        process_exit,
+                        non_return: prepare_non_return(
+                            program.target.architecture,
+                            instruction.id,
+                            instruction.kind,
+                            row,
+                            encoding.encoded(),
+                        ),
+                    };
+                    instructions.push(ExitRowRequirements {
+                        encoding: ExitInstructionEncoding::from_row(row),
+                        instruction: instruction.id,
+                        alternative: crate::layout_requirements::prepare_alternative(machine)
+                            .alternative,
+                        unit_defs: machine.unit_defs.clone(),
+                        unit_clobbers: machine.unit_clobbers.clone(),
+                        source,
+                    });
+                }
+                blocks.push(ExitBlockRequirements {
+                    block: block.id,
+                    instructions,
                 });
             }
-            blocks.push(ExitBlockRequirements {
-                block: block.id,
-                instructions,
-            });
-        }
-        functions.push(ExitFunctionRequirements {
-            machine: function.machine,
-            blocks,
-        });
-    }
-    if let Some(row) = rows.next() {
+            Ok(ExitFunctionRequirements {
+                machine: function.machine,
+                blocks,
+            })
+        };
+
+    let functions = if worker_budget::current_workers() > 1 && function_slices.len() >= 2 {
+        use rayon::prelude::*;
+        function_slices
+            .into_par_iter()
+            .map(prepare_function)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        function_slices
+            .into_iter()
+            .map(prepare_function)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if let Some(row) = all_rows.get(cursor) {
         return Err(Error::DuplicateInstruction(row.instruction));
     }
     Ok(EncodedExitRequirements {

@@ -3,26 +3,26 @@ use super::super::{
     DataMember, Diagnostic, ExpressionNode, HashMap, HashSet, Identifier, Item, StatementNode,
     SyntaxTrees, TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::uses::{
+use crate::declarations::generic_data::uses::{
     ConstructorFrontier, collect_expression_handles, collect_statement_expression_handles,
     visit_expression_type_inputs, visit_static_argument_type_inputs,
 };
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 
-use crate::resolution::declarations::generic_data::EvaluatedConst;
+use crate::declarations::generic_data::EvaluatedConst;
 
 use super::super::uses::concrete_machine_declarations;
-use crate::resolution::declarations::generic_data::evaluate_const_argument_expression;
-use crate::resolution::declarations::generic_data::generic_const_integer_types;
+use crate::declarations::generic_data::evaluate_const_argument_expression;
+use crate::declarations::generic_data::generic_const_integer_types;
 use arena::HandleSpan;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::CapabilityContract;
 use syntax_trees::item::Machine;
 use syntax_trees::item::ProofFact;
 
-pub(in crate::resolution::declarations::generic_data) fn replace_const_expression_names_from(
+pub(in crate::declarations::generic_data) fn replace_const_expression_names_from(
     syntax: &mut SyntaxTrees,
     expression_watermark: syntax_trees::expression::ExpressionFrontier,
     const_expressions: &HashMap<String, ExpressionNode>,
@@ -40,7 +40,7 @@ pub(in crate::resolution::declarations::generic_data) fn replace_const_expressio
     only after its initializer; machine-header expressions use entry parameters.
 */
 #[derive(Default)]
-pub(in crate::resolution::declarations::generic_data) struct RuntimeTemplateCaptures {
+pub(in crate::declarations::generic_data) struct RuntimeTemplateCaptures {
     expressions: HashSet<ExpressionHandle>,
     type_references: HashSet<TypeReferenceHandle>,
 }
@@ -51,7 +51,7 @@ impl RuntimeTemplateCaptures {
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn capture_machine_runtime_template_names(
+pub(in crate::declarations::generic_data) fn capture_machine_runtime_template_names(
     syntax: &SyntaxTrees,
     machine: &Machine,
     type_watermark: syntax_trees::types::TypeReferenceFrontier,
@@ -128,7 +128,7 @@ pub(in crate::resolution::declarations::generic_data) fn capture_machine_runtime
     captured
 }
 
-pub(in crate::resolution::declarations::generic_data) fn replace_machine_const_expression_names_from(
+pub(in crate::declarations::generic_data) fn replace_machine_const_expression_names_from(
     syntax: &mut SyntaxTrees,
     expression_watermark: syntax_trees::expression::ExpressionFrontier,
     const_expressions: &HashMap<String, ExpressionNode>,
@@ -259,7 +259,7 @@ impl<'syntax> TypeInputWalk<'syntax> {
 
     fn protect_signature_scope(
         &self,
-        signature: &crate::resolution::declarations::callable_signatures::SignatureInputs,
+        signature: &crate::declarations::callable_signatures::SignatureInputs,
         scope: usize,
         inputs: &mut TypeExpressionInputs,
     ) {
@@ -332,11 +332,10 @@ impl<'syntax> TypeInputWalk<'syntax> {
                 }
             }
             TypeReferenceNode::Callable { signature } => {
-                let signature =
-                    crate::resolution::declarations::callable_signatures::SignatureInputs::of(
-                        syntax,
-                        syntax.items.state_signature(*signature),
-                    );
+                let signature = crate::declarations::callable_signatures::SignatureInputs::of(
+                    syntax,
+                    syntax.items.state_signature(*signature),
+                );
                 for &(scope, reference) in &signature.types {
                     let mut nested = TypeExpressionInputs::default();
                     self.reference(reference, &mut nested);
@@ -427,9 +426,9 @@ fn replace_uncaptured_const_names(
     this placeholder exists only to preserve the established generic type/kind
     checks on the source template.
 */
-pub(in crate::resolution::declarations::generic_data) fn normalize_generic_template_const_expressions(
+pub(in crate::declarations::generic_data) fn normalize_generic_template_const_expressions(
     syntax: &mut SyntaxTrees,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Result<(), Diagnostic> {
@@ -483,10 +482,10 @@ pub(in crate::resolution::declarations::generic_data) fn normalize_generic_templ
     Ok(())
 }
 
-pub(in crate::resolution::declarations::generic_data) fn normalize_template_type_reference(
+pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
     syntax: &mut SyntaxTrees,
     type_reference: TypeReferenceHandle,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     symbolic_parameters: &HashSet<String>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<(), String> {
@@ -495,7 +494,7 @@ pub(in crate::resolution::declarations::generic_data) fn normalize_template_type
         .clone();
     match node {
         TypeReferenceNode::Callable { signature } => {
-            let inputs = crate::resolution::declarations::callable_signatures::SignatureInputs::of(
+            let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
                 syntax,
                 syntax.items.state_signature(signature),
             );
@@ -639,7 +638,7 @@ pub(in crate::resolution::declarations::generic_data) fn normalize_template_type
     concrete callable signatures/bodies, including bodyless requirements.
     Revisit newly synthesized declarations on each completion round.
 */
-pub(in crate::resolution::declarations::generic_data) fn collect_selected_type_reference_positions(
+pub(in crate::declarations::generic_data) fn collect_selected_type_reference_positions(
     syntax: &SyntaxTrees,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Vec<TypeReferenceHandle> {
@@ -657,7 +656,7 @@ pub(in crate::resolution::declarations::generic_data) fn collect_selected_type_r
     every referent it describes. The synthesis owner adds declaration-obligation
     demands independently; identity traversal alone does not discharge them.
 */
-pub(in crate::resolution::declarations::generic_data) fn collect_stored_type_reference_positions(
+pub(in crate::declarations::generic_data) fn collect_stored_type_reference_positions(
     syntax: &SyntaxTrees,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Vec<TypeReferenceHandle> {
@@ -670,7 +669,7 @@ pub(in crate::resolution::declarations::generic_data) fn collect_stored_type_ref
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn collect_data_type_reference_positions(
+pub(in crate::declarations::generic_data) fn collect_data_type_reference_positions(
     syntax: &SyntaxTrees,
     public_only: bool,
 ) -> Vec<TypeReferenceHandle> {
@@ -689,7 +688,7 @@ enum TypePositionTraversal {
     Storage,
 }
 
-pub(in crate::resolution::declarations) fn collect_type_positions(
+pub(in crate::declarations) fn collect_type_positions(
     syntax: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
     positions: &mut Vec<TypeReferenceHandle>,
@@ -733,7 +732,7 @@ fn visit_type_positions(
             if traversal == TypePositionTraversal::Storage {
                 return;
             }
-            let inputs = crate::resolution::declarations::callable_signatures::SignatureInputs::of(
+            let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
                 syntax,
                 syntax.items.state_signature(*signature),
             );

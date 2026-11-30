@@ -7,7 +7,7 @@ use post_allocation_machine::adapters::{
     AdapterInstructions, AdapterOperation as Op, X86AdapterTemplate as Template, X86Condition,
     X86DescriptorTable,
 };
-pub use runtime_abi::static_interrupts::{InstalledInterruptEntryPlan, InstalledInterruptFrame};
+pub use runtime_abi::static_interrupts::InstalledInterruptEntryPlan;
 use runtime_abi::static_interrupts::{InstalledInterruptProtocol, acknowledgement as ack, root};
 use target::Architecture;
 #[cfg(test)]
@@ -20,9 +20,9 @@ use crate::bridge_values::{
 
 use physical_recipes::native_entry_bridge as recipes;
 use recipes::NativeEntryInstructions;
-pub use recipes::{
-    NativeEntryBridgeError, NativeEntryBridgeRequest, NativeEntryParameter, call_stack_bias,
-};
+#[cfg(feature = "test-support")]
+pub use recipes::NativeEntryParameter;
+pub use recipes::{NativeEntryBridgeError, NativeEntryBridgeRequest, call_stack_bias};
 pub type NativeEntryBridgePlan = recipes::NativeEntryBridgePlan<crate::PhysicalRecipeOrigin>;
 type Error = NativeEntryBridgeError;
 fn finish_native_entry(

@@ -301,6 +301,36 @@ pub(crate) fn catalog(
             }
         }
     }
+    let mut preserved_boundaries = BTreeSet::new();
+    for boundary in boundaries {
+        if boundaries
+            .iter()
+            .filter(|declaration| declaration.id == boundary.id)
+            .count()
+            != 1
+        {
+            continue;
+        }
+        let Some(settlement) = settlements.get(&boundary.id) else {
+            continue;
+        };
+        let target_operations::BoundarySettlementRealization::NormalizedForeignCall(binding) =
+            &settlement.realization
+        else {
+            continue;
+        };
+        if crate::descriptor_input::descriptor_input_guard_with_closed_scalars(
+            boundary,
+            binding,
+            types.catalog(),
+            |buffer| types.borrowed_layout(buffer),
+            |scalar| types.closed_scalar(scalar),
+        )
+        .is_ok_and(|guard| guard.is_some())
+        {
+            preserved_boundaries.insert(boundary.id);
+        }
+    }
     let Some(graph) =
     optimization_unit_semantics::descriptor_results::abstract_reference_catalog_graph_with_boundary_preservation(
         functions.values().copied(),
@@ -323,27 +353,17 @@ pub(crate) fn catalog(
                 completion_claim_sources, completion_receipts, ..
             } = &node.operation else { return false; };
             if selected_calls.contains_key(&(function.machine, (*psi_operation).into(), *boundary))
-                || !completion_claim_sources.is_empty() || !completion_receipts.is_empty() {
+                || !completion_claim_sources.is_empty() || !completion_receipts.is_empty()
+                || !preserved_boundaries.contains(boundary) {
                 return false;
             }
-            let Some(settlement) = settlements.get(boundary) else { return false; };
-            let target_operations::BoundarySettlementRealization::NormalizedForeignCall(binding) =
-                &settlement.realization else { return false; };
-            let mut declarations = boundaries.iter().filter(|declaration| declaration.id == *boundary);
-            let Some(declaration) = declarations.next() else { return false; };
-            declarations.next().is_none()
-                && arguments.len() == declaration.scalar_parameters.len()
+            let Some(declaration) = boundaries.iter().find(|declaration| declaration.id == *boundary) else {
+                return false;
+            };
+            arguments.len() == declaration.scalar_parameters.len()
                 && structural_arguments.len() == declaration.structural_parameters.len()
                 && structural_arguments.iter().zip(&declaration.structural_parameters)
                     .all(|(actual, formal)| actual.access == formal.access)
-                && crate::descriptor_input::descriptor_input_guard_with_closed_scalars(
-                    declaration,
-                    binding,
-                    types.catalog(),
-                    |buffer| types.borrowed_layout(buffer),
-                    |scalar| types.closed_scalar(scalar),
-                )
-                .is_ok_and(|guard| guard.is_some())
         },
     )
 else {

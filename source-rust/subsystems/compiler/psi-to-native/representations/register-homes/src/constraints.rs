@@ -69,24 +69,16 @@ pub(crate) fn encode_terminal_allocator_availability_content(
         AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1 => bytes.push(0),
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views } => {
             bytes.push(1);
-            crate::codec_bytes::length(&mut bytes, views.len(), "allocator-availability identity");
+            crate::codec_bytes::push_count_u64(&mut bytes, views.len());
             for view in views {
                 crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
             }
         }
     }
-    crate::codec_bytes::length(
-        &mut bytes,
-        plan.classes.len(),
-        "allocator-availability identity",
-    );
+    crate::codec_bytes::push_count_u64(&mut bytes, plan.classes.len());
     for row in &plan.classes {
         crate::codec_bytes::push_encoded(&mut bytes, row.class.0.to_le_bytes());
-        crate::codec_bytes::length(
-            &mut bytes,
-            row.unconstrained_views.len(),
-            "allocator-availability identity",
-        );
+        crate::codec_bytes::push_count_u64(&mut bytes, row.unconstrained_views.len());
         for view in &row.unconstrained_views {
             crate::codec_bytes::push_encoded(&mut bytes, view.0.to_le_bytes());
         }
@@ -252,85 +244,5 @@ pub enum FixedPrecoloredSourceSegmentOpening {
     },
 }
 
-pub mod allocator_availability {
-    pub use super::{
-        AllocatorAvailabilityIdentity, AllocatorAvailabilityPlan, AllocatorAvailabilityPolicy,
-        RegisterClassAvailability, allocator_availability_identity,
-    };
-}
-
-pub mod allocation_legality {
-    pub use super::{
-        AllocationLegalityPlan, EntryFixedViewTransition, FunctionAllocationLegality,
-        VirtualEarlyClobberPointLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
-}
-
-pub mod fixed_precolored_intervals {
-    pub use super::{
-        FixedPrecoloredInterval, FixedPrecoloredIntervalPlan, FixedPrecoloredIntervalPolicy,
-        FunctionFixedPrecoloredIntervals,
-    };
-}
-
-pub mod fixed_precolored_split_requirements {
-    pub use super::{
-        FixedPrecoloredRegisterSplitRequirements, FixedPrecoloredSourceFragmentRequirements,
-        FixedPrecoloredSourceSegment, FixedPrecoloredSourceSegmentId,
-        FixedPrecoloredSourceSegmentOpening, FixedPrecoloredSplitRequirementPlan,
-        FixedPrecoloredSplitRequirementPolicy, FunctionFixedPrecoloredSplitRequirements,
-    };
-}
-
 #[cfg(test)]
-mod tests {
-    use super::{
-        AllocatorAvailabilityPlan, AllocatorAvailabilityPolicy, RegisterClassAvailability,
-        allocator_availability_identity,
-    };
-    use register_model::{
-        PhysicalRegisterModelIdentity, RegisterClassId, RegisterViewId,
-        TargetRegisterEnvironmentIdentity,
-    };
-
-    fn plan() -> AllocatorAvailabilityPlan {
-        AllocatorAvailabilityPlan {
-            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([1; 32]),
-            physical: PhysicalRegisterModelIdentity::from_bytes([2; 32]),
-            policy: AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 {
-                views: vec![RegisterViewId(1)],
-            },
-            classes: vec![RegisterClassAvailability {
-                class: RegisterClassId(0),
-                unconstrained_views: vec![RegisterViewId(1)],
-            }],
-        }
-    }
-
-    #[test]
-    fn identity_binds_every_availability_domain() {
-        let baseline = allocator_availability_identity(&plan());
-        let mut changes = Vec::new();
-
-        let mut changed = plan();
-        changed.register_environment = TargetRegisterEnvironmentIdentity::from_bytes([3; 32]);
-        changes.push(changed);
-        let mut changed = plan();
-        changed.physical = PhysicalRegisterModelIdentity::from_bytes([4; 32]);
-        changes.push(changed);
-        let mut changed = plan();
-        changed.policy = AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1;
-        changes.push(changed);
-        let mut changed = plan();
-        changed.classes[0].class = RegisterClassId(1);
-        changes.push(changed);
-        let mut changed = plan();
-        changed.classes[0].unconstrained_views[0] = RegisterViewId(2);
-        changes.push(changed);
-
-        assert_eq!(baseline, allocator_availability_identity(&plan()));
-        for changed in changes {
-            assert_ne!(baseline, allocator_availability_identity(&changed));
-        }
-    }
-}
+mod tests;

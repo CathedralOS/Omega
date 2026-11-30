@@ -1,16 +1,16 @@
 //! Bind each constant use to the declaration visible at that source location.
 
-use crate::resolution::constants::declaration_values::selected_expression_constant;
-use crate::resolution::tables::body_expressions;
+use crate::constants::declaration_values::selected_expression_constant;
 use crate::source_resolved::SymbolResolvedTrees;
+use crate::tables::body_expressions;
 use diagnostics::Diagnostic;
 use symbols::SymbolKind;
 
 pub(crate) fn bind_constant_uses(
     program: &mut SymbolResolvedTrees,
-    authored: &[crate::resolution::lowering::lowerer::PendingAuthoredExpression],
-    selections: &mut Vec<crate::resolution::lowering::lowerer::PendingConstSelection>,
-    mode: crate::resolution::lowering::lowerer::ConstResolutionMode,
+    authored: &[crate::lowering::lowerer::PendingAuthoredExpression],
+    selections: &mut Vec<crate::lowering::lowerer::PendingConstSelection>,
+    mode: crate::lowering::lowerer::ConstResolutionMode,
     validate_declarations: bool,
 ) -> Result<(), Diagnostic> {
     use crate::source_resolved::expression::ExpressionNode;
@@ -109,7 +109,7 @@ pub(crate) fn bind_constant_uses(
             .with_source_span(reference));
         }
         let initializer = declaration.initializer;
-        if mode != crate::resolution::lowering::lowerer::ConstResolutionMode::ArgumentSelection
+        if mode != crate::lowering::lowerer::ConstResolutionMode::ArgumentSelection
             && declaration.evaluated_value.is_some()
             && (!body_expressions(program).expression_is_valid(initializer)
                 || program.tables.bodies.expressions.source_span(initializer)
@@ -133,7 +133,7 @@ pub(crate) fn bind_constant_uses(
         }
         let head = path.head_symbol;
         let members = path.members;
-        let owner_path = crate::resolution::names::qualified_declaration_owners(
+        let owner_path = crate::names::qualified_declaration_owners(
             &program.symbols,
             expressions.name_path_members(members),
             head,
@@ -151,14 +151,12 @@ pub(crate) fn bind_constant_uses(
             selected,
         );
         expressions.set_unresolved_name(occurrence.expression, Default::default());
-        selections.push(
-            crate::resolution::lowering::lowerer::PendingConstSelection {
-                expression: occurrence.expression,
-                source_span: reference,
-                declaration: selected,
-                exposure: occurrence.exposure,
-            },
-        );
+        selections.push(crate::lowering::lowerer::PendingConstSelection {
+            expression: occurrence.expression,
+            source_span: reference,
+            declaration: selected,
+            exposure: occurrence.exposure,
+        });
     }
     Ok(())
 }

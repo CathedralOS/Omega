@@ -134,7 +134,7 @@ pub(crate) fn project_fixed_array(
     })
 }
 
-pub(crate) use crate::preparation::legalization_instruction::project;
+pub(crate) use crate::preparation::legalization::instruction::project;
 
 /// The instruction owns its already-retained execution and custody annotations.
 pub(crate) fn with_metadata(

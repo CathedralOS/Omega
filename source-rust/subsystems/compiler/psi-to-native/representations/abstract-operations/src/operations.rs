@@ -388,6 +388,8 @@ define_abstract_operations! {
         psi_operation: OperationId,
         result: OperationResult,
         source: StructuralArgument,
+        // The declaration that stores this field when its checked opening gives the move a fresh type.
+        package_storage_type: Option<semantic_vocabulary::StructuralTypeId>,
     },
     DecomposeStructuralValue {
         psi_operation: OperationId,

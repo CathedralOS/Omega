@@ -434,7 +434,7 @@ fn check_callback_publication(retain_body_source: bool) {
     use crate::driver::image::plan_callables::inspect_private_body_demand;
     use artifact_lowering::test_support::NativeExecutionSelection;
     use artifact_lowering::{
-        NativeAdmissionRequest, VerifiedNativeArtifactInput, admit_prepared_native_realization,
+        NativeAdmissionRequest, NativeRealizationAdmission, VerifiedNativeArtifactInput, lower,
     };
     use provider_admission::{
         ProviderAdmissionRequest, current_terminal_authority_policy,
@@ -510,8 +510,12 @@ fn check_callback_publication(retain_body_source: bool) {
             &selection,
         )
         .expect("prepare real callback occurrence closure");
-        admit_prepared_native_realization(input, artifact, &request)
-            .expect("admit callback registrar with exact selected foreign contract")
+        lower(NativeRealizationAdmission {
+            input,
+            artifact,
+            request: &request,
+        })
+        .expect("admit callback registrar with exact selected foreign contract")
     };
     if !retain_body_source {
         let substituted = build_providers::selections::SelectedProviderPlanFacts::default();
@@ -722,8 +726,12 @@ fn check_callback_publication(retain_body_source: bool) {
         &selection,
     )
     .expect("prepare callback body under the same retained program");
-    let admitted = admit_prepared_native_realization(input, artifact, &body_request)
-        .expect("admit actual callback body");
+    let admitted = lower(NativeRealizationAdmission {
+        input,
+        artifact,
+        request: &body_request,
+    })
+    .expect("admit actual callback body");
     let mut planned_entry = None;
     let (body, _) = super::emit_body_inspecting_physical(
         admitted,
@@ -753,14 +761,14 @@ fn check_callback_publication(retain_body_source: bool) {
             );
             super::check_missing_framed_reference(physical, callback);
             planned_entry = Some(
-                entry_planning::callable_entry::plan_private_function_entry(
-                    fixture.occurrences[0].callback_thunk_identity(),
-                    &physical.stage.program().frame,
-                    physical.stage.installations().for_entry_planning(),
-                    fixture.occurrences[0].boundary_entry_plan(),
-                    &[],
-                    None,
-                )
+                entry_planning::plan(entry_planning::PrivateFunctionEntryPlanning {
+                    identity: fixture.occurrences[0].callback_thunk_identity(),
+                    frame: &physical.stage.program().frame,
+                    installations: physical.stage.installations().for_entry_planning(),
+                    inbound: fixture.occurrences[0].boundary_entry_plan(),
+                    inbound_ordinals: &[],
+                    installed_plan: None,
+                })
                 .expect("plan callback entry before producing any bytes"),
             );
         },
@@ -781,11 +789,9 @@ fn check_callback_publication(retain_body_source: bool) {
         Vec::new()
     };
     let physical_originals = native_artifact::NativePhysicalOriginals::new(originals).unwrap();
-    let entry = native_encoding::encode(
-        entry_planning::installation_binding::entries::bind_private_entry(
-            planned_entry.expect("complete callback entry plan"),
-        ),
-    )
+    let entry = native_encoding::encode(entry_planning::plan(entry_planning::PrivateEntryBinding(
+        planned_entry.expect("complete callback entry plan"),
+    )))
     .expect("encode the closed callback entry plan");
     let entry = object_file::publish(placement::resolve(entry).unwrap());
     let private = image_emission::bind_private_function_entry(entry, Arc::new(body.into_object()))

@@ -4,7 +4,6 @@
     distinguished data/type binders from constants, locals and value binders.
 */
 
-use crate::resolution::tables::body_expressions;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::{
@@ -13,6 +12,7 @@ use crate::source_resolved::{
     types::TypeReference,
 };
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
+use crate::tables::body_expressions;
 use diagnostics::Diagnostic;
 use symbols::SymbolKind;
 

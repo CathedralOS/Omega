@@ -5,35 +5,32 @@
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
-use checked_program_to_psi::provider_supply;
+use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 
+mod bindings;
+mod entries;
 mod judge_product_roster;
+mod policy;
+mod providers;
+
+pub use bindings::native_binding_declarations;
+pub use bindings::native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub use entries::source_targets;
+pub use policy::declaration_lookup::ProductDeclarations;
+pub use providers::provider_choices;
+pub use providers::provider_declarations;
+
+pub(super) use entries::entry_roots::ProductRoots;
+use entries::{entry_contracts, entry_roots, entry_shapes};
 use judge_product_roster::{prepare_roster, product_provider_defaults, program_roots};
-
-mod behavior_exclusions;
-pub(crate) mod declaration_lookup;
-pub use declaration_lookup::ProductDeclarations;
-mod declarations;
-mod entry_contracts;
-mod entry_roots;
-pub(super) use entry_roots::ProductRoots;
-mod entry_shapes;
-pub(crate) mod layout_scopes;
-pub mod native_binding_declarations;
-mod native_bindings;
-mod product_policy;
-mod provider_requests;
-use product_policy::AdmittedProductPolicy;
-pub(crate) use product_policy::capture_package_native_bindings;
-pub mod provider_choices;
-pub mod provider_declarations;
-pub(crate) mod provider_settlement;
-mod retained_application;
-pub mod source_targets;
-
-pub use native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub(crate) use policy::declaration_lookup;
+pub(crate) use policy::layout_scopes;
+pub(crate) use policy::product_policy::capture_package_native_bindings;
+use policy::product_policy::{self, AdmittedProductPolicy};
+use policy::{declarations, retained_application};
+pub(crate) use providers::provider_settlement;
 
 /// The source descriptions and events returned by the selected Build execution.
 #[derive(Clone, Default)]
@@ -196,10 +193,7 @@ impl CompletedProductSource {
     pub fn prepare_provider_demand(
         &self,
         target: &str,
-    ) -> Result<
-        provider_supply::SourceProviderFacts<provider_supply::SourceProviderDemand>,
-        Vec<Diagnostic>,
-    > {
+    ) -> Result<SourceProviderFacts<SourceProviderDemand>, Vec<Diagnostic>> {
         if !self
             .deployments
             .iter()
@@ -243,24 +237,34 @@ pub(crate) fn prepare_lower_and_check(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<CompletedProductSource, Vec<Diagnostic>> {
-    let resolve_and_type::CompletedSource {
-        mut typed,
-        accounting: initial_source_charges,
-    } = timings.record_scope(stages::COMPLETE_SOURCE, |timings| {
-        continuation.complete(timings)
-    })?;
     let test = match entry {
         ProductEntry::RegisteredTest { root, .. } => Some(root),
         _ => None,
     };
-    let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
-        inputs.policy.admit(&mut typed, inputs.subject, test)
+    let (
+        resolve_and_type::CompletedSource {
+            mut typed,
+            accounting: initial_source_charges,
+        },
+        (activation, admitted),
+    ) = continuation.admit_and_complete(timings, |typed, timings| {
+        let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
+            inputs.policy.admit(typed, inputs.subject, test)
+        })?;
+        // An interpreter choice has already had its source checked. Only the
+        // interpreted successor prepares its body and acquires its dependencies.
+        admitted.providers.retain(|choice| {
+            choice.target
+                != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
+        });
+        let selected_providers = admitted
+            .providers
+            .iter()
+            .chain(admitted.exports.iter())
+            .map(|choice| choice.provider_type.symbol)
+            .collect();
+        Ok(((activation, admitted), selected_providers))
     })?;
-    // An interpreter choice has already had its source checked. Only the
-    // interpreted successor prepares its body and acquires its dependencies.
-    admitted.providers.retain(|choice| {
-        choice.target != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
-    });
     let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
         inputs
             .native_bindings

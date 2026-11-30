@@ -1,6 +1,6 @@
 /* Operator-home selection must use the same scoped domain identities as lookup. */
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::operator::OperatorDefinition;
 use arena::HandleSpan;
@@ -30,11 +30,10 @@ fn select_home_with_base(
                 source_admission::SourceOrigin::User,
             )
             .source_id;
-        let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+        let tokens = crate::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
-        let unit = crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-            .unwrap();
+        let unit = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         if seeded && position + 1 < units.len() {
             base_syntax.extend_from(&unit);
         } else {
@@ -42,13 +41,13 @@ fn select_home_with_base(
         }
     }
     let core = std::path::Path::new("core");
-    let imports = crate::resolution::fixture_local_and_core_imports(&syntax, &sources, core);
+    let imports = crate::fixtures::fixture_local_and_core_imports(&syntax, &sources, core);
     let base_imports =
-        crate::resolution::fixture_local_and_core_imports(&base_syntax, &sources, core);
+        crate::fixtures::fixture_local_and_core_imports(&base_syntax, &sources, core);
     let sources = Arc::new(sources);
     let base = seeded.then(|| {
         Arc::new(
-            crate::resolution::resolve(crate::resolution::ResolutionRequest {
+            crate::resolver::resolve_complete(crate::ResolutionRequest {
                 syntax: base_syntax,
                 sources: Some(Arc::clone(&sources)),
                 top_level_bindings: base_imports,
@@ -70,7 +69,7 @@ fn select_home_with_base(
     }
     lowerer.constant_selection = Some(selection);
     lowerer.defer_machine_bodies = true;
-    crate::resolution::lowering::lower_items(&mut lowerer, &syntax).unwrap();
+    crate::lowering::lower_items(&mut lowerer, &syntax).unwrap();
 
     // Exercise the retained operator-signature representation without authoring
     // the retired `operator` introducer. Its operand shape comes from a machine.
@@ -106,7 +105,7 @@ fn select_home_with_base(
     if seeded {
         let retained_domain = lowerer.symbol_resolved_trees.domain_definitions[0].symbol;
         /* The declarations are built by hand, so no forest spells an integer width. */
-        crate::resolution::names::assign_declarations(&mut lowerer, &Default::default()).unwrap();
+        crate::names::assign_declarations(&mut lowerer, &Default::default()).unwrap();
         let program = &lowerer.symbol_resolved_trees;
         let domain = &program.domain_definitions[0];
         assert_eq!(domain.symbol, retained_domain);

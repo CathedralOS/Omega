@@ -1,0 +1,307 @@
+use super::*;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn execute_structural_case_membership(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => StructuralCaseMembership { source, ref path, case });
+        let active_case = self.observe_structural_case(source, path)?;
+        self.store_scalar(operation, TerminalScalarValue::Boolean(active_case == case))
+    }
+
+    pub(crate) fn observed_field_cell(
+        &self,
+        source: semantic_vocabulary::PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Result<StructuralScalarRuntimeField, TerminalInterpretError> {
+        let (structural_value, view) = self.observation_view_root(source)?;
+        self.observed_field_cell_in(&structural_value, view, path, field)
+    }
+
+    pub(crate) fn observed_field_cell_in(
+        &self,
+        structural_value: &crate::boundary::values::TerminalStructuralValue,
+        view: Option<AggregateViewTip>,
+        path: &[CanonicalStructuralPathSegment],
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Result<StructuralScalarRuntimeField, TerminalInterpretError> {
+        let translated;
+        let (path, field) = match view {
+            None => (path, field),
+            Some(AggregateViewTip::Aggregate { view, backing })
+                if backing == structural_value.structural_type =>
+            {
+                let (backing_path, backing_field) = translate_aggregate_view_field(
+                    &self.structural_types(),
+                    view,
+                    backing,
+                    path,
+                    field,
+                )
+                .ok_or(malformed())?;
+                translated = backing_path;
+                (translated.as_slice(), backing_field)
+            }
+            Some(_) => return Err(malformed()),
+        };
+        let mut parent = StructuralRuntimePlace::from(structural_value);
+        if let Some(carrier) = terminal_semantics::case_payload_carrier(
+            self.structural_types().values(),
+            structural_value.structural_type,
+            path,
+        ) {
+            parent.path.extend(carrier.path);
+            let contents = self.require_case(&parent)?;
+            if contents.structural_type != carrier.sum || contents.case != carrier.case {
+                return Err(malformed());
+            }
+            return Ok(StructuralScalarRuntimeField::case_payload(parent, field));
+        }
+        let carrier = record_field_carrier(
+            self.structural_types().values(),
+            structural_value.structural_type,
+            path,
+        )
+        .ok_or(malformed())?;
+        parent.path.extend(carrier.path);
+        // A projected nominal owner may have different field IDs on the stored
+        // concrete record. Its retained home identifies the actual backing row.
+        let field = self.package_owner_member(&parent, carrier.structural_type, field)?;
+        Ok(StructuralScalarRuntimeField::member(parent, field))
+    }
+
+    fn package_owner_member(
+        &self,
+        parent: &StructuralRuntimePlace,
+        public: semantic_vocabulary::StructuralTypeId,
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Result<semantic_vocabulary::StructuralFieldId, TerminalInterpretError> {
+        if self.package_owner_storage.is_empty() {
+            return Ok(field);
+        }
+        let mut ancestor = parent.clone();
+        loop {
+            if let Some(&stored) = self.package_owner_storage.get(&ancestor) {
+                let types = self.structural_types();
+                let suffix = &parent.path[ancestor.path.len()..];
+                let actual =
+                    terminal_semantics::runtime_structural_path_tip(types.values(), stored, suffix)
+                        .ok_or_else(malformed)?;
+                if actual.id == public {
+                    return Ok(field);
+                }
+                let expected = self.structural_declaration(public)?;
+                let member = expected
+                    .shape
+                    .fields()
+                    .find(|member| member.id == field)
+                    .ok_or_else(malformed)?;
+                if expected.declaration_identity.is_absent()
+                    || expected.declaration_identity != actual.declaration_identity
+                    || member.declaration_identity.is_absent()
+                {
+                    return Err(malformed());
+                }
+                let mut matches = actual.shape.fields().filter(|candidate| {
+                    candidate.declaration_identity == member.declaration_identity
+                        && candidate.identity == member.identity
+                        && candidate.relevance == member.relevance
+                        && candidate.field_type == member.field_type
+                });
+                return matches
+                    .next()
+                    .map(|member| member.id)
+                    .filter(|_| matches.next().is_none())
+                    .ok_or_else(malformed);
+            }
+            if ancestor.path.pop().is_none() {
+                return Ok(field);
+            }
+        }
+    }
+
+    pub(crate) fn execute_boolean_structural_field(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => BooleanStructuralField { source, ref path, field });
+        self.require_boolean_result(operation)?;
+        let value = self.read_observed_field(source, path, field, ScalarType::Boolean)?;
+        self.store_scalar(operation, value)
+    }
+
+    pub(crate) fn execute_scalar_structural_field(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => ScalarStructuralField { source, ref path, field });
+        let scalar_type = operation.result.expect_scalar().scalar_type;
+        let value = self.read_observed_field(source, path, field, scalar_type)?;
+        self.store_scalar(operation, value)
+    }
+
+    fn read_observed_field(
+        &self,
+        source: semantic_vocabulary::PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        field: semantic_vocabulary::StructuralFieldId,
+        scalar_type: ScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        let (structural_value, view) = self.observation_view_root(source)?;
+        let declared_root = match view {
+            Some(AggregateViewTip::Aggregate { view, .. }) => view.structural_type,
+            Some(AggregateViewTip::Scalar { .. } | AggregateViewTip::ScalarRegion { .. }) => {
+                return Err(malformed());
+            }
+            None => structural_value.structural_type,
+        };
+        let declaration = observed_field_declaration(
+            self.structural_types().values(),
+            declared_root,
+            path,
+            field,
+        )
+        .ok_or(malformed())?;
+        if declaration.field_type.scalar_type() != Some(scalar_type) {
+            return Err(malformed());
+        }
+        if path.contains(&CanonicalStructuralPathSegment::Referent) {
+            let mut selected = path.to_vec();
+            selected.push(CanonicalStructuralPathSegment::Field(field));
+            let physical = terminal_semantics::canonical_structural_storage_path(
+                self.structural_types().values(),
+                declared_root,
+                &selected,
+            )
+            .ok_or(malformed())?;
+            let (storage, actual, shared) = self.primitive_access(source, false, &physical)?;
+            return self.read_primitive_storage(source, storage, actual, scalar_type, shared);
+        }
+        if let Some(view) = view {
+            let carrier =
+                record_field_carrier(self.structural_types().values(), declared_root, path)
+                    .ok_or(malformed())?;
+            let mut logical = carrier.path;
+            logical.push(StructuralPathSegment::Field(declaration.identity));
+            let (storage, logical_scalar, shared_view) = self.aggregate_view_primitive_access(
+                &structural_value,
+                view,
+                &logical,
+                self.aggregate_argument_backings
+                    .get(&source)
+                    .and_then(|backing| backing.collection_home.as_ref()),
+                false,
+            )?;
+            return self.read_primitive_storage(
+                source,
+                storage,
+                logical_scalar,
+                scalar_type,
+                shared_view,
+            );
+        }
+        let cell = self.observed_field_cell(source, path, field)?;
+        if view.is_none() {
+            let mut leaf = structural_value.clone();
+            leaf.path = cell.parent.path.clone();
+            leaf.path
+                .push(StructuralPathSegment::Field(declaration.identity));
+            if let Some((storage, logical_scalar)) =
+                self.reference_byte_region_access(&structural_value, &leaf)?
+            {
+                return self.read_primitive_storage(
+                    source,
+                    storage,
+                    logical_scalar,
+                    scalar_type,
+                    false,
+                );
+            }
+        }
+        let value =
+            self.scalar_field_contents(&cell)?
+                .ok_or(if scalar_type == ScalarType::Boolean {
+                    TerminalInterpretError::StructuralBooleanFieldMissing { source, field }
+                } else {
+                    TerminalInterpretError::StructuralScalarFieldMissing { source, field }
+                })?;
+        if value.scalar_type() != scalar_type {
+            return Err(malformed());
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn execute_byte_sequence_read(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        dispatched_operation!(operation => ByteSequenceRead { source, index, length, .. });
+        let result = operation.result.expect_scalar();
+        let byte_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
+        let count_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+        if result.scalar_type != ScalarType::Integer(byte_type) {
+            return Err(malformed());
+        }
+        let count = |operand| -> Result<u64, TerminalInterpretError> {
+            let value = self.scalar_value(operand)?;
+            let TerminalScalarValue::Integer {
+                scalar_type,
+                value: IntegerValue::Unsigned(value),
+            } = value
+            else {
+                return Err(malformed());
+            };
+            if scalar_type != count_type {
+                return Err(malformed());
+            }
+            u64::try_from(value).map_err(|_| malformed())
+        };
+        let byte_index = count(index)?;
+        let byte_length = count(length)?;
+        let byte = self.byte_sequence_read(source, byte_index, byte_length)?;
+        self.values.insert(
+            result.id,
+            TerminalScalarValue::Integer {
+                scalar_type: byte_type,
+                value: IntegerValue::Unsigned(u128::from(byte)),
+            },
+        )?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn execute_byte_sequence_length(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::ByteSequenceLength { source } = &operation.kind else {
+            unreachable!("dispatched execute_byte_sequence_length")
+        };
+        let result = operation.result.expect_scalar();
+        let integer_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+        if result.scalar_type != ScalarType::Integer(integer_type) {
+            return Err(malformed());
+        }
+        if let Some(bytes) = self.fixed_byte_array_observation(source)? {
+            self.values.insert(
+                result.id,
+                TerminalScalarValue::Integer {
+                    scalar_type: integer_type,
+                    value: IntegerValue::Unsigned(bytes.len() as u128),
+                },
+            )?;
+            return Ok(OperationFlow::Advance);
+        }
+        let (selected, binding) = self.readable_byte_descriptor(source)?;
+        let length = self.byte_descriptor_length(&binding, &selected)?;
+        self.values.insert(
+            result.id,
+            TerminalScalarValue::Integer {
+                scalar_type: integer_type,
+                value: IntegerValue::Unsigned(u128::from(length)),
+            },
+        )?;
+        Ok(OperationFlow::Advance)
+    }
+}

@@ -12,12 +12,12 @@
 mod frontend;
 
 use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
+use prepared_source::PreparedTypedTrees;
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
 use source_compiler::representations::source_state::constant::ConstDeclaration;
 use source_compiler::representations::source_state::expression::ExpressionNode;
-use source_compiler::test_support::preparation::PreparedTypedTrees;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,
@@ -128,7 +128,7 @@ pub fn prepare(east: bool, initializer: Initializer) -> Prepared {
         }
     }
     let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
-    request.top_level_bindings = resolution::fixture_file_bindings(
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(
         &sources,
         &[
             ("product/main.omg", "product/east/value.omg", "east"),
@@ -136,7 +136,7 @@ pub fn prepare(east: bool, initializer: Initializer) -> Prepared {
         ],
     );
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     let typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let entries: Vec<_> = MACHINES
         .iter()

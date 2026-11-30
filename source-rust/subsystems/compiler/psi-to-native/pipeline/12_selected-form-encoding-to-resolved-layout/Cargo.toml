@@ -6,7 +6,6 @@ version.workspace = true
 
 [dependencies]
 optimization-core = { path = "../../representations/optimization-records" }
-function-identity = { path = "../../representations/function-identity" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 target-aarch64 = { path = "../../targets/target-aarch64" }
 target-x86_64 = { path = "../../targets/target-x86_64" }

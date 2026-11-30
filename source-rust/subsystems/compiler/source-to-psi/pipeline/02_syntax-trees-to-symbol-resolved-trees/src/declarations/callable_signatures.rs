@@ -10,7 +10,7 @@ use syntax_trees::item::{MachineParameterContract, ProofFact, StateSignature, Ty
 use syntax_trees::types::TypeReferenceHandle;
 
 #[derive(Debug)]
-pub(in crate::resolution::declarations) struct InputScope {
+pub(in crate::declarations) struct InputScope {
     parent: Option<usize>,
     type_names: Vec<String>,
     value_names: Vec<String>,
@@ -18,31 +18,24 @@ pub(in crate::resolution::declarations) struct InputScope {
 }
 
 #[derive(Debug, Default)]
-pub(in crate::resolution::declarations) struct SignatureInputs {
+pub(in crate::declarations) struct SignatureInputs {
     scopes: Vec<InputScope>,
     pub types: Vec<(usize, TypeReferenceHandle)>,
     pub expressions: Vec<(usize, ExpressionHandle)>,
 }
 
 impl SignatureInputs {
-    pub(in crate::resolution::declarations) fn scope_count(&self) -> usize {
+    pub(in crate::declarations) fn scope_count(&self) -> usize {
         self.scopes.len()
     }
 
-    pub(in crate::resolution::declarations) fn of(
-        syntax: &SyntaxTrees,
-        signature: &StateSignature,
-    ) -> Self {
+    pub(in crate::declarations) fn of(syntax: &SyntaxTrees, signature: &StateSignature) -> Self {
         let mut inputs = Self::default();
         inputs.signature(syntax, signature, None);
         inputs
     }
 
-    pub(in crate::resolution::declarations) fn hides_type(
-        &self,
-        mut scope: usize,
-        name: &str,
-    ) -> bool {
+    pub(in crate::declarations) fn hides_type(&self, mut scope: usize, name: &str) -> bool {
         loop {
             let current = &self.scopes[scope];
             if current.type_names.iter().any(|bound| bound == name) {
@@ -55,11 +48,7 @@ impl SignatureInputs {
         }
     }
 
-    pub(in crate::resolution::declarations) fn hides_lifetime(
-        &self,
-        mut scope: usize,
-        name: &str,
-    ) -> bool {
+    pub(in crate::declarations) fn hides_lifetime(&self, mut scope: usize, name: &str) -> bool {
         loop {
             let current = &self.scopes[scope];
             if current.lifetimes.iter().any(|bound| bound == name) {
@@ -72,11 +61,7 @@ impl SignatureInputs {
         }
     }
 
-    pub(in crate::resolution::declarations) fn hides_value(
-        &self,
-        mut scope: usize,
-        name: &str,
-    ) -> bool {
+    pub(in crate::declarations) fn hides_value(&self, mut scope: usize, name: &str) -> bool {
         loop {
             let current = &self.scopes[scope];
             if current.value_names.iter().any(|bound| bound == name) {
@@ -89,10 +74,7 @@ impl SignatureInputs {
         }
     }
 
-    pub(in crate::resolution::declarations) fn bound_values(
-        &self,
-        mut scope: usize,
-    ) -> Vec<String> {
+    pub(in crate::declarations) fn bound_values(&self, mut scope: usize) -> Vec<String> {
         let mut names = Vec::new();
         loop {
             let current = &self.scopes[scope];
@@ -104,7 +86,7 @@ impl SignatureInputs {
         }
     }
 
-    pub(in crate::resolution::declarations) fn bound_types(&self, mut scope: usize) -> Vec<String> {
+    pub(in crate::declarations) fn bound_types(&self, mut scope: usize) -> Vec<String> {
         let mut names = Vec::new();
         loop {
             let current = &self.scopes[scope];

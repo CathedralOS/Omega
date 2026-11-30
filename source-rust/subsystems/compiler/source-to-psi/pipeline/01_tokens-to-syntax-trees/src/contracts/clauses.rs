@@ -49,6 +49,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
+    allow_assembly_body_clauses: bool,
 ) -> ParseResult<'tokens, 'source, MachineClauses> {
     let mut terminates_guarantee = false;
     let mut ranking_subjects = HandleSpan::empty();
@@ -73,6 +74,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
     while !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.at_punctuation(PunctuationKind::Semicolon)
+        && !(allow_assembly_body_clauses
+            && (input.at_contextual("registers") || input.at_contextual("clobbers")))
     {
         if input.at_contextual("requires")
             && input
@@ -98,7 +101,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 continue;
             }
             if input.at_retired_ranking_block() {
-                return Err(input.error_here(
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
                     "the `terminates { decreases ...; }` block form is retired (decision 23): \
                  attach the ranking witness to the guarantee as `terminates by \
                  <subjects> [-> View] [in <range>]`",
@@ -109,7 +113,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("decreases") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "a standalone `decreases` clause is retired (decision 23): \
                  attach the ranking witness to the guarantee as `terminates by \
                  <subjects> [-> View] [in <range>]`",
@@ -117,7 +122,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("increases") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "a standalone `increases` clause is retired (decision 23): \
                  select a bounded ranking view with `terminates by \
                  <subject> -> Nat::IncreasingTo(<bound>)`",
@@ -125,7 +131,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
 
         if input.at_contextual("effects") {
-            return Err(input.error_here(
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
                 "the `effects` reach clause is retired; write `reaches <Service> + ...`",
             ));
         }
@@ -144,7 +151,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("invokes") {
             input = input.take_contextual("invokes")?;
-            let (binding, after_binding) = crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+            let (binding, after_binding) =
+                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
             invokes.push(binding);
             input = after_binding;
             continue;
@@ -152,7 +160,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("suspends") {
             if !suspends_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `suspends` operational clause"));
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "duplicate `suspends` operational clause",
+                ));
             }
             suspends_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("suspends")?;
@@ -162,7 +173,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("blocks") {
             if !blocks_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `blocks` operational clause"));
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "duplicate `blocks` operational clause",
+                ));
             }
             blocks_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("blocks")?;
@@ -193,9 +207,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 continue;
             };
             if crashes_none_declared {
-                return Err(
-                    input.error_here("a `crashes Cause` route cannot follow `crashes none`")
-                );
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "a `crashes Cause` route cannot follow `crashes none`",
+                ));
             }
             let (facts, rest) =
                 crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(
@@ -220,7 +235,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("boundary") {
             return Err(input.error_here(
-                "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait`, `boundary machine`, or `boundary operator` declaration and realize exact requirements with `satisfies Trait::requirement via Binding::...`",
+                "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait`, `boundary machine`, or `boundary operator` declaration and bind native realizations with `Build::bind_native` in `build.omg`",
             ));
         }
 
@@ -269,16 +284,18 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 reject_ambiguous_outcome_specific_ensures(input)?;
             }
             let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) =
-                crate::contracts::facts::parse_required_proof_facts_until(
-                    syntax_trees,
-                    fact_input,
-                    |input| {
-                        input.at_punctuation(PunctuationKind::LeftBrace)
-                            || machine_contract_fact_boundary(input)
-                    },
-                    true,
-                )?;
+            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                syntax_trees,
+                fact_input,
+                |input| {
+                    input.at_punctuation(PunctuationKind::LeftBrace)
+                        || machine_contract_fact_boundary(input)
+                        || (allow_assembly_body_clauses
+                            && (input.at_contextual("registers")
+                                || input.at_contextual("clobbers")))
+                },
+                true,
+            )?;
             if binding.is_some() && facts.count() != 1 {
                 return Err(fact_input.error_here(
                     "a named requires or ensures clause must contain exactly one proposition",
@@ -341,8 +358,11 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
             service_reaches: syntax_trees
-                .type_references.insert_type_reference_handles(service_reaches),
-            invokes: syntax_trees.type_references.insert_type_reference_handles(invokes),
+                .type_references
+                .insert_type_reference_handles(service_reaches),
+            invokes: syntax_trees
+                .type_references
+                .insert_type_reference_handles(invokes),
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,

@@ -25,7 +25,6 @@ use compile_product::{
     CompletedProductSource, ProductEntry, ProductSourceInputs, prepare_lower_and_check,
 };
 use diagnostics::Diagnostic;
-use std::sync::Arc;
 
 pub(crate) fn publish_stage(
     source: StageSource<'_>,
@@ -269,9 +268,9 @@ pub(crate) fn published_target(
         artifact,
         providers,
         exclusions: checked.exclusions.iter().map(Into::into).collect(),
-        runtime_declarations: RuntimePermissionDeclarations {
-            source: Arc::clone(&checked.program),
-            root_grants: checked.grants.as_slice().into(),
-        },
+        runtime_declarations: RuntimePermissionDeclarations::from_checked(
+            &checked.program,
+            &checked.grants,
+        ),
     })
 }

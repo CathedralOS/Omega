@@ -264,10 +264,6 @@ pub fn forbidden_rules() -> Vec<Rule> {
                 owner: NATIVE_STAGES[3],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
-            Allowance {
-                owner: native_stages::OBJECT_REPLAY,
-                dependency: VERIFIED_OPTIMIZATION_INPUT,
-            },
         ],
         ..rule(
             vec![""],
@@ -2723,7 +2719,7 @@ mod tests {
         for (owner, permitted) in [
             (linear_pipeline::NATIVE_STAGES[2], true),
             (linear_pipeline::NATIVE_STAGES[3], true),
-            (native_stages::OBJECT_REPLAY, true),
+            (native_stages::OBJECT_REPLAY, false),
             (linear_pipeline::NATIVE_STAGES[1], false),
             (PUBLISHED_RUNTIME_INPUT, false),
             (native_stages::IMAGE_EMISSION, false),

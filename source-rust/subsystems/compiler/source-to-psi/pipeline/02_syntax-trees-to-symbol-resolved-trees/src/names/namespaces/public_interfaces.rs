@@ -128,6 +128,9 @@ pub(crate) fn reject_private_types_in_public_signatures(
                              `{name}` `public` or keep the machine private",
                             machine.name.as_str(),
                         ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::PrivateDeclarationInPublicInterface,
+                        )
                         .with_source_span(at),
                     );
                 }

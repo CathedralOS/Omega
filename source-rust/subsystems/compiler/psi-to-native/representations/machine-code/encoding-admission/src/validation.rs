@@ -863,10 +863,7 @@ fn validate_normalized_foreign_call(
     } else {
         SelectedFormNormalizedForeignCallFixupState::UnresolvedImportFieldV1
     };
-    if (fixed && target.architecture != Architecture::X86_64)
-        || fixup.state != expected
-        || fixup.addend != 0
-    {
+    if fixup.state != expected || fixup.addend != 0 {
         return Err(Error::ArtifactMismatch);
     }
     let (boundary, ordinal) = match kind {
@@ -936,7 +933,11 @@ fn validate_normalized_foreign_call(
                 bytes,
                 Aarch64NormalizedForeignCallFixup {
                     kind: target_kind,
-                    state: Aarch64NormalizedForeignCallFixupState::UnresolvedImportFieldV1,
+                    state: if fixed {
+                        Aarch64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+                    } else {
+                        Aarch64NormalizedForeignCallFixupState::UnresolvedImportFieldV1
+                    },
                     boundary: fixup.boundary,
                     ordinal: fixup.ordinal,
                     opcode_byte_offset: fixup.opcode_row_offset,

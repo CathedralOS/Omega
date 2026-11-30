@@ -50,15 +50,11 @@ fn receiver(
     let resolved::types::TypeReference::Named { symbol, .. } = peel(program, ty) else {
         return None;
     };
-    matches!(
-        program.symbols.builtin_type_atom(*symbol),
-        Some(
-            symbols::BuiltinTypeAtom::AtomicBool
-                | symbols::BuiltinTypeAtom::AtomicU32
-                | symbols::BuiltinTypeAtom::AtomicU64
-        )
-    )
-    .then_some(member.receiver)
+    program
+        .symbols
+        .builtin_type_atom(*symbol)
+        .is_some_and(symbols::BuiltinTypeAtom::is_atomic)
+        .then_some(member.receiver)
 }
 
 pub(crate) fn select_expression<'a>(

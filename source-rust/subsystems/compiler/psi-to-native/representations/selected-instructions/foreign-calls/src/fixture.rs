@@ -112,7 +112,8 @@ pub fn record(
     .unwrap()
     .plan()
     .clone();
-    let commitment = provider_stack_contribution::SameStackProviderPlanCommitment::from_digest([0x42; 32]);
+    let commitment =
+        provider_stack_contribution::SameStackProviderPlanCommitment::from_digest([0x42; 32]);
     let identities =
         terminal_psi::TerminalIdentityTable::from(vec![String::new(), "Foreign::leaf".to_owned()]);
     let requirement_index = identities
@@ -668,10 +669,15 @@ pub fn retained_callbacks<Destination, Kind, State, Callback>(
                 .model()
                 .view(view)
                 .expect("fixed view is in the model");
+            let is_result_def = row.operands.iter().any(|operand| {
+                operand.access == RegisterOperandAccess::Def && operand.fixed_view == Some(view.id)
+            });
             assert!(
-                view.units
-                    .iter()
-                    .all(|unit| row.implicit_uses.contains(unit))
+                is_result_def
+                    || view
+                        .write_units
+                        .iter()
+                        .all(|unit| row.clobbers.contains(unit))
             );
         }
         let declaration = (entrances.declaration)(&subject.record, &row)
@@ -759,7 +765,7 @@ pub fn retained_callbacks<Destination, Kind, State, Callback>(
             .is_err()
         );
         let mut changed_effects = alternative.encoded.clone();
-        changed_effects.implicit_unit_uses.clear();
+        changed_effects.implicit_unit_clobbers.clear();
         assert!(
             replay(
                 template.bytes(),
@@ -770,10 +776,10 @@ pub fn retained_callbacks<Destination, Kind, State, Callback>(
             .is_err()
         );
         let mut changed_row = row.clone();
-        changed_row.implicit_uses.clear();
+        changed_row.clobbers.clear();
         assert!(
             (entrances.declaration)(&subject.record, &changed_row).is_none(),
-            "a row that lost its implicit uses cannot retain the declaration"
+            "a row that lost its clobbers cannot retain the declaration"
         );
         let mut changed_record = subject.record.clone();
         changed_record.call.callbacks[0].application.native_ordinal = 0;

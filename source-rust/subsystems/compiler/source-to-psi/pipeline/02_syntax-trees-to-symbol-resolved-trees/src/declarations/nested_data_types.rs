@@ -150,6 +150,7 @@ pub(super) fn form(
                 return Err(Diagnostic::error(
                     "arguments on a nested data path must follow a data declaration",
                 )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::NestedDataArgumentMismatch)
                 .with_source_span(segment.name.source_span()));
             }
             continue;
@@ -202,6 +203,7 @@ pub(super) fn form(
                 segment.name.as_str(syntax),
                 supplied.len()
             ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::NestedDataArgumentMismatch)
             .with_source_span(segment.name.source_span()));
         }
         if let Some(app) = application {
@@ -212,6 +214,7 @@ pub(super) fn form(
                     "nested data path requires {expected_lifetimes} lifetimes on `{}`",
                     segment.name.as_str(syntax)
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::NestedDataArgumentMismatch)
                 .with_source_span(segment.name.source_span()));
             }
             lifetimes.extend_from_slice(&app.lifetime_arguments);
@@ -228,6 +231,7 @@ pub(super) fn form(
         return Err(Diagnostic::error(
             "explicit nested data lifetimes must cover each declaring path member",
         )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::NestedDataArgumentMismatch)
         .with_source_span(leaf.name.source_span()));
     }
     let name = path

@@ -8,6 +8,7 @@ version.workspace = true
 path = "project_build.rs"
 
 [dependencies]
+access-vocabulary = { path = "../psi/access/policies" }
 build-providers = { path = "providers" }
 provider-admission = { path = "../psi-to-native/verification/provider-admission" }
 bounded-process = { path = "../../../foundation/bounded-process" }
@@ -62,7 +63,7 @@ psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "../psi-to-native/pipeline/02_target-bound-program-to-abstract-operations", features = ["test-support"] }
-provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "../psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program" }
+provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "../psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
 filesystem-authority = { path = "evaluation/authority/filesystem" }
 terminal-interpreter = { path = "../../interpreter" }
 package-manager = { path = "../../package-manager" }

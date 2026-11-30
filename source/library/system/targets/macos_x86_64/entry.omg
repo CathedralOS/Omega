@@ -124,7 +124,6 @@ machine macos_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
         let mutable plan: |abi|::BoundaryEntryPlan = output;
-        plan.call.convention = |abi|::CallingConvention::SystemVAMD64;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         transition { _ -> seal(plan) }

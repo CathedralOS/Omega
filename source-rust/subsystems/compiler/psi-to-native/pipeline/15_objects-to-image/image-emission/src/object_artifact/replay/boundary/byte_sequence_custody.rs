@@ -1,0 +1,62 @@
+use machine_code::BoundarySettlementRecord;
+use target::{Architecture, NativeTarget, ObjectFormat};
+use target_vocabulary::BoundaryRealization;
+
+pub fn linux_write_line_custody_is_exact(
+    target: NativeTarget,
+    settlement: &BoundarySettlementRecord,
+    function_bytes: Option<&[u8]>,
+) -> bool {
+    let BoundaryRealization::LinuxWriteLine(_) = settlement.realization else {
+        return false;
+    };
+    let [custody] = settlement.byte_sequence_arguments.as_slice() else {
+        return false;
+    };
+    if target.object_format != ObjectFormat::Elf
+        || !matches!(
+            target.architecture,
+            Architecture::X86_64 | Architecture::Aarch64
+        )
+        || !settlement.scalar_arguments.is_empty()
+        || !settlement.runtime_scalar_arguments.is_empty()
+        || settlement.arguments.as_slice() != [custody.argument.clone()]
+        || !custody.argument.path.is_empty()
+        || !custody
+            .structural_type
+            .shape
+            .is_borrowed_view_byte_sequence()
+        || !settlement.native_result.is_unit()
+    {
+        return false;
+    }
+    let layout = match target.architecture {
+        Architecture::X86_64 => target_x86_64::write_line::layout(custody.bytes.len()),
+        Architecture::Aarch64 => target_aarch64::write_line::layout(custody.bytes.len()),
+    };
+    let Some((data, total)) = layout else {
+        return false;
+    };
+    if settlement.byte_count != total
+        || custody.code_offset != settlement.code_offset
+        || custody.code_byte_count != data.start
+        || settlement.code_offset.checked_add(data.start) != Some(custody.data_offset)
+        || custody.data_byte_count != data.len()
+    {
+        return false;
+    }
+    function_bytes.is_none_or(|function| {
+        let Some(bytes) = settlement
+            .code_offset
+            .checked_add(total)
+            .and_then(|end| function.get(settlement.code_offset..end))
+        else {
+            return false;
+        };
+        let literal = match target.architecture {
+            Architecture::X86_64 => target_x86_64::write_line::decode(bytes),
+            Architecture::Aarch64 => target_aarch64::write_line::decode(bytes),
+        };
+        literal == Some(custody.bytes.as_slice())
+    })
+}

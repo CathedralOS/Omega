@@ -1,26 +1,19 @@
 //! Executable Psi machines, their blocks, operations, invocations and successor edges.
 
-pub(crate) mod call_contexts;
-pub mod direct_calls;
-pub mod generic_calls;
-mod instructions;
-
-pub(crate) mod atomic;
 mod block;
-pub(crate) mod float_result_policy;
-pub(crate) mod invocations;
+mod calls;
 mod machine;
-mod operands;
 mod operation;
-mod operation_arguments;
-mod operation_patterns;
-mod operation_result;
+mod operations;
+mod primitives;
 pub(crate) mod ranking;
-pub(crate) mod record_field;
-pub(crate) mod register_access;
-pub(crate) mod scalar_case_field;
 mod terminator;
-pub(crate) mod trapping_integer;
+
+pub(crate) use calls::{call_contexts, invocations};
+pub use calls::{direct_calls, generic_calls};
+use operations::{operands, operation_result};
+pub(crate) use operations::{record_field, scalar_case_field};
+pub(crate) use primitives::{atomic, float_result_policy, register_access, trapping_integer};
 
 /// The instruction or terminator whose execution consumes an obligation.
 /// A block coordinate names its terminator, after its operations and before

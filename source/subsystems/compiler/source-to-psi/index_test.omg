@@ -1,0 +1,73 @@
+// Support file: Layer 2 (Pass 1 Header Scanner) positive and negative twin tests.
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use index.omg as index;
+
+machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";
+    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    ok
+        && prog.ok
+        && ts.count == 0
+        && prog.import_count == 1
+        && prog.imports[1].path_start == 4
+        && prog.imports[1].path_len == 8
+        && prog.imports[1].alias_start == 16
+        && prog.imports[1].alias_len == 1
+        && prog.decl_count == 2
+        && prog.decls[1].kind == |arena|::DECL_DATA
+        && prog.decls[1].member_count == 2
+        && prog.decls[2].kind == |arena|::DECL_MACHINE
+        && prog.decls[2].param_count == 1
+        && prog.decls[2].ret_type_len == 3
+        && prog.decls[2].body_start == 89
+        && prog.decls[2].body_len == 15
+}
+
+machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    // Bare `use` (no alias), 0-field data, 0-param void machine, multi-param machine.
+    let src: [u8; 72] = "use a.omg; data Empty {} machine noop() {} machine add(x: u8, y: u8) {} ";
+    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    ok
+        && prog.import_count == 1
+        && prog.imports[1].alias_len == 0
+        && prog.decl_count == 3
+        && prog.decls[1].member_count == 0
+        && prog.decls[2].param_count == 0
+        && prog.decls[2].ret_type_len == 0
+        && prog.decls[3].param_count == 2
+}
+
+machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
+    let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
+    let ok: bool = |index|::scan_file(@src[..], ts, prog);
+    ok
+        && prog.decl_count == 2
+        && prog.decls[1].kind == |arena|::DECL_MACHINE
+        && prog.decls[1].body_start == 12
+        && prog.decls[1].body_len == 28
+        && prog.decls[2].kind == |arena|::DECL_DATA
+}
+
+machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    // 1. Unclosed brace  2. Bad top-level  3. Missing ';' in data  4. `public use`
+    let s1: [u8; 28] = "machine bad() -> u8 { { 42 }";
+    let s2: [u8; 10] = "let x = 1;";
+    let s3: [u8; 20] = "data Bad { a: u32 } ";
+    let s4: [u8; 17] = "public use a.omg;";
+    let r1: bool = !|index|::scan_file(@s1[..], ts, prog) && !prog.ok && prog.err_pos == 20 && ts.count == 0;
+    let r2: bool = !|index|::scan_file(@s2[..], ts, prog) && !prog.ok && prog.err_pos == 0 && ts.count == 0;
+    let r3: bool = !|index|::scan_file(@s3[..], ts, prog) && !prog.ok && ts.count == 0;
+    let r4: bool = !|index|::scan_file(@s4[..], ts, prog) && !prog.ok && ts.count == 0;
+    r1 && r2 && r3 && r4
+}
+
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    |index|::lifecycle_example()
+        && test_index_file(ts, prog)
+        && test_index_bare_use_empty_data_void_machine(ts, prog)
+        && test_index_braces_in_strings_and_comments(ts, prog)
+        && test_index_neg_malformed(ts, prog)
+}

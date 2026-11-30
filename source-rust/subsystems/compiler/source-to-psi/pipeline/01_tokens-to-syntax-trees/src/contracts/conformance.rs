@@ -1,4 +1,3 @@
-use crate::expressions::parse::parse_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::references::parse_static_argument_reference;
 use arena::HandleSpan;
@@ -44,25 +43,12 @@ pub(crate) fn parse_satisfies_traits<'tokens, 'source>(
             alias = Some(name);
             rest = next;
         }
-        let mut via = None;
-        let mut via_expression = syntax_trees::expression::ExpressionHandle::invalid();
-        let mut via_keyword_source_span = None;
         if rest.at_contextual("via") {
-            via_keyword_source_span = Some(rest.current_source_span());
-            let next = rest.take_contextual("via")?;
-            let is_bootstrap_binding = next
-                .take_identifier()
-                .is_ok_and(|(root, _)| root.as_str(syntax_trees) == "ForeignBinding");
-            if is_bootstrap_binding {
-                let (binding, next) =
-                    crate::contracts::bindings::parse_external_provider_binding(next)?;
-                via = Some(binding);
-                rest = next;
-            } else {
-                let (expression, next) = parse_expression_handle(syntax_trees, next)?;
-                via_expression = expression;
-                rest = next;
-            }
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`",
+                rest.current_source_span(),
+            ));
         }
 
         let handle = syntax_trees.items.append_satisfies_clause(SatisfiesClause {
@@ -71,9 +57,9 @@ pub(crate) fn parse_satisfies_traits<'tokens, 'source>(
             arguments,
             requirement,
             alias,
-            via,
-            via_expression,
-            via_keyword_source_span,
+            via: None,
+            via_expression: syntax_trees::expression::ExpressionHandle::invalid(),
+            via_keyword_source_span: None,
         });
         clauses.push_contiguous(handle);
         input = rest;

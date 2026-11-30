@@ -11,6 +11,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/drop.omg;
 data Token dropped by drop_token { byte: i32; }
 machine drop_token(token: @mutable Token) { token.byte = 0; }
 
@@ -38,9 +39,9 @@ machine exercise(main: @mutable Main) {
     let a: i32 = tokens[0].byte;
     let b: i32 = tokens[1].byte;
     let outcome: bool = a == 19 && b == 8;
-    drop(tokens[0]);
-    drop(tokens[1]);
-    drop(tokens[2]);
+    |drop|::drop(tokens[0]);
+    |drop|::drop(tokens[1]);
+    |drop|::drop(tokens[2]);
     transition outcome {
         true -> pass(main),
         _ -> fail(main)

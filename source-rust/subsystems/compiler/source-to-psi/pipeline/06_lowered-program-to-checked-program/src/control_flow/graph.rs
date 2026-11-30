@@ -13,10 +13,8 @@ use terminal_check_tables::{
 use terminal_psi::TerminalMachine;
 use terminal_semantics::control_graph::{DominanceInterval, dominance_forest};
 
-#[path = "graph/roots.rs"]
 mod roots;
 #[cfg(test)]
-#[path = "graph/tests.rs"]
 mod tests;
 
 pub(crate) struct Graph {

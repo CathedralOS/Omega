@@ -94,7 +94,7 @@ fn prepare(program: &mut TypedTrees) -> Result<(), Vec<Diagnostic>> {
 pub(crate) fn prepare_selected(
     program: &mut TypedTrees,
     selected: &[crate::SelectedDeclaration],
-) -> Result<Vec<(crate::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
+) -> Result<Vec<(prepared_source::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
     let first_type = program.type_reference_table.type_reference_count();
     let mut generated = GeneratedMachines::default();
     let mut generated_propositions = propositions::GeneratedPropositions::default();
@@ -259,7 +259,7 @@ fn report_static_request(
 /// site in the authored body. The product later checks the closed entry shape.
 fn close_entry(
     program: &mut TypedTrees,
-    root: crate::EntryApplication,
+    root: prepared_source::EntryApplication,
     generated: &mut GeneratedMachines,
 ) -> Served<SymbolHandle> {
     let application = root.in_source(program).ok_or(unserved(

@@ -97,7 +97,8 @@ pub fn validate_transfer_source_memberships(
                 .iter()
                 .map(|row| (row.path.as_slice(), &row.domain)),
         );
-    for (path, domain) in additions {
+    let mut pending_routed = Vec::new();
+    for (add_path, domain) in additions {
         let declaration = domains
             .iter()
             .find(|row| row.id == *domain)
@@ -105,12 +106,37 @@ pub fn validate_transfer_source_memberships(
         let (supplied, _) = terminal_psi::StructuralPathQualification::select(
             &current.qualifications,
             &current.projected_qualifications,
-            path,
+            add_path,
         );
         let missing = declaration
             .missing_membership_requirements(domains, &supplied)
             .ok_or("value transfer has unknown prerequisites")?;
-        if missing.iter().any(|row| row.establishment_routes.is_some()) {
+        for row in missing {
+            if row.establishment_routes.is_some() {
+                pending_routed.push((add_path, row.id));
+            }
+        }
+    }
+    if !pending_routed.is_empty() {
+        let root_type = machine
+            .structural_place_type(source)
+            .ok_or("value transfer cannot establish unsupplied routed prerequisites")?;
+        let mut tests = Vec::with_capacity(pending_routed.len());
+        for (add_path, domain) in pending_routed {
+            let mut full_path = path.to_vec();
+            full_path.extend_from_slice(add_path);
+            let place = crate::descriptors::descriptor_lifetimes::descriptor_location(
+                types, source, root_type, &full_path, None,
+            )
+            .ok_or("value transfer cannot establish unsupplied routed prerequisites")?;
+            tests.push(crate::membership_facts::MembershipTest {
+                position,
+                subject: crate::membership_facts::TestedMembership::Structural { place, domain },
+            });
+        }
+        let proved = crate::membership_facts::test_memberships_in(analyses, machine.id, &tests)
+            .map_err(|_| "value transfer cannot establish unsupplied routed prerequisites")?;
+        if !proved.into_iter().all(|ok| ok) {
             return Err("value transfer cannot establish unsupplied routed prerequisites");
         }
     }

@@ -15,6 +15,7 @@ pub(in crate::encoding::recovery) fn projected_parameter<S>(
             2 => Step::FixedIndex(reader.u64()?),
             3 => Step::Case(reader.string()?),
             4 => Step::Referent,
+            5 => Step::Element,
         }))
     })?;
     Ok(semantic_vocabulary::SynchronousInvocation::ProjectedParameter { parameter, path })

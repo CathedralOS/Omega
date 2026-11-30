@@ -38,7 +38,7 @@ pub use shared_component::{
 
 mod bytes {
     use diagnostics::Diagnostic;
-    pub(crate) use image::codec_bytes::{write_u16, write_u32, write_u64};
+    pub(crate) use ::wire::codec_bytes::{write_u16, write_u32, write_u64};
 
     pub(crate) fn name_at<'a>(
         bytes: &'a [u8],

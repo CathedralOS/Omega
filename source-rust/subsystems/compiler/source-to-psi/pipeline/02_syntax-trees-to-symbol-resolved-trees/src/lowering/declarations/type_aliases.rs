@@ -1,10 +1,10 @@
 /* Source alias headers retain their own telescope and expansion custody. */
 
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::machine::lower_generic_conformance_bounds;
-use crate::resolution::lowering::name::{lower_name, lower_names};
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::machine::lower_generic_conformance_bounds;
+use crate::lowering::name::{lower_name, lower_names};
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;

@@ -1,5 +1,5 @@
-use crate::NativeEntryBridge;
 use diagnostics::Diagnostic;
+use published_object::NativeEntryBridge;
 
 #[derive(Debug)]
 pub enum ComponentSharedContainer {

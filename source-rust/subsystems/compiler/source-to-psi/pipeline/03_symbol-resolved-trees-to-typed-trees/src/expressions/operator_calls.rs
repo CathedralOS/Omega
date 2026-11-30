@@ -9,7 +9,7 @@ use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionNode, TableCallExpression};
 use crate::source_state::operator::{BoundTraitOperatorMeaning, ClosedOperatorApplicationArgument};
 use crate::source_state::types::TypeReferenceHandle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SelectedOperator {
@@ -178,12 +178,14 @@ pub(crate) fn selection_for_operands(
             return Err(Diagnostic::error(
                 "operator matches both a direct declaration and a static implementation binder",
             )
+            .with_refusal_kind(TypingRefusalKind::OperatorAmbiguous)
             .with_source_span(span));
         }
         _ => {
             return Err(Diagnostic::error(
                 "operator has several applicable static implementation binders",
             )
+            .with_refusal_kind(TypingRefusalKind::OperatorAmbiguous)
             .with_source_span(span));
         }
     }
@@ -225,6 +227,7 @@ pub(crate) fn selection_for_operands(
             return Err(Diagnostic::error(format!(
                 "ambiguous operator declarations for operands ({operands}): {declarations}"
             ))
+            .with_refusal_kind(TypingRefusalKind::OperatorAmbiguous)
             .with_source_span(span));
         }
     };
@@ -283,7 +286,11 @@ fn select_bound_member(
     operands: &[Option<TypeReferenceHandle>],
     span: source_text::SourceSpan,
 ) -> Result<SelectedOperator, Diagnostic> {
-    let failure = |reason: &str| Diagnostic::error(reason).with_source_span(span);
+    let failure = |reason: &str| {
+        Diagnostic::error(reason)
+            .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
+            .with_source_span(span)
+    };
     let requirement = meaning.requirement;
     if !requirement.conformance_bounds.is_empty() {
         return Err(failure(
@@ -423,6 +430,7 @@ fn qualified_builtin_operand(
              domain with a cast first, such as `({cast_operand} as {removal})`",
             domains.join(" & "),
         ))
+        .with_refusal_kind(TypingRefusalKind::OperatorQualifiedBuiltinOperand)
         .with_source_span(span),
     )
 }
@@ -557,6 +565,7 @@ fn retain_core_application(
     let [occurrence] = occurrences.as_slice() else {
         return Err(
             Diagnostic::error("core operator lost its unique source selection")
+                .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span),
         );
     };
@@ -576,6 +585,7 @@ fn retain_core_application(
                 Diagnostic::error(format!(
                     "core operator selection cannot be retained: {error:?}"
                 ))
+                .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span)
             }),
         Target::Intrinsic(Intrinsic::CoreIntegerOperator(previous)) if previous == application => {
@@ -583,6 +593,7 @@ fn retain_core_application(
         }
         _ => Err(
             Diagnostic::error("core operator conflicts with its selected declaration")
+                .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span),
         ),
     }
@@ -613,6 +624,7 @@ pub(crate) fn prepare_site(
             return Err(Diagnostic::error(
                 "operator occurrence has conflicting declaration contexts",
             )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
             .with_source_span(span));
         }
         if !caller.is_valid() {
@@ -662,6 +674,7 @@ pub(crate) fn prepare_site(
     let [occurrence] = selections.as_slice() else {
         return Err(
             Diagnostic::error("operator call lost its unique authored selection")
+                .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span),
         );
     };
@@ -679,6 +692,7 @@ pub(crate) fn prepare_site(
                 )
                 .map_err(|error| {
                     Diagnostic::error(format!("operator choice cannot be retained: {error:?}"))
+                        .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                         .with_source_span(span)
                 })?;
         }
@@ -686,6 +700,7 @@ pub(crate) fn prepare_site(
         _ => {
             return Err(
                 Diagnostic::error("operator choice contradicts its authored selection")
+                    .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                     .with_source_span(span),
             );
         }
@@ -777,7 +792,11 @@ fn retain_application(
     if selected.arguments.is_empty() && selected.receiver.is_none() {
         return Ok((Vec::new(), Default::default(), None));
     }
-    let failure = |reason| Diagnostic::error(reason).with_source_span(span);
+    let failure = |reason| {
+        Diagnostic::error(reason)
+            .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
+            .with_source_span(span)
+    };
     let mut arguments = Vec::with_capacity(selected.arguments.len());
     let mut bindings = Vec::with_capacity(selected.arguments.len());
     let mut substitutions = Vec::with_capacity(selected.arguments.len());
@@ -848,6 +867,7 @@ fn retain_application(
                 .apply_callable_type(reference, &substitutions, &[], selected.target)
                 .map_err(|reason| {
                     Diagnostic::error(format!("operator result application: {reason}"))
+                        .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
                         .with_source_span(span)
                 })
         })

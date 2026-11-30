@@ -18,8 +18,8 @@ mod lexical_inputs {
         assignment shares its preceding-local scope and append-only allocation.
     */
 
-    use crate::resolution::lowering::lowerer::Lowerer;
-    use crate::resolution::lowering::type_reference::lower_type_reference_handle;
+    use crate::lowering::lowerer::Lowerer;
+    use crate::lowering::type_reference::lower_type_reference_handle;
     use crate::source_resolved::{
         state::State,
         statement::{LocalData, LocalDataStorage, Statement},
@@ -63,11 +63,11 @@ mod lexical_inputs {
                 TableMatchField {
                     component: field.component,
                     selector: field.selector,
-                    member: crate::resolution::lowering::name::lower_name(syntax, &field.member),
+                    member: crate::lowering::name::lower_name(syntax, &field.member),
                     field_symbol: SymbolHandle::invalid(),
                     action: match &field.action {
                         syntax::expression::MatchFieldAction::Bind(binding) => {
-                            MatchFieldAction::Bind(crate::resolution::lowering::name::lower_name(
+                            MatchFieldAction::Bind(crate::lowering::name::lower_name(
                                 syntax, binding,
                             ))
                         }
@@ -85,7 +85,7 @@ mod lexical_inputs {
             .insert_match_fields(roster);
         Ok(LocalData {
             symbol: SymbolHandle::invalid(),
-            name: crate::resolution::lowering::name::lower_name(syntax, &local.name),
+            name: crate::lowering::name::lower_name(syntax, &local.name),
             storage: LocalDataStorage {
                 role: local.role,
                 type_reference,
@@ -101,12 +101,11 @@ mod lexical_inputs {
 }
 pub(crate) use lexical_inputs::{StateLexicalInputs, lower_local_declaration};
 
-use crate::resolution::lowering::domain::lower_proof_facts;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::statement::lower_statement_handle;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
-use crate::resolution::tables::syntax_items;
+use crate::lowering::domain::lower_proof_facts;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_names;
+use crate::lowering::statement::lower_statement_handle;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::signature::{
     CrashCause, NativeCallbackParameter, SignatureContract, SignatureContractKind, StateParameter,
@@ -115,6 +114,7 @@ use crate::source_resolved::signature::{
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::Statement;
 use crate::source_resolved::types::TypeReference;
+use crate::tables::syntax_items;
 use arena::{Handle, HandleSpan};
 use diagnostics::Diagnostic;
 use std::mem::replace;
@@ -175,7 +175,7 @@ fn lower_state_parts(
             Ok::<_, Diagnostic>((parameters, return_type))
         })?;
     let mut state = State::header(
-        crate::resolution::lowering::name::lower_name(syntax_trees, name),
+        crate::lowering::name::lower_name(syntax_trees, name),
         parameters,
         return_type,
     );
@@ -314,7 +314,7 @@ fn lower_state_signature_contents(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     inputs: StateSignatureParts<'_>,
-    callable_scope: crate::resolution::names::runtime_callable_scopes::CallableScopeHandle,
+    callable_scope: crate::names::runtime_callable_scopes::CallableScopeHandle,
 ) -> Result<LoweredStateSignature, Diagnostic> {
     let StateSignatureParts {
         name,
@@ -339,17 +339,13 @@ fn lower_state_signature_contents(
         terminates_guarantee,
         declares_no_crash_route,
     } = inputs;
-    let type_parameters = crate::resolution::lowering::data::lower_type_parameters(
+    let type_parameters =
+        crate::lowering::data::lower_type_parameters(lowerer, syntax_trees, type_parameters)?;
+    let conformance_bounds = crate::lowering::machine::lower_generic_conformance_bounds(
         lowerer,
         syntax_trees,
-        type_parameters,
+        conformance_bounds,
     )?;
-    let conformance_bounds =
-        crate::resolution::lowering::machine::lower_generic_conformance_bounds(
-            lowerer,
-            syntax_trees,
-            conformance_bounds,
-        )?;
     let parameters = lower_state_parameters(lowerer, syntax_trees, parameters)?;
     let return_type = return_type_handle
         .is_valid()
@@ -363,7 +359,7 @@ fn lower_state_signature_contents(
         callable_scope,
         signature: StateSignature {
             symbol: SymbolHandle::invalid(),
-            name: crate::resolution::lowering::name::lower_name(syntax_trees, name),
+            name: crate::lowering::name::lower_name(syntax_trees, name),
             storage: StateSignatureStorage {
                 spelling,
                 lifetime_parameters: lower_names(syntax_trees, lifetime_parameters),
@@ -374,14 +370,8 @@ fn lower_state_signature_contents(
                 native_callback_parameters: native_callback_parameters
                     .iter()
                     .map(|parameter| NativeCallbackParameter {
-                        name: crate::resolution::lowering::name::lower_name(
-                            syntax_trees,
-                            &parameter.name,
-                        ),
-                        binder: crate::resolution::lowering::name::lower_name(
-                            syntax_trees,
-                            &parameter.binder,
-                        ),
+                        name: crate::lowering::name::lower_name(syntax_trees, &parameter.name),
+                        binder: crate::lowering::name::lower_name(syntax_trees, &parameter.binder),
                         native_ordinal: parameter.native_ordinal,
                     })
                     .collect(),
@@ -405,8 +395,7 @@ fn lower_state_signature_contents(
 }
 
 pub(crate) struct LoweredStateSignature {
-    pub(crate) callable_scope:
-        crate::resolution::names::runtime_callable_scopes::CallableScopeHandle,
+    pub(crate) callable_scope: crate::names::runtime_callable_scopes::CallableScopeHandle,
     pub(crate) signature: StateSignature,
     pub(crate) service_reach_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub(crate) service_reaches: Vec<crate::source_resolved::trait_definition::TraitRequirement>,
@@ -442,7 +431,7 @@ pub(crate) fn lower_effect_references(
         .type_reference_handles(members)
         .iter()
         .map(|&member| {
-            crate::resolution::lowering::trait_definition::lower_trait_requirement_node(
+            crate::lowering::trait_definition::lower_trait_requirement_node(
                 lowerer,
                 syntax_trees,
                 member,
@@ -618,16 +607,17 @@ fn lower_signature_contracts_with_result_sum(
                 SignatureContract {
                     kind,
                     keyword_source_span: contract.keyword_source_span,
-                    binding: contract.binding.as_ref().map(|name| {
-                        crate::resolution::lowering::name::lower_name(syntax_trees, name)
-                    }),
+                    binding: contract
+                        .binding
+                        .as_ref()
+                        .map(|name| crate::lowering::name::lower_name(syntax_trees, name)),
                     facts,
                 },
             );
         if let Some((result_data_name, result_data_source_span, result_case_name)) = pending_outcome
         {
             lowerer.pending_outcome_specific_contracts.push(
-                crate::resolution::lowering::lowerer::PendingOutcomeSpecificContract {
+                crate::lowering::lowerer::PendingOutcomeSpecificContract {
                     contract: handle,
                     result_data_name,
                     result_data_source_span,
@@ -759,9 +749,7 @@ pub(crate) fn lower_state_parameters(
             .append_to_span(&mut span, parameter);
         if let Some(sources) = &mut lowerer.equation_sources {
             sources.declared_types.push((
-                crate::resolution::declarations::machine_equations::DeclaredTypeOrigin::Parameter(
-                    handle,
-                ),
+                crate::declarations::machine_equations::DeclaredTypeOrigin::Parameter(handle),
                 authored_type,
             ));
         }
@@ -778,7 +766,7 @@ pub(crate) fn lower_state_parameter(
     let parameter = syntax_trees.items.state_parameter(parameter);
     Ok(StateParameter {
         symbol: SymbolHandle::invalid(),
-        name: crate::resolution::lowering::name::lower_name(syntax_trees, &parameter.name),
+        name: crate::lowering::name::lower_name(syntax_trees, &parameter.name),
         type_reference: lower_type_reference_handle(
             lowerer,
             syntax_trees,

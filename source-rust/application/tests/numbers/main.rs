@@ -15,4 +15,5 @@ mod wide_width_integers;
 mod word_integer_conversions;
 mod word_saturation;
 mod word_storage;
+mod word_trapping;
 mod wrapping_shift_counts;

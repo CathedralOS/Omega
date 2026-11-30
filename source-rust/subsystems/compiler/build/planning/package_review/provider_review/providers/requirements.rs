@@ -1,0 +1,518 @@
+//! Validate checked provider methods and boundary requirement contracts,
+//! parameters, reference outputs, and crash routes.
+
+use super::AcceptedDeclarations;
+use super::crash_and_callables::{
+    BoundaryCallable, boundary_callable, check_requirement_result_lifetimes, service_method_policy,
+};
+use crate::planning::package_review::declarations::unavailable;
+use crate::planning::package_review::input::PolicySource;
+use crate::planning::package_review::services::reviewed_services;
+use build_providers::plans::{ServiceMethod, ServiceSchema};
+use diagnostics::Diagnostic;
+use review_evidence::record::{
+    PackagePolicyCallable, PackagePolicyServiceAuthority, PackagePolicyServiceMethod,
+    PackagePolicyServiceSignature, PackagePolicyTermination, PackageReviewNominalIdentity,
+    PackageReviewSignatureParameter,
+};
+use source_compiler::representations::source_state::signature::StateSignature;
+use terminal_psi::{BoundaryDeclarationRole, BoundaryMachineDeclaration, CheckedBoundaryExecution};
+
+impl PolicySource<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::planning::package_review) fn checked_method(
+        &self,
+        signature: &StateSignature,
+        boundary: &BoundaryMachineDeclaration,
+        method: &ServiceMethod,
+        schema: &ServiceSchema,
+        requirement: PackageReviewNominalIdentity,
+        requirement_owner: PackageReviewNominalIdentity,
+        declarations: &AcceptedDeclarations<'_>,
+    ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallable), Vec<Diagnostic>> {
+        let owner = boundary
+            .owning_service
+            .ok_or_else(|| unavailable("the selected requirement's owning service"))?;
+        let published_owner = &declarations.service(owner)?.identity;
+        let mut declaring_receivers = schema.declaration.declaring_receivers(method);
+        let declaring = declaring_receivers.next();
+        let exact_receiver = match (&published_owner.application, declaring) {
+            (Some(term), Some(receiver)) => {
+                schema.identity_text(receiver.application) == term.canonical
+            }
+            (None, Some(receiver)) => {
+                receiver.argument_identities.is_empty()
+                    && receiver.lifetime_argument_identities.is_empty()
+            }
+            (None, None) => schema.declaration.receiver_applications.is_empty(),
+            _ => false,
+        };
+        if published_owner.declaration != requirement_owner
+            || !exact_receiver
+            || declaring_receivers.next().is_some()
+        {
+            return Err(unavailable(
+                "the selected requirement's exact owning service",
+            ));
+        }
+
+        let reach = &boundary.published_service_ceiling;
+        let authority = reviewed_services(declarations.services, reach)?;
+        let mut surface_reach = reach
+            .iter()
+            .map(|service| declarations.surface_service_name(*service))
+            .collect::<Result<Vec<_>, _>>()?;
+        surface_reach.sort_unstable();
+        let ceiling_matches = surface_reach == method.service_reach;
+
+        let invocation_contract = declarations
+            .accepted
+            .module()
+            .execution
+            .callables
+            .boundary_envelope(boundary.id)
+            .ok_or_else(|| unavailable("the selected requirement's invocation contract"))?;
+        let mut invocations = invocation_contract
+            .invocations
+            .iter()
+            .map(|entry| {
+                entry.try_map_service(|service| declarations.surface_service_name(*service))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        invocations.sort_unstable();
+        let invocations_match = invocations == method.synchronous_invocations;
+        if method.completion != boundary.completion
+            || method.admitted_same_stack_bytes != signature.admitted_same_stack_bytes
+            || method.terminates_guarantee != boundary.unconditional_termination
+            || !ceiling_matches
+            || !method.entry_claims.is_empty()
+            || !method.result_claims.is_empty()
+            || !invocations_match
+            || boundary.declaration.as_ref().is_none_or(|declaration| {
+                method.may_suspend != declaration.source.published_may_suspend
+                    || method.may_block != declaration.source.published_may_block
+            })
+            || !method.termination_premises.is_empty()
+        {
+            return Err(unavailable(
+                "the selected requirement's complete published contract",
+            ));
+        }
+        let declared_signature = if let Some(application) = self
+            .typed()
+            .closed_requirement_application(signature.symbol)
+        {
+            self.typed()
+                .trait_machine_signature(application.template)
+                .map(|(_, signature)| signature)
+                .ok_or_else(|| unavailable("the closed requirement's original signature"))?
+        } else {
+            signature
+        };
+        let callable = self.checked_requirement(
+            declared_signature,
+            signature,
+            boundary,
+            requirement.clone(),
+            declarations,
+        )?;
+        // Static arguments can change the formal types while each call still
+        // introduces its own loans. Render the whole applied signature in one
+        // scope so an elided input and a result can refer to the same binder.
+        let (parameters, result, lifetime_count) = if let Some(application) = self
+            .typed()
+            .closed_requirement_application(signature.symbol)
+        {
+            let scope = application
+                .trait_scope
+                .scope(self.typed())
+                .ok_or_else(|| unavailable("the selected requirement's exact receiver"))?;
+            let (types, result, elided) = self
+                .typed()
+                .exact_requirement_definition_types(
+                    &scope,
+                    signature,
+                    self.sources().exact_toolchain_sources(),
+                )
+                .ok_or_else(|| unavailable("the selected requirement's exact signature"))?;
+            let count = signature
+                .lifetime_parameters
+                .len()
+                .checked_add(elided)
+                .ok_or_else(|| unavailable("a portable requirement lifetime count"))?;
+            let module = declarations.accepted.module();
+            let groups = terminal_semantics::references::boundary_result_lifetimes(
+                &module.types.structural_types,
+                boundary,
+            )
+            .map_err(unavailable)?;
+            check_requirement_result_lifetimes(
+                module,
+                boundary,
+                groups,
+                count,
+                &types,
+                signature.return_type.is_valid().then_some(result.as_str()),
+            )?;
+            let parameters = self.scoped_requirement_parameters(
+                signature, &types,
+                review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
+            )?;
+            let result = signature.return_type.is_valid().then_some(
+                review_evidence::record::PackageReviewTypeIdentity { canonical: result },
+            );
+            (parameters, result, count)
+        } else {
+            (
+                callable.parameters.clone(),
+                callable.return_type.clone(),
+                callable.lifetime_parameter_count,
+            )
+        };
+        let invocation_authority = callable
+            .declared_synchronous_invocations
+            .clone()
+            .ok_or_else(|| unavailable("the selected requirement's synchronous entry ceiling"))?;
+        let arguments = |receiver: Option<&service_surface::ServiceReceiverApplication>| {
+            receiver
+                .into_iter()
+                .flat_map(|receiver| &receiver.argument_identities)
+                .map(
+                    |identity| review_evidence::record::PackageReviewTypeIdentity {
+                        canonical: schema.identity_text(*identity).to_owned(),
+                    },
+                )
+                .collect()
+        };
+        let selected = service_method_policy(
+            method,
+            schema,
+            requirement,
+            requirement_owner.clone(),
+            PackagePolicyServiceSignature {
+                schema_arguments: arguments(schema.declaration.receiver_applications.first()),
+                requirement_arguments: arguments(declaring),
+                schema_lifetime_parameter_count: 0,
+                schema_lifetime_arguments: Vec::new(),
+                application_lifetime_parameter_count: 0,
+                requirement_lifetime_arguments: Vec::new(),
+                requirement_lifetime_parameter_count: u32::try_from(lifetime_count)
+                    .map_err(|_| unavailable("a portable requirement lifetime count"))?,
+                static_parameters: callable.type_parameters.clone(),
+                parameters,
+                result,
+            },
+            PackagePolicyServiceAuthority {
+                service_reach: authority,
+                synchronous_invocations: invocation_authority,
+                progress_premises: Vec::new(),
+            },
+        );
+        Ok((selected, callable))
+    }
+
+    fn requirement_parameters(
+        &self,
+        signature: &StateSignature,
+    ) -> Result<Vec<PackageReviewSignatureParameter>, Vec<Diagnostic>> {
+        self.typed()
+            .state_signature_parameters(signature)
+            .iter()
+            .map(|parameter| {
+                Ok(PackageReviewSignatureParameter {
+                    name: parameter.name.as_str().to_owned(),
+                    type_identity: self.type_identity_for_private_contract(
+                        signature.symbol,
+                        parameter.type_reference,
+                    )?,
+                    is_const: parameter.is_const,
+                    is_mutable: parameter.is_mutable,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn checked_requirement(
+        &self,
+        signature: &StateSignature,
+        applied_signature: &StateSignature,
+        boundary: &BoundaryMachineDeclaration,
+        requirement: PackageReviewNominalIdentity,
+        declarations: &AcceptedDeclarations<'_>,
+    ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        let source = self.typed();
+        let declaration = boundary
+            .declaration
+            .as_ref()
+            .ok_or_else(|| unavailable("the exact checked boundary declaration"))?;
+        // An external completion retains its source result type for review,
+        // but cannot deliver storage to the caller.
+        let completes_normally =
+            boundary.completion == semantic_vocabulary::BoundaryCompletion::NormalReturn;
+        let contracts = self.signature_contracts(
+            source.state_signature_contracts(signature).iter(),
+            crate::planning::package_review::contracts::ContractScope {
+                owner: signature.symbol,
+                subject: None,
+                statics: source.state_signature_type_parameters(signature),
+                parameters: source.state_signature_parameters(signature),
+                result: None,
+            },
+            signature.return_type,
+        )?;
+        let (owner, _) = source
+            .trait_machine_signature(signature.symbol)
+            .ok_or_else(|| unavailable("the boundary requirement's original source"))?;
+        let private_owner = if owner.is_public {
+            None
+        } else {
+            source.symbols.symbol_package_identity(owner.symbol)
+        };
+        if !declaration.method_arguments.is_empty() {
+            let abi = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(
+                declarations.accepted.module(),
+                boundary.id,
+            )
+            .map_err(|reason| unavailable(&reason))?;
+            let module = declarations.accepted.module();
+            if module.identities.text(abi.requirement_identity)
+                != Some(
+                    source
+                        .trait_requirement_callable_identity_text(owner, signature)
+                        .as_str(),
+                )
+            {
+                return Err(unavailable(
+                    "the boundary requirement's exact original calling method",
+                ));
+            }
+        }
+        let authored_routes = source.state_signature_contracts(signature).iter().any(|clause| {
+            matches!(clause.kind, source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. })
+        });
+        declarations.validate_parameter_domains(
+            signature,
+            &requirement,
+            boundary,
+            &contracts,
+            private_owner,
+        )?;
+        declarations.validate_boundary_predicates(signature, &requirement, boundary)?;
+        let mut fields = Vec::new();
+        macro_rules! unretained {
+            ($field:expr, $when:expr) => {
+                if $when {
+                    fields.push(stringify!($field));
+                }
+            };
+            ($field:expr) => {
+                unretained!($field, !$field.is_empty());
+            };
+        }
+        unretained!(signature.conformance_bounds);
+        unretained!(signature.is_default, signature.is_default);
+        unretained!(signature.native_callback_parameters);
+        unretained!(
+            signature.declares_no_crash_route,
+            signature.declares_no_crash_route == authored_routes
+        );
+        unretained!(
+            boundary.crash_routes,
+            signature.declares_no_crash_route != boundary.crash_routes.is_empty()
+        );
+        unretained!(
+            boundary.role,
+            boundary.role != BoundaryDeclarationRole::Callable
+        );
+        unretained!(
+            declaration.execution,
+            declaration.execution != CheckedBoundaryExecution::Provider
+        );
+        for parameter in &boundary.structural_parameters {
+            unretained!(
+                parameter.multiplicity,
+                !matches!(
+                    parameter.multiplicity,
+                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                )
+            );
+            unretained!(parameter.additional_input_qualifications);
+        }
+        unretained!(boundary.normal_qualifications);
+        unretained!(
+            boundary.reference_outputs,
+            !boundary.reference_outputs.is_empty()
+                && !super::reference_outputs::retained(
+                    declarations.accepted,
+                    applied_signature,
+                    boundary,
+                    private_owner,
+                )
+        );
+        unretained!(boundary.program_local_root_introductions);
+        unretained!(boundary.content_guarantees);
+        unretained!(boundary.result_reference_regions);
+        if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
+            unretained!(
+                result.multiplicity,
+                completes_normally
+                    && !super::structural_data::result_multiplicity_retained(
+                        declarations.accepted,
+                        result,
+                        signature.return_type,
+                    )
+            );
+            unretained!(result.qualifications);
+            let fields_retained = if completes_normally {
+                super::structural_data::field_domains_retained(
+                    declarations.accepted,
+                    result.structural_type,
+                    &result.projected_qualifications,
+                    signature.return_type,
+                    private_owner,
+                )
+            } else {
+                result.projected_qualifications.is_empty()
+            };
+            unretained!(result.projected_qualifications, !fields_retained);
+        }
+        if !fields.is_empty() {
+            fields.sort_unstable();
+            fields.dedup();
+            return Err(unavailable(format!(
+                "{} on boundary requirement `{}`",
+                fields.join(", "),
+                requirement.path()
+            )));
+        }
+        let groups = terminal_semantics::references::boundary_result_lifetimes(
+            &declarations.accepted.module().types.structural_types,
+            boundary,
+        )
+        .map_err(unavailable)?;
+        let metadata = declarations.accepted.requirement_review(signature.symbol);
+        let scoped = !groups.is_empty()
+            || !boundary.reference_outputs.is_empty()
+            || !signature.lifetime_parameters.is_empty()
+            || metadata
+                .as_ref()
+                .is_ok_and(|row| row.lifetime_parameter_count != 0);
+        let (parameters, return_type, lifetime_parameter_count) = if scoped {
+            let metadata = metadata.map_err(unavailable)?;
+            check_requirement_result_lifetimes(
+                declarations.accepted.module(),
+                boundary,
+                groups,
+                metadata.lifetime_parameter_count,
+                &metadata.parameter_types,
+                metadata.result_type.as_deref(),
+            )?;
+            let parameters = self.scoped_requirement_parameters(
+                    signature, &metadata.parameter_types,
+                    review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
+                )?;
+            let result = metadata.result_type.as_ref().map(|canonical| {
+                review_evidence::record::PackageReviewTypeIdentity {
+                    canonical: canonical.clone(),
+                }
+            });
+            (parameters, result, metadata.lifetime_parameter_count)
+        } else {
+            let parameters = self.requirement_parameters(signature)?;
+            let return_type = signature
+                .return_type
+                .is_valid()
+                .then(|| {
+                    self.type_identity_for_private_contract(signature.symbol, signature.return_type)
+                })
+                .transpose()?;
+            (parameters, return_type, 0)
+        };
+        let type_parameters = source
+            .state_signature_type_parameters(signature)
+            .iter()
+            .map(|parameter| {
+                use review_evidence::record::PackagePolicyTypeParameterKind as Kind;
+                use source_compiler::representations::source_state::data::TypeParameterKind as Source;
+                let kind = match parameter.kind {
+                    Source::Type => Kind::Type,
+                    Source::Const { type_reference } => {
+                        Kind::Const(self.type_identity_for_private_contract(signature.symbol, type_reference)?)
+                    }
+                    Source::Value { type_reference } => {
+                        Kind::Value(self.type_identity_for_private_contract(signature.symbol, type_reference)?)
+                    }
+                    _ => {
+                        return Err(unavailable(
+                            "the requirement's complete static parameter contract",
+                        ));
+                    }
+                };
+                Ok(review_evidence::record::PackagePolicyTypeParameter {
+                    kind,
+                    bounds: review_evidence::record::PackageReviewDataProperties {
+                        multiplicity: parameter.bounds.multiplicity,
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let termination = if boundary.unconditional_termination {
+            PackagePolicyTermination::Terminates {
+                premises: Vec::new(),
+            }
+        } else {
+            PackagePolicyTermination::NoGuarantee
+        };
+        if !declarations.has_authored_reach(signature.symbol) {
+            return Err(unavailable(
+                "the boundary requirement's authored service ceiling",
+            ));
+        }
+        let declared_reach =
+            reviewed_services(declarations.services, &boundary.published_service_ceiling)?;
+        let synchronous_invocations =
+            crate::planning::package_review::callables::reviewed_invocations(
+                declarations.services,
+                declarations
+                    .accepted
+                    .module()
+                    .execution
+                    .callables
+                    .boundary_envelope(boundary.id)
+                    .ok_or_else(|| unavailable("the boundary requirement's invocation contract"))?,
+            )?;
+        let published_crash =
+            crate::planning::package_review::callables::published_source_crash_routes(
+                &boundary.crash_routes,
+                || {
+                    self.signature_crash_routes(
+                        source.state_signature_contracts(signature).iter(),
+                        crate::planning::package_review::contracts::ContractScope {
+                            owner: signature.symbol,
+                            subject: None,
+                            statics: source.state_signature_type_parameters(signature),
+                            parameters: source.state_signature_parameters(signature),
+                            result: None,
+                        },
+                    )
+                },
+            )?;
+        Ok(boundary_callable(BoundaryCallable {
+            identity: requirement,
+            spelling: signature.spelling,
+            lifetime_parameter_count,
+            type_parameters,
+            conformance_bounds: Vec::new(),
+            parameters,
+            return_type,
+            contracts,
+            reach: declared_reach,
+            installation: signature.service_reach_is_installation_bound,
+            synchronous_invocations,
+            may_suspend: declaration.source.published_may_suspend,
+            may_block: declaration.source.published_may_block,
+            termination,
+            published_crash,
+        }))
+    }
+}

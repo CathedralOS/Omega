@@ -75,12 +75,12 @@ pub(crate) fn normalize_service_reaches(
     program: &mut SymbolResolvedTrees,
     machine_ordinals: &[Option<usize>],
     machine_service_reaches: &[PendingAuthoredServiceReach],
-    signature_service_reaches: &[crate::resolution::lowering::lowerer::PendingSignatureServiceReach],
+    signature_service_reaches: &[crate::lowering::lowerer::PendingSignatureServiceReach],
     seeded: bool,
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
-    first_storage: crate::resolution::lowering::lowerer::StorageWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
+    first_storage: crate::lowering::lowerer::StorageWatermarks,
 ) -> Result<(), Diagnostic> {
-    use crate::resolution::lowering::lowerer::PendingSignatureLocation;
+    use crate::lowering::lowerer::PendingSignatureLocation;
 
     let has_new_traits = program.traits.len() > first_roots.traits;
     let has_new_invokes = program
@@ -324,7 +324,7 @@ fn validate_signature_service_reaches(
     program: &SymbolResolvedTrees,
     services: &ServiceReachTable,
     signature: &StateSignature,
-    owner: &crate::resolution::lowering::lowerer::PendingSignatureOwner,
+    owner: &crate::lowering::lowerer::PendingSignatureOwner,
     reaches: &PendingAuthoredServiceReach,
 ) -> Result<(), Diagnostic> {
     let PendingAuthoredServiceReach::Authored { authored, .. } = reaches;
@@ -341,15 +341,15 @@ fn validate_signature_service_reaches(
     Ok(())
 }
 
-struct SignatureOwnerDisplay<'a>(&'a crate::resolution::lowering::lowerer::PendingSignatureOwner);
+struct SignatureOwnerDisplay<'a>(&'a crate::lowering::lowerer::PendingSignatureOwner);
 
 impl fmt::Display for SignatureOwnerDisplay<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            crate::resolution::lowering::lowerer::PendingSignatureOwner::Trait(name) => {
+            crate::lowering::lowerer::PendingSignatureOwner::Trait(name) => {
                 write!(formatter, "trait `{name}`")
             }
-            crate::resolution::lowering::lowerer::PendingSignatureOwner::Requirement(name) => {
+            crate::lowering::lowerer::PendingSignatureOwner::Requirement(name) => {
                 write!(formatter, "machine-parameter requirement `{name}`")
             }
         }
@@ -491,7 +491,7 @@ fn bind_invocation_applications(
     program: &mut SymbolResolvedTrees,
     services: &mut ServiceReachTable,
     parameter_spans: &[arena::HandleSpan<TypeParameter>],
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
     first_runtime_callable: usize,
 ) -> Result<(), Diagnostic> {
     use crate::source_resolved::signature::InvocationReference;
@@ -591,7 +591,7 @@ fn bind_invocation_applications(
 
 fn machine_parameter_spans(
     program: &SymbolResolvedTrees,
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
     first_runtime_callable: usize,
 ) -> Vec<arena::HandleSpan<TypeParameter>> {
     let mut roots = program
@@ -686,7 +686,7 @@ fn service_for_name(
 
 #[cfg(test)]
 mod tests {
-    use crate::resolution::resolve;
+    use crate::resolver::resolve_complete as resolve;
     use crate::source_resolved::trait_definition::ConformanceRowSource;
 
     #[test]
@@ -704,7 +704,7 @@ mod tests {
                 machine read() -> u64 reaches Input { 3u64 }
             }
         "#;
-        let trees = resolve(crate::resolution::tests::source_request(text)).unwrap();
+        let trees = resolve(crate::tests::source_request(text)).unwrap();
         let driver = trees.conformances.iter().next().unwrap();
         assert_eq!(driver.rows.len(), 2);
         for (requirement, source, service) in [
@@ -771,7 +771,7 @@ mod tests {
             ),
         ];
         for (label, text, expected_form) in cases {
-            let errors = resolve(crate::resolution::tests::source_request(text))
+            let errors = resolve(crate::tests::source_request(text))
                 .expect_err(&format!("{label} must reject bare Sensor"));
             assert!(
                 errors.iter().any(|error| {

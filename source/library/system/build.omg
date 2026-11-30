@@ -1,5 +1,6 @@
 use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 use clock.omg;
 use console.omg;
@@ -19,6 +20,7 @@ use posix_filesystem_adapter.omg;
 use posix_filesystem_host.omg;
 use process_exit.omg;
 use time_host.omg;
+use uefi_x86_64_handoff.omg as uefi_handoff;
 use windows_console_host.omg;
 use windows_filesystem_host.omg;
 use windows_gui_host.omg;
@@ -40,6 +42,8 @@ use targets/macos_arm64/filesystem_impl.omg as macos_arm64_filesystem_impl;
 use targets/macos_arm64/posix_filesystem_impl.omg as macos_arm64_posix_filesystem_impl;
 use targets/macos_arm64/time_host_impl.omg as macos_arm64_time_read;
 
+use targets/uefi_x86_64/tables.omg as uefi_tables;
+
 use targets/windows_arm64/console_impl.omg as windows_arm64_console_impl;
 
 use targets/windows_x86_64/clock_impl.omg as windows_x86_64_wait;
@@ -59,7 +63,7 @@ use targets/windows_x86_64/windows_filesystem_reparse_native.omg as windows_file
 use targets/windows_x86_64/windows_filesystem_transfer_native.omg as windows_filesystem_transfer;
 use targets/windows_x86_64/windows_gui_impl.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "system" };
     configure_clock(builder);
     configure_filesystem_providers(builder);
@@ -71,6 +75,7 @@ machine build(builder: @mutable BuildPlan) {
     configure_posix_filesystem_darwin(builder);
     configure_console(builder);
     configure_process_exit(builder);
+    configure_uefi_boot_services(builder);
     configure_windows_gui(builder);
     configure_macos_gui(builder);
     // Bind the complete ObjectiveC family once. String extents stay static.
@@ -688,7 +693,7 @@ machine configure_posix_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 260 });
     Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchown>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 93 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::openat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::openat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 56 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::read>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 63 });
@@ -698,54 +703,47 @@ machine configure_posix_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 67 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::pwrite64>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 68 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::close>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::close>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 57 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::lseek>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::lseek>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 62 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::mkdirat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::mkdirat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 34 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::unlinkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::unlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 35 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchmodat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchmodat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 53 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchmod>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchmod>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 52 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::renameat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::renameat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 38 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::linkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::linkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 37 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::symlinkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::symlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 36 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::readlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 78 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::getdents64>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 61 });
-    // The shared raw schema lends 144 bytes, which also contains ARM64's
-    // 128-byte stat record. Keep that complete schema bound on both targets;
-    // the ARM64 provider below lends its own exact 128-byte output window.
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::newfstatat>(builder, linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 79 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fstat>(builder, linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 80 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64Metadata::newfstatat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 79 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64Metadata::fstat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 80 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::ftruncate>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::ftruncate>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 46 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::utimensat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::utimensat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 88 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fsync>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fsync>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 82 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fdatasync>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fdatasync>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 83 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::dup>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::dup>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 23 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::flock>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::flock>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 32 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchownat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchownat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 54 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchown>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchown>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 55 });
 }
 
@@ -1159,4 +1157,30 @@ machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_arm64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
+}
+
+// Bind the four UEFI x86-64 Boot Services table slots through their exact
+// reflected formals and `EfiBootServicesFields` members. `UefiBootServicesCalling`
+// marks `this` dispatch-only so firmware receives only the remaining arguments.
+machine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan) {
+    let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);
+    let free_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pages::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pages),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pages>(builder, uefi_x86_64, free_pages);
+    let get_memory_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::get_memory_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
+        field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
+    };
+    Build::bind_native::<|uefi_handoff|::UefiBootServices::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
 }

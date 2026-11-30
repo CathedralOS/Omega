@@ -1,0 +1,274 @@
+use terminal_psi::{
+    Operation, StructuralAccess, StructuralArgument, StructuralPathSegment, StructuralTypeShape,
+};
+
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::TerminalScalarValue;
+use crate::engine::custody::resolve_structural_path_type;
+use crate::engine::execution::TerminalExecution;
+
+impl TerminalExecution<'_> {
+    pub(crate) fn select_operation_projections<'op>(
+        &self,
+        operation: &'op Operation,
+    ) -> Result<std::borrow::Cow<'op, Operation>, TerminalInterpretError> {
+        use std::borrow::Cow;
+        let projections = operation.kind.structural_projections();
+        let count = projections.len();
+        let mut selected = None;
+        // Only a runtime index needs writable paths. Borrow those paths from
+        // one copy and keep the declared paths for nested index type lookup.
+        let mut paths = std::cell::LazyCell::new(|| {
+            let paths = selected
+                .insert(operation.clone())
+                .kind
+                .structural_projection_paths_mut();
+            (paths.len() == count).then_some(paths)
+        });
+        let mut cases = Ok(());
+        for (operand, projection) in projections.into_iter().enumerate() {
+            let mut indexed_root = None;
+            for (position, segment) in projection.path.iter().enumerate() {
+                match segment {
+                    StructuralPathSegment::RuntimeIndex { index, .. } => {
+                        let root_type = match indexed_root {
+                            Some(ty) => ty,
+                            None => {
+                                *indexed_root.insert(self.live_structural_type(projection.root)?)
+                            }
+                        };
+                        let path = &mut paths.as_mut().ok_or_else(malformed)?[operand];
+                        let element = self.select_runtime_index(
+                            projection.root,
+                            root_type,
+                            *index,
+                            &projection.path[..position],
+                            &path[..position],
+                        )?;
+                        path[position] = StructuralPathSegment::FixedIndex(element);
+                    }
+                    StructuralPathSegment::Case(case) => {
+                        // Preserve index-error precedence across all operands.
+                        cases = cases.and_then(|()| {
+                            let prefix = if indexed_root.is_some() {
+                                &paths.as_ref().ok_or_else(malformed)?[operand][..position]
+                            } else {
+                                &projection.path[..position]
+                            };
+                            self.validate_operation_case(projection.root, prefix, *case)
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cases?;
+        drop(paths);
+        Ok(match selected {
+            Some(selected) => Cow::Owned(selected),
+            None => Cow::Borrowed(operation),
+        })
+    }
+
+    pub(crate) fn select_runtime_projection(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+        root_type: semantic_vocabulary::StructuralTypeId,
+        declared_path: &[StructuralPathSegment],
+        path: &mut [StructuralPathSegment],
+    ) -> Result<(), TerminalInterpretError> {
+        for position in 0..path.len() {
+            let Some((index, _)) = path[position].runtime_index() else {
+                continue;
+            };
+            let element = self.select_runtime_index(
+                root,
+                root_type,
+                index,
+                &declared_path[..position],
+                &path[..position],
+            )?;
+            path[position] = StructuralPathSegment::FixedIndex(element);
+        }
+        Ok(())
+    }
+
+    fn select_runtime_index(
+        &self,
+        root: semantic_vocabulary::PlaceId,
+        root_type: semantic_vocabulary::StructuralTypeId,
+        index: semantic_vocabulary::ValueId,
+        declared_prefix: &[StructuralPathSegment],
+        selected_prefix: &[StructuralPathSegment],
+    ) -> Result<u64, TerminalInterpretError> {
+        let TerminalScalarValue::Integer { value, .. } = self.scalar_value(index)? else {
+            return Err(malformed());
+        };
+        let array =
+            resolve_structural_path_type(&self.structural_types(), root_type, declared_prefix)?;
+        let length = match self.structural_declaration(array)?.shape {
+            StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(length),
+                ..
+            } => length,
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedView {
+                capacity,
+                ..
+            }) => capacity,
+            StructuralTypeShape::ElementView { .. } => {
+                let source = StructuralArgument {
+                    place: root,
+                    path: selected_prefix.to_vec(),
+                    access: StructuralAccess::SharedBorrow,
+                };
+                let selected = self.resolve_live_projection(root, &source.path, source.access)?;
+                u64::try_from(self.element_view_argument(&source, &selected)?.len())
+                    .map_err(|_| malformed())?
+            }
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
+            ) => {
+                let source = StructuralArgument {
+                    place: root,
+                    path: selected_prefix.to_vec(),
+                    access: StructuralAccess::SharedBorrow,
+                };
+                let selected = self.resolve_live_projection(root, &source.path, source.access)?;
+                let binding = self.byte_descriptor_binding(&source, &selected)?;
+                self.byte_descriptor_length(&binding, &selected)?
+            }
+            _ => return Err(malformed()),
+        };
+        terminal_semantics::runtime_index_selects(value, length).ok_or(malformed())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
+    use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, ObligationId, OperationId, PlaceId,
+        StructuralCaseId, StructuralTypeId, ValueId,
+    };
+    use terminal_psi::{
+        ArrayExtent, OperationKind, OperationResult, StructuralCaseDeclaration,
+        StructuralMultiplicity, StructuralTypeDeclaration,
+    };
+
+    #[test]
+    fn indexed_case_guards_follow_the_selected_element() {
+        let array = StructuralTypeId::new(1).unwrap();
+        let element = StructuralTypeId::new(2).unwrap();
+        let case = |id| StructuralCaseId::new(id).unwrap();
+        let mut program = crate::engine::calls::frames::tests::empty_program();
+        let types = &mut std::sync::Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut()
+            .types
+            .structural_types;
+        for (id, shape) in [
+            (
+                array,
+                StructuralTypeShape::FixedArray {
+                    element,
+                    length: ArrayExtent::Literal(2),
+                },
+            ),
+            (
+                element,
+                StructuralTypeShape::Sum {
+                    cases: [1, 2]
+                        .map(|id| StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            identity: Default::default(),
+                            id: case(id),
+                            fields: vec![],
+                        })
+                        .to_vec(),
+                },
+            ),
+        ] {
+            types.push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+                requires: vec![],
+            });
+        }
+        let mut execution =
+            TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+                .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let root = TerminalStructuralValue::minted(42, array, vec![]);
+        for index in 0..2 {
+            execution
+                .structural_cases
+                .insert(
+                    StructuralRuntimePlace {
+                        opaque_identity: root.opaque_identity,
+                        path: vec![StructuralPathSegment::FixedIndex(index)],
+                    },
+                    StructuralCaseContents {
+                        structural_type: element,
+                        case: case(index + 1),
+                    },
+                )
+                .unwrap();
+        }
+        execution.structural_values.insert(place, root).unwrap();
+        let index = ValueId::new(1).unwrap();
+        let operation = |segment| {
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::EstablishStructuralArray {
+                    elements: vec![
+                        StructuralArgument::whole(place, StructuralAccess::SharedBorrow),
+                        StructuralArgument {
+                            place,
+                            access: StructuralAccess::SharedBorrow,
+                            path: vec![segment, StructuralPathSegment::Case(case(2))],
+                        },
+                    ],
+                },
+            )
+        };
+        let fixed = operation(StructuralPathSegment::FixedIndex(1));
+        assert!(matches!(
+            execution.select_operation_projections(&fixed).unwrap(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let indexed = operation(StructuralPathSegment::RuntimeIndex {
+            index,
+            obligation: ObligationId::new(1).unwrap(),
+        });
+        for (value, accepted) in [(1, true), (0, false), (2, false)] {
+            execution
+                .values
+                .insert(
+                    index,
+                    TerminalScalarValue::Integer {
+                        scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                        value: IntegerValue::Unsigned(value),
+                    },
+                )
+                .unwrap();
+            let result = execution.select_operation_projections(&indexed);
+            if accepted {
+                assert_eq!(result.unwrap().as_ref(), &fixed);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+}

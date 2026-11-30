@@ -417,11 +417,8 @@ pub(super) fn bind_reflected_requirement_paths(
             Err(_) => continue,
         };
         let coordinates = path.member_symbols;
-        let mut owners = crate::resolution::names::qualified_declaration_owners(
-            &program.symbols,
-            members,
-            path.head_symbol,
-        );
+        let mut owners =
+            crate::names::qualified_declaration_owners(&program.symbols, members, path.head_symbol);
         owners.push(selected);
         if owners.len() != coordinates.count() as usize {
             return Err(diagnostics::Diagnostic::error(

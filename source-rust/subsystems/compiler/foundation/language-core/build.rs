@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "process_exit_native",
         "program_image",
         "reply",
+        "uefi_handoff_termination",
         "unsafe",
     ] {
         let filename = format!("{declaration_file}.omg");

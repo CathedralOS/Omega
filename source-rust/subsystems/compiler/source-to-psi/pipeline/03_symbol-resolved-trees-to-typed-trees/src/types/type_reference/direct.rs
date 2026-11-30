@@ -102,6 +102,7 @@ fn integer_family_width(
         "the width of `{letter}<{name}>` is a runtime value: `{name}` is not a constant or a \
          `const` parameter in scope here, and an integer width is known before the program runs"
     ))
+    .with_refusal_kind(diagnostics::TypingRefusalKind::NonStaticIntegerWidth)
     .with_source_span(generic.base_name.source_span()))
 }
 

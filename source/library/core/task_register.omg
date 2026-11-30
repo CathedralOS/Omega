@@ -43,6 +43,7 @@ boundary machine activate_task_register<const Entries: u64>(
     gdt: @mutable [u64; Entries], task_state: @[u8; 104], selector: u16,
     scratch: @mutable [u8; 10]
 ) -> u8
-reaches |assembly|::MachineControl;
+reaches |assembly|::MachineControl
+crashes none;
 
-boundary machine read_task_register() -> u16 reaches |assembly|::MachineControl;
+boundary machine read_task_register() -> u16 reaches |assembly|::MachineControl crashes none;

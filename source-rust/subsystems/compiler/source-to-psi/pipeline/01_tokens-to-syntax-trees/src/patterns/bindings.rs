@@ -227,6 +227,7 @@ fn rewrite_expression(
         ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
             receiver: rewrite_expression(syntax_trees, member.receiver, fields, captures),
             access_source_span: member.access_source_span,
+            qualifier: member.qualifier,
             member: member.member,
             position: member.position,
             case_variant: member.case_variant,
@@ -249,6 +250,7 @@ fn rewrite_expression(
                         ExpressionNode::Member(TableMemberExpression {
                             receiver: subject,
                             access_source_span: Default::default(),
+                            qualifier: None,
                             member,
                             position: bound.position,
                             case_variant: bound.case_variant.clone(),
@@ -286,6 +288,7 @@ fn rewrite_expression(
             let struct_fields = source_fields
                 .iter()
                 .map(|field| TableStructLiteralField {
+                    qualifier: field.qualifier.clone(),
                     name: field.name.clone(),
                     value: rewrite_expression(syntax_trees, field.value, fields, captures),
                 })

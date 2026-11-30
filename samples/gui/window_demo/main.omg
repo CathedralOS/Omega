@@ -1,9 +1,9 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
-use {system}/clock.omg;
 use {system}/console.omg;
 use {system}/macos_gui.omg;
 use {system}/macos_image.omg;
+use {system}/targets/windows_x86_64/windows_gui_impl.omg;
 use {system}/windows_gui_host.omg;
 // Render 60 frames of a 64x64 diagonal color wash in a native 256x256
 // window, paced at 25 ms with an event pump between frames.
@@ -13,6 +13,9 @@ use {system}/windows_gui_host.omg;
 // Expected output contains: PASS: 60 frames blitted (exit 0)
 // Both targets select stateless implementations; the application owns every
 // native handle and the Windows message buffer throughout the render loop.
+public boundary trait Clock {
+    machine sleep(milliseconds: u32) reaches ClockObservation + ExecutionDelay invokes |macos_gui|::DarwinClock crashes none;
+}
 public boundary trait Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
     requires title[10] == 0
@@ -23,7 +26,7 @@ public boundary trait Gui {
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::AppKit invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        invokes |macos_gui|::AppKit invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine window_destroy(window: |macos_gui|::Window, device: u64) -> bool
         reaches
             GlobalInputObservation + NativeCodeExecution + WindowManagement +
@@ -32,28 +35,28 @@ public boundary trait Gui {
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine pump_message(window_state: @mutable |macos_gui|::Window, message: @mutable |windows_gui_host|::WindowsMessage, close_requested: @mutable bool) -> u32 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
         reaches
             GlobalInputObservation + NativeCodeExecution + WindowManagement +
@@ -62,7 +65,7 @@ public boundary trait Gui {
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects crashes none;
+        invokes |macos_gui|::CoreGraphics invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects crashes none;
 }
 // FULLY EXACT -- no overflow domain anywhere. The two loop counters carry
 // ranges and their increments are GUARD-PROVEN (the dominating-guard keystone:
@@ -94,13 +97,13 @@ requires
     c: i32;
     px: i32;
 }
-machine Main::main(main: @mutable Main) reaches
+machine run_demo(main: @mutable Main) reaches
     NativeCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + |clock|::Clock + Gui {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui {
     // "#32770\0" -- the predefined dialog class. Unlike the STATIC control
     // class, this behaves like a draggable top-level app window in practice.
     main.cls[0] = 35;
@@ -135,22 +138,22 @@ machine Main::main(main: @mutable Main) reaches
     main.hdc = 0;
     let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
     main.hwnd = window.window;
-    transition main.hwnd > 0 { true -> dc(main, window), _ -> bad(main, window) }
+    transition main.hwnd > 0 { true -> block dc(main, window), _ -> bad(main, window) }
     machine dc(main: @mutable Main, window: |macos_gui|::Window) {
         main.hdc = Gui::get_dc(@window, main.hwnd);
         main.frame = 0;
-        transition main.hdc > 0 { true -> frame_loop(main, window), _ -> bad(main, window) }
+        transition main.hdc > 0 { true -> block frame_loop(main, window), _ -> bad(main, window) }
     }
     machine frame_loop(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.frame < 60 { true -> fill_init(main, window), _ -> finish(main, window) }
+        transition main.frame < 60 { true -> block fill_init(main, window), _ -> finish(main, window) }
     }
     // --- fill the framebuffer: one linear pass, an animated diagonal wash ---
     machine fill_init(main: @mutable Main, window: |macos_gui|::Window) {
         main.i = 0;
-        transition { _ -> fill_loop(main, window) }
+        transition { _ -> block fill_loop(main, window) }
     }
     machine fill_loop(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.i >= 0 && main.i < 4096 { true -> fill_cell(main, window), _ -> present(main, window) }
+        transition main.i >= 0 && main.i < 4096 { true -> block fill_cell(main, window), _ -> block present(main, window) }
     }
     machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) {
         // row + col + phase, folded through % 256: i/64 <= 64, i%64 <= 63,
@@ -162,52 +165,52 @@ machine Main::main(main: @mutable Main) reaches
         main.px = main.c * 0x00010000;
         main.px = main.px + (0xFF - main.c) * 256;
         main.px = main.px + 64;
-        transition main.i >= 0 && main.i < 4096 { true -> fill_put(main, window), _ -> bad(main, window) }
+        transition main.i >= 0 && main.i < 4096 { true -> block fill_put(main, window), _ -> bad(main, window) }
     }
     machine fill_put(main: @mutable Main, window: |macos_gui|::Window) {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
-        transition { _ -> fill_loop(main, window) }
+        transition { _ -> block fill_loop(main, window) }
     }
     // --- present: stretch the 64x64 buffer into the 256x256 client area ---
     machine present(main: @mutable Main, window: |macos_gui|::Window) {
         main.copied = Gui::blit(@window, main.hdc, 256, 256, 64, 64, main.pixels, main.info);
-        transition main.copied == 64 { true -> pace(main, window), _ -> bad(main, window) }
+        transition main.copied == 64 { true -> block pace(main, window), _ -> bad(main, window) }
     }
     machine pace(main: @mutable Main, window: |macos_gui|::Window) {
-        block |clock|::Clock::sleep(25);
-        transition { _ -> pump_init(main, window) }
+        Clock::sleep(25);
+        transition { _ -> block pump_init(main, window) }
     }
     // --- pump: drain queued messages so the titlebar responds (drag, X) ---
     machine pump_init(main: @mutable Main, window: |macos_gui|::Window) {
         main.pumped = 0;
-        transition { _ -> pump_loop(main, window) }
+        transition { _ -> block pump_loop(main, window) }
     }
     machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) {
         main.have = Gui::pump_message(@mutable window, @mutable main.message, @mutable main.close_requested);
-        transition main.have > 0 { true -> pump_handle(main, window), _ -> liveness(main, window) }
+        transition main.have > 0 { true -> block pump_handle(main, window), _ -> block liveness(main, window) }
     }
     machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.pumped < 16 { true -> pump_next(main, window), _ -> liveness(main, window) }
+        transition main.pumped < 16 { true -> block pump_next(main, window), _ -> block liveness(main, window) }
     }
     machine pump_next(main: @mutable Main, window: |macos_gui|::Window) {
         main.pumped = main.pumped + 1;
-        transition { _ -> pump_loop(main, window) }
+        transition { _ -> block pump_loop(main, window) }
     }
     // --- liveness: if the window is destroyed, stop blitting into it ---
     machine liveness(main: @mutable Main, window: |macos_gui|::Window) {
         main.alive = Gui::is_window(@window, main.hwnd);
-        transition main.alive > 0 && !main.close_requested { true -> next_frame(main, window), _ -> bad(main, window) }
+        transition main.alive > 0 && !main.close_requested { true -> block next_frame(main, window), _ -> bad(main, window) }
     }
     machine next_frame(main: @mutable Main, window: |macos_gui|::Window) {
         // re-guard so the increment's edge carries the frame bound (the
         // keystone reads the DIRECT incoming edge; frame_loop's guard is
         // several states upstream by now).
-        transition main.frame < 60 { true -> advance(main, window), _ -> finish(main, window) }
+        transition main.frame < 60 { true -> block advance(main, window), _ -> finish(main, window) }
     }
     machine advance(main: @mutable Main, window: |macos_gui|::Window) {
         main.frame = main.frame + 1;
-        transition { _ -> frame_loop(main, window) }
+        transition { _ -> block frame_loop(main, window) }
     }
     machine finish(main: @mutable Main, window: |macos_gui|::Window) {
         transition main.frame == 60 { true -> complete(main, window), _ -> bad(main, window) }
@@ -237,7 +240,7 @@ machine entry_start() reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + |clock|::Clock + Gui {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    block run_demo(@mutable entry_storage);
 }

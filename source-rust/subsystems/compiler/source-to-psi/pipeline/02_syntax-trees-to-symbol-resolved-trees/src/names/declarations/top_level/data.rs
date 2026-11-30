@@ -2,7 +2,7 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::top_level::{SignatureSymbolTables, next_child_of_kind};
+use crate::names::top_level::{SignatureSymbolTables, next_child_of_kind};
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::name::DiagnosticName;
@@ -11,12 +11,12 @@ use crate::source_resolved::types::GenericTypeReferenceStorage;
 use crate::source_resolved::types::TypeReference;
 use std::collections::HashMap;
 
-pub(in crate::resolution::names) fn assign_data_symbols(
+pub(in crate::names) fn assign_data_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
     let (_, trait_proposition_slots, trait_machine_identity_slots) =
-        crate::resolution::names::top_level::trait_parameter_tables(program);
+        crate::names::top_level::trait_parameter_tables(program);
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
@@ -54,7 +54,7 @@ pub(in crate::resolution::names) fn assign_data_symbols(
                     })
                     .map_or(SymbolHandle::invalid(), |parameter| parameter.symbol);
             }
-            crate::resolution::names::top_level::assign_conformance_bound_symbols(
+            crate::names::top_level::assign_conformance_bound_symbols(
                 symbols,
                 child_type_references,
                 type_constraints,
@@ -81,7 +81,7 @@ pub(in crate::resolution::names) fn assign_data_symbols(
                 };
                 let resolved = match kind {
                     TypeParameterKind::Proof { mut contract } => {
-                        crate::resolution::names::top_level::assign_callable_signature_symbols(
+                        crate::names::top_level::assign_callable_signature_symbols(
                             &mut tables,
                             &mut contract,
                             parameter_symbol,

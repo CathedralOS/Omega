@@ -3,11 +3,11 @@ use crate::source_symbols::SymbolTable;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::top_level::next_child_of_kind;
-use crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
+use crate::names::top_level::next_child_of_kind;
+use crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
 use crate::source_resolved::data::TypeParameterKind;
 
-pub(in crate::resolution::names) fn assign_root_operator_symbols(
+pub(in crate::names) fn assign_root_operator_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
@@ -28,7 +28,7 @@ pub(in crate::resolution::names) fn assign_root_operator_symbols(
     });
 }
 
-pub(in crate::resolution::names) fn assign_operator_symbols(
+pub(in crate::names) fn assign_operator_symbols(
     symbols: &SymbolTable,
     siblings: &mut impl Iterator<Item = SymbolHandle>,
     data_type_parameters: &mut Arena<crate::source_resolved::data::TypeParameter>,

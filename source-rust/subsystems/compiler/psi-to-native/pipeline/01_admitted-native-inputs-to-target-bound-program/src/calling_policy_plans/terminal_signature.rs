@@ -66,6 +66,8 @@ impl CanonicalCallingSignature {
             geometry,
             callbacks,
         } = self.policy;
+        let callback_context_closed =
+            !callbacks.binders.is_empty() || !callbacks.demands.is_empty();
         let mut application = BoundaryCallingApplication {
             abi: self.abi,
             calling_owner_application: owner,
@@ -98,7 +100,7 @@ impl CanonicalCallingSignature {
                 })
                 .collect(),
             callback_context: callbacks,
-            callback_context_closed: false,
+            callback_context_closed,
         };
         application.commitment = application.recomputed_commitment()?;
         application.report_fingerprint = callback_nominal_report_fingerprint(
@@ -186,7 +188,8 @@ impl CanonicalCallingSignature {
         // External completion must retain the exact declared logical result,
         // even when that result has no physical calling slot.
         for binding in module
-            .interfaces.calling_signatures
+            .interfaces
+            .calling_signatures
             .iter()
             .filter(|binding| binding.application.as_ref() == Ok(&declaration))
         {
@@ -246,7 +249,8 @@ impl CanonicalCallingSignature {
             .into_iter()
             .map(|occurrence| {
                 let selection = module
-                    .types.opaque_representations
+                    .types
+                    .opaque_representations
                     .get(occurrence.selection_ordinal)
                     .ok_or("boundary opaque occurrence lost its exact canonical selection")?;
                 Ok(CanonicalOpaqueUse {

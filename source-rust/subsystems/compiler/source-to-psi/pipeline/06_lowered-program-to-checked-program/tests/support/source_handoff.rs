@@ -19,6 +19,7 @@
 #[path = "../../../../../../../../tests/support/frontend.rs"]
 mod frontend;
 
+use prepared_source::PreparedTypedTrees;
 use semantic_vocabulary::{MachineId, OperationId, PackageKeyIdentity, ValueId};
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_state::TypedTrees;
@@ -30,7 +31,7 @@ use source_compiler::test_support::checking::{
     judge_compilation_with_policy,
 };
 use source_compiler::test_support::lowering::{self, Elaboration};
-use source_compiler::test_support::preparation::{self, PreparedTypedTrees};
+use source_compiler::test_support::preparation;
 use source_compiler::test_support::{
     SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
     typing,
@@ -145,10 +146,12 @@ impl Program {
         }
         let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
         request.sources = Some(std::sync::Arc::new(sources));
-        let resolved = resolution::resolve(request).map_err(|refusal| EarlierRefusal {
-            stage: "resolution",
-            message: format!("{refusal:?}"),
-            at: String::new(),
+        let resolved = resolution::test_support::resolve_complete(request).map_err(|refusal| {
+            EarlierRefusal {
+                stage: "resolution",
+                message: format!("{refusal:?}"),
+                at: String::new(),
+            }
         })?;
         let typed = typing::lower_symbol_resolved_trees(&resolved).map_err(|diagnostic| {
             EarlierRefusal {

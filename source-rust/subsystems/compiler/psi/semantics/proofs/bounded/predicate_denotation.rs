@@ -199,10 +199,12 @@ fn substitute_value_equalities(
     equalities: &value_equalities::ValueEqualities<'_>,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let substituted = equalities.proposition(goal, budget, 0)?;
-    context
-        .validate(&substituted)
-        .map_err(PredicateDenotationError::Malformed)?;
+    let (substituted, changed) = equalities.proposition_with_changed(goal, budget, 0)?;
+    if changed {
+        context
+            .validate(&substituted)
+            .map_err(PredicateDenotationError::Malformed)?;
+    }
     budget.proposition(&substituted, 0)?;
     Ok(substituted)
 }
@@ -260,15 +262,19 @@ fn transport_denotation(
     equalities: &value_equalities::ValueEqualities<'_>,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let transported = equalities.proposition(proposition, budget, 0)?;
-    context
-        .validate(&transported)
-        .map_err(PredicateDenotationError::Malformed)?;
+    let (transported, changed) = equalities.proposition_with_changed(proposition, budget, 0)?;
+    if changed {
+        context
+            .validate(&transported)
+            .map_err(PredicateDenotationError::Malformed)?;
+    }
     let normalized = normalize(&transported, budget, 0)?;
     budget.proposition(&normalized, 0)?;
-    context
-        .validate(&normalized)
-        .map_err(PredicateDenotationError::Malformed)?;
+    if normalized != transported {
+        context
+            .validate(&normalized)
+            .map_err(PredicateDenotationError::Malformed)?;
+    }
     Ok(normalized)
 }
 

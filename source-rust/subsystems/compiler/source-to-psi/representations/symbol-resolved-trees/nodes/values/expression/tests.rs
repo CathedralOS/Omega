@@ -230,11 +230,15 @@ fn expression_table_copies_table_payloads_without_tree_roundtrip() {
     }));
     let fields = source.insert_struct_fields([
         TableStructLiteralField {
+            qualifier: None,
+            qualifier_symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("name"),
             field_symbol: SymbolHandle::from_arena_index(6),
             value: hall,
         },
         TableStructLiteralField {
+            qualifier: None,
+            qualifier_symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("open"),
             field_symbol: SymbolHandle::from_arena_index(7),
             value: open,
@@ -657,16 +661,22 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
     }));
     let fields = table.insert_struct_fields([
         TableStructLiteralField {
+            qualifier: None,
+            qualifier_symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("name"),
             field_symbol: SymbolHandle::from_arena_index(8),
             value: hall,
         },
         TableStructLiteralField {
+            qualifier: None,
+            qualifier_symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("proof"),
             field_symbol: SymbolHandle::from_arena_index(9),
             value: proof,
         },
         TableStructLiteralField {
+            qualifier: None,
+            qualifier_symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("size"),
             field_symbol: SymbolHandle::from_arena_index(10),
             value: cell,
@@ -687,6 +697,8 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
     let count = table.insert(ExpressionNode::Member(TableMemberExpression {
         receiver: counter,
         member_symbol: count_symbol,
+        qualifier: None,
+        qualifier_symbol: SymbolHandle::invalid(),
         member: DiagnosticName::generated("count"),
         position: None,
         case_variant: Some(DiagnosticName::generated("Full")),
@@ -791,7 +803,7 @@ expression #43 = Integer(IntegerLiteral { text: "3", landing: None }) at 0:0..0 
 expression #44 = Indexed(TableIndexedExpression { collection: #42, index: #43 }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #45 = StructLiteral(TableStructLiteral { zero_omitted_fields: false, application_type: #0@0, type_name: "Room", type_symbol: #11, case_name: Some("Open"), case_symbol: Some(#12), fields: #4+3 }) at 7:60..65 exposure None partition None occurrences #0@0+0
 expression #46 = Name(TableNamePath { members: #14+1, member_symbols: #0@0+0, head_symbol: #0@0, symbol: #0@0, static_application: #0@0, reserved_result_of: #0@0 }) at 0:0..0 exposure None partition None occurrences #0@0+0
-expression #47 = Member(TableMemberExpression { receiver: #46, member_symbol: #4, member: "count", position: None, case_variant: Some("Full") }) at 0:0..0 exposure None partition None occurrences #0@0+0
+expression #47 = Member(TableMemberExpression { receiver: #46, member_symbol: #4, qualifier: None, qualifier_symbol: #0@0, member: "count", position: None, case_variant: Some("Full") }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #48 = Borrow(TableBorrowExpression { target: #47, access: Mutable }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #49 = Name(TableNamePath { members: #15+1, member_symbols: #8+1, head_symbol: #4, symbol: #4, static_application: #0@0, reserved_result_of: #0@0 }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #50 = Atomic(TableAtomicExpression { value: #48, result: #49, ordering: Load(GlobalOrder), result_custody: Scalar }) at 0:0..0 exposure None partition None occurrences #0@0+0
@@ -819,9 +831,9 @@ member symbol #5 = #3
 member symbol #6 = #3
 member symbol #7 = #3
 member symbol #8 = #4
-field #4 = TableStructLiteralField { name: "name", field_symbol: #8, value: #38 }
-field #5 = TableStructLiteralField { name: "proof", field_symbol: #9, value: #41 }
-field #6 = TableStructLiteralField { name: "size", field_symbol: #10, value: #44 }
+field #4 = TableStructLiteralField { qualifier: None, qualifier_symbol: #0@0, name: "name", field_symbol: #8, value: #38 }
+field #5 = TableStructLiteralField { qualifier: None, qualifier_symbol: #0@0, name: "proof", field_symbol: #9, value: #41 }
+field #6 = TableStructLiteralField { qualifier: None, qualifier_symbol: #0@0, name: "size", field_symbol: #10, value: #44 }
 arm #4 = TableMatchArm { patterns: #3+1, guard: #0@0, value: #45, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 70, end: 75 } } }
 arm #5 = TableMatchArm { patterns: #4+1, guard: #0@0, value: #52, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 80, end: 85 } } }
 arm #6 = TableMatchArm { patterns: #0@0+0, guard: #0@0, value: #53, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 90, end: 95 } } }

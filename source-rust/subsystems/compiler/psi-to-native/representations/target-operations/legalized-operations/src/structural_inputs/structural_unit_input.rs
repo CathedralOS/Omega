@@ -1,0 +1,92 @@
+use crate::structural_inputs::structural_reference_input::{parameter_shape, stored_value_shape};
+use calling_conventions::{CallPlan, IndirectPointerLocation, ValueLocation, ValuePlacement};
+use terminal_psi::StructuralAccess;
+
+#[derive(Clone, Copy)]
+pub struct Parameter<'a> {
+    pub semantic: &'a terminal_psi::StructuralParameterDeclaration,
+    pub target: &'a target_vocabulary::TargetStructuralParameter,
+}
+
+pub fn parameter_views(contract: &crate::LegalizedStructuralContract) -> Vec<Parameter<'_>> {
+    contract
+        .parameters
+        .iter()
+        .map(|parameter| Parameter {
+            semantic: &parameter.semantic,
+            target: &parameter.target,
+        })
+        .collect()
+}
+
+pub fn accepts_graph(
+    call_plan: &CallPlan,
+    parameters: &[Parameter<'_>],
+    structural_types: &crate::native_geometry::NativeGeometry<'_>,
+) -> bool {
+    let Some(scalar_count) = call_plan.parameters.len().checked_sub(parameters.len()) else {
+        return false;
+    };
+    let mut shapes = call_plan.parameters[..scalar_count]
+        .iter()
+        .map(|placement| placement.shape)
+        .collect::<Vec<_>>();
+    for (position, parameter) in parameters.iter().enumerate() {
+        let semantic = parameter.semantic;
+        let Some(shape) = (if semantic.access == StructuralAccess::Owned {
+            stored_value_shape(semantic.structural_type, structural_types)
+        } else {
+            parameter_shape(semantic, structural_types)
+        }) else {
+            return false;
+        };
+        if semantic.position as usize != position
+            || parameters[..position]
+                .iter()
+                .any(|previous| previous.semantic.place == semantic.place)
+            || parameter.target.place != semantic.place
+            || parameter.target.structural_type != semantic.structural_type
+            || parameter.target.access != semantic.access
+            || parameter.target.multiplicity != semantic.multiplicity
+            || parameter.target.projected_qualifications != semantic.projected_qualifications
+            || parameter.target.shape != shape
+            || parameter.target.placement != call_plan.parameters[scalar_count + position]
+        {
+            return false;
+        }
+        shapes.push(shape);
+    }
+    calling_conventions::evaluate_call_plan(
+        call_plan.policy,
+        &calling_conventions::CallSignature {
+            parameters: shapes,
+            result: call_plan.result.as_ref().map(|placement| placement.shape),
+        },
+    )
+    .is_ok_and(|expected| expected == *call_plan)
+}
+
+pub fn owned_indirect_pointer(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    placement: &ValuePlacement,
+) -> Option<IndirectPointerLocation> {
+    if parameter.access != StructuralAccess::Owned
+        || !placement.shape.class.is_integer()
+        || placement.shape.byte_size == 0
+    {
+        return None;
+    }
+    let [
+        ValueLocation::Indirect {
+            pointer,
+            copy_stack_byte_offset: Some(_),
+            byte_size,
+            alignment,
+        },
+    ] = placement.locations.as_slice()
+    else {
+        return None;
+    };
+    (*byte_size == placement.shape.byte_size && *alignment == placement.shape.alignment)
+        .then_some(*pointer)
+}

@@ -33,3 +33,8 @@ pub(crate) fn storage_use_root(
         StructuralStorageUse::Type(_) => None,
     }
 }
+
+pub(crate) mod owned_sequence_bounds;
+pub mod plain_affine;
+pub mod program_storage_entry;
+pub mod synchronization;

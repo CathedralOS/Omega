@@ -1,0 +1,666 @@
+//! Calling convention transport for `65..=4096`-bit multiword fixed integers:
+//! entry parameters, call argument marshaling, call result unmarshaling,
+//! function returns, and CFG edge block-parameter transfers.
+
+use super::{
+    ensure_wide_slot, is_wide_integer, limbs, scratch_u64_reg, slot_bytes, u64_closed_type,
+};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::aggregate_result_input::indirect_result;
+use crate::instruction_selection::selection::construction::scalar_graph::{
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
+    SelectedInstructionProvenance, ValueLocation, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin, call_arguments, cleanup_call, fixed_input_constraint, next_index, row,
+    value_provenance,
+};
+use calling_conventions::{IndirectPointerLocation, ValuePlacement};
+use legalized_operations::LegalizedScalarInstruction;
+use selected_instructions::{
+    FrameStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,
+    SelectedOutgoingArgumentSlot, SelectedTerminator,
+};
+use semantic_vocabulary::{ClosedIntegerType, ValueId};
+
+fn copy_words_straight_line(
+    builder: &mut Builder<'_>,
+    src_ptr: VirtualRegisterId,
+    dst_ptr: VirtualRegisterId,
+    limb_count: u32,
+    provenance: &SelectedInstructionProvenance,
+) -> Result<(), SelectedInstructionError> {
+    for i in 0..limb_count {
+        let offset = i * 8;
+        let tmp = scratch_u64_reg(builder, i)?;
+        builder.emit_load64(offset, src_ptr, tmp, provenance.clone())?;
+        builder.emit_store(offset, 8, dst_ptr, tmp, provenance.clone())?;
+    }
+    Ok(())
+}
+
+/// Capture all wide (`> 64`-bit) incoming scalar parameters into their
+/// `LocalStorageSlotId::WideScalar` homes at function entry.
+pub(crate) fn entry_parameters(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let invalid = SelectedInstructionError::custody;
+    for (index, parameter) in source.parameters.iter().enumerate() {
+        let Some(integer) = is_wide_integer(parameter.scalar_type) else {
+            continue;
+        };
+        if !builder.required_values.contains(&parameter.value) {
+            continue;
+        }
+        let expected_shape =
+            calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                .ok_or_else(invalid)?;
+        if parameter.placement.shape != expected_shape {
+            return Err(invalid());
+        }
+        let slot = ensure_wide_slot(builder, parameter.value, integer);
+        let prov = value_provenance(parameter.value);
+        let dst_ptr = scratch_u64_reg(builder, 0)?;
+        builder.emit_frame_address(FrameStorageSlotId::Local(slot), dst_ptr, prov.clone())?;
+        let n = limbs(integer);
+
+        match parameter.placement.locations.as_slice() {
+            [
+                ValueLocation::Stack {
+                    stack_byte_offset,
+                    value_byte_offset: 0,
+                    byte_size,
+                    ..
+                },
+            ] if *byte_size == expected_shape.byte_size => {
+                let src_ptr = scratch_u64_reg(builder, 1)?;
+                builder.emit_frame_address(
+                    FrameStorageSlotId::Incoming {
+                        parameter_index: index.try_into().map_err(|_| invalid())?,
+                        abi_stack_byte_offset: *stack_byte_offset,
+                    },
+                    src_ptr,
+                    prov.clone(),
+                )?;
+                copy_words_straight_line(builder, src_ptr, dst_ptr, n, &prov)?;
+            }
+            [
+                ValueLocation::Indirect {
+                    pointer, byte_size, ..
+                },
+            ] if *byte_size == expected_shape.byte_size => {
+                let src_ptr = match pointer {
+                    IndirectPointerLocation::Register(register) => {
+                        let fixed = fixed_input_constraint(
+                            source.machine,
+                            parameter.value,
+                            index,
+                            *register,
+                            &builder.constraints.fixed_inputs,
+                        )
+                        .ok_or_else(invalid)?;
+                        if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
+                            return Err(invalid());
+                        }
+                        let id = VirtualRegisterId(next_index(builder.registers.len())?);
+                        builder.registers.push(VirtualRegister {
+                            id,
+                            scalar_type: u64_closed_type()?.as_checking(),
+                            class: builder.class,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: parameter.value,
+                                parameter_index: index,
+                            },
+                            definition_site: Some(parameter.definition_site),
+                            entry_fixed_view: Some(fixed.fixed_view),
+                        });
+                        let retained = scratch_u64_reg(builder, 1)?;
+                        builder.emit_copy_i64(id, retained, prov.clone())?;
+                        retained
+                    }
+                    IndirectPointerLocation::Stack {
+                        stack_byte_offset, ..
+                    } => {
+                        let slot_addr = scratch_u64_reg(builder, 1)?;
+                        builder.emit_frame_address(
+                            FrameStorageSlotId::Incoming {
+                                parameter_index: index.try_into().map_err(|_| invalid())?,
+                                abi_stack_byte_offset: *stack_byte_offset,
+                            },
+                            slot_addr,
+                            prov.clone(),
+                        )?;
+                        let ptr = scratch_u64_reg(builder, 2)?;
+                        builder.emit_load64(0, slot_addr, ptr, prov.clone())?;
+                        ptr
+                    }
+                };
+                copy_words_straight_line(builder, src_ptr, dst_ptr, n, &prov)?;
+            }
+            locations
+                if !locations.is_empty()
+                    && locations.iter().all(|loc| {
+                        matches!(
+                            loc,
+                            ValueLocation::Register { .. } | ValueLocation::Stack { .. }
+                        )
+                    }) =>
+            {
+                let mut regs = Vec::new();
+                let mut stack_chunks = Vec::new();
+                for location in locations {
+                    match location {
+                        ValueLocation::Register {
+                            register,
+                            value_byte_offset,
+                            ..
+                        } => {
+                            let fixed = fixed_input_constraint(
+                                source.machine,
+                                parameter.value,
+                                index,
+                                *register,
+                                &builder.constraints.fixed_inputs,
+                            )
+                            .ok_or_else(invalid)?;
+                            if environment.fixed_register_view(*register) != Some(fixed.fixed_view)
+                            {
+                                return Err(invalid());
+                            }
+                            let id = VirtualRegisterId(next_index(builder.registers.len())?);
+                            builder.registers.push(VirtualRegister {
+                                id,
+                                scalar_type: u64_closed_type()?.as_checking(),
+                                class: builder.class,
+                                origin: VirtualRegisterOrigin::EntryParameter {
+                                    source_value: parameter.value,
+                                    parameter_index: index,
+                                },
+                                definition_site: Some(parameter.definition_site),
+                                entry_fixed_view: Some(fixed.fixed_view),
+                            });
+                            let retained = scratch_u64_reg(builder, *value_byte_offset)?;
+                            builder.emit_copy_i64(id, retained, prov.clone())?;
+                            regs.push((*value_byte_offset, retained));
+                        }
+                        ValueLocation::Stack {
+                            stack_byte_offset,
+                            value_byte_offset,
+                            byte_size,
+                            ..
+                        } => {
+                            stack_chunks.push((*stack_byte_offset, *value_byte_offset, *byte_size));
+                        }
+                        _ => return Err(invalid()),
+                    }
+                }
+                for (offset, reg) in regs {
+                    builder.emit_store(offset, 8, dst_ptr, reg, prov.clone())?;
+                }
+                for (stack_off, val_off, size) in stack_chunks {
+                    let src_ptr = scratch_u64_reg(builder, val_off + 100)?;
+                    builder.emit_frame_address(
+                        FrameStorageSlotId::Incoming {
+                            parameter_index: index.try_into().map_err(|_| invalid())?,
+                            abi_stack_byte_offset: stack_off,
+                        },
+                        src_ptr,
+                        prov.clone(),
+                    )?;
+                    let chunk_limbs = size / 8;
+                    for i in 0..chunk_limbs {
+                        let tmp = scratch_u64_reg(builder, i)?;
+                        builder.emit_load64(i * 8, src_ptr, tmp, prov.clone())?;
+                        builder.emit_store(val_off + i * 8, 8, dst_ptr, tmp, prov.clone())?;
+                    }
+                }
+            }
+            _ => return Err(invalid()),
+        }
+
+        builder
+            .wide_definitions
+            .push((parameter.value, slot, parameter.definition_site, integer));
+    }
+    Ok(())
+}
+
+/// Marshal a wide (`> 64`-bit) scalar argument for a call site.
+/// Returns the register operands (if any) to append to the call instruction's operand list.
+pub(crate) fn marshal_call_argument(
+    invocation_site: semantic_vocabulary::InvocationSite,
+    argument_index: usize,
+    value: ValueId,
+    placement: &ValuePlacement,
+    builder: &mut Builder<'_>,
+) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
+    let invalid = SelectedInstructionError::custody;
+    let (src_slot, integer) = builder.resolve_wide(value).ok_or_else(invalid)?;
+    let expected_bytes = slot_bytes(integer);
+    if placement.shape.byte_size != expected_bytes || placement.shape.alignment != 8 {
+        return Err(invalid());
+    }
+    let n = limbs(integer);
+    let prov = SelectedInstructionProvenance {
+        operations: invocation_site.operation().into_iter().collect(),
+        values: vec![value],
+        ..Default::default()
+    };
+    let src_ptr = scratch_u64_reg(builder, 0)?;
+    builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;
+
+    match placement.locations.as_slice() {
+        [
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset: 0,
+                byte_size,
+                alignment,
+            },
+        ] if *byte_size == expected_bytes => {
+            let out_slot = OutgoingArgumentSlotId {
+                role: OutgoingArgumentSlotRole::Argument,
+                invocation_site,
+                argument_index: argument_index.try_into().map_err(|_| invalid())?,
+            };
+            builder.transport.slots.push(SelectedOutgoingArgumentSlot {
+                id: out_slot,
+                byte_size: *byte_size,
+                alignment: *alignment,
+                abi_stack_byte_offset: *stack_byte_offset,
+            });
+            let dst_ptr = scratch_u64_reg(builder, 1)?;
+            builder.emit_frame_address(
+                FrameStorageSlotId::Outgoing(out_slot),
+                dst_ptr,
+                prov.clone(),
+            )?;
+            copy_words_straight_line(builder, src_ptr, dst_ptr, n, &prov)?;
+            Ok(Vec::new())
+        }
+        [
+            ValueLocation::Indirect {
+                pointer,
+                copy_stack_byte_offset,
+                byte_size,
+                alignment,
+            },
+        ] if *byte_size == expected_bytes => {
+            let arg_ptr = if let Some(copy_offset) = copy_stack_byte_offset {
+                let copy_slot = OutgoingArgumentSlotId {
+                    role: OutgoingArgumentSlotRole::ValueCopy,
+                    invocation_site,
+                    argument_index: argument_index.try_into().map_err(|_| invalid())?,
+                };
+                builder.transport.slots.push(SelectedOutgoingArgumentSlot {
+                    id: copy_slot,
+                    byte_size: *byte_size,
+                    alignment: *alignment,
+                    abi_stack_byte_offset: *copy_offset,
+                });
+                let dst_ptr = scratch_u64_reg(builder, 1)?;
+                builder.emit_frame_address(
+                    FrameStorageSlotId::Outgoing(copy_slot),
+                    dst_ptr,
+                    prov.clone(),
+                )?;
+                copy_words_straight_line(builder, src_ptr, dst_ptr, n, &prov)?;
+                dst_ptr
+            } else {
+                // Wide SSA slots are immutable, so passing the slot address directly is safe.
+                src_ptr
+            };
+            match pointer {
+                IndirectPointerLocation::Register(_) => Ok(vec![arg_ptr]),
+                IndirectPointerLocation::Stack {
+                    stack_byte_offset,
+                    alignment: ptr_align,
+                } => {
+                    let out_slot = OutgoingArgumentSlotId {
+                        role: OutgoingArgumentSlotRole::Argument,
+                        invocation_site,
+                        argument_index: argument_index.try_into().map_err(|_| invalid())?,
+                    };
+                    builder.transport.slots.push(SelectedOutgoingArgumentSlot {
+                        id: out_slot,
+                        byte_size: 8,
+                        alignment: *ptr_align,
+                        abi_stack_byte_offset: *stack_byte_offset,
+                    });
+                    let ptr_slot_addr = scratch_u64_reg(builder, 2)?;
+                    builder.emit_frame_address(
+                        FrameStorageSlotId::Outgoing(out_slot),
+                        ptr_slot_addr,
+                        prov.clone(),
+                    )?;
+                    builder.emit_store(0, 8, ptr_slot_addr, arg_ptr, prov)?;
+                    Ok(Vec::new())
+                }
+            }
+        }
+        locations
+            if !locations.is_empty()
+                && locations.iter().all(|loc| {
+                    matches!(
+                        loc,
+                        ValueLocation::Register { .. } | ValueLocation::Stack { .. }
+                    )
+                }) =>
+        {
+            let mut regs = Vec::new();
+            let mut stack_chunks: Vec<(u32, u32, u32, u16)> = Vec::new();
+            for (idx, location) in locations.iter().enumerate() {
+                match location {
+                    ValueLocation::Register {
+                        value_byte_offset, ..
+                    } => {
+                        let r = scratch_u64_reg(builder, idx as u32 + 1)?;
+                        builder.emit_load64(*value_byte_offset, src_ptr, r, prov.clone())?;
+                        regs.push(r);
+                    }
+                    ValueLocation::Stack {
+                        stack_byte_offset,
+                        value_byte_offset,
+                        byte_size,
+                        alignment,
+                    } => {
+                        stack_chunks.push((
+                            *stack_byte_offset,
+                            *value_byte_offset,
+                            *byte_size,
+                            *alignment,
+                        ));
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            if !stack_chunks.is_empty() {
+                let base_stack = stack_chunks
+                    .iter()
+                    .map(|(s, ..)| *s)
+                    .min()
+                    .ok_or_else(invalid)?;
+                let end_stack = stack_chunks
+                    .iter()
+                    .map(|(s, _, sz, _)| s.checked_add(*sz))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(invalid)?
+                    .into_iter()
+                    .max()
+                    .ok_or_else(invalid)?;
+                let max_align = stack_chunks
+                    .iter()
+                    .map(|(_, _, _, a)| *a)
+                    .max()
+                    .unwrap_or(8);
+                let out_slot = OutgoingArgumentSlotId {
+                    role: OutgoingArgumentSlotRole::Argument,
+                    invocation_site,
+                    argument_index: argument_index.try_into().map_err(|_| invalid())?,
+                };
+                builder.transport.slots.push(SelectedOutgoingArgumentSlot {
+                    id: out_slot,
+                    byte_size: end_stack - base_stack,
+                    alignment: max_align,
+                    abi_stack_byte_offset: base_stack,
+                });
+                let dst_ptr = scratch_u64_reg(builder, 100)?;
+                builder.emit_frame_address(
+                    FrameStorageSlotId::Outgoing(out_slot),
+                    dst_ptr,
+                    prov.clone(),
+                )?;
+                for (stack_off, val_off, size, _) in stack_chunks {
+                    let rel_stack = stack_off - base_stack;
+                    for i in 0..(size / 8) {
+                        let tmp = scratch_u64_reg(builder, i)?;
+                        builder.emit_load64(val_off + i * 8, src_ptr, tmp, prov.clone())?;
+                        builder.emit_store(rel_stack + i * 8, 8, dst_ptr, tmp, prov.clone())?;
+                    }
+                }
+            }
+            Ok(regs)
+        }
+        _ => Err(invalid()),
+    }
+}
+
+/// Emit a call whose result is a wide (`> 64`-bit) fixed integer.
+pub(crate) fn emit_wide_call(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    operation: &LegalizedScalarInstruction,
+    integer: ClosedIntegerType,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let LegalizedScalarInstructionKind::Call(call) = &operation.kind else {
+        return Err(invalid());
+    };
+    let result = operation.result.ok_or_else(invalid)?;
+    let expected_shape = calling_conventions::ValueShape::for_internal_scalar(result.scalar_type)
+        .ok_or_else(invalid)?;
+    let placement = call.result_placement.as_ref().ok_or_else(invalid)?;
+    if placement.shape != expected_shape || call.structural_result.is_some() {
+        return Err(invalid());
+    }
+    let key = call_arguments::validated_call_key(
+        function,
+        source,
+        call,
+        target_vocabulary::CallSiteOwner::Operation(operation.operation),
+        builder,
+        environment,
+        invalid,
+    )?;
+    let mut operands = call_arguments::marshal(source, operation, call, builder, invalid)?;
+
+    let dst_slot = ensure_wide_slot(builder, result.value, integer);
+    let prov = value_provenance(result.value);
+    let mut result_registers = Vec::new();
+    if indirect_result(placement).is_some() {
+        let dst_ptr = scratch_u64_reg(builder, 0)?;
+        builder.emit_frame_address(FrameStorageSlotId::Local(dst_slot), dst_ptr, prov.clone())?;
+        operands.push(dst_ptr);
+    } else {
+        for (idx, location) in placement.locations.iter().enumerate() {
+            let ValueLocation::Register {
+                value_byte_offset, ..
+            } = location
+            else {
+                return Err(invalid());
+            };
+            let reg = scratch_u64_reg(builder, idx as u32 + 1)?;
+            operands.push(reg);
+            result_registers.push((*value_byte_offset, reg));
+        }
+    }
+
+    if let Some(selector) = call.target.selector() {
+        let (_, input, site, scalar_type) = builder.resolve(selector).ok_or_else(invalid)?;
+        if call.target.operand_type() != Some(scalar_type.as_checking()) {
+            return Err(invalid());
+        }
+        let dispatch = builder.copy(input, selector, site, scalar_type)?;
+        let inputs = operands
+            .len()
+            .checked_sub(result_registers.len())
+            .ok_or_else(invalid)?;
+        operands.insert(inputs, dispatch);
+    }
+
+    call_arguments::emit_call(
+        builder,
+        target_vocabulary::CallSiteOwner::Operation(operation.operation),
+        call,
+        operation.effect,
+        operation.ownership.clone(),
+        SelectedInstructionKind::CallAggregate {
+            target: selected_instructions::SelectedCallTarget::from_native(call.target),
+        },
+        key,
+        &operands,
+        SelectedInstructionProvenance {
+            operations: vec![operation.operation],
+            values: call
+                .arguments
+                .iter()
+                .filter_map(|argument| argument.scalar_source())
+                .chain(call.target.selector())
+                .chain(std::iter::once(result.value))
+                .collect(),
+            obligations: call.requirement_obligations.clone(),
+            work: operation.work.clone(),
+            ..Default::default()
+        },
+    )?;
+
+    if !result_registers.is_empty() {
+        let dst_ptr = scratch_u64_reg(builder, 0)?;
+        builder.emit_frame_address(FrameStorageSlotId::Local(dst_slot), dst_ptr, prov.clone())?;
+        for (offset, reg) in result_registers {
+            builder.emit_store(offset, 8, dst_ptr, reg, prov.clone())?;
+        }
+    }
+
+    builder
+        .wide_definitions
+        .push((result.value, dst_slot, result.definition_site, integer));
+    Ok(())
+}
+
+/// Emit a function return for a wide (`> 64`-bit) fixed integer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_wide_return(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    returned: &legalized_operations::LegalizedScalarReturn,
+    value: ValueId,
+    integer: ClosedIntegerType,
+    cleanup_calls: &[(
+        target_vocabulary::CallSiteOwner,
+        legalized_operations::LegalizedScalarCall,
+    )],
+    builder: &mut Builder<'_>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<SelectedTerminator, SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let (src_slot, actual_int) = builder.resolve_wide(value).ok_or_else(invalid)?;
+    if actual_int != integer {
+        return Err(invalid());
+    }
+    let placement = source.call_plan.result.as_ref().ok_or_else(invalid)?;
+    let expected_shape = calling_conventions::ValueShape::for_internal_scalar(
+        semantic_vocabulary::ClosedScalarType::Integer(integer),
+    )
+    .ok_or_else(invalid)?;
+    if placement.shape != expected_shape {
+        return Err(invalid());
+    }
+
+    for (owner, call) in cleanup_calls {
+        cleanup_call::emit(
+            function,
+            source,
+            *owner,
+            call,
+            returned.effect,
+            builder,
+            environment,
+        )?;
+    }
+
+    let prov = SelectedInstructionProvenance {
+        edges: vec![returned.edge],
+        values: vec![value],
+        work: returned.work.clone(),
+        ..Default::default()
+    };
+    let src_ptr = scratch_u64_reg(builder, 0)?;
+    builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;
+
+    if indirect_result(placement).is_some() {
+        let dst_ptr = builder.transport.result_pointer.ok_or_else(invalid)?;
+        copy_words_straight_line(builder, src_ptr, dst_ptr, limbs(integer), &prov)?;
+        builder.emit(
+            SelectedInstructionKind::ReturnUnit,
+            builder.constraints.keys.return_unit,
+            &[],
+            prov,
+        )?;
+    } else {
+        let key = builder
+            .constraints
+            .keys
+            .return_aggregate
+            .iter()
+            .find(|key| {
+                row(builder.catalog, **key).is_ok_and(|r| {
+                    r.operands.len() == placement.locations.len()
+                        && r.operands
+                            .iter()
+                            .zip(&placement.locations)
+                            .all(|(op, loc)| {
+                                matches!(loc, ValueLocation::Register { register, .. }
+                                    if op.fixed_view.is_some()
+                                        && op.fixed_view == environment.fixed_register_view(*register))
+                            })
+                })
+            })
+            .copied()
+            .ok_or_else(invalid)?;
+        let mut regs = Vec::with_capacity(placement.locations.len());
+        for (idx, loc) in placement.locations.iter().enumerate() {
+            let ValueLocation::Register {
+                value_byte_offset, ..
+            } = loc
+            else {
+                return Err(invalid());
+            };
+            let r = scratch_u64_reg(builder, idx as u32 + 1)?;
+            builder.emit_load64(*value_byte_offset, src_ptr, r, prov.clone())?;
+            regs.push(r);
+        }
+        builder.emit(
+            SelectedInstructionKind::ReturnAggregate {
+                fragment_count: regs.len() as u8,
+            },
+            key,
+            &regs,
+            prov,
+        )?;
+    }
+
+    Ok(SelectedTerminator::Return {
+        instruction: builder.instructions.last().cloned().ok_or_else(invalid)?,
+        psi_return_edge: returned.edge,
+    })
+}
+
+/// Emit edge-copy instructions for a wide scalar block parameter transferred
+/// along `edge` from `argument` to `parameter` into the currently open edge
+/// preparation stream (collected by `control::successor`).
+pub(crate) fn emit_edge_copy(
+    edge: semantic_vocabulary::EdgeId,
+    argument: ValueId,
+    parameter: ValueId,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let invalid = SelectedInstructionError::custody;
+    let (src_slot, src_int) = builder.resolve_wide(argument).ok_or_else(invalid)?;
+    let (dst_slot, dst_int) = builder.resolve_wide(parameter).ok_or_else(invalid)?;
+    if src_int != dst_int {
+        return Err(invalid());
+    }
+    let prov = SelectedInstructionProvenance {
+        edges: vec![edge],
+        values: vec![argument, parameter],
+        ..Default::default()
+    };
+    let src_ptr = scratch_u64_reg(builder, 0)?;
+    let dst_ptr = scratch_u64_reg(builder, 1)?;
+    builder.emit_frame_address(FrameStorageSlotId::Local(src_slot), src_ptr, prov.clone())?;
+    builder.emit_frame_address(FrameStorageSlotId::Local(dst_slot), dst_ptr, prov.clone())?;
+    copy_words_straight_line(builder, src_ptr, dst_ptr, limbs(src_int), &prov)
+}

@@ -4,38 +4,38 @@ use super::super::{
     CanonicalConstValue, ConstDefinition, Diagnostic, ExpressionNode, HashMap, HashSet, Identifier,
     IntegerLiteral, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use syntax_trees::identifier::JoinedSyntaxPath;
 
-use crate::resolution::declarations::generic_data::ConstScalarSpelling;
-use crate::resolution::declarations::generic_data::EvaluatedConst;
-use crate::resolution::declarations::generic_data::canonicalize_selected_const_definition;
-use crate::resolution::declarations::generic_data::collect_data_type_reference_positions;
-use crate::resolution::declarations::generic_data::const_integer_type;
-use crate::resolution::declarations::generic_data::evaluate_const_argument_expression;
-use crate::resolution::declarations::generic_data::source_modules::module_path;
-use crate::resolution::declarations::generic_data::syntax_type_identity;
-use crate::resolution::declarations::generic_data::validate_syntax_integer_range;
-use crate::resolution::declarations::generic_data::work_domain::TypePositionPurpose;
+use crate::declarations::generic_data::ConstScalarSpelling;
+use crate::declarations::generic_data::EvaluatedConst;
+use crate::declarations::generic_data::canonicalize_selected_const_definition;
+use crate::declarations::generic_data::collect_data_type_reference_positions;
+use crate::declarations::generic_data::const_integer_type;
+use crate::declarations::generic_data::evaluate_const_argument_expression;
+use crate::declarations::generic_data::source_modules::module_path;
+use crate::declarations::generic_data::syntax_type_identity;
+use crate::declarations::generic_data::validate_syntax_integer_range;
+use crate::declarations::generic_data::work_domain::TypePositionPurpose;
 use application_identity::const_value::DecodedCanonicalConstValue;
 
-pub(in crate::resolution::declarations::generic_data) fn integer_literal_value(
+pub(in crate::declarations::generic_data) fn integer_literal_value(
     value: &IntegerLiteral,
 ) -> Option<BigInt> {
     value.value_bignum()
 }
 
-pub(in crate::resolution::declarations::generic_data) fn qualified_const_name(
+pub(in crate::declarations::generic_data) fn qualified_const_name(
     syntax_trees: &SyntaxTrees,
     definition: &ConstDefinition,
 ) -> String {
-    crate::resolution::constants::semantic_const_name(syntax_trees, definition)
+    crate::constants::semantic_const_name(syntax_trees, definition)
 }
 
 #[derive(Clone)]
-pub(in crate::resolution::declarations::generic_data) struct ClosedDomainFamily {
+pub(in crate::declarations::generic_data) struct ClosedDomainFamily {
     path: String,
     declaration: Identifier,
     parameters: Vec<ClosedDomainParameter>,
@@ -56,7 +56,7 @@ enum ClosedDomainParameter {
     The family's index telescope, excluding only a directly named first
     type binder used as its carrier. Fixed carriers retain every parameter.
 */
-pub(in crate::resolution::declarations::generic_data) fn domain_index_parameters<'syntax>(
+pub(in crate::declarations::generic_data) fn domain_index_parameters<'syntax>(
     syntax: &'syntax SyntaxTrees,
     definition: &syntax_trees::item::DomainDefinition,
 ) -> Option<&'syntax [syntax_trees::item::TypeParameter]> {
@@ -82,9 +82,9 @@ pub(in crate::resolution::declarations::generic_data) fn domain_index_parameters
     Only its const arguments are rewritten to the same canonical leaves used by
     PDI1 generic identity.
 */
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_closed_domain_indices(
+pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
     syntax: &mut SyntaxTrees,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
     work: &super::super::work_domain::SynthesisWork<'_>,
 ) -> Result<(), Diagnostic> {
@@ -204,7 +204,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_closed_dom
                 TypeParameterKind::Const { type_reference } => {
                     super::values::validate_selected_const_index_type(
                         syntax, type_reference, &mut Vec::new(), selection,
-                        &crate::resolution::declarations::declaration_selection::GenericApplicationSubstitution::new(),
+                        &crate::declarations::declaration_selection::GenericApplicationSubstitution::new(),
                     )
                     .map_err(|reason| {
                         Diagnostic::error(format!(
@@ -310,12 +310,12 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_closed_dom
     Ok(())
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_closed_domain_application(
+pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_application(
     syntax: &mut SyntaxTrees,
     family_name: &str,
     family: &ClosedDomainFamily,
     arguments: Vec<TypeReferenceHandle>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     concrete_data_positions: &[TypeReferenceHandle],
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<(), Diagnostic> {

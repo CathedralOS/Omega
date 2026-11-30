@@ -1,0 +1,577 @@
+use super::{ElementView, ElementViewBacking};
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
+use crate::boundary::values::{StructuralRuntimePlace, TerminalScalarValue};
+use crate::engine::custody::resolve_single_structural_argument;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
+use crate::storage::runtime_rows::RuntimeRows;
+use semantic_vocabulary::{
+    ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, ScalarType,
+    StructuralTypeId,
+};
+use terminal_psi::{
+    StructuralAccess, StructuralArgument, StructuralPathSegment, StructuralTypeShape,
+};
+use terminal_semantics::{RepresentationElementLayout, RepresentationScalarLeaf, ScalarViewValue};
+
+pub(crate) struct RepresentationView {
+    storage: ByteStorage,
+    start: usize,
+    pub(crate) length: usize,
+    layout: RepresentationElementLayout,
+}
+
+enum ByteStorage {
+    Array {
+        storage: ArrayStorage,
+        offset: usize,
+    },
+    Immutable(ByteSequenceView),
+    Typed {
+        source: ElementView,
+        layout: RepresentationElementLayout,
+    },
+}
+
+impl RepresentationView {
+    /// The `u8` elements of a byte view's whole window, over its
+    /// original array or its immutable bytes. A byte view whose
+    /// storage is an owner or a field has no such window here.
+    pub(crate) fn of_byte_binding(
+        binding: &ByteSequenceBinding,
+        length: usize,
+        layout: RepresentationElementLayout,
+    ) -> Result<Self, TerminalInterpretError> {
+        let storage = match binding {
+            ByteSequenceBinding::MutableArray { array, offset, .. } => ByteStorage::Array {
+                storage: array.clone(),
+                offset: usize::try_from(*offset).map_err(|_| malformed())?,
+            },
+            ByteSequenceBinding::Immutable(bytes) => ByteStorage::Immutable(bytes.clone()),
+            ByteSequenceBinding::Representation(_)
+            | ByteSequenceBinding::MutableField { .. }
+            | ByteSequenceBinding::MutableOwner { .. } => {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "fixed-array reference to a byte view of an owner or a field",
+                ));
+            }
+        };
+        if layout.size != 1 {
+            return Err(malformed());
+        }
+        Ok(Self {
+            storage,
+            start: 0,
+            length,
+            layout,
+        })
+    }
+
+    /// The storage of one byte element, for a view of single-byte
+    /// elements over an array or immutable bytes.
+    pub(crate) fn byte_endpoint(
+        &self,
+        element: usize,
+    ) -> Result<
+        (
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint,
+            ScalarType,
+        ),
+        TerminalInterpretError,
+    > {
+        let [leaf] = self.layout.leaves.as_slice() else {
+            return Err(malformed());
+        };
+        if self.layout.size != 1 || leaf.offset != 0 || !leaf.path.is_empty() {
+            return Err(malformed());
+        }
+        if element >= self.length {
+            return Err(malformed());
+        }
+        let index = self.start.checked_add(element).ok_or(malformed())?;
+        let endpoint = match &self.storage {
+            ByteStorage::Array { storage, offset } => {
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                    array: storage.clone(),
+                    index: offset.checked_add(index).ok_or(malformed())?,
+                }
+            }
+            ByteStorage::Immutable(bytes) => {
+                crate::storage::primitive_storage::PrimitiveStorageEndpoint::ViewByte {
+                    bytes: bytes.clone(),
+                    index,
+                }
+            }
+            ByteStorage::Typed { .. } => {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "byte element storage of a typed representation view",
+                ));
+            }
+        };
+        Ok((endpoint, leaf.scalar_type))
+    }
+
+    pub(crate) fn retain_storage(
+        &self,
+        retained: &mut crate::storage::structural_storage::RetainedStorage,
+    ) {
+        match &self.storage {
+            ByteStorage::Array { storage, .. } => retained.array_storage(storage),
+            ByteStorage::Typed { source, .. } => source.retain_storage(retained),
+            ByteStorage::Immutable(_) => {}
+        }
+    }
+
+    pub(crate) fn retained_bytes(&self) -> Option<&ByteSequenceView> {
+        match &self.storage {
+            ByteStorage::Immutable(view) => Some(view),
+            ByteStorage::Array { .. } => None,
+            ByteStorage::Typed { source, .. } => source.retained_bytes(),
+        }
+    }
+
+    fn scalar_position<'a>(
+        &'a self,
+        view: &ElementView,
+        index: usize,
+        path: &[StructuralPathSegment],
+        expected: ScalarType,
+        closed_expected: ClosedScalarType,
+    ) -> Result<(usize, &'a RepresentationScalarLeaf), TerminalInterpretError> {
+        if index >= view.len() {
+            return Err(malformed());
+        }
+        let leaf = self
+            .layout
+            .leaves
+            .iter()
+            .find(|leaf| leaf.path == path && leaf.scalar_type == expected)
+            .ok_or(malformed())?;
+        let element = view
+            .window
+            .start
+            .checked_add(index)
+            .filter(|index| *index < self.length)
+            .ok_or(malformed())?;
+        let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
+        let offset = usize::try_from(leaf.offset).map_err(|_| malformed())?;
+        let width = scalar_width(closed_expected)?;
+        if offset.checked_add(width).is_none_or(|end| end > stride) {
+            return Err(malformed());
+        }
+        let position = element
+            .checked_mul(stride)
+            .and_then(|offset| self.start.checked_add(offset))
+            .and_then(|position| position.checked_add(offset))
+            .ok_or(malformed())?;
+        Ok((position, leaf))
+    }
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn representation_view(
+        &mut self,
+        source: &StructuralArgument,
+        collection: StructuralTypeId,
+        element: StructuralTypeId,
+        start: usize,
+        end: usize,
+    ) -> Result<RepresentationView, TerminalInterpretError> {
+        let extent = terminal_semantics::representation_byte_extent(
+            self.structural_types().values(),
+            collection,
+        )
+        .and_then(|extent| usize::try_from(extent).ok())
+        .ok_or(malformed())?;
+        let layout = terminal_semantics::representation_element_layout(
+            self.structural_types().values(),
+            element,
+        )
+        .ok_or(malformed())?;
+        let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
+        if start > end || end > extent || stride == 0 || !(end - start).is_multiple_of(stride) {
+            return Err(malformed());
+        }
+        let storage = if matches!(
+            self.structural_types()
+                .get(&collection)
+                .map(|row| &row.shape),
+            Some(StructuralTypeShape::ByteSequence(_))
+        ) {
+            if !source.path.is_empty() {
+                return Err(malformed());
+            }
+            let value = self.structural_value(source.place)?;
+            if !value.qualifications.is_empty()
+                || self.byte_sequence_length(source.place)? != extent as u64
+            {
+                return Err(malformed());
+            }
+            match self.byte_sequence_values.require(&source.place)? {
+                binding @ ByteSequenceBinding::MutableArray { array, offset, .. } => {
+                    binding.validate_mutable_referent(self, value)?;
+                    ByteStorage::Array {
+                        storage: array.clone(),
+                        offset: usize::try_from(*offset).map_err(|_| malformed())?,
+                    }
+                }
+                ByteSequenceBinding::Immutable(bytes)
+                    if source.access == StructuralAccess::SharedBorrow =>
+                {
+                    ByteStorage::Immutable(bytes.clone())
+                }
+                _ => return Err(malformed()),
+            }
+        } else {
+            let mut cursor = self.local_structural_identities.cursor();
+            let (root, home) = self.array_storage_root_staged(
+                source.place,
+                &mut cursor,
+                &mut RuntimeRows::new(self.account.as_ref()),
+            )?;
+            let values = RuntimeRows::from_rows(self.account.as_ref(), [(source.place, root)])?;
+            let referent =
+                resolve_single_structural_argument(&self.structural_types(), &values, source)?;
+            if referent.structural_type != collection || !referent.qualifications.is_empty() {
+                return Err(malformed());
+            }
+            let storage = ArrayStorage {
+                referent: StructuralRuntimePlace::from(&referent),
+                home,
+            };
+            if self.stored_byte_array_length(&storage)? != extent {
+                return Err(malformed());
+            }
+            self.local_structural_identities.commit_cursor(cursor);
+            ByteStorage::Array { storage, offset: 0 }
+        };
+        Ok(RepresentationView {
+            storage,
+            start,
+            length: (end - start) / stride,
+            layout,
+        })
+    }
+
+    pub(crate) fn read_representation_element(
+        &self,
+        view: &ElementView,
+        index: usize,
+        path: &[StructuralPathSegment],
+        expected: ScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        let (position, _) = representation.scalar_position(
+            view,
+            index,
+            path,
+            expected,
+            self.closed_scalar(expected)?,
+        )?;
+        let mut bits = 0_u64;
+        for byte_index in 0..scalar_width(self.closed_scalar(expected)?)? {
+            let index = position.checked_add(byte_index).ok_or(malformed())?;
+            let byte = self.representation_storage_byte(&representation.storage, index)?;
+            bits |= u64::from(byte) << (byte_index * 8);
+        }
+        decode_scalar(expected, self.closed_scalar(expected)?, bits)
+    }
+
+    fn representation_storage_byte(
+        &self,
+        storage: &ByteStorage,
+        index: usize,
+    ) -> Result<u8, TerminalInterpretError> {
+        match storage {
+            ByteStorage::Array { storage, offset } => {
+                self.stored_byte_array_read(storage, offset.checked_add(index).ok_or(malformed())?)
+            }
+            ByteStorage::Immutable(bytes) => bytes.get(index).copied().ok_or(malformed()),
+            ByteStorage::Typed { source, layout } => {
+                let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
+                if stride == 0 {
+                    return Err(malformed());
+                }
+                let element = index / stride;
+                let offset = index % stride;
+                let leaf = representation_scalar_leaf(layout, offset, |scalar| {
+                    self.closed_scalar(scalar)
+                })?;
+                let scalar =
+                    self.read_element_view_scalar(source, element, &leaf.path, leaf.scalar_type)?;
+                let shift = offset - usize::try_from(leaf.offset).map_err(|_| malformed())?;
+                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+                Ok((encode_scalar(scalar, scalar_type)? >> (shift * 8)) as u8)
+            }
+        }
+    }
+
+    pub(crate) fn whole_representation_view(
+        &self,
+        source: ElementView,
+        source_layout: RepresentationElementLayout,
+        target_layout: RepresentationElementLayout,
+    ) -> Result<RepresentationView, TerminalInterpretError> {
+        if source.access() != StructuralAccess::SharedBorrow
+            || source_layout.size == 0
+            || target_layout.size == 0
+            || !source_layout.size.is_multiple_of(target_layout.size)
+        {
+            return Err(malformed());
+        }
+        let ratio =
+            usize::try_from(source_layout.size / target_layout.size).map_err(|_| malformed())?;
+        let length = source.len().checked_mul(ratio).ok_or(malformed())?;
+        Ok(RepresentationView {
+            storage: ByteStorage::Typed {
+                source: source.detached_descriptor(),
+                layout: source_layout,
+            },
+            start: 0,
+            length,
+            layout: target_layout,
+        })
+    }
+
+    pub(crate) fn write_representation_element(
+        &mut self,
+        view: &ElementView,
+        index: usize,
+        path: &[StructuralPathSegment],
+        scalar: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        if view.access != StructuralAccess::MutableBorrow {
+            return Err(malformed());
+        }
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        let (position, _) = representation.scalar_position(
+            view,
+            index,
+            path,
+            scalar.scalar_type(),
+            self.closed_scalar(scalar.scalar_type())?,
+        )?;
+        let ByteStorage::Array { storage, offset } = &representation.storage else {
+            return Err(malformed());
+        };
+        let position = offset.checked_add(position).ok_or(malformed())?;
+        let width = scalar_width(self.closed_scalar(scalar.scalar_type())?)?;
+        let extent = self.stored_byte_array_length(storage)?;
+        if position.checked_add(width).is_none_or(|end| end > extent) {
+            return Err(malformed());
+        }
+        let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+        let bits = encode_scalar(scalar, scalar_type)?;
+        for byte_index in 0..width {
+            self.stored_byte_array_write(
+                storage,
+                position + byte_index,
+                (bits >> (byte_index * 8)) as u8,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn representation_scalar_leaf(
+    layout: &RepresentationElementLayout,
+    offset: usize,
+    mut close: impl FnMut(ScalarType) -> Result<ClosedScalarType, TerminalInterpretError>,
+) -> Result<&RepresentationScalarLeaf, TerminalInterpretError> {
+    for leaf in &layout.leaves {
+        let closed = close(leaf.scalar_type)?;
+        // An unavailable descriptor is an error. A retained sibling
+        // whose codec is unsupported here is not the requested leaf.
+        let (Ok(start), Ok(width)) = (usize::try_from(leaf.offset), scalar_width(closed)) else {
+            continue;
+        };
+        if offset >= start && offset - start < width {
+            return Ok(leaf);
+        }
+    }
+    Err(malformed())
+}
+
+fn scalar_width(scalar: ClosedScalarType) -> Result<usize, TerminalInterpretError> {
+    match scalar {
+        ClosedScalarType::Integer(integer)
+            if !integer.is_address() && matches!(integer.bits(), 8 | 16 | 32 | 64) =>
+        {
+            Ok(usize::from(integer.bits() / 8))
+        }
+        ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(4),
+        ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(8),
+        _ => Err(malformed()),
+    }
+}
+fn bit_carrier(scalar: ClosedScalarType) -> Result<ScalarType, TerminalInterpretError> {
+    let bits = u16::try_from(scalar_width(scalar)? * 8).map_err(|_| malformed())?;
+    Ok(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, bits).map_err(|_| malformed())?,
+    ))
+}
+
+fn decode_scalar(
+    scalar: ScalarType,
+    closed_scalar: ClosedScalarType,
+    bits: u64,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    let viewed = terminal_semantics::scalar_reference_view_value(
+        bit_carrier(closed_scalar)?,
+        scalar,
+        ScalarViewValue::Integer(IntegerValue::Unsigned(u128::from(bits))),
+    )
+    .ok_or(malformed())?;
+    match (scalar, viewed) {
+        (ScalarType::Integer(scalar_type), ScalarViewValue::Integer(value)) => {
+            Ok(TerminalScalarValue::Integer { scalar_type, value })
+        }
+        (ScalarType::IeeeFloat(_), ScalarViewValue::IeeeFloat(value)) => {
+            Ok(TerminalScalarValue::IeeeFloat(value))
+        }
+        _ => Err(malformed()),
+    }
+}
+
+fn encode_scalar(
+    scalar: TerminalScalarValue,
+    closed_scalar: ClosedScalarType,
+) -> Result<u64, TerminalInterpretError> {
+    let value = match scalar {
+        TerminalScalarValue::Integer { value, .. } => ScalarViewValue::Integer(value),
+        TerminalScalarValue::IeeeFloat(value) => ScalarViewValue::IeeeFloat(value),
+        _ => return Err(malformed()),
+    };
+    let viewed = terminal_semantics::scalar_reference_view_value(
+        scalar.scalar_type(),
+        bit_carrier(closed_scalar)?,
+        value,
+    )
+    .ok_or(malformed())?;
+    let ScalarViewValue::Integer(IntegerValue::Unsigned(bits)) = viewed else {
+        return Err(malformed());
+    };
+    u64::try_from(bits).map_err(|_| malformed())
+}
+#[cfg(test)]
+mod closed_geometry_tests {
+    use super::*;
+    use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeDeclaration, TerminalIdentityTableBuilder, TerminalModule,
+    };
+
+    #[test]
+    fn sibling_selection_keeps_real_layouts_and_unserved_codecs_distinct() {
+        let wide = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let root = StructuralTypeId::new(1).unwrap();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let record = identities.intern("record");
+        let fields = [wide, byte]
+            .into_iter()
+            .enumerate()
+            .map(|(index, scalar)| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(index as u64 + 1).unwrap(),
+                identity: identities.intern(if index == 0 { "wide" } else { "byte" }),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Scalar(scalar),
+                storage: None,
+            })
+            .collect();
+        let unserved_identity = identities.intern("unserved-wide");
+        let mut module = TerminalModule::declarations();
+        module.identities = identities.build();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: root,
+                identity: record,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields,
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let unserved = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: StructuralTypeId::new(2).unwrap(),
+                identity: unserved_identity,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(unserved),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+        let layout = terminal_semantics::representation_element_layout(
+            closed.module().types.structural_types.iter(),
+            root,
+        )
+        .expect("real packed u32/u8 record has a representation layout");
+        assert_eq!(layout.leaves[0].scalar_type, wide);
+        assert_eq!(layout.leaves[1].scalar_type, byte);
+        let offset = usize::try_from(layout.leaves[1].offset).unwrap();
+        let close = |scalar| {
+            closed.closed_types().scalar(scalar).map_err(|cause| {
+                TerminalInterpretError::ScalarDescriptorNotRetained {
+                    scalar_type: scalar,
+                    cause,
+                }
+            })
+        };
+        assert_eq!(
+            representation_scalar_leaf(&layout, offset, close)
+                .unwrap()
+                .scalar_type,
+            byte
+        );
+        // The current layout producer excludes wider codecs. Preserve
+        // the private search's previous behavior for retained but
+        // unserved leaves without claiming a wider storage layout.
+        let mut unserved_layout = layout.clone();
+        unserved_layout.leaves[0].scalar_type = unserved;
+        assert_eq!(
+            representation_scalar_leaf(&unserved_layout, offset, close)
+                .unwrap()
+                .scalar_type,
+            byte,
+        );
+        assert!(representation_scalar_leaf(&unserved_layout, 0, close).is_err());
+        let mut missing = layout;
+        missing.leaves[0].scalar_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 13).unwrap());
+        assert!(
+            matches!(
+                representation_scalar_leaf(&missing, offset, close),
+                Err(TerminalInterpretError::ScalarDescriptorNotRetained { .. })
+            ),
+            "an unavailable sibling descriptor is not ignored"
+        );
+    }
+}

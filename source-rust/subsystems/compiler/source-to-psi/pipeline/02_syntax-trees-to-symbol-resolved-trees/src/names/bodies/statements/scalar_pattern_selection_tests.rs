@@ -12,12 +12,11 @@ fn scalar_transition_comparisons_retain_the_pattern_source_question() {
     let source = sources
         .add("patterns/scalar.omg".into(), text.into())
         .source_id;
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+    let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-    let program = crate::resolution::resolve(crate::resolution::ResolutionRequest {
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let program = crate::resolver::resolve_complete(crate::ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
         top_level_bindings: Vec::new(),

@@ -1,9 +1,9 @@
 /* Numeric substitution preserves the selected declaration's landing boundary. */
 
-use crate::resolution::tables::body_expressions;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_resolved::types::TypeReference;
+use crate::tables::body_expressions;
 use diagnostics::Diagnostic;
 use numeric_literals::{FloatFormat, FloatLiteral, IntegerLanding, LandedIntegerType};
 use numerics::arithmetic::ArithmeticDomain;

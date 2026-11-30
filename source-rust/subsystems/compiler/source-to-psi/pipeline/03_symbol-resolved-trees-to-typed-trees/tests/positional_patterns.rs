@@ -22,7 +22,10 @@
 #[path = "support/positional_fields.rs"]
 mod program;
 
-use program::{MAIN, arm_roster, field, field_reads, let_pattern, let_roster, typed};
+use diagnostics::{RefusalKind, TypingRefusalKind};
+use program::{
+    MAIN, arm_roster, field, field_reads, let_pattern, let_roster, typed, typed_diagnostic,
+};
 use symbols::SymbolHandle;
 
 #[test]
@@ -110,61 +113,65 @@ data Other [copy] { zeta: u8; alpha: u8; }
 data Shape [copy] { case Round(radius: u8); case Flat; }
 machine scalar() -> u8 { 3u8 }
 ";
-    for (body, says, at) in [
+    for (body, expected_kind, at) in [
         (
             "let (only,) = pair; only",
-            "this pattern has 1 component, but `Pair` has 2 fields",
+            TypingRefusalKind::PatternArityMismatch,
             "only",
         ),
         (
             "let (a, b, c) = pair; b",
-            "this pattern has 3 components, but `Pair` has only 2 fields",
+            TypingRefusalKind::PatternArityMismatch,
             "c",
         ),
         (
             "let (a, b, c, ..) = pair; b",
-            "this pattern has 3 components, but `Pair` has only 2 fields",
+            TypingRefusalKind::PatternArityMismatch,
             "c",
         ),
         (
             "match pair { (a, b, c) -> b, }",
-            "this pattern has 3 components, but `Pair` has only 2 fields",
+            TypingRefusalKind::PatternArityMismatch,
             "c",
         ),
         (
             "match pair { (only,) -> only, }",
-            "this pattern has 1 component, but `Pair` has 2 fields",
+            TypingRefusalKind::PatternArityMismatch,
             "only",
         ),
         (
             "let (a, b) = shape; b",
-            "`shape` is the sum `Shape`",
+            TypingRefusalKind::PatternSubjectNotRecord,
             "a, b",
         ),
         (
             "match shape { (a, ..) -> a, }",
-            "`shape` is the sum `Shape`",
+            TypingRefusalKind::PatternSubjectNotRecord,
             "a, ..",
         ),
         (
             "let (a, b) = scalar(); b",
-            "the subject expression is not a record",
+            TypingRefusalKind::PatternSubjectNotRecord,
             "a, b",
         ),
-        ("let (a, b) = count; b", "`count` is not a record", "a, b"),
+        (
+            "let (a, b) = count; b",
+            TypingRefusalKind::PatternSubjectNotRecord,
+            "a, b",
+        ),
         (
             "let Other { zeta as _, alpha } = pair; alpha",
-            "this pattern names `Other`, but `pair` is a `Pair`",
+            TypingRefusalKind::PatternRecordMismatch,
             "Other",
         ),
         (
             "let Shape { radius } = shape; radius",
-            "`Shape` is a sum",
+            TypingRefusalKind::PatternHeadNotRecord,
             "Shape",
         ),
         (
             "let { missing, .. } = pair; missing",
-            "`Pair` has no field `missing`",
+            TypingRefusalKind::PatternFieldNotFound,
             "missing",
         ),
     ] {
@@ -174,8 +181,12 @@ machine scalar() -> u8 { 3u8 }
             )
             .into_boxed_str(),
         );
-        let (message, found) = typed(text).expect_err(body);
-        assert!(message.contains(says), "{body}: {message}");
-        assert_eq!(found, at, "{body}: {message}");
+        let (diagnostic, found) = typed_diagnostic(text).expect_err(body);
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(RefusalKind::Typing(expected_kind)),
+            "{body}: {diagnostic:?}"
+        );
+        assert_eq!(found, at, "{body}: {diagnostic:?}");
     }
 }

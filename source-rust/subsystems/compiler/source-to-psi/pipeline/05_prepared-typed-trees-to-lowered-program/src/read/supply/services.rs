@@ -1,0 +1,214 @@
+//! Keep each callable's authored permissions separate from what its body reaches.
+//! Private omitted axes are inferred from actual calls, never from callers or a
+//! list of eligible implementations. Published axes are checked as ceilings.
+pub(crate) use crate::read::unavailable;
+
+use crate::publication::reach::SourceInvocation as Invocation;
+use crate::source_state::TypedTrees;
+use crate::source_state::signature::{
+    AuthoredInvocation, AuthoredInvocationTarget, StateSignature,
+};
+use semantic_vocabulary::{MachineId, ServiceReachId, ServiceReachRowId};
+use source_declarations::{TerminationGuarantee, TerminationInterface};
+use terminal_check_tables::Checked;
+use terminal_psi::TerminalCallableTermination;
+
+mod bindings;
+mod call_collector;
+mod envelopes;
+mod policies;
+mod witness_stubs;
+
+pub(in crate::read) use policies::Policy;
+
+pub(in crate::read) fn service(
+    typed: &TypedTrees,
+    context: MachineId,
+    id: ServiceReachId,
+) -> Checked<ServiceReachId> {
+    typed
+        .service_reaches
+        .definition(id)
+        .ok_or_else(|| unavailable(context, "service permission names an absent declaration"))?;
+    Ok(typed.service_reaches.canonical_id(id))
+}
+
+pub(in crate::read) fn service_closure(
+    typed: &TypedTrees,
+    context: MachineId,
+    roots: &[ServiceReachId],
+) -> Checked<Vec<ServiceReachId>> {
+    crate::publication::reach::source_closure(typed, context, roots)
+}
+
+pub(crate) fn finite_reach(
+    typed: &TypedTrees,
+    context: MachineId,
+    mut row: ServiceReachRowId,
+) -> Checked<Vec<ServiceReachId>> {
+    let mut active = Vec::new();
+    loop {
+        if row.0 == 0 || row.0 as usize > typed.service_reach_rows.len() || active.contains(&row) {
+            return Err(unavailable(
+                context,
+                "callable has an open, stale or cyclic service ceiling",
+            ));
+        }
+        active.push(row);
+        match typed.service_reach_rows.abstract_bound(row) {
+            Some(bound) => row = bound,
+            None => return service_closure(typed, context, typed.service_reach_rows.services(row)),
+        }
+    }
+}
+
+pub(in crate::read) fn invocations(
+    typed: &TypedTrees,
+    context: MachineId,
+    authored: arena::RootRows<'_, AuthoredInvocation>,
+    parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
+) -> Checked<Vec<Invocation>> {
+    let mut targets = Vec::new();
+    for invocation in authored {
+        let target = match invocation.target {
+            AuthoredInvocationTarget::Parameter { ordinal, symbol }
+                if symbol.is_valid()
+                    && parameters
+                        .get(ordinal as usize)
+                        .is_some_and(|parameter| parameter.symbol == symbol) =>
+            {
+                let source = ordinal as usize;
+                if parameters[source].relevance != language_core::BindingRelevance::Relevant {
+                    return Err(unavailable(
+                        context,
+                        "invocation permission names an erased formal",
+                    ));
+                }
+                let runtime = parameters
+                    .slice(0..source)
+                    .iter()
+                    .filter(|formal| formal.relevance == language_core::BindingRelevance::Relevant)
+                    .count();
+                Invocation::Parameter(u32::try_from(runtime).map_err(|_| {
+                    unavailable(context, "invocation runtime parameter coordinate overflow")
+                })?)
+            }
+            AuthoredInvocationTarget::AppliedService(id) => {
+                Invocation::Service(service(typed, context, id)?)
+            }
+            AuthoredInvocationTarget::Service(symbol) if symbol.is_valid() => {
+                let id = typed.service_reaches.id_for_symbol(symbol).ok_or_else(|| {
+                    unavailable(
+                        context,
+                        "invocation permission has no exact service declaration",
+                    )
+                })?;
+                Invocation::Service(service(typed, context, id)?)
+            }
+            _ => {
+                return Err(unavailable(
+                    context,
+                    "invocation permission has an unresolved target",
+                ));
+            }
+        };
+        targets.push(target);
+    }
+    targets.sort();
+    targets.dedup();
+    Ok(targets)
+}
+
+pub(in crate::read) fn termination(
+    context: MachineId,
+    guarantee: &TerminationGuarantee,
+) -> Checked<TerminalCallableTermination> {
+    match guarantee {
+        TerminationGuarantee::NoGuarantee => Ok(TerminalCallableTermination::NotGuaranteed),
+        TerminationGuarantee::Terminates { premises } if premises.is_empty() => {
+            Ok(TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            })
+        }
+        TerminationGuarantee::Terminates { .. } => Err(unavailable(
+            context,
+            "callable termination premises need retained lowered progress subjects",
+        )),
+    }
+}
+
+/// Extract per-cause crash permissions (`[Trap, Abort]`) and termination promise
+/// from a static callback requirement signature.
+/// - `crashes none` -> `[false, false]`
+/// - explicit `crashes Cause` clause(s) -> `[has_trap, has_abort]`
+/// - omitted `crashes` (deferred) -> `[true, true]`
+pub(crate) fn static_callback_boolean_bounds(
+    typed: &TypedTrees,
+    signature: &StateSignature,
+) -> ([bool; 2], bool) {
+    let mut authored_trap = false;
+    let mut authored_abort = false;
+    let mut has_crash_clause = false;
+    for contract in typed.signature_contracts.span_or_empty(signature.contracts) {
+        if let crate::source_state::signature::SignatureContractKind::Crashes { cause, .. } =
+            &contract.kind
+        {
+            has_crash_clause = true;
+            match cause {
+                crate::source_state::signature::CrashCause::Trap => authored_trap = true,
+                crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+            }
+        }
+    }
+    let crashes = if signature.declares_no_crash_route {
+        [false, false]
+    } else if has_crash_clause {
+        [authored_trap, authored_abort]
+    } else {
+        [true, true]
+    };
+    let terminates = matches!(
+        signature.termination_guarantee,
+        TerminationGuarantee::Terminates { .. }
+    );
+    (crashes, terminates)
+}
+
+/// Whether `symbol` or an enclosing machine whose nested state it is authored `terminates`.
+pub(crate) fn enclosing_authored_terminates(
+    typed: &TypedTrees,
+    mut symbol: symbols::SymbolHandle,
+) -> bool {
+    loop {
+        if typed.machine_by_symbol(symbol).is_some_and(|machine| {
+            matches!(
+                machine.termination_plan.interface,
+                TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+            )
+        }) {
+            return true;
+        }
+        let parent = typed.symbols.get(symbol).parent;
+        if !parent.is_valid() || typed.symbols.get(parent).kind != symbols::SymbolKind::Machine {
+            return false;
+        }
+        symbol = parent;
+    }
+}
+
+pub(super) fn nested_in_generic_machine(typed: &TypedTrees, symbol: symbols::SymbolHandle) -> bool {
+    if typed.symbols.get(symbol).kind != symbols::SymbolKind::Machine {
+        return false;
+    }
+    let mut current = typed.symbols.get(symbol).parent;
+    while current.is_valid() && typed.symbols.get(current).kind == symbols::SymbolKind::Machine {
+        if typed
+            .machine_by_symbol(current)
+            .is_some_and(|machine| !typed.machine_type_parameters(machine).is_empty())
+        {
+            return true;
+        }
+        current = typed.symbols.get(current).parent;
+    }
+    false
+}

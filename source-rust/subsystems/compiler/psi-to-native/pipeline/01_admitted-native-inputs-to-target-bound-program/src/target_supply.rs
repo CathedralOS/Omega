@@ -12,9 +12,11 @@ mod realized_supply;
 pub use incomplete::MissingTargetSupplies;
 pub(crate) use plan_realization::{TargetSupplyCoverage, assess_target_supply};
 
+#[cfg(feature = "test-support")]
+pub use plan_realization::realize_target_supply;
 pub use plan_realization::{
     PublishedComponentSuppliers, TargetSupplyExecutionInputs, TargetSupplyRealizationError,
-    TargetSupplyRealizationRequest, realize_target_supply,
+    TargetSupplyRealizationRequest,
 };
 pub use realized_supply::{RealizedTargetSupply, SelectedProviderRealization};
 

@@ -55,9 +55,16 @@ pub(crate) fn settle<'a>(
                 "native fixed activation {operation:?} at {boundary:?}: {reason}"
             ))]
         };
-        if profile != target::TargetProfile::LinuxX64 {
+        if !matches!(
+            profile,
+            target::TargetProfile::LinuxX64
+                | target::TargetProfile::LinuxArm64
+                | target::TargetProfile::MacosArm64
+                | target::TargetProfile::WindowsX64
+                | target::TargetProfile::WindowsArm64
+        ) {
             return Err(fail(
-                "caller-funded activation transfer requires Linux x86-64 System V",
+                "caller-funded activation transfer requires a hosted x86-64 or AArch64 target",
             ));
         }
         let geometry = match geometry.as_ref() {
@@ -70,11 +77,10 @@ pub(crate) fn settle<'a>(
             ),
         };
         let signature = signature(decl, geometry).map_err(fail)?;
-        let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
-            CallingPolicy::SystemVAMD64,
-            &signature,
-        )
-        .map_err(|_| fail("activation call has no ordinary System V transport"))?;
+        let policy_abi = CallingPolicy::native_for_target(profile.native_target());
+        let plan =
+            calling_conventions::evaluate_ordinary_boundary_entry_plan(policy_abi, &signature)
+                .map_err(|_| fail("activation call has no ordinary target ABI transport"))?;
         let action = action(input.module(), decl, operation, &signature, geometry).map_err(fail)?;
         let mechanism =
             native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
@@ -92,6 +98,7 @@ pub(crate) fn settle<'a>(
                     mechanism: NormalizedForeignCallMechanism::FixedActivation(
                         FixedActivationCall {
                             boundary: *boundary,
+                            target: profile,
                             action,
                         },
                     ),

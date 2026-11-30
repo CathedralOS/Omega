@@ -337,9 +337,8 @@ authority. Related types remain explicit parameters and hidden types use
 
 ## Boundary slots as static implementations
 
-Named decision: `boundary-slot-implementation-views`, settled 2026-11-10;
-[the design draft](../../drafts/designs/boundary_slot_implementation_views.md)
-records the acceptance cases. A boundary trait that inherits an ordinary trait
+Named decision: `boundary-slot-implementation-views`, settled 2026-11-10.
+A boundary trait that inherits an ordinary trait
 has a static implementation value of that parent whose operations are the
 slot's own boundary requirements. Code that takes an implementation receives
 the slot the way it receives any other implementation:

@@ -138,6 +138,72 @@ pub(crate) fn index_argument(
             if !argument.symbol.is_valid() || argument.evidence_projection.is_some() {
                 return rejected(context);
             }
+            if context.identifies_constructed_values()
+                && program.symbols.get(argument.symbol).kind == symbols::SymbolKind::Conformance
+            {
+                let head = program.implementation_value_head(argument.symbol);
+                let Some(application) = &argument.application else {
+                    return index_name(program, head, "", context);
+                };
+                let lifetimes = if let Some(order) =
+                    program.implementation_canonical_lifetime_order(argument.symbol)
+                {
+                    order
+                        .iter()
+                        .filter_map(|&ordinal| application.lifetime_arguments.get(ordinal as usize))
+                        .collect::<Vec<_>>()
+                } else {
+                    application
+                        .lifetime_arguments
+                        .iter()
+                        .enumerate()
+                        .filter(|(ordinal, _)| {
+                            program.application_lifetime_is_relevant(argument.symbol, *ordinal)
+                        })
+                        .map(|(_, lifetime)| lifetime)
+                        .collect::<Vec<_>>()
+                };
+                let arguments = if let Some(order) =
+                    program.implementation_canonical_parameter_order(argument.symbol)
+                {
+                    order
+                        .iter()
+                        .filter_map(|&ordinal| application.arguments.get(ordinal as usize))
+                        .collect::<Vec<_>>()
+                } else {
+                    application
+                        .arguments
+                        .iter()
+                        .enumerate()
+                        .filter(|(ordinal, _)| {
+                            program.application_argument_is_relevant(argument.symbol, *ordinal)
+                        })
+                        .map(|(_, argument)| argument)
+                        .collect::<Vec<_>>()
+                };
+                if lifetimes.is_empty() && arguments.is_empty() {
+                    return index_name(program, head, "", context);
+                }
+                let owner = index_name(program, head, "", context);
+                return compound(
+                    IndexForm::StaticApplication,
+                    std::iter::once(owner)
+                        .chain(lifetimes.into_iter().map(|lifetime| {
+                            if context.invalid_application.is_some() {
+                                context.lifetime(program, lifetime.as_str())
+                            } else {
+                                atom(Label::Lifetime, lifetime.as_str())
+                            }
+                        }))
+                        .chain(arguments.into_iter().map(|argument| {
+                            index_argument(
+                                program,
+                                IndexIdentityArgument::StaticArgument(argument),
+                                context,
+                            )
+                        })),
+                );
+            }
             let owner = index_name(program, argument.symbol, "", context);
             let Some(application) = &argument.application else {
                 return owner;
@@ -289,9 +355,16 @@ pub(crate) fn index_name(
         return atom(IndexForm::Boolean, &value.to_string());
     }
     if let Some(record) = program.conformance_by_symbol(symbol)
-        && record.lifetime_parameters.is_empty()
-        && program.conformance_type_parameters(record).is_empty()
+        && ((record.lifetime_parameters.is_empty()
+            && program.conformance_type_parameters(record).is_empty())
+            || (context.identifies_constructed_values()
+                && program.implementation_is_closed_value(symbol)))
     {
+        let symbol = if context.identifies_constructed_values() {
+            program.implementation_value_head(symbol)
+        } else {
+            symbol
+        };
         return match context.portable_machine_applications {
             Some(projection) => projection.record_value(program, symbol, context),
             None => {
@@ -304,27 +377,53 @@ pub(crate) fn index_name(
         .and_then(|value| value.index_identity())
         .unwrap_or_else(|| rejected(context));
     }
-    if let Some(declaration) = program.const_declaration_by_symbol(symbol)
-        && let Some(encoding) = declaration
+    if let Some(declaration) = program.const_declaration_by_symbol(symbol) {
+        if let Ok(selected) = program.named_record_selection(declaration.symbol) {
+            let value = match selected.target {
+                crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                    conformance,
+                ) => match context.portable_machine_applications {
+                    Some(projection) => projection.record_value(program, conformance, context),
+                    None => super::portable_machine_applications::portable_operation_record_value_in_context(
+                        program, conformance, context,
+                    ),
+                },
+                crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                    slot,
+                    parent_trait,
+                } => super::portable_machine_applications::portable_boundary_slot_view_value_in_context(
+                    program,
+                    slot,
+                    parent_trait,
+                    context,
+                ),
+            };
+            return value
+                .ok()
+                .and_then(|value| value.index_identity())
+                .unwrap_or_else(|| rejected(context));
+        }
+        if let Some(encoding) = declaration
             .evaluated_value
             .as_ref()
             .and_then(|value| value.encoding())
-        && let Some(
-            DecodedCanonicalConstValue::Array { .. }
-            | DecodedCanonicalConstValue::Record { .. }
-            | DecodedCanonicalConstValue::Variant { .. },
-        ) = CanonicalConstValue::new("", encoding, "").decode_encoding()
-    {
-        return compound(
-            IndexForm::CanonicalConst,
-            [
-                atom(
-                    Label::Type,
-                    &program.normalized_type_identity_text(declaration.declared_type),
-                ),
-                atom(Label::Encoding, encoding),
-            ],
-        );
+            && let Some(
+                DecodedCanonicalConstValue::Array { .. }
+                | DecodedCanonicalConstValue::Record { .. }
+                | DecodedCanonicalConstValue::Variant { .. },
+            ) = CanonicalConstValue::new("", encoding, "").decode_encoding()
+        {
+            return compound(
+                IndexForm::CanonicalConst,
+                [
+                    atom(
+                        Label::Type,
+                        &program.normalized_type_identity_text(declaration.declared_type),
+                    ),
+                    atom(Label::Encoding, encoding),
+                ],
+            );
+        }
     }
     normalize_const_or_nominal_name(program, symbol, spelling, IndexForm::ConstName, context)
 }
@@ -474,6 +573,12 @@ fn index_reference(
     match program.type_reference_table.type_reference(reference) {
         TypeReferenceNode::Named { symbol, name } => {
             index_name(program, *symbol, name.as_str(), context)
+        }
+        TypeReferenceNode::Generic { base_symbol, .. }
+            if context.identifies_constructed_values()
+                && program.implementation_is_closed_value(*base_symbol) =>
+        {
+            index_name(program, *base_symbol, "", context)
         }
         TypeReferenceNode::ConstExpression(expression) => {
             normalize_index_expression(program, *expression, context)

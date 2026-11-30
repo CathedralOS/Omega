@@ -10,15 +10,15 @@ mod transitions;
 
 pub(crate) use calls::machine_entry_symbol;
 
-pub(in crate::resolution::names) use calls::{
+pub(in crate::names) use calls::{
     SOURCE_CALL_KINDS, assign_call_machine_argument_symbols, assign_call_static_argument_symbol,
     assign_static_argument_symbol, assign_static_argument_symbols, resolve_call_target_symbol,
     resolve_free_call_target_symbol, resolve_free_machine_entry_state_symbol,
     resolve_static_machine_argument_symbol,
 };
-pub(in crate::resolution::names) use transitions::assign_transition_target_symbols;
+pub(in crate::names) use transitions::assign_transition_target_symbols;
 
-pub(in crate::resolution::names) use static_namespaces::{
+pub(in crate::names) use static_namespaces::{
     normalize_expression_module_call, normalize_statement_module_call,
 };
 

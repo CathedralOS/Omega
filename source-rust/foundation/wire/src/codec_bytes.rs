@@ -4,6 +4,18 @@ pub fn push_encoded<const N: usize>(buffer: &mut Vec<u8>, encoded: [u8; N]) {
     buffer.extend_from_slice(&encoded);
 }
 
+pub fn write_u16(buffer: &mut Vec<u8>, value: u16) {
+    push_encoded(buffer, value.to_le_bytes());
+}
+
+pub fn write_u32(buffer: &mut Vec<u8>, value: u32) {
+    push_encoded(buffer, value.to_le_bytes());
+}
+
+pub fn write_u64(buffer: &mut Vec<u8>, value: u64) {
+    push_encoded(buffer, value.to_le_bytes());
+}
+
 pub fn patch_encoded<const N: usize>(bytes: &mut [u8], offset: usize, encoded: [u8; N]) {
     bytes[offset..offset + N].copy_from_slice(&encoded);
 }
@@ -19,9 +31,19 @@ pub fn push_count_u64(buffer: &mut Vec<u8>, count: usize) {
     push_encoded(buffer, count.to_le_bytes());
 }
 
+pub fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
+    let end = offset.checked_add(2)?;
+    Some(u16::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
+}
+
 pub fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     let end = offset.checked_add(4)?;
     Some(u32::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
+}
+
+pub fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
+    let end = offset.checked_add(8)?;
+    Some(u64::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
 }
 
 /// Encode an optional unsigned value using a one-byte presence tag.

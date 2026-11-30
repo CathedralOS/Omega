@@ -334,3 +334,321 @@ fn public_domain_review_keeps_the_element_and_placement_binders_in_order() {
     assert_eq!(domains[0].target_type, domains[1].target_type);
     assert_eq!(domains[0].index_arguments, domains[1].index_arguments);
 }
+
+#[test]
+fn placed_view_call_custody_publishes_checked_access_plan_layout_and_executes_accessors() {
+    use psi_target_layouts::{LayoutTargetFacts, admit_target_layouts, terminal_target_context};
+    use review_evidence::record::{
+        PackagePolicyBaseline, PackageReviewDomainAccessExposure, PackageReviewDomainExternalRead,
+        PackageReviewDomainFieldObservation, PackageReviewDomainObservationDemand,
+    };
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalInstantiation, TerminalProgram,
+        TerminalRuntimeSupplyRequest,
+    };
+    use terminal_work::WorkMeter;
+
+    let fixture_main = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/layouts/pass/placed_view_call_custody/main.omg");
+    let source = std::fs::read_to_string(&fixture_main).expect("read placed_view_call_custody");
+    let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "placed-view-call-custody-review",
+        false,
+    )
+    .unwrap();
+    let build = project.path().join("build.omg");
+    let entry_source = format!(
+        "{source}\n\nmachine entry() crashes Trap {{\n    transition ram_original_backing() == 4109u64\n        && ram_borrow() == 41u32\n        && ram_indexed() == 4101u64\n        && ram_capture_only() == 41u32\n        && ram_capture_helper() == 4101u64\n        && ram_capture_return() == 4101u64\n    {{\n        true -> done(),\n        _ -> wrong()\n    }}\n    machine done() {{}}\n    machine wrong() {{ crash Trap; }}\n}}\n"
+    );
+    std::fs::write(project.path().join("main.omg"), entry_source).unwrap();
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "placed_view_call_custody" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
+}"#,
+    )
+    .unwrap();
+
+    let checked = try_reviewed_policy(&build, TargetProfile::LinuxX64).unwrap();
+    let policy = &checked.policy;
+
+    // 1. The published policy round-trips canonically.
+    let bytes = policy.canonical_bytes().unwrap();
+    let recovered = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    assert_eq!(recovered, *policy);
+
+    // 2. Registers::Placed publishes its evaluated access plan and field observations.
+    let placed = policy
+        .public_api
+        .domains
+        .iter()
+        .find(|domain| domain.identity.path.contains("Registers::Placed"))
+        .expect("Registers::Placed in public domains");
+    assert_eq!(placed.issuance, None);
+    let access_plan = placed
+        .access_plan
+        .as_ref()
+        .expect("Registers::Placed retains its evaluated access plan");
+    assert!(
+        access_plan.policy.path.contains("RegisterAccess"),
+        "unexpected policy identity: {:?}",
+        access_plan.policy
+    );
+    assert!(access_plan.readers.is_empty());
+    assert!(access_plan.writers.is_empty());
+    assert_eq!(
+        access_plan.observations,
+        vec![
+            PackageReviewDomainFieldObservation {
+                case_name: None,
+                field_name: "status".into(),
+                demand: Some(PackageReviewDomainObservationDemand::External {
+                    read: PackageReviewDomainExternalRead::Read,
+                    write: false,
+                    exposure: PackageReviewDomainAccessExposure::Exported,
+                }),
+            },
+            PackageReviewDomainFieldObservation {
+                case_name: None,
+                field_name: "transmit".into(),
+                demand: Some(PackageReviewDomainObservationDemand::External {
+                    read: PackageReviewDomainExternalRead::None,
+                    write: true,
+                    exposure: PackageReviewDomainAccessExposure::Exported,
+                }),
+            },
+        ]
+    );
+
+    // 3. The selected layout conformance and RegisterStorage type alias are published.
+    let aliases = policy
+        .public_api
+        .type_aliases
+        .as_ref()
+        .expect("public type aliases");
+    let storage_alias = aliases
+        .iter()
+        .find(|alias| alias.identity.path.contains("RegisterStorage"))
+        .expect("RegisterStorage type alias");
+    assert!(
+        storage_alias.expansion.canonical.contains("RegisterLayout"),
+        "expected selected layout in RegisterStorage alias: {}",
+        storage_alias.expansion.canonical
+    );
+    assert!(
+        policy
+            .public_api
+            .conformances
+            .iter()
+            .any(|conf| conf.identity.path.contains("RegisterLayout"))
+    );
+    assert!(
+        policy
+            .public_api
+            .conformances
+            .iter()
+            .any(|conf| conf.identity.path.contains("RegisterAccess"))
+    );
+
+    // 4. Exercise the original placed_view_call_custody read and write accessors on Psi:
+    // ram_original_backing writes transmit=9 and reads status=41, returning 41*100 + 9 = 4109.
+    let target = TargetProfile::LinuxX64;
+    let (stage, inputs) = run_project_build(&build, &[target]);
+    let product = stage
+        .settle_dependency(inputs.clone())
+        .unwrap()
+        .open_product(inputs)
+        .unwrap();
+    let stage = product.product_stage(&[target]).unwrap();
+    let produced = source_compiler::compile_for_target(stage.source(), target.target_name(), None)
+        .unwrap()
+        .into_parts()
+        .0;
+    let received = CanonicalTerminalArtifact::from_bytes(&produced.to_bytes()).unwrap();
+    let trust = HostProducerTrust::accept("placed view call custody test");
+    let authorized = authorize_terminal_artifact(Arc::new(received), Some(&trust)).unwrap();
+    let linux_machines = terminal_target_context(authorized.artifact().view(), "linux_x86_64");
+    let linux_layouts = admit_target_layouts(
+        authorized.artifact().view(),
+        &linux_machines,
+        &LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        },
+    )
+    .unwrap();
+    let program = TerminalProgram::admit(&authorized);
+    let installation = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            entry: None,
+            installation: None,
+            host_imports: &[],
+            external_completions: &[],
+            target_machines: Some(&linux_machines),
+            target_layouts: Some(&linux_layouts),
+        })
+        .unwrap();
+    let mut instance = program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&installation),
+            ..Default::default()
+        })
+        .unwrap();
+    let outcome = instance.invoke(&mut WorkMeter::unbounded()).unwrap();
+    assert_eq!(
+        outcome,
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
+    );
+    instance.close().unwrap();
+}
+
+#[test]
+fn public_domain_review_publishes_access_plan_aliases_and_rejects_denied_write() {
+    use review_evidence::record::{
+        PackageReviewDomainAccessExposure, PackageReviewDomainFieldObservation,
+        PackageReviewDomainObservationDemand, PackageReviewDomainRequirements,
+    };
+
+    let review_placed = |write_allowed: bool| {
+        let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "public-domain-access-plan-review",
+            false,
+        )
+        .unwrap();
+        let build = project.path().join("build.omg");
+        std::fs::write(
+            &build,
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "placed_alias_review" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            project.path().join("main.omg"),
+            format!(
+                r#"
+                use {{omega}}/language/core/access/access.omg;
+                use {{omega}}/language/core/layout.omg;
+                use {{omega}}/language/core/reflect/reflect.omg;
+
+                public data Value {{ number: u64; hidden: u64; }}
+                public domain Value::Placed access ValueAccess;
+                public domain Value::AliasedPlaced = Value::Placed;
+                public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
+
+                public ValueLayout satisfies |layout|::FixedLayout<Value> {{
+                    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+                    reaches none crashes none terminates {{
+                        let mutable entries: [|layout|::FieldEntry; 64];
+                        entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
+                        entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 8 }} }};
+                        |layout|::LayoutPlan {{ entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }}
+                    }}
+                }}
+
+                public ValueAccess satisfies |layout|::AccessPolicy {{
+                    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+                    reaches none crashes none terminates {{
+                        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+                        |access|::observe(@mutable plan, |reflect|::field(Value::number),
+                            |layout|::FieldAccess::Stable {{ read: true, take: false, write: {write_allowed}, swap: false, exposure: |layout|::Exposure::Exported }});
+                        |access|::observe(@mutable plan, |reflect|::field(Value::hidden),
+                            |layout|::FieldAccess::Inaccessible);
+                        plan
+                    }}
+                }}
+
+                machine update(first: @mutable ValueStorage in Value::Placed, second: @mutable ValueStorage in Value::Placed) -> u64 {{
+                    let observed: u64 = |layout|::read::<|layout|::Accessor<u64>, u64>(@second.number);
+                    |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable first.number, 29u64);
+                    observed
+                }}
+
+                machine reordered(left: @mutable ValueStorage in Value::Placed, right: @mutable ValueStorage in Value::Placed) -> u64 {{
+                    update(right, left)
+                }}
+
+                machine main() crashes Trap {{
+                    let mutable left: Value = Value {{ number: 10, hidden: 1 }};
+                    let mutable right: Value = Value {{ number: 20, hidden: 2 }};
+                    let left_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable left);
+                    let right_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable right);
+                    let observed: u64 = reordered(left_view, right_view);
+                    transition observed == 10u64 && left.number == 10u64 && right.number == 29u64 {{
+                        true -> done(),
+                        _ -> wrong()
+                    }}
+                    machine done() {{}}
+                    machine wrong() {{ crash Trap; }}
+                }}
+                "#
+            ),
+        )
+        .unwrap();
+        try_reviewed_policy(&build, TargetProfile::LinuxX64)
+            .map(|checked| checked.policy.public_api.domains)
+    };
+
+    // Positive twin: publishes field observations on Value::Placed and through Value::AliasedPlaced.
+    let domains = review_placed(true).unwrap();
+    let placed = domains
+        .iter()
+        .find(|domain| domain.identity.path.contains("Value::Placed"))
+        .expect("Value::Placed");
+    let expected_observations = vec![
+        PackageReviewDomainFieldObservation {
+            case_name: None,
+            field_name: "hidden".into(),
+            demand: None,
+        },
+        PackageReviewDomainFieldObservation {
+            case_name: None,
+            field_name: "number".into(),
+            demand: Some(PackageReviewDomainObservationDemand::Stable {
+                read: true,
+                take: false,
+                write: true,
+                swap: false,
+                exposure: PackageReviewDomainAccessExposure::Exported,
+            }),
+        },
+    ];
+    let plan = placed
+        .access_plan
+        .as_ref()
+        .expect("Value::Placed access_plan");
+    assert_eq!(plan.observations, expected_observations);
+
+    let aliased = domains
+        .iter()
+        .find(|domain| domain.identity.path.contains("Value::AliasedPlaced"))
+        .expect("Value::AliasedPlaced");
+    assert_eq!(aliased.access_plan, None);
+    let PackageReviewDomainRequirements::Alias(atoms) = &aliased.requirements else {
+        panic!("expected Value::AliasedPlaced to be an alias");
+    };
+    assert_eq!(atoms.len(), 1);
+    assert_eq!(atoms[0].declaration, placed.identity);
+    assert_eq!(atoms[0].access_plan.as_ref(), Some(plan));
+
+    // Negative twin: removing write permission refuses the write accessor.
+    let failure = review_placed(false).unwrap_err();
+    let messages = failure.into_diagnostics();
+    assert!(
+        messages.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("is not writable under its access policy")),
+        "{messages:?}"
+    );
+}

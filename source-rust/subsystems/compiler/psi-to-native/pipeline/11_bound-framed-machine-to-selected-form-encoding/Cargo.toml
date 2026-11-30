@@ -11,8 +11,9 @@ name = "native_encoding"
 test-support = []
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../foundation/worker-budget" }
 bound-framed-machine = { path = "../../representations/bound-framed-machine" }
-function-identity = { path = "../../representations/function-identity" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 arena = { path = "../../../../../foundation/arena" }
 runtime-abi = { path = "../../targets/runtime-abi" }
@@ -32,6 +33,6 @@ selected-instructions = { path = "../../representations/selected-instructions" }
 target = { path = "../../targets/target" }
 
 [dev-dependencies]
-entry-planning = { path = "../09_post-allocation-machine-to-framed-machine/entry-planning" }
+entry-planning = { path = "../09_post-allocation-machine-to-framed-machine/entry-planning", features = ["test-support"] }
 native-encoding = { path = ".", features = ["test-support"] }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }

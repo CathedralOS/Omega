@@ -60,6 +60,8 @@ pub(crate) fn settle_provider_executions<'request>(
     let (mechanisms, cohort_rows) = derive_source_evaluated_mechanisms(
         input,
         request.selected_provider_plans,
+        request.native_bindings,
+        request.installed_calling,
         request.external_binding_rows,
         request.native_callbacks,
     )?;
@@ -233,7 +235,8 @@ fn settle_boundary<'request>(
                     )]);
                 }
                 target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
-                | target_vocabulary::BoundaryRealization::EmptyRunRelease => {
+                | target_vocabulary::BoundaryRealization::EmptyRunRelease
+                | target_vocabulary::BoundaryRealization::RunPartition(_) => {
                     return Err(vec![Diagnostic::error(
                         "provider execution cannot replace a private access lifecycle",
                     )]);

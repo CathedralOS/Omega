@@ -1779,7 +1779,8 @@ fn live_reference_owner_ignores_inactive_cached_descendants_of_a_live_sum() {
     Arc::get_mut(&mut execution.program)
         .unwrap()
         .fixture_module_mut()
-        .types.structural_types
+        .types
+        .structural_types
         .push(ty(
             3,
             StructuralTypeShape::Sum {
@@ -2578,10 +2579,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
         |home| StructuralScalarRuntimeField::member(home, StructuralFieldId::new(3).unwrap());
     let left = field(element(&root, 0));
     let right = field(element(&root, 2));
-    assert_eq!(
-        execution.case_at(&right.parent).unwrap().case,
-        first
-    );
+    assert_eq!(execution.case_at(&right.parent).unwrap().case, first);
     assert_eq!(
         execution.scalar_field_contents(&right).unwrap(),
         Some(word(scalar(), 0))
@@ -2661,10 +2659,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
         execution.scalar_field_contents(&right).unwrap(),
         Some(word(scalar(), 0))
     );
-    assert_eq!(
-        execution.case_at(&right.parent).unwrap().case,
-        first
-    );
+    assert_eq!(execution.case_at(&right.parent).unwrap().case, first);
     // Replacing a lent field with the default must write through its original backing.
     let resident = backing(word(scalar(), 37));
     execution
@@ -2784,7 +2779,11 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
         assert!(execution.primitive_cell(&element(&root, 131_072)).is_err());
         if atomic {
             let (cell, view) = execution
-                .resolve_live_view_projection(result.place, &last.path, StructuralAccess::SharedBorrow)
+                .resolve_live_view_projection(
+                    result.place,
+                    &last.path,
+                    StructuralAccess::SharedBorrow,
+                )
                 .unwrap();
             let (storage, actual) = execution.atomic_cell_storage(&cell, view, &[]).unwrap();
             execution

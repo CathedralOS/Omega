@@ -10,9 +10,8 @@ catalogs append a dedicated domain tag before encoding their binder and
 use crate::callback_materializations::NativePlace;
 use crate::plans::vocabulary::{register_code, system_v_eightbyte_class_code};
 use crate::plans::{
-    CallPlan, CallingPolicy, EntryControl, EntryStack, IndirectPointerLocation, MachineRegime,
-    MachineRegister, Preemption, RegisterSet, StatePlan, ValueClass, ValueLocation, ValuePlacement,
-    ValueShape,
+    CallPlan, EntryControl, EntryStack, IndirectPointerLocation, MachineRegime, MachineRegister,
+    Preemption, RegisterSet, StatePlan, ValueClass, ValueLocation, ValuePlacement, ValueShape,
 };
 
 pub(crate) struct Fnv1a {
@@ -69,14 +68,6 @@ impl Fnv1a {
     }
 
     pub(crate) fn call_plan(&mut self, plan: &CallPlan) {
-        self.u8(match plan.policy {
-            CallingPolicy::MicrosoftX64 => 0,
-            CallingPolicy::SystemVAMD64 => 1,
-            CallingPolicy::Aapcs64 => 2,
-            CallingPolicy::LinuxSyscallX86_64 => 3,
-            CallingPolicy::LinuxSyscallAarch64 => 4,
-            CallingPolicy::DarwinAapcs64 => 5,
-        });
         self.u16(plan.stack_alignment);
         self.u16(plan.shadow_bytes);
         self.entry_control(plan.entry_control);
