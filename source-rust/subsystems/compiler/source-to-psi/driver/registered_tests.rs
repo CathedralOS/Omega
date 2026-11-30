@@ -141,10 +141,7 @@ impl TestRoot {
             .lexical_owner = registration.selecting_machine;
         Ok(ProductRoots::Applied {
             test,
-            application: typed_trees_to_prepared_typed_trees::EntryApplication::new(
-                typed,
-                application,
-            ),
+            application: prepared_source::EntryApplication::new(typed, application),
         })
     }
 }

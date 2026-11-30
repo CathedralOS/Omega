@@ -4,4 +4,5 @@
 pub(super) mod conformance_headers;
 pub(super) mod default_arguments;
 pub(crate) mod domain_applications;
+pub(super) mod integer_families;
 pub(crate) mod specialization;

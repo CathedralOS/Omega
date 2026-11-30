@@ -2506,7 +2506,7 @@ fn settle_const_expressions(
         }
     }
     for (handle, value) in candidates {
-        crate::constant_arguments::settle_const_argument(
+        typed_trees::constant_arguments::settle_const_argument(
             program,
             handle,
             ExpressionNode::Integer(value),

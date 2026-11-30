@@ -21,9 +21,9 @@ use std::sync::Arc;
 use checked_program_to_psi as production;
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
+use prepared_source::ValueInputs;
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
-use typed_trees_to_prepared_typed_trees::ValueInputs;
 
 use super::demand_order::{DemandOrder, Round};
 use super::{
