@@ -4,7 +4,9 @@
 //! Stage 04's own projection tests and stage 05's selection tests share these
 //! builders, so stage 04 never links stage 05 to test its output.
 
-use crate::preparation::BoundaryOriginFacts;
+pub use crate::preparation::{
+    BoundaryOriginFacts, verify_target_operation_plan_with_closed_module,
+};
 use abstract_operations::{
     AbstractBlock, AbstractFunction, AbstractFunctionResult, AbstractOperation,
     AbstractOperationPlan, AbstractResult,

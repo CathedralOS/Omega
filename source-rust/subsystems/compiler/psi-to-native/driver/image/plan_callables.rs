@@ -265,7 +265,7 @@ impl<'a> PrivateBodyDemand<'a> {
         })
     }
 
-    fn enqueue(&mut self, body: &target_lowering::NativeBodyPlan) -> Result<(), Vec<Diagnostic>> {
+    fn enqueue(&mut self, body: &native_body_plan::NativeBodyPlan) -> Result<(), Vec<Diagnostic>> {
         let psi = body.execution_plan().plan().psi;
         let admission = &body.semantic_facts().admission;
         let callbacks = admission.native_callbacks();
@@ -323,7 +323,7 @@ impl<'a> PrivateBodyDemand<'a> {
 #[cfg(test)]
 pub fn inspect_private_body_demand(
     occurrences: &[TerminalCallbackOccurrenceProposal],
-    bodies: &[&target_lowering::NativeBodyPlan],
+    bodies: &[&native_body_plan::NativeBodyPlan],
 ) -> Result<Vec<usize>, Vec<Diagnostic>> {
     let mut demand = PrivateBodyDemand::new(occurrences)?;
     for body in bodies {

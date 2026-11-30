@@ -1,7 +1,39 @@
-//! Lower optimized abstract operations, prepare their target instructions and publish the facts needed by emission.
+//! Lower optimized abstract operations, prepare their target instructions and
+//! publish the facts needed by emission through [`lower_abstract_body`].
+//!
+//! Callers import [`native_body_plan::NativeBodyPlan`] directly from its
+//! owning representation crate rather than through Stage 04, and Stage 04's
+//! internal lowering/preparation modules and test-only replay helpers are not
+//! part of its production surface:
+//!
+//! ```compile_fail,E0432
+//! use abstract_operations_to_target_operations::NativeBodyPlan;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use abstract_operations_to_target_operations::replay::BoundaryOriginFacts;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use abstract_operations_to_target_operations::replay::verify_target_operation_plan_with_closed_module;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use abstract_operations_to_target_operations::abstract_input;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use abstract_operations_to_target_operations::preparation;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use abstract_operations_to_target_operations::target_lowering;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use abstract_operations_to_target_operations::target_replay;
+//! ```
 #![forbid(unsafe_code)]
-
-pub use native_body_plan::NativeBodyPlan;
 
 mod abstract_input;
 mod descriptor_input;
@@ -25,7 +57,7 @@ pub enum NativeBodyPlanningError {
 /// target correspondence replay, keeps the archived inputs beside it rather
 /// than threading them through downstream stages.
 pub struct TargetLoweringOutput {
-    pub plan: NativeBodyPlan,
+    pub plan: native_body_plan::NativeBodyPlan,
     pub replay: Option<RetainedTargetOperations>,
 }
 
@@ -53,10 +85,7 @@ pub fn lower_abstract_body(
 }
 
 pub mod replay {
-    pub use crate::preparation::{
-        TargetOperationAuditError, verify_execution_plan,
-        verify_target_operation_plan_with_closed_module,
-    };
+    pub use crate::preparation::{TargetOperationAuditError, verify_execution_plan};
     pub use crate::target_lowering::require_lowering_context;
-    pub use crate::target_replay::{BoundaryOriginFacts, TargetOperationsForReplay};
+    pub use crate::target_replay::TargetOperationsForReplay;
 }

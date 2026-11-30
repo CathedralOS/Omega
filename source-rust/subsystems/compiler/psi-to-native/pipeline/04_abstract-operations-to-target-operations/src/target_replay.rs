@@ -88,6 +88,7 @@ impl TargetOperationsForReplay {
     pub fn working_program_for_validation(&self) -> &TargetOperationPlan {
         &self.working
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn boundary_origins(&self) -> BoundaryOriginFacts<'_> {
         BoundaryOriginFacts::from_lowering(&self.lowering)
     }

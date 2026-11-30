@@ -64,6 +64,7 @@ register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
 target = { path = "targets/target" }
 target-bound-program = { path = "representations/target-bound-program" }
+native-body-plan = { path = "representations/target-operations/body-plan" }
 target-bound-proposal = { path = "representations/target-bound-program/proposal" }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-psi = { path = "../psi" }
@@ -81,6 +82,7 @@ native-compiler = { path = ".", features = ["test-support"] }
 native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding", features = ["test-support"] }
 object-file = { path = "pipeline/14_placed-functions-to-objects", features = ["test-support"] }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/01_admitted-native-inputs-to-target-bound-program", features = ["test-support"] }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/04_abstract-operations-to-target-operations", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }

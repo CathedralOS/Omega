@@ -59,6 +59,7 @@ pub fn call_for_import_field<'a>(
 /// Read the import and callback patch fields directly from the relocation
 /// table. The encoder emits these before literal, descriptor and private-address
 /// relocations. Resolve the expected fields independently from physical calls.
+#[cfg(feature = "test-support")]
 pub fn readback(
     source: &ObjectPublication,
     object: &crate::ObjectPlan,
