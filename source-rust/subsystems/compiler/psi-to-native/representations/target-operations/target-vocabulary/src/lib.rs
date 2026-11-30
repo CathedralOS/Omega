@@ -20,23 +20,14 @@ pub use calling_conventions::MachineRegister;
 pub use operation_evidence::completion_claims::CompletionClaimSource;
 pub use operation_operands::values::{AbstractResult, ValueBinding};
 
-pub mod calls;
-pub use calls::{
-    MixedStructuralScalarFunctionAbi, NativeCallTarget, ScalarAbiValue, ScalarFunctionAbi,
-    TargetAccessCallAssociation, TargetAccessCallBinding, TargetAccessInterpretation,
-    TargetAccessViewInput, TargetBoundaryResult, TargetCallResult, TargetDescriptorOrigin,
-    TargetNativeCallbackArgument, TargetStructuralResultContract, TargetUnitScalarArgumentSource,
-    TargetUnitScalarCallArgument, selector_carrier_type,
-};
-pub mod case_slots;
-pub use case_slots::TargetCasePointerSlot;
-pub mod provenance;
-pub use provenance::{
-    CallSiteOwner, InstallationCallRole, ProgramEntryOrigin, TerminalPsiProvenance,
-};
-pub mod boundary;
-mod descriptor_input;
-mod fixed_activation;
+pub mod calling;
+pub mod facts;
+pub mod operations;
+
+pub use calling::{boundary, call_contracts, calls, function_abi};
+pub use facts::{code_catalogs, execution_facts, provenance};
+pub use operations::{arithmetic, case_slots, operation_records, scalar_operands, storage, values};
+
 pub use boundary::{
     AccessorScalarAccessRealization, BoundaryByteSequenceArgument, BoundaryExecutionBinding,
     BoundaryRealization, BoundaryScalarArgument, BoundarySettlementBinding,
@@ -53,17 +44,31 @@ pub use boundary::{
     TableBindingSource, conventional_atomic_once_layout, conventional_atomic_once_layout_closed,
     conventional_float_class_layout,
 };
-pub use descriptor_input::DescriptorInputGuard;
-pub use fixed_activation::{
+pub use calling::fixed_activation::{
     FixedActivationAction, FixedActivationBinding, FixedActivationCall, FixedCallFrame, FixedCase,
     FixedField,
 };
-pub mod operation_records;
+pub use calls::{
+    MixedStructuralScalarFunctionAbi, NativeCallTarget, ScalarAbiValue, ScalarFunctionAbi,
+    TargetAccessCallAssociation, TargetAccessCallBinding, TargetAccessInterpretation,
+    TargetAccessViewInput, TargetBoundaryResult, TargetCallResult, TargetDescriptorOrigin,
+    TargetNativeCallbackArgument, TargetStructuralResultContract, TargetUnitScalarArgumentSource,
+    TargetUnitScalarCallArgument, selector_carrier_type,
+};
+pub use case_slots::TargetCasePointerSlot;
 pub use operation_records::{
     NativeCallOrigin, TargetFloatResultPolicy, TargetInstallationCall,
     TargetStructuralRuntimeIndex, atomic_storage_integer_type, atomic_storage_integer_type_closed,
 };
-pub mod values;
+pub use operations::descriptor_input::DescriptorInputGuard;
+pub use provenance::{
+    CallSiteOwner, InstallationCallRole, ProgramEntryOrigin, TerminalPsiProvenance,
+};
+pub use storage::{
+    ScalarParameterLocation, TargetStructuralHomeLayout, TargetStructuralHomeOrigin,
+    TargetStructuralHomeRequirement, TargetUnitScalarHomeRequirement,
+    TargetUnitWriteOnlyPrimitiveStoreSource,
+};
 pub use values::{
     ReferenceRoot, TargetBooleanExpression, TargetByteView, TargetElementView,
     TargetElementViewRegion, TargetIntegerExpression, TargetReferenceOrigin,
@@ -71,32 +76,19 @@ pub use values::{
     TargetScalarExpression, TargetScalarImmediate, TargetStructuralArgument,
     TargetStructuralArgumentSource, TargetStructuralParameter, TargetViewExtent,
 };
-pub mod storage;
-pub use storage::{
-    ScalarParameterLocation, TargetStructuralHomeLayout, TargetStructuralHomeOrigin,
-    TargetStructuralHomeRequirement, TargetUnitScalarHomeRequirement,
-    TargetUnitWriteOnlyPrimitiveStoreSource,
-};
 
-pub mod arithmetic;
-mod call_validation;
 pub use arithmetic::{SaturatingCarrier, SaturatingOperation, TrappingForm, TrappingOperation};
-pub use call_validation::{LegalizedCallSourceError, LegalizedScalarCallShapeError};
-pub mod call_contracts;
 pub use call_contracts::{
     LegalizedBoundarySettlement, LegalizedCallUnitParameter, LegalizedStructuralContract,
 };
-pub mod scalar_operands;
+pub use calling::call_validation::{LegalizedCallSourceError, LegalizedScalarCallShapeError};
+pub use execution_facts::{NativeExecutionFacts, NativeExecutionFactsError, NativeExecutionRoots};
+pub use function_abi::LegalizedFunctionAbi;
 pub use scalar_operands::{
     LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall, LegalizedRuntimeIndexOperand,
     LegalizedScalarArgument, LegalizedScalarCall, LegalizedStructuralCasePayload,
     LegalizedValueDefinition,
 };
-pub mod function_abi;
-pub use function_abi::LegalizedFunctionAbi;
-pub mod code_catalogs;
-pub mod execution_facts;
-pub use execution_facts::{NativeExecutionFacts, NativeExecutionFactsError, NativeExecutionRoots};
 pub mod publication;
 pub(crate) use ::wire::codec_bytes;
 pub use code_catalogs::NativeCodeCatalogs;
