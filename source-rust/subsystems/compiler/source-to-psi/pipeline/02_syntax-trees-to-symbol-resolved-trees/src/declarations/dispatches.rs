@@ -15,7 +15,7 @@ use syntax_trees::statement::{
 
 /// Evaluate transition subjects once before their ordered arms, including in
 /// staged Builds and block-valued arms.
-pub fn prepare(syntax: &mut SyntaxTrees) {
+pub(crate) fn prepare(syntax: &mut SyntaxTrees) {
     if !syntax.statements.has_dispatches() {
         return;
     }
