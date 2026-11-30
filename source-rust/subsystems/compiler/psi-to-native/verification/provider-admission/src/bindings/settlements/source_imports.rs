@@ -42,6 +42,8 @@ struct ImportCoverageRows<'input> {
     requirement: &'input str,
     selected_count: usize,
     selected_external: Option<(&'input ProviderPlan, &'input ProviderPlanRow)>,
+    native_binding: Option<&'input native_binding_admission::RetainedNativeBinding>,
+    native_binding_count: usize,
     external: Option<&'input calling_conventions::ExternalBindingRow>,
     external_count: usize,
     callbacks: Vec<&'input NativeCallbackArgumentProposal>,
@@ -50,6 +52,8 @@ struct ImportCoverageRows<'input> {
 pub(super) fn derive_source_evaluated_mechanisms(
     input: &crate::AdmissionSource<'_>,
     selected_plans: &build_providers::selections::SelectedProviderPlanFacts,
+    native_bindings: &native_binding_admission::RetainedNativeBindings,
+    installed_calling: &[calling_conventions::BoundaryCallingApplication],
     external_binding_rows: &[calling_conventions::ExternalBindingRow],
     native_callbacks: &[crate::NativeCallbackArgumentProposal],
 ) -> Result<
@@ -61,8 +65,11 @@ pub(super) fn derive_source_evaluated_mechanisms(
 > {
     let plan = input.plan();
     let demanded = join_import_coverage_rows(
+        input,
         plan,
         selected_plans,
+        native_bindings,
+        installed_calling,
         external_binding_rows,
         native_callbacks,
     )?;
@@ -249,8 +256,11 @@ fn selected_darwin_clock_row(
 }
 
 fn join_import_coverage_rows<'input>(
+    input: &crate::AdmissionSource<'_>,
     plan: &'input abstract_operations::AbstractOperationPlan,
     selected_plans: &'input build_providers::selections::SelectedProviderPlanFacts,
+    native_bindings: &'input native_binding_admission::RetainedNativeBindings,
+    installed_calling: &'input [calling_conventions::BoundaryCallingApplication],
     external_binding_rows: &'input [calling_conventions::ExternalBindingRow],
     native_callbacks: &'input [NativeCallbackArgumentProposal],
 ) -> Result<BTreeMap<BoundaryMachineId, ImportCoverageRows<'input>>, Vec<Diagnostic>> {
@@ -316,6 +326,8 @@ fn join_import_coverage_rows<'input>(
                 requirement,
                 selected_count: 0,
                 selected_external: None,
+                native_binding: None,
+                native_binding_count: 0,
                 external: None,
                 external_count: 0,
                 callbacks: Vec::new(),
@@ -377,6 +389,13 @@ fn join_import_coverage_rows<'input>(
         }
     }
 
+    for row in &native_bindings.rows {
+        if let Some(rows) = demanded.get_mut(&row.boundary) {
+            rows.native_binding = Some(row);
+            rows.native_binding_count += 1;
+        }
+    }
+
     for callback in native_callbacks {
         let matching = callback_boundaries
             .get(&(callback.registrar_machine, callback.terminal_operation))
@@ -402,13 +421,19 @@ fn join_import_coverage_rows<'input>(
                 "native callback has no demanded selected registrar",
             )]
         })?;
-        authenticate_callback_application(requirement, rows, callback, selected_plans).map_err(
-            |reason| {
-                vec![Diagnostic::error(format!(
-                    "native callback admission: {reason}"
-                ))]
-            },
-        )?;
+        authenticate_callback_application(
+            input,
+            requirement,
+            rows,
+            callback,
+            selected_plans,
+            installed_calling,
+        )
+        .map_err(|reason| {
+            vec![Diagnostic::error(format!(
+                "native callback admission: {reason}"
+            ))]
+        })?;
         rows.callbacks.push(callback);
     }
 
@@ -416,56 +441,90 @@ fn join_import_coverage_rows<'input>(
 }
 
 fn authenticate_callback_application(
+    input: &crate::AdmissionSource<'_>,
     requirement: &str,
     rows: &ImportCoverageRows<'_>,
     callback: &NativeCallbackArgumentProposal,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
+    installed_calling: &[calling_conventions::BoundaryCallingApplication],
 ) -> Result<(), String> {
-    let (plan, row) = rows
-        .selected_external
-        .filter(|_| rows.selected_count == 1)
-        .ok_or("callback registrar has no unique selected external provider")?;
-    let mut methods = plan.schema.declaration.methods.iter().filter(|method| {
-        plan.schema.identity_text(method.requirement_identity)
-            == plan.identities.text(row.declared_requirement_identity)
-    });
-    let method = methods
-        .next()
-        .ok_or("callback selected provider has no method contract")?;
-    if methods.next().is_some() {
-        return Err("callback selected provider method is ambiguous".to_owned());
-    }
     let application = &callback.registrar_application;
-    if application.abi.requirement_identity
-        != plan.schema.identity_text(method.requirement_identity)
-        || application.requirement_identity
-            != plan.identities.text(row.declared_requirement_identity)
-        || row
-            .calling_signature
-            .is_some_and(|signature| signature != application.abi.id())
-        || !selected.selected_row_matches_requirement(
-            requirement,
-            plan.identities.text(row.requirement_identity),
-            plan.report_fingerprint(),
-        )
-        || plan
-            .schema
-            .calling_application(&application.abi)
-            .map(|plan| plan.report_fingerprint)
-            != Some(application.report_fingerprint)
-        || callback.registrar_application_commitment != application.commitment
-        || callback.registrar_boundary_entry_plan != *application.plan.plan()
+    let expected = if let Some((plan, row)) = rows
+        .selected_external
+        .filter(|_| rows.selected_count == 1 && rows.native_binding_count == 0)
     {
-        return Err(
-            "callback application changed its exact selected registrar contract".to_owned(),
-        );
-    }
-    let expected = plan
-        .schema
-        .calling_application(&application.abi)
-        .map(|plan| plan.commitment)
-        .ok_or("callback selected method has no admitted calling application")?
-        .as_bytes();
+        let mut methods = plan.schema.declaration.methods.iter().filter(|method| {
+            plan.schema.identity_text(method.requirement_identity)
+                == plan.identities.text(row.declared_requirement_identity)
+        });
+        let method = methods
+            .next()
+            .ok_or("callback selected provider has no method contract")?;
+        if methods.next().is_some() {
+            return Err("callback selected provider method is ambiguous".to_owned());
+        }
+        if application.abi.requirement_identity
+            != plan.schema.identity_text(method.requirement_identity)
+            || application.requirement_identity
+                != plan.identities.text(row.declared_requirement_identity)
+            || row
+                .calling_signature
+                .is_some_and(|signature| signature != application.abi.id())
+            || !selected.selected_row_matches_requirement(
+                requirement,
+                plan.identities.text(row.requirement_identity),
+                plan.report_fingerprint(),
+            )
+            || plan
+                .schema
+                .calling_application(&application.abi)
+                .map(|plan| plan.report_fingerprint)
+                != Some(application.report_fingerprint)
+            || callback.registrar_application_commitment != application.commitment
+            || callback.registrar_boundary_entry_plan != *application.plan.plan()
+        {
+            return Err(
+                "callback application changed its exact selected registrar contract".to_owned(),
+            );
+        }
+        plan.schema
+            .calling_application(&application.abi)
+            .map(|plan| plan.commitment)
+            .ok_or("callback selected method has no admitted calling application")?
+            .as_bytes()
+    } else if rows
+        .native_binding
+        .filter(|_| rows.selected_count == 0 && rows.native_binding_count == 1)
+        .is_some()
+    {
+        let abi = input
+            .selected_calling_abi_identity(rows.boundary)
+            .map_err(|reason| format!("callback registrar calling ABI: {reason}"))?;
+        let mut matching = installed_calling
+            .iter()
+            .filter(|installed| installed.abi == abi);
+        let installed = matching
+            .next()
+            .filter(|_| matching.next().is_none())
+            .ok_or("callback native binding has no unique admitted calling application")?;
+        if application.abi != installed.abi
+            || application.requirement_identity != installed.requirement_identity
+            || application.report_fingerprint != installed.report_fingerprint
+            || application.commitment != installed.commitment
+            || callback.registrar_application_commitment != installed.commitment
+            || callback.registrar_boundary_entry_plan != *installed.plan.plan()
+            || !installed.callback_context_closed
+            || callback.registrar_context != installed.callback_context
+        {
+            return Err(
+                "callback application changed its exact native binding registrar contract"
+                    .to_owned(),
+            );
+        }
+        installed.commitment
+    } else {
+        return Err("callback registrar has no unique selected external provider".to_owned());
+    };
     let placements = application.authenticated_callback_placements(
         expected,
         callback.binder,

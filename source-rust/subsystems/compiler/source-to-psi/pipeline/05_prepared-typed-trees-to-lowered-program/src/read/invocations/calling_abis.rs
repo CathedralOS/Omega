@@ -330,11 +330,6 @@ impl Program<'_> {
                 return Err("calling ABI source copies disagree on their declaration in the selected checked context".into());
             }
             let telescope = original.telescope.as_ref().map_err(Clone::clone)?;
-            if !telescope.binders.is_empty() || !telescope.direct_callbacks.is_empty() {
-                return Err(
-                    "calling ABI callback storage has no retained shared projection".into(),
-                );
-            }
             let projection = original.storage.as_ref().map_err(Clone::clone)?;
             if projection.parameters.len() != telescope.parameters.len() {
                 return Err("calling ABI source parameters differ from its telescope".into());

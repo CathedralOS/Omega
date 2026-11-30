@@ -151,9 +151,12 @@ pub fn instantiate_foreign_call_constraint(
                 private_parameters.push(parameter);
                 match callback.application.placement.locations.as_slice() {
                     [ValueLocation::Register { register, .. }] => {
-                        row.implicit_uses.extend(
+                        // Callback pointer materialization writes the ABI
+                        // parameter register right before the call; it does
+                        // not read any incoming value from before the call.
+                        row.clobbers.extend(
                             register_view(physical, *register, &fixed_register_view)?
-                                .units
+                                .write_units
                                 .iter()
                                 .copied(),
                         );
@@ -205,16 +208,16 @@ pub fn instantiate_foreign_call_constraint(
             }) {
                 return None;
             }
-            row.implicit_uses.extend(
+            row.clobbers.extend(
                 register_view(physical, scratch, &fixed_register_view)?
-                    .units
+                    .write_units
                     .iter()
                     .copied(),
             );
         }
     }
-    row.implicit_uses.sort_unstable();
-    row.implicit_uses.dedup();
+    row.clobbers.sort_unstable();
+    row.clobbers.dedup();
 
     for (_, register) in foreign_argument_registers(call) {
         append_operand(

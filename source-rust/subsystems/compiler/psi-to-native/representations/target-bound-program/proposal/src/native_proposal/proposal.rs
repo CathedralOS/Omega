@@ -168,9 +168,13 @@ fn project_terminal_native_body(
             Ok(retained.row_executions.to_vec())
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let native_bindings =
+        native_binding_admission::RetainedNativeBindings::retain(request.native_bindings)
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let callback_placements = crate::settle_native_callback_placements(
         terminal_module,
         &selected,
+        &native_bindings,
         &request.boundaries.calling_applications,
     )
     .map_err(|reason| vec![Diagnostic::error(reason)])?;
@@ -178,6 +182,7 @@ fn project_terminal_native_body(
         &callback_placements,
         artifact,
         &selected,
+        &native_bindings,
         checked_adapters.rows(),
     )?;
     let callback_arguments = provider_admission::project_native_callback_arguments(
@@ -253,10 +258,7 @@ fn project_terminal_native_body(
     .map_err(|message| vec![Diagnostic::error(message)])?;
     Ok(TerminalNativeBodyProposal {
         providers: TerminalNativeProviders {
-            native_bindings: native_binding_admission::RetainedNativeBindings::retain(
-                request.native_bindings,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?,
+            native_bindings,
             direct_boundary_leaves,
             selection: std::sync::Arc::new(selected),
             checked_adapters,
@@ -301,6 +303,7 @@ fn project_callback_occurrences(
     callback_placements: &[provider_correspondence::callbacks::NativeCallbackPlacement],
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
+    native_bindings: &native_binding_admission::RetainedNativeBindings,
     checked_adapters: &[crate::SelectedProviderAdapter],
 ) -> Result<Vec<crate::TerminalCallbackOccurrenceProposal>, Vec<Diagnostic>> {
     let caller = artifact.view();
@@ -355,6 +358,18 @@ fn project_callback_occurrences(
                 )]
             })?;
         let Some((plan, row)) = selected.selected_requirement_row(requirement) else {
+            if native_bindings
+                .rows
+                .iter()
+                .any(|row| row.boundary == boundary)
+            {
+                if last - first != 1 {
+                    return Err(vec![Diagnostic::error(
+                        "Terminal callback application has no unique checked placement",
+                    )]);
+                }
+                continue;
+            }
             if last != first {
                 return Err(vec![Diagnostic::error(
                     "unselected callback registrar retained a native placement",

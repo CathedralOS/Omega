@@ -12,6 +12,24 @@ pub(crate) fn evaluate_default_calling_applications(
     policy: CallingPolicy,
     dispatch_only_formal: Option<u32>,
 ) -> Result<Vec<calling_conventions::BoundaryCallingApplication>, String> {
+    evaluate_default_calling_applications_with_owner(
+        program,
+        declarations,
+        target,
+        policy,
+        dispatch_only_formal,
+        None,
+    )
+}
+
+pub(crate) fn evaluate_default_calling_applications_with_owner(
+    program: &super::CallingProgram,
+    declarations: &[semantic_vocabulary::CallingAbiIdentity],
+    target: target::TargetProfile,
+    policy: CallingPolicy,
+    dispatch_only_formal: Option<u32>,
+    owner: Option<&str>,
+) -> Result<Vec<calling_conventions::BoundaryCallingApplication>, String> {
     let mut applications = Vec::with_capacity(declarations.len());
     for declaration in declarations {
         let canonical = program.materialize_default(declaration, target)?;
@@ -86,7 +104,13 @@ pub(crate) fn evaluate_default_calling_applications(
         for representation in &canonical.opaque_uses {
             movement.movement(representation.shape_root, &validated, dispatch_only_formal)?;
         }
-        applications.push(canonical.native_application(&validated, dispatch_only_formal)?);
+        let application = match owner {
+            Some(owner) => {
+                canonical.native_application_with_owner(&validated, dispatch_only_formal, owner)?
+            }
+            None => canonical.native_application(&validated, dispatch_only_formal)?,
+        };
+        applications.push(application);
     }
     Ok(applications)
 }

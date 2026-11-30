@@ -493,9 +493,23 @@ fn validate_native_calling(
         return Err("calling application differs from the canonical argument telescope".into());
     }
     validate_native_geometry(module, profile, boundary, application)?;
-    if !telescope.binders.is_empty() {
+    if !telescope.binders.is_empty()
+        && (!application.callback_context_closed
+            || application.callback_context.binders.len() != telescope.binders.len()
+            || application
+                .callback_context
+                .binders
+                .iter()
+                .zip(&telescope.binders)
+                .any(|(actual, expected)| {
+                    actual.binder != expected.binder || actual.requirement != expected.requirement
+                })
+            || application.plan.plan().call.callback_materializations.len()
+                != telescope.binders.len())
+    {
         return Err(
-            "native Build callbacks need their admitted calling and retention resource".into(),
+            "native Build callbacks need a closed calling context and exact binder materializations"
+                .into(),
         );
     }
     let declaration = boundary

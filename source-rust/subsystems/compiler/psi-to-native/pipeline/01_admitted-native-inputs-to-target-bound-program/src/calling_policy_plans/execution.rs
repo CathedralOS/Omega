@@ -88,7 +88,8 @@ pub(super) fn evaluate_terminal_calling_policy(
         .map_err(|error| format!("calling policy work: {error:?}"))?;
     let declaration = artifact
         .semantic_module()
-        .scalars.scalar_applications
+        .scalars
+        .scalar_applications
         .proof_scope
         .callable_declaration(TargetMachineCallable::Machine(selected_entry))
         .ok_or("calling policy entry has no exact checked proof declaration")?;
@@ -141,19 +142,22 @@ pub(super) fn evaluate_terminal_calling_policy(
         Vec::new(),
     )];
     let mut instance = program
-        .instantiate_with_callable_analysis(TerminalInstantiation {
-            float_evaluation:
-                terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
-            structural_inputs: TerminalStructuralInputs {
-                arguments: &arguments,
-                contents: &contents,
+        .instantiate_with_callable_analysis(
+            TerminalInstantiation {
+                float_evaluation:
+                    terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
+                structural_inputs: TerminalStructuralInputs {
+                    arguments: &arguments,
+                    contents: &contents,
+                    ..Default::default()
+                },
+                installation: Some(&installation),
+                account: Some(&account),
+                scalar_admission: Some(&scalars),
                 ..Default::default()
             },
-            installation: Some(&installation),
-            account: Some(&account),
-            scalar_admission: Some(&scalars),
-            ..Default::default()
-        }, analysis)
+            analysis,
+        )
         .map_err(|error| format!("calling policy arguments: {error:?}"))?;
     let result = instance
         .invoke(&mut meter)

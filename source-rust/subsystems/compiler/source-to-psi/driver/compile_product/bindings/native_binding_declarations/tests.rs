@@ -646,3 +646,164 @@ fn closed_native_array_storage_uses_the_checked_constant_extents() {
         );
     }
 }
+
+#[test]
+fn closed_callback_registrar_requirements_capture_rejoin_and_reject_substitutions() {
+    let make = |path: &str| {
+        typed_requirement_at(
+            "public boundary trait TimerCallback {
+                machine call(tick: u32) -> u32 reaches none crashes none;
+            }
+            public boundary trait WrongCallback {
+                machine call(tick: u32) -> u32 reaches none crashes none;
+            }
+            public TimerHandler satisfies TimerCallback {
+                machine call(tick: u32) -> u32 reaches none crashes none { tick + 1 }
+            }
+            public OtherHandler satisfies TimerCallback {
+                machine call(tick: u32) -> u32 reaches none crashes none { tick + 2 }
+            }
+            public WrongHandler satisfies WrongCallback {
+                machine call(tick: u32) -> u32 reaches none crashes none { tick + 3 }
+            }
+            public boundary trait Registrar {
+                machine register<const Selected: TimerCallback::call>(
+                    native callback handler from Selected,
+                    seed: u32
+                ) -> u32 reaches none crashes none;
+            }",
+            path,
+            SourceOrigin::User,
+            Some(package(7)),
+            SourceResolutionStratum::Base,
+            false,
+        )
+    };
+    let prepare = |typed: &mut TypedTrees| {
+        let source = typed.clone();
+        let lookup = crate::source_state::product_operand::ProductSourceLookups::new(&source);
+        let author = typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "build")
+            .unwrap()
+            .symbol;
+        let occurrence =
+            crate::source_state::product_operand::collect_product_selection_occurrences(&source)
+                .into_iter()
+                .find(|occurrence| occurrence.request.operation == BuildOperation::NativeBinding)
+                .unwrap();
+        typed_trees::product_operand::formation::prepare_product_requirement_operand(
+            typed,
+            &lookup,
+            &occurrence.request.operands[0],
+            author,
+            None,
+        )
+    };
+
+    let mut timer = make("Registrar::register<TimerHandler::call>");
+    let prepared = prepare(&mut timer).unwrap();
+    assert!(prepared.application.is_some() && prepared.closed_requirement.is_some());
+    let (declarations, intents) = capture(&timer);
+    assert!(declarations[0].application.is_some());
+
+    let mut other = make("Registrar::register<OtherHandler::call>");
+    prepare(&mut other).unwrap();
+    let (other_declarations, _) = capture(&other);
+    assert_ne!(
+        declarations[0].requirement_identity,
+        other_declarations[0].requirement_identity
+    );
+
+    // Rejoin in a fresh receiver where OtherHandler::call takes the first slot.
+    let mut receiving = make("Registrar::register<TimerHandler::call>");
+    let other_selections = collect_captured(&mut receiving, &other_declarations, &intents).unwrap();
+    let [other_selection] = other_selections.as_slice() else {
+        panic!("one other closed callback registrar binding must rejoin")
+    };
+    super::require_canonical_requirement(other_selection, &receiving).unwrap();
+
+    let selections = collect_captured(&mut receiving, &declarations, &intents).unwrap();
+    let [selection] = selections.as_slice() else {
+        panic!("one closed callback registrar binding must rejoin")
+    };
+    assert!(selection.application.is_some());
+    assert_eq!(
+        selection.requirement_identity,
+        declarations[0].requirement_identity
+    );
+    super::require_canonical_requirement(selection, &receiving).unwrap();
+    assert_eq!(
+        selection
+            .requirement_identity_for(&receiving, other_selection.requirement)
+            .unwrap(),
+        None,
+        "an explicitly bound callback registrar must not supply a different handler"
+    );
+    assert_eq!(
+        selection
+            .requirement_identity_for(&receiving, selection.requirement)
+            .unwrap(),
+        Some(selection.requirement_identity.clone())
+    );
+
+    // Generic Registrar::register supplies both concrete callback applications.
+    let (family_declarations, family_intents) = capture(&make("Registrar::register"));
+    let family = collect_captured(&mut receiving, &family_declarations, &family_intents).unwrap();
+    let [family] = family.as_slice() else {
+        panic!("one generic callback registrar binding must rejoin")
+    };
+    assert!(family.application.is_none());
+    for actual in [selection, other_selection] {
+        assert_eq!(
+            family
+                .requirement_identity_for(&receiving, actual.requirement)
+                .unwrap(),
+            Some(actual.requirement_identity.clone()),
+            "one authored generic binding supplies each checked callback tuple"
+        );
+    }
+
+    // Saved-input substitution: replacing TimerHandler::call's retained anchor
+    // with OtherHandler::call's anchor must fail identity verification.
+    let other_anchor = other_declarations[0]
+        .application
+        .as_ref()
+        .unwrap()
+        .graph
+        .names
+        .iter()
+        .find_map(|(_, name)| (name.text == "call").then_some(name.declaration).flatten())
+        .expect("captured callback argument must keep its declaration anchor");
+    let mut substituted = declarations.clone();
+    let mut changed = 0;
+    substituted[0]
+        .application
+        .as_mut()
+        .unwrap()
+        .graph
+        .names
+        .for_each_mut(|_, name| {
+            if name.text == "call" && name.declaration.is_some() {
+                name.declaration = Some(other_anchor);
+                changed += 1;
+            }
+        });
+    assert!(changed >= 1, "callback declaration anchor must change");
+    assert_refusal(
+        &mut make("Registrar::register<TimerHandler::call>"),
+        &substituted,
+        &intents,
+        "was chosen as",
+    );
+
+    // Nominal contract check: a handler satisfying a different callback trait rejects.
+    let wrong = prepare(&mut make("Registrar::register<WrongHandler::call>")).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|error| error.message.contains("must satisfy the exact requirement")),
+        "{wrong:?}"
+    );
+}

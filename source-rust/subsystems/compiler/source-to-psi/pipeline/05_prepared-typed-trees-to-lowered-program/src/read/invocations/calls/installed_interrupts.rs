@@ -156,15 +156,71 @@ impl Program<'_> {
         // Check every supplied interrupt handler against its declared callback
         // contract through the ordinary callback-conformance path.
         self.requirement_callbacks(caller, prepared.target, prepared.application)?;
+        let callbacks = self.collect_installed_callbacks(caller, &closed, prepared.application)?;
+        if callbacks.is_empty() {
+            return Err(unserved(
+                "installed interrupt registrar has no static callback bindings",
+            ));
+        }
+        let index = self.installed_interrupts.len();
+        self.installed_interrupts.push(SourceInstalledInterrupt {
+            registrar_boundary,
+            registrar_template,
+            registrar_owner,
+            registrar_application,
+            registrar_declaring_application,
+            registrar_arguments,
+            registrar_lifetimes,
+            slot_declaration: prepared.timer_slot.declaration_identity.clone(),
+            slot_commitment: prepared.timer_slot.application_commitment,
+            slot_encoding: prepared.timer_slot.application_encoding.to_vec(),
+            callbacks,
+        });
+        Ok(index)
+    }
+
+    /// Record admitted native callbacks declared on a closed boundary
+    /// requirement (`native callback name from Selected`) so publication emits
+    /// their `TerminalCallbackApplication` rows at each registrar call site.
+    pub(in crate::read) fn record_native_callback_boundary(
+        &mut self,
+        caller: MachineId,
+        boundary: BoundaryMachineId,
+        target: SymbolHandle,
+    ) -> Checked<()> {
+        let unserved = |what| refuse_at(caller, Unserved::Call(what));
+        let closed = self
+            .typed
+            .closed_requirement_application(target)
+            .ok_or_else(|| {
+                unserved("native callback registrar has no closed requirement application")
+            })?;
+        let callbacks = self.collect_installed_callbacks(caller, &closed, closed.application)?;
+        if callbacks.is_empty() {
+            return Err(unserved(
+                "native callback registrar has no static callback bindings",
+            ));
+        }
+        self.native_callback_boundaries.push((boundary, callbacks));
+        Ok(())
+    }
+
+    fn collect_installed_callbacks(
+        &mut self,
+        caller: MachineId,
+        closed: &crate::source_state::ClosedRequirementApplication,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    ) -> Checked<Vec<SourceInstalledCallback>> {
+        let unserved = |what| refuse_at(caller, Unserved::Call(what));
         let lexical_owner = self
             .typed
             .expression_table
-            .static_machine_application(prepared.application)
+            .static_machine_application(application)
             .lexical_owner;
         let actuals = self
             .typed
             .expression_table
-            .static_machine_application_bindings(prepared.application);
+            .static_machine_application_bindings(application);
         let mut callbacks = Vec::new();
         let mut static_machine_ordinal = 0u32;
         for (formal, binding) in closed.invocation_contract_parameters.iter().zip(actuals) {
@@ -239,25 +295,6 @@ impl Program<'_> {
                 body,
             });
         }
-        if callbacks.is_empty() {
-            return Err(unserved(
-                "installed interrupt registrar has no static callback bindings",
-            ));
-        }
-        let index = self.installed_interrupts.len();
-        self.installed_interrupts.push(SourceInstalledInterrupt {
-            registrar_boundary,
-            registrar_template,
-            registrar_owner,
-            registrar_application,
-            registrar_declaring_application,
-            registrar_arguments,
-            registrar_lifetimes,
-            slot_declaration: prepared.timer_slot.declaration_identity.clone(),
-            slot_commitment: prepared.timer_slot.application_commitment,
-            slot_encoding: prepared.timer_slot.application_encoding.to_vec(),
-            callbacks,
-        });
-        Ok(index)
+        Ok(callbacks)
     }
 }

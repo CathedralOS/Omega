@@ -144,7 +144,11 @@ pub(super) fn unplanned_demands(module: &TerminalModule) -> Vec<&'static str> {
             "an applied boundary requirement",
         ),
         (
-            !module.interfaces.callback_applications.is_empty()
+            module
+                .interfaces
+                .callback_applications
+                .iter()
+                .any(|cb| !cb.entry_admitted || cb.boundary.is_none())
                 || !module
                     .interfaces
                     .installed_interrupt_registrations

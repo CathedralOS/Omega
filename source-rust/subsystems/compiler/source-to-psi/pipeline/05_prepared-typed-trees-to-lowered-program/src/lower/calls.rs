@@ -145,6 +145,19 @@ pub(crate) fn publish_write_frames(
                 update_args(&mut declaration.method_arguments);
             }
         }
+        for callback in module.interfaces.callback_applications.iter_mut().chain(
+            module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter_mut()
+                .flat_map(|registration| &mut registration.callbacks),
+        ) {
+            if let Some(committed) =
+                lookup(callback.body.semantic_declaration, callback.body.contract)
+            {
+                callback.body.contract = committed;
+            }
+        }
         for machine in &mut module.machines {
             if let Some(app) = &mut machine.contract.closed_reach_application {
                 for param in app

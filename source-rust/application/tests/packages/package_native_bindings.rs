@@ -701,3 +701,255 @@ machine build(plan: @mutable BuildPlan) {
         "expected duplicate r10 rejection, got:\n{stderr}"
     );
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn closed_callback_registrar_executes_natively_across_package_boundary_and_rejects_substitution() {
+    let scratch = TemporaryDirectory::create("closed-callback-registrar", false).unwrap();
+    let library_root = support::repository_root().join("source/library");
+    let target = target::TargetProfile::host().target_name();
+
+    // Compile a real native C registrar that invokes the callback pointer with `seed`
+    // and adds 5 to its return value.
+    let c_source = scratch.path().join("registrar.c");
+    fs::write(
+        &c_source,
+        r#"#include <stdint.h>
+typedef uint32_t (*timer_callback)(uint32_t);
+uint32_t register_timer(timer_callback handler, uint32_t seed) {
+    return handler(seed) + 5u;
+}
+"#,
+    )
+    .unwrap();
+    let (native_lib, locator) = if cfg!(target_os = "macos") {
+        let dylib = scratch.path().join("libtimer_registrar.dylib");
+        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-dynamiclib",
+            ])
+            .arg(&c_source)
+            .arg("-o")
+            .arg(&dylib)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "cc failed: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let locator = format!(
+            r#"|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{
+                install_name: "{}", symbol: "_register_timer"
+            }} }}"#,
+            dylib.display()
+        );
+        (dylib, locator)
+    } else {
+        let so = scratch.path().join("libtimer_registrar.so");
+        let map = scratch.path().join("registrar.map");
+        fs::write(&map, "TIMER_1 { global: register_timer; local: *; };\n").unwrap();
+        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+            ])
+            .arg(format!("-Wl,--version-script={}", map.display()))
+            .arg(&c_source)
+            .arg("-o")
+            .arg(&so)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "cc failed: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let locator = format!(
+            r#"|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
+                object: "{}", symbol: "register_timer", version: "TIMER_1"
+            }} }}"#,
+            so.display()
+        );
+        (so, locator)
+    };
+    let _ = &native_lib;
+
+    let provider = scratch.path().join("timer_pkg");
+    let consumer = scratch.path().join("app");
+    fs::create_dir(&provider).unwrap();
+    fs::create_dir(&consumer).unwrap();
+
+    fs::write(
+        provider.join("main.omg"),
+        r#"public boundary trait TimerCallback {
+    machine call(tick: u32) -> u32 reaches none crashes none;
+}
+public TimerHandler satisfies TimerCallback {
+    machine call(tick: u32) -> u32 reaches none crashes none {
+        match tick <= 1000 { true -> tick + 17, false -> tick }
+    }
+}
+public OtherHandler satisfies TimerCallback {
+    machine call(tick: u32) -> u32 reaches none crashes none {
+        match tick <= 1000 { true -> tick + 99, false -> tick }
+    }
+}
+public boundary trait Registrar {
+    machine register<const Selected: TimerCallback::call>(
+        native callback handler from Selected,
+        seed: u32
+    ) -> u32 reaches none crashes none;
+}
+public machine invoke_timer(seed: u32) -> u32
+reaches none invokes Registrar crashes none {
+    Registrar::register::<TimerHandler::call>(seed)
+}
+public machine invoke_other(seed: u32) -> u32
+reaches none invokes Registrar crashes none {
+    Registrar::register::<OtherHandler::call>(seed)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        provider.join("build.omg"),
+        format!(
+            r#"use main.omg as api;
+use {{omega}}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Package {{ name: "timer_pkg" }};
+    Build::bind_native::<|api|::Registrar::register<|api|::TimerHandler::call>>(plan, {target},
+        {locator});
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    fs::write(
+        consumer.join("main.omg"),
+        r#"use {timer}/main.omg as timer;
+public machine main()
+reaches none invokes |timer|::Registrar crashes Trap {
+    let observed: u32 = |timer|::invoke_timer(20);
+    transition observed == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        consumer.join("build.omg"),
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "timer_app" }};
+    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../timer_pkg" }});
+    |dependency|::with_alias(@mutable dep, "timer");
+    _ = Build::dependency(plan, dep);
+    Build::bind(plan, {target}::ProgramEntry, |app|::main);
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let omega = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(dir)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+            .stdin(std::process::Stdio::null())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // 1. Native build and execution across the package boundary.
+    let build_dir = scratch.path().join("out");
+    let built = omega(
+        &consumer,
+        &[
+            "build",
+            "--target",
+            target,
+            "--build-dir",
+            build_dir.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(
+        built.status.success(),
+        "native build failed:\n{}\n{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new(build_dir.join("omega-program"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "native callback execution failed: {run:?}"
+    );
+
+    // 2. Saved Terminal Psi emission succeeds for the closed callback registrar.
+    let psi_path = scratch.path().join("program.psi");
+    let emitted = omega(
+        &consumer,
+        &[
+            "--target",
+            target,
+            "--emit-psi",
+            psi_path.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(
+        emitted.status.success(),
+        "emit-psi failed:\n{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    assert!(
+        !fs::read(&psi_path).unwrap().is_empty(),
+        "emitted Terminal Psi artifact must not be empty"
+    );
+
+    // 3. Calling the unbound handler `OtherHandler::call` must be refused because
+    //    only `Registrar::register<TimerHandler::call>` was bound.
+    fs::write(
+        consumer.join("main.omg"),
+        r#"use {timer}/main.omg as timer;
+public machine main()
+reaches none invokes |timer|::Registrar crashes Trap {
+    let observed: u32 = |timer|::invoke_other(20);
+    transition observed == 124 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#,
+    )
+    .unwrap();
+    let refused = omega(
+        &consumer,
+        &[
+            "build",
+            "--target",
+            target,
+            "--build-dir",
+            scratch.path().join("refused").to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(
+        !refused.status.success(),
+        "binding Registrar::register<TimerHandler::call> must not supply OtherHandler::call"
+    );
+}

@@ -59,7 +59,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **BUILD-OWNED-NATIVE-BINDINGS.** Replace `via` with [Build-owned bindings](wiki/spec/build/foreign_bindings.md#build-owned-native-binding).
   - Finish exact catalog custody and reject false authored backing ([controls](wiki/drafts/designs/runtime_provider_authority.md)); migrate table/vtable, user-intrinsic, generic-trait and Windows `ProcessExit`. Keep executable-provider delivery separate; repair [UEFI/table custody](wiki/spec/build/foreign_bindings.md#migration-acceptance).
   - Admit [`FunctionFieldBinding`](wiki/spec/build/foreign_bindings.md#function-table-bindings) in `Build::bind_native`, authenticate both reflected declarations against the product, and carry the checked field and argument mapping through saved Psi into the native call. Exercise the four `UefiBootServices` slots (dispatch-only `this`) and firmware console output (also-passed `this`). Supply sealed entries for handoff `transfer` and `firmware_return`.
-  - Carry a closed `Registrar::register<TimerHandler::call>` requirement through capture, package rejoin, saved-input substitution checks and native callback execution.
   Acceptance: `via` is removed.
 
 - **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.
