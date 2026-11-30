@@ -1,0 +1,406 @@
+use crate::dyld_linking::load_commands::MachoDylib;
+use crate::dyld_linking::write_uleb128;
+use crate::file_layout::layout::align_to;
+use crate::isa::MachoIsa;
+use diagnostics::Diagnostic;
+use image::{
+    FinalDataRegion, FinalDataRegionOrigin, FinalExecutableRegionOrigin, FinalImage,
+    FinalImageImportPlan, FinalImageLayout, FinalImageSection, FinalImageSymbolHandle,
+    PlacedDataRegionInventory, PlacedExecutableRegionInventory,
+};
+use native_object::SymbolKind;
+use target::{ForeignLocatorCandidate, NormalizedImportLocator};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MachoImportThunk {
+    pub(crate) symbol: String,
+    pub(crate) bind_symbol: Vec<u8>,
+    pub(crate) text_offset: usize,
+    pub(crate) data_offset: usize,
+    pub(crate) library: Vec<u8>,
+    pub(crate) dylib_ordinal: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstalledMachoImports {
+    pub(crate) thunks: Vec<MachoImportThunk>,
+    pub(crate) dylibs: Vec<MachoDylib>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreparedMachoImport {
+    symbol_handle: FinalImageSymbolHandle,
+    symbol: String,
+    bind_symbol: Vec<u8>,
+    library: Vec<u8>,
+}
+
+fn ensure_dylib(dylibs: &mut Vec<MachoDylib>, path: &[u8]) {
+    if !dylibs.iter().any(|dylib| dylib.path.as_ref() == path) {
+        dylibs.push(MachoDylib::from_install_name(path.to_vec()));
+    }
+}
+
+fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagnostic> {
+    let mut dylibs = vec![MachoDylib::LIBSYSTEM];
+    for import in imports {
+        ensure_dylib(&mut dylibs, &import.library);
+    }
+    if dylibs.len() > 15 {
+        return Err(Diagnostic::error(format!(
+            "Mach-O image requires {} dylib ordinals, but the current canonical bind encoding supports at most 15",
+            dylibs.len(),
+        )));
+    }
+    Ok(dylibs)
+}
+
+pub(crate) fn install_import_thunks(
+    image: &mut FinalImage,
+    isa: MachoIsa,
+) -> Result<InstalledMachoImports, Diagnostic> {
+    let referenced: Vec<_> = image
+        .relocation_table
+        .relocations
+        .iter()
+        .map(|(_, relocation)| relocation.symbol_handle)
+        .filter(|handle| image.symbol_table.symbols.is_valid(*handle))
+        .collect();
+    let mut import_handles = Vec::new();
+    let mut normalized_imports = Vec::<(FinalImageSymbolHandle, NormalizedImportLocator)>::new();
+    let mut prepared = Vec::new();
+    for (_, import) in image.symbol_table.imports.iter() {
+        if import_handles.contains(&import.symbol_handle) {
+            return Err(Diagnostic::error(
+                "Mach-O final image retains duplicate import rows for one symbol handle",
+            ));
+        }
+        import_handles.push(import.symbol_handle);
+        let symbol = image
+            .symbol_table
+            .symbols
+            .is_valid(import.symbol_handle)
+            .then(|| image.symbol_table.symbols.get(import.symbol_handle))
+            .ok_or_else(|| {
+                Diagnostic::error("Mach-O final image import names an invalid symbol handle")
+            })?;
+        if symbol.kind != SymbolKind::Import
+            || symbol.section != FinalImageSection::None
+            || symbol.offset != 0
+            || symbol.size != 0
+        {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import `{}` is not an unresolved zero-width import symbol",
+                symbol.name
+            )));
+        }
+        let (library, bind_symbol) = match &import.import {
+            FinalImageImportPlan::Normalized(locator) => {
+                let (library, binding_symbol) = match locator {
+                    NormalizedImportLocator::Foreign(foreign) => {
+                        let ForeignLocatorCandidate::MachODylibSymbol {
+                            install_name,
+                            symbol,
+                        } = foreign.locator()
+                        else {
+                            return Err(Diagnostic::error(format!(
+                                "normalized non-Mach-O foreign locator 0x{:016x} reached Mach-O image planning",
+                                foreign.non_authoritative_compatibility_fingerprint(),
+                            )));
+                        };
+                        (install_name.clone(), symbol.clone())
+                    }
+                    NormalizedImportLocator::Component(component) => (
+                        format!("@loader_path/{}", component.image_filename()).into_bytes(),
+                        component.export_symbol().into_bytes(),
+                    ),
+                };
+                if locator.target() != isa.target_profile()
+                    || locator.target().native_target() != image.target
+                {
+                    return Err(Diagnostic::error(format!(
+                        "Mach-O import locator 0x{:016x} targets `{}` but image planning targets {:?}",
+                        locator.non_authoritative_compatibility_fingerprint(),
+                        locator.target().target_name(),
+                        image.target,
+                    )));
+                }
+                if let Some((earlier_handle, earlier_locator)) = normalized_imports
+                    .iter()
+                    .find(|(_, earlier)| earlier.identity_digest() == locator.identity_digest())
+                {
+                    let detail = if earlier_locator == locator {
+                        "the same exact locator is attached to more than one import symbol"
+                    } else {
+                        "distinct locators collide on one normalized identity"
+                    };
+                    return Err(Diagnostic::error(format!(
+                        "Mach-O normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
+                        locator.non_authoritative_compatibility_fingerprint(),
+                        earlier_handle,
+                        import.symbol_handle,
+                    )));
+                }
+                normalized_imports.push((import.symbol_handle, locator.clone()));
+                (library, binding_symbol)
+            }
+            FinalImageImportPlan::None => {
+                return Err(Diagnostic::error(format!(
+                    "Mach-O import `{}` has no retained physical import plan",
+                    symbol.name
+                )));
+            }
+        };
+        if referenced.contains(&import.symbol_handle) {
+            prepared.push(PreparedMachoImport {
+                symbol_handle: import.symbol_handle,
+                symbol: symbol.name.clone(),
+                bind_symbol,
+                library,
+            });
+        }
+    }
+    for (_, relocation) in image.relocation_table.relocations.iter() {
+        if !image
+            .symbol_table
+            .symbols
+            .is_valid(relocation.symbol_handle)
+        {
+            continue;
+        }
+        let symbol = image.symbol_table.symbols.get(relocation.symbol_handle);
+        if symbol.kind == SymbolKind::Import && !import_handles.contains(&relocation.symbol_handle)
+        {
+            return Err(Diagnostic::error(format!(
+                "Mach-O relocation references import `{}` without one exact import row",
+                symbol.name
+            )));
+        }
+    }
+
+    let dylibs = plan_dylibs(&prepared)?;
+    image.validate_import_program()?;
+    let mut thunks = Vec::with_capacity(prepared.len());
+    for prepared_import in prepared {
+        let symbol_handle = prepared_import.symbol_handle;
+        let symbol = prepared_import.symbol;
+        let unpadded_data_len = image.memory.data.len();
+        image.memory.data.resize(align_to(unpadded_data_len, 8), 0);
+        if image.memory.data.len() != unpadded_data_len {
+            image.data_regions.push(FinalDataRegion {
+                origin: FinalDataRegionOrigin::AlignmentPadding,
+                section_offset: unpadded_data_len,
+                byte_count: image.memory.data.len() - unpadded_data_len,
+                symbol: String::new(),
+            });
+        }
+        let data_offset = image.memory.data.len();
+        let text_offset = image.install_slot_thunk("Mach-O", symbol_handle)?;
+        image.memory.data.extend([0u8; 8]);
+        image.data_regions.push(FinalDataRegion {
+            origin: FinalDataRegionOrigin::ImportBindingSlot,
+            section_offset: data_offset,
+            byte_count: 8,
+            symbol: symbol.clone(),
+        });
+
+        let dylib_ordinal = dylibs
+            .iter()
+            .position(|dylib| dylib.path.as_ref() == prepared_import.library)
+            .map(|index| u8::try_from(index + 1).expect("preflighted Mach-O dylib ordinal"))
+            .expect("preflighted Mach-O import library must be in load-command roster");
+        thunks.push(MachoImportThunk {
+            symbol,
+            bind_symbol: prepared_import.bind_symbol,
+            text_offset,
+            data_offset,
+            library: prepared_import.library,
+            dylib_ordinal,
+        });
+    }
+
+    Ok(InstalledMachoImports { thunks, dylibs })
+}
+
+pub(crate) fn patch_import_thunks(
+    image: &mut FinalImage,
+    layout: &FinalImageLayout,
+    thunks: &[MachoImportThunk],
+) -> Result<(), Diagnostic> {
+    for thunk in thunks {
+        image.patch_slot_thunk(
+            "Mach-O",
+            &thunk.symbol,
+            thunk.text_offset,
+            layout.text_address + thunk.text_offset as u64,
+            layout.data_address + thunk.data_offset as u64,
+        )?;
+    }
+    Ok(())
+}
+
+fn thunk_diagnostic(symbol: &str, detail: &str) -> Diagnostic {
+    Diagnostic::error(format!("Mach-O import thunk `{symbol}` {detail}"))
+}
+
+pub(crate) fn validate_import_thunk_footprints(
+    image: &FinalImage,
+    thunks: &[MachoImportThunk],
+) -> Result<(), Diagnostic> {
+    for thunk in thunks {
+        image.validate_slot_thunk("Mach-O", &thunk.symbol, thunk.text_offset)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn macho_bind_info_for_segment(
+    thunks: &[MachoImportThunk],
+    data_segment: u8,
+) -> Result<Vec<u8>, Diagnostic> {
+    if data_segment > 0xf {
+        return Err(Diagnostic::error(
+            "Mach-O bind segment index exceeds its four-bit immediate",
+        ));
+    }
+    let mut bytes = Vec::new();
+
+    for thunk in thunks {
+        debug_assert!(
+            thunk.dylib_ordinal <= 0xf,
+            "Mach-O dylib ordinal {} exceeds IMM",
+            thunk.dylib_ordinal,
+        );
+        bytes.push(0x10 | thunk.dylib_ordinal);
+        bytes.push(0x40); // SET_SYMBOL_TRAILING_FLAGS_IMM | 0
+        bytes.extend(&thunk.bind_symbol);
+        bytes.push(0);
+        bytes.push(0x51); // SET_TYPE_IMM | BIND_TYPE_POINTER
+        bytes.push(0x70 | data_segment); // SET_SEGMENT_AND_OFFSET_ULEB | exact __DATA index.
+        write_uleb128(&mut bytes, thunk.data_offset as u64);
+        bytes.push(0x90); // DO_BIND
+    }
+    if !thunks.is_empty() {
+        bytes.push(0);
+    }
+
+    Ok(bytes)
+}
+
+pub fn validate_macho_import_binding_pairing(
+    final_text_bytes: &[u8],
+    executable_regions: &PlacedExecutableRegionInventory,
+    data_regions: &PlacedDataRegionInventory,
+    target: target::NativeTarget,
+) -> Result<(), Diagnostic> {
+    let isa = crate::isa::macho_isa_for(target)?;
+    let thunks: Vec<_> = executable_regions
+        .regions
+        .iter()
+        .filter(|region| region.origin == FinalExecutableRegionOrigin::ImportThunk)
+        .collect();
+    let slots: Vec<_> = data_regions
+        .regions
+        .iter()
+        .filter(|region| region.origin == FinalDataRegionOrigin::ImportBindingSlot)
+        .collect();
+
+    let mut bound = Vec::with_capacity(thunks.len());
+    for thunk in &thunks {
+        bound.push((
+            thunk,
+            thunk_bound_pointer_address(final_text_bytes, thunk, isa)?,
+        ));
+    }
+    for (thunk, bound_address) in &bound {
+        let matching = slots
+            .iter()
+            .filter(|slot| {
+                slot.symbol == thunk.symbol
+                    && slot.address == *bound_address
+                    && slot.byte_count == 8
+                    && slot.address.checked_sub(data_regions.data_address)
+                        == Some(slot.section_offset as u64)
+            })
+            .count();
+        if matching != 1 {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import thunk `{}` must bind exactly one placed binding slot at its decoded pointer address; found {matching}",
+                thunk.symbol
+            )));
+        }
+    }
+    for slot in &slots {
+        let matching = bound
+            .iter()
+            .filter(|(thunk, bound_address)| {
+                thunk.symbol == slot.symbol && *bound_address == slot.address
+            })
+            .count();
+        if matching != 1 {
+            return Err(Diagnostic::error(format!(
+                "Mach-O import binding slot `{}` must be loaded by exactly one placed thunk; found {matching}",
+                slot.symbol
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn thunk_bound_pointer_address(
+    final_text_bytes: &[u8],
+    region: &image::PlacedExecutableRegion,
+    isa: MachoIsa,
+) -> Result<u64, Diagnostic> {
+    let thunk_size = isa.import_thunk_size();
+    let end = region
+        .section_offset
+        .checked_add(thunk_size)
+        .ok_or_else(|| thunk_diagnostic(&region.symbol, "range overflows"))?;
+    let bytes = final_text_bytes
+        .get(region.section_offset..end)
+        .ok_or_else(|| thunk_diagnostic(&region.symbol, "is out of final .text bounds"))?;
+    match isa {
+        MachoIsa::Aarch64 => {
+            let adrp = u32::from_le_bytes(bytes[0..4].try_into().expect("four-byte ADRP"));
+            let ldr = u32::from_le_bytes(bytes[4..8].try_into().expect("four-byte LDR"));
+            let br = u32::from_le_bytes(bytes[8..12].try_into().expect("four-byte BR"));
+            if adrp & 0x9f00_001f != 0x9000_0010
+                || ldr & 0xffc0_03ff != 0xf940_0210
+                || br != 0xd61f_0200
+            {
+                return Err(thunk_diagnostic(
+                    &region.symbol,
+                    "does not match ADRP X16; LDR X16, [X16, #imm]; BR X16",
+                ));
+            }
+            let immediate = i64::from((((adrp >> 5) & 0x7ffff) << 2) | ((adrp >> 29) & 0b11));
+            let page_delta = (immediate << 43) >> 43;
+            let slot_page = (region.address & !0xfff)
+                .checked_add_signed(
+                    page_delta
+                        .checked_mul(4096)
+                        .ok_or_else(|| thunk_diagnostic(&region.symbol, "page delta overflows"))?,
+                )
+                .ok_or_else(|| thunk_diagnostic(&region.symbol, "bound page overflows"))?;
+            let scaled_offset = u64::from((ldr >> 10) & 0xfff);
+            slot_page
+                .checked_add(scaled_offset * 8)
+                .ok_or_else(|| thunk_diagnostic(&region.symbol, "bound pointer address overflows"))
+        }
+        MachoIsa::X86_64 => {
+            let displacement = target_x86_64::import_thunk::decode_x86_64_import_thunk(bytes)
+                .ok_or_else(|| {
+                    thunk_diagnostic(
+                        &region.symbol,
+                        "does not match JMP qword ptr [rip + disp32]",
+                    )
+                })?;
+            (region.address + 6)
+                .checked_add_signed(i64::from(displacement))
+                .ok_or_else(|| thunk_diagnostic(&region.symbol, "bound pointer address overflows"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

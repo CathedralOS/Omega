@@ -1,0 +1,114 @@
+use super::*;
+
+const NOP: u8 = 0xe3;
+const END: u8 = 0xe4;
+const MAX_SCALED_OFFSET: u32 = (1 << 18) - 1;
+
+pub(super) fn append_xdata(
+    function: &FunctionRange<'_>,
+    xdata: &mut Vec<u8>,
+) -> Result<(), Diagnostic> {
+    let frame = function.frame;
+    let length = function.end - function.begin;
+    if !length.is_multiple_of(4) || length / 4 > MAX_SCALED_OFFSET {
+        return Err(unrepresentable(
+            "an ARM64 function that is not a whole number of words below 1 MiB",
+        ));
+    }
+    let mut codes = Vec::new();
+    for step in frame.prologue.iter().rev() {
+        append_code(step.effect, &mut codes)?;
+    }
+    codes.push(END);
+    let epilogue_index = codes.len();
+    if !frame.epilogue_offsets.is_empty() {
+        for step in &frame.epilogue {
+            append_code(step.effect, &mut codes)?;
+        }
+        codes.push(END);
+    }
+    if epilogue_index > 0x3ff {
+        return Err(unrepresentable("ARM64 prologue codes beyond index 1023"));
+    }
+    let code_words = codes.len().div_ceil(4);
+    codes.resize(code_words * 4, NOP);
+    let epilogue_count = frame.epilogue_offsets.len();
+    let extended = epilogue_count > 31 || code_words > 31;
+    let mut header = length / 4;
+    if !extended {
+        header |= (epilogue_count as u32) << 22 | (code_words as u32) << 27;
+    }
+    write_u32(xdata, header);
+    if extended {
+        let epilogues = u16::try_from(epilogue_count)
+            .map_err(|_| unrepresentable("more than 65535 ARM64 epilogues"))?;
+        let words = u8::try_from(code_words)
+            .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?;
+        write_u32(xdata, u32::from(epilogues) | u32::from(words) << 16);
+    }
+    for offset in &frame.epilogue_offsets {
+        if !offset.is_multiple_of(4) || offset / 4 > MAX_SCALED_OFFSET {
+            return Err(unrepresentable("an ARM64 epilogue beyond 1 MiB"));
+        }
+        write_u32(xdata, (offset / 4) | ((epilogue_index as u32) << 22));
+    }
+    xdata.extend_from_slice(&codes);
+    Ok(())
+}
+
+fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), Diagnostic> {
+    match effect {
+        FrameProtocolEffect::Unchanged => codes.push(NOP),
+        FrameProtocolEffect::AdjustStack { bytes } => {
+            if bytes == 0 || !bytes.is_multiple_of(16) {
+                return Err(unrepresentable("an ARM64 stack adjustment off 16 bytes"));
+            }
+            let units = bytes / 16;
+            if units < 32 {
+                codes.push(units as u8);
+            } else if units < 1 << 11 {
+                codes.extend_from_slice(&[0xc0 | (units >> 8) as u8, units as u8]);
+            } else if units < 1 << 24 {
+                codes.extend_from_slice(&[
+                    0xe0,
+                    (units >> 16) as u8,
+                    (units >> 8) as u8,
+                    units as u8,
+                ]);
+            } else {
+                return Err(unrepresentable(
+                    "an ARM64 stack adjustment of 256 MiB or more",
+                ));
+            }
+        }
+        FrameProtocolEffect::Register {
+            register,
+            frame_offset_bytes,
+        } => {
+            if !frame_offset_bytes.is_multiple_of(8) || frame_offset_bytes > 504 {
+                return Err(unrepresentable(
+                    "an ARM64 register saved more than 504 bytes above the stack pointer",
+                ));
+            }
+            let scaled = (frame_offset_bytes / 8) as u8;
+            match register {
+                // save_reg: 110100xx'xxzzzzzz, x(19 + X) at [sp + Z * 8].
+                MachineRegister::Aarch64X(number @ 19..=30) => {
+                    let index = number - 19;
+                    codes.extend_from_slice(&[0xd0 | (index >> 2), (index & 3) << 6 | scaled]);
+                }
+                // save_freg: 1101110x'xxzzzzzz, d(8 + X) at [sp + Z * 8].
+                MachineRegister::Aarch64V(number @ 8..=15) => {
+                    let index = number - 8;
+                    codes.extend_from_slice(&[0xdc | (index >> 2), (index & 3) << 6 | scaled]);
+                }
+                _ => {
+                    return Err(unrepresentable(
+                        "an ARM64 saved register outside x19-x30 and d8-d15",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
