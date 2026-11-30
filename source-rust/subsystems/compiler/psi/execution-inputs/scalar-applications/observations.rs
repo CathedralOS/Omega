@@ -74,7 +74,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         applications.insert_many(
             artifact
                 .module()
-                .scalars.scalar_applications
+                .scalars
+                .scalar_applications
                 .declarations()
                 .iter()
                 .map(|_| ApplicationObservations::default()),
@@ -209,7 +210,12 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let Some(roots) = roots else {
             return Ok(self);
         };
-        let scope = &self.artifact.module().scalars.scalar_applications.proof_scope;
+        let scope = &self
+            .artifact
+            .module()
+            .scalars
+            .scalar_applications
+            .proof_scope;
         let mut declarations = Vec::with_capacity(roots.len());
         for &root in roots {
             if !matches!(
@@ -228,7 +234,6 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .providers
             .providers()
             .map(|(_, body)| terminal_psi::TargetMachineCallable::Machine(body))
-
         {
             let owner = scope
                 .callable_declaration(callable)
@@ -251,7 +256,12 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         if roots.is_empty() {
             return Err("scalar invocation has no checked entry root".into());
         }
-        let scope = &self.artifact.module().scalars.scalar_applications.proof_scope;
+        let scope = &self
+            .artifact
+            .module()
+            .scalars
+            .scalar_applications
+            .proof_scope;
         let mut declarations = Vec::with_capacity(roots.len());
         for &root in roots {
             if !matches!(
@@ -331,7 +341,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let Some(ScalarApplication::Evaluate { entry, scalar_type }) = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .declaration(application)
         else {
             return Err("scalar application is not a complete evaluation entry".into());
@@ -377,7 +388,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let expected = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .declaration(application)
             .and_then(|row| row.scalar_type())
             .ok_or("scalar application has no carrier")?;
@@ -420,7 +432,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let expected = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .conditions
             .observations()
             .find_map(|row| match row {
@@ -503,7 +516,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let Some(ScalarApplication::LayoutObservation { subject, .. }) = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .declaration(application)
         else {
             return Err("application is not a layout observation".into());
@@ -529,7 +543,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         }) = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .declaration(application)
             .copied()
         else {
@@ -563,6 +578,12 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             return Err(ScalarLayoutObservationError::Invalid(reason));
         }
         let (size, alignment) = layout.map_err(ScalarLayoutObservationError::Geometry)?;
+        if alignment == 0 || !alignment.is_power_of_two() {
+            return Err(ScalarLayoutObservationError::Invalid(
+                "target layout reported an invalid alignment (must be a positive power of two)"
+                    .into(),
+            ));
+        }
         let ScalarType::Integer(integer_type) = scalar_type else {
             return Err(ScalarLayoutObservationError::Invalid(
                 "layout observation has a non-integer carrier".into(),
@@ -609,7 +630,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 let scalar_type = self
                     .artifact
                     .module()
-                    .scalars.scalar_applications
+                    .scalars
+                    .scalar_applications
                     .declaration(*application)
                     .and_then(|row| row.scalar_type())
                     .ok_or("scalar condition application has no carrier")?;
@@ -687,7 +709,12 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         {
             return Ok(());
         }
-        let conditions = &self.artifact.module().scalars.scalar_applications.conditions;
+        let conditions = &self
+            .artifact
+            .module()
+            .scalars
+            .scalar_applications
+            .conditions;
         let condition = conditions
             .ranges()
             .get(position)
@@ -727,7 +754,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         let condition = self
             .artifact
             .module()
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .conditions
             .predicates()
             .get(position)

@@ -40,6 +40,42 @@ pub fn scalar_application_read_equation(
     )))
 }
 
+/// Every valid data carrier has a positive power-of-two alignment on every
+/// target (`align_of::<T>() >= 1`). This supplies no target-specific layout
+/// number; concrete sizes and stronger alignments stay deferred to target
+/// installation.
+pub fn layout_observation_bound(
+    applications: &ScalarApplications,
+    subject: &ScalarTerm,
+) -> Option<Proposition> {
+    let ScalarTerm::Application {
+        application,
+        scalar_type,
+    } = subject
+    else {
+        return None;
+    };
+    let Some(terminal_psi::ScalarApplication::LayoutObservation {
+        measurement: terminal_psi::LayoutMeasurement::Alignment,
+        scalar_type: declared,
+        ..
+    }) = applications.declaration(*application)
+    else {
+        return None;
+    };
+    if *declared != *scalar_type {
+        return None;
+    }
+    let integer = scalar_type.as_integer()?;
+    Some(Proposition::LessOrEqual(
+        ScalarTerm::Integer {
+            scalar_type: integer,
+            value: semantic_vocabulary::IntegerValue::Unsigned(1),
+        },
+        subject.clone(),
+    ))
+}
+
 /// The source path identifies the array whose declared element count a read returns.
 /// A nested selector is still part of the operation and carries its own bounds proof.
 pub fn fixed_array_length<'a>(
@@ -71,10 +107,12 @@ pub fn fixed_array_length<'a>(
     }
 }
 
-/// Every observation returns a positive guarantee. A fresh inline allocation
-/// additionally proves the alignment shared by its base, offset and selected
-/// carrier when those measurements are already target independent. An
-/// arbitrary borrowed referent or representation view has no such premise.
+/// Every observation returns a positive guarantee bounded above by the
+/// location's declared alignment cap when that cap is target independent.
+/// A fresh inline allocation (including a whole-collection view or direct
+/// reference to one) additionally proves the alignment shared by its base,
+/// offset and selected carrier. An arbitrary borrowed referent or
+/// representation view has no lower bound above one.
 pub fn storage_alignment_fact(
     types: &[StructuralTypeDeclaration],
     machine: &terminal_psi::TerminalMachine,
@@ -91,25 +129,72 @@ pub fn storage_alignment_fact(
         })
         .ok_or("storage alignment must return u64")?;
     let subject = ScalarTerm::value(result.id, result.scalar_type);
-    let minimum = fresh_inline_alignment(types, machine, source.place, &source.path)
-        .map(|bounds| *bounds.start());
-    Ok(storage_alignment_lower_bound(subject, minimum))
+    let (minimum, maximum) = storage_alignment_bounds(types, machine, source.place, &source.path);
+    Ok(storage_alignment_proposition(subject, minimum, maximum))
+}
+
+/// Target-independent `(minimum, maximum)` bounds for a `StorageAlignment`
+/// observation. `minimum` is at least `1`; `maximum` is `Some(cap)` when the
+/// declared region's alignment cap does not depend on target carrier sizes.
+pub fn storage_alignment_bounds(
+    types: &[StructuralTypeDeclaration],
+    machine: &terminal_psi::TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> (u64, Option<u64>) {
+    if let Some(bounds) = fresh_inline_alignment(types, machine, place, path) {
+        return (*bounds.start(), Some(*bounds.end()));
+    }
+    (1, storage_alignment_cap(types, machine, place, path))
+}
+
+fn storage_alignment_cap(
+    types: &[StructuralTypeDeclaration],
+    machine: &terminal_psi::TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Option<u64> {
+    let root = machine.structural_place_type(place)?;
+    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+        Err(crate::StorageGeometryError::UnresolvedExtent(id))
+    });
+    geometry.location_alignment_limit(root, path)
+}
+
+fn storage_alignment_proposition(
+    subject: ScalarTerm,
+    minimum: u64,
+    maximum: Option<u64>,
+) -> Option<Proposition> {
+    let ty = subject.scalar_type();
+    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(ty) {
+        return None;
+    }
+    let integer = ty.as_integer()?;
+    let lower = Proposition::LessOrEqual(
+        ScalarTerm::Integer {
+            scalar_type: integer,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum)),
+        },
+        subject.clone(),
+    );
+    let Some(cap) = maximum.filter(|cap| *cap >= minimum) else {
+        return Some(lower);
+    };
+    let upper = Proposition::LessOrEqual(
+        subject,
+        ScalarTerm::Integer {
+            scalar_type: integer,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(cap)),
+        },
+    );
+    Some(Proposition::Conjunction(vec![lower, upper]))
 }
 
 /// The lower bound of a location alignment, intrinsic to every admitted
 /// observation. A fresh allocation can establish a stronger lower bound.
 fn storage_alignment_lower_bound(subject: ScalarTerm, minimum: Option<u64>) -> Option<Proposition> {
-    let ty = subject.scalar_type();
-    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(ty) {
-        return None;
-    }
-    Some(Proposition::LessOrEqual(
-        ScalarTerm::Integer {
-            scalar_type: ty.as_integer()?,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum.unwrap_or(1))),
-        },
-        subject,
-    ))
+    storage_alignment_proposition(subject, minimum.unwrap_or(1), None)
 }
 
 /// The fact about the value of a formed structural observation, including
@@ -124,6 +209,68 @@ pub fn structural_observation_bound(
     }
 }
 
+/// Target-independent upper bound (`subject <= cap`) for a formed contract
+/// alignment observation (`align_of(view)`), matching the runtime cap both
+/// engines enforce.
+pub fn structural_observation_upper_bound(
+    types: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+    subject: &ScalarTerm,
+) -> Option<Proposition> {
+    let (ScalarReadProjection::Alignment, prefix) = path.split_last()? else {
+        return None;
+    };
+    let ty = subject.scalar_type();
+    if !terminal_psi::StorageLocationQuery::Alignment.admits_result(ty) {
+        return None;
+    }
+    let integer = ty.as_integer()?;
+    let mut current = root;
+    let mut static_steps = Vec::with_capacity(prefix.len());
+    for step in prefix {
+        match step {
+            ScalarReadProjection::Static(segment) => static_steps.push(*segment),
+            ScalarReadProjection::Referent => static_steps.push(Static::Referent),
+            ScalarReadProjection::Index(_) => {
+                let canonical =
+                    crate::canonical_structural_storage_path(types.iter(), current, &static_steps)?;
+                let parent = crate::runtime_structural_path_tip(types.iter(), current, &canonical)?;
+                match &parent.shape {
+                    StructuralTypeShape::ElementView { element, .. }
+                    | StructuralTypeShape::FixedArray { element, .. } => {
+                        current = *element;
+                        static_steps.clear();
+                    }
+                    shape if shape.is_borrowed_byte_carrier() => {
+                        return Some(Proposition::LessOrEqual(
+                            subject.clone(),
+                            ScalarTerm::Integer {
+                                scalar_type: integer,
+                                value: semantic_vocabulary::IntegerValue::Unsigned(1),
+                            },
+                        ));
+                    }
+                    _ => return None,
+                }
+            }
+            ScalarReadProjection::Extent | ScalarReadProjection::Alignment => return None,
+        }
+    }
+    let canonical = crate::canonical_structural_storage_path(types.iter(), current, &static_steps)?;
+    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+        Err(crate::StorageGeometryError::UnresolvedExtent(id))
+    });
+    let cap = geometry.location_alignment_limit(current, &canonical)?;
+    Some(Proposition::LessOrEqual(
+        subject.clone(),
+        ScalarTerm::Integer {
+            scalar_type: integer,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(cap)),
+        },
+    ))
+}
+
 /// An exact live alignment is known when the fresh allocation's guaranteed
 /// base and offset meet the same cap used by the selected location view.
 pub fn known_storage_alignment(
@@ -136,16 +283,143 @@ pub fn known_storage_alignment(
     (bounds.start() == bounds.end()).then_some(*bounds.end())
 }
 
+fn descriptor_place_is_immutable(
+    machine: &terminal_psi::TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+    producer: semantic_vocabulary::OperationId,
+) -> bool {
+    use access_vocabulary::AccessOperation;
+    for operation in machine.operations() {
+        if operation.id == producer {
+            continue;
+        }
+        if operation
+            .result
+            .structural()
+            .is_some_and(|result| result.place == place)
+        {
+            return false;
+        }
+        for (used, access) in operation.kind.storage_uses() {
+            let touches_place = match used {
+                terminal_psi::StructuralStorageUse::Place(used_place) => used_place == place,
+                terminal_psi::StructuralStorageUse::Projection(projection) => {
+                    projection.root == place
+                }
+                terminal_psi::StructuralStorageUse::Canonical { root, .. }
+                | terminal_psi::StructuralStorageUse::ObservedField { root, .. } => root == place,
+                terminal_psi::StructuralStorageUse::Element { .. }
+                | terminal_psi::StructuralStorageUse::Type(_) => false,
+            };
+            if touches_place
+                && matches!(
+                    access,
+                    Some(
+                        AccessOperation::Write
+                            | AccessOperation::CompoundMutation
+                            | AccessOperation::Take
+                    )
+                )
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn constant_u64_value(
+    machine: &terminal_psi::TerminalMachine,
+    value: semantic_vocabulary::ValueId,
+) -> Option<u64> {
+    let mut found = None;
+    for operation in machine.operations() {
+        if operation
+            .result
+            .scalar_ref()
+            .is_some_and(|result| result.id == value)
+        {
+            if found.is_some() {
+                return None;
+            }
+            let OperationKind::IntegerConstant { value: literal } = operation.kind else {
+                return None;
+            };
+            found = match literal {
+                semantic_vocabulary::IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
+                semantic_vocabulary::IntegerValue::Signed(n) => u64::try_from(n).ok(),
+            };
+        }
+    }
+    found
+}
+
 fn fresh_inline_alignment(
     types: &[StructuralTypeDeclaration],
     machine: &terminal_psi::TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Option<std::ops::RangeInclusive<u64>> {
-    let (producer, root) = machine.producing_operation(place)?;
-    if !matches!(
-        producer.kind,
-        OperationKind::EstablishPrimitiveLocal { .. }
+    let original_root = machine.structural_place_type(place)?;
+    let mut current_place = place;
+    let mut current_path: Vec<terminal_psi::StructuralPathSegment> = path
+        .iter()
+        .map(|segment| match segment {
+            terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } => {
+                constant_u64_value(machine, *index)
+                    .map(terminal_psi::StructuralPathSegment::FixedIndex)
+                    .unwrap_or_else(|| segment.clone())
+            }
+            _ => segment.clone(),
+        })
+        .collect();
+    for _ in 0..16 {
+        let (producer, root) = machine.producing_operation(current_place)?;
+        match &producer.kind {
+            OperationKind::MoveStructuralValue { source }
+                if source.path.is_empty()
+                    && descriptor_place_is_immutable(machine, current_place, producer.id) =>
+            {
+                current_place = source.place;
+                continue;
+            }
+            OperationKind::EstablishElementView {
+                source,
+                region: terminal_psi::ElementViewRegion::WholeCollection,
+                ..
+            }
+            | OperationKind::EstablishMutableElementView {
+                source,
+                region: terminal_psi::ElementViewRegion::WholeCollection,
+                ..
+            } if !current_path.is_empty()
+                && matches!(
+                    current_path[0],
+                    terminal_psi::StructuralPathSegment::FixedIndex(_)
+                )
+                && descriptor_place_is_immutable(machine, current_place, producer.id) =>
+            {
+                let mut next_path = source.path.clone();
+                next_path.extend(current_path);
+                current_place = source.place;
+                current_path = next_path;
+                continue;
+            }
+            OperationKind::EstablishReference {
+                source,
+                storage: None,
+            } if matches!(
+                current_path.first(),
+                Some(terminal_psi::StructuralPathSegment::Referent)
+            ) && descriptor_place_is_immutable(machine, current_place, producer.id) =>
+            {
+                let mut next_path = source.path.clone();
+                next_path.extend_from_slice(&current_path[1..]);
+                current_place = source.place;
+                current_path = next_path;
+                continue;
+            }
+            OperationKind::EstablishPrimitiveLocal { .. }
             | OperationKind::EstablishStructuralLocal {}
             | OperationKind::EstablishZeroedStructural {}
             | OperationKind::PackedIntegerUnary { .. }
@@ -154,20 +428,26 @@ fn fresh_inline_alignment(
             | OperationKind::EstablishStructuralArray { .. }
             | OperationKind::EstablishRecord { .. }
             | OperationKind::EstablishScalarCase { .. }
-            | OperationKind::EstablishStructuralCase { .. }
-    ) || !crate::projection_stays_in_inline_storage(types.iter(), root, path)
-    {
-        return None;
+            | OperationKind::EstablishStructuralCase { .. } => {
+                if !crate::projection_stays_in_inline_storage(types.iter(), root, &current_path) {
+                    return None;
+                }
+                let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
+                    Err(crate::StorageGeometryError::UnresolvedExtent(id))
+                });
+                // A cap is not a floor. Only a real contiguous region inside this
+                // fresh, aligned allocation establishes the base-and-offset guarantee.
+                let (_, base_alignment) = geometry.layout(root).ok()?;
+                let guarantee = geometry
+                    .region(root, &current_path)?
+                    .alignment_at(base_alignment)?;
+                let cap = geometry.location_alignment_limit(original_root, path)?;
+                return Some(guarantee.min(cap)..=cap);
+            }
+            _ => return None,
+        }
     }
-    let mut geometry = crate::ReferenceStorageGeometry::new(types.iter(), |id| {
-        Err(crate::StorageGeometryError::UnresolvedExtent(id))
-    });
-    // A cap is not a floor. Only a real contiguous region inside this
-    // fresh, aligned allocation establishes the base-and-offset guarantee.
-    let (_, base_alignment) = geometry.layout(root).ok()?;
-    let guarantee = geometry.region(root, path)?.alignment_at(base_alignment)?;
-    let cap = geometry.location_alignment_limit(root, path)?;
-    Some(guarantee.min(cap)..=cap)
+    None
 }
 
 #[derive(Clone, Copy)]

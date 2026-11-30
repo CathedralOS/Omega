@@ -6,20 +6,20 @@ use super::*;
 use terminal_psi::Terminator;
 
 #[derive(Clone, Copy)]
-enum Comparison {
+pub(super) enum Comparison {
     Equal,
     Less,
 }
 
-struct Test {
-    left: ValueId,
-    right: ValueId,
-    comparison: Comparison,
-    positive: bool,
-    cut: Point,
+pub(super) struct Test {
+    pub(super) left: ValueId,
+    pub(super) right: ValueId,
+    pub(super) comparison: Comparison,
+    pub(super) positive: bool,
+    pub(super) cut: Point,
 }
 
-enum Guard {
+pub(super) enum Guard {
     Constant(bool),
     Comparison(Test),
     Parameter {
@@ -30,10 +30,10 @@ enum Guard {
 }
 
 pub(super) struct Branch {
-    entered: BlockId,
-    condition: ValueId,
-    at: Point,
-    when_true: bool,
+    pub(super) entered: BlockId,
+    pub(super) condition: ValueId,
+    pub(super) at: Point,
+    pub(super) when_true: bool,
 }
 
 pub(super) fn branches(machine: &TerminalMachine) -> Vec<Branch> {
@@ -81,6 +81,8 @@ impl GroundRange<'_, '_, '_> {
             index: self.index,
             storage: self.storage,
             dominators: self.dominators,
+            branches: self.branches,
+            allow_interval_bounds: false,
             active: Vec::new(),
             steps: Vec::new(),
             remaining: 4096,
@@ -104,6 +106,56 @@ impl GroundRange<'_, '_, '_> {
             }
         }
         ground.steps
+    }
+
+    /// Guard indicators for a positive-range requirement (`[1, max]`), where
+    /// zero lies outside the required interval. On an unreachable path where an
+    /// indicator is `0`, `x * g + (1 - g)` yields `1`; on a reachable path
+    /// where `g == 1`, it leaves `x` unchanged.
+    pub(super) fn positive_guard_indicators(
+        &self,
+        block: BlockId,
+        branches: &[Branch],
+    ) -> Vec<Step> {
+        if block == self.index.machine().entry || branches.is_empty() {
+            return Vec::new();
+        }
+        let Some(tree) = self.tree() else {
+            return Vec::new();
+        };
+        let mut combined = Vec::new();
+        for branch in branches
+            .iter()
+            .filter(|branch| tree.dominates(branch.entered, block))
+        {
+            let mut probe = GroundRange {
+                module: self.module,
+                rows: self.rows,
+                index: self.index,
+                storage: self.storage,
+                dominators: self.dominators,
+                branches: self.branches,
+                allow_interval_bounds: false,
+                active: Vec::new(),
+                steps: Vec::new(),
+                remaining: 4096,
+            };
+            if probe
+                .indicator(branch.condition, branch.at, branch.when_true, 0)
+                .is_some()
+            {
+                // x -> x * g + (1 - g)
+                combined.extend_from_slice(&probe.steps);
+                combined.push(Step::Multiply);
+                combined.push(Step::Observation(ScalarRangeObservation::Literal(
+                    BigInt::from_u64(1),
+                )));
+                combined.extend_from_slice(&probe.steps);
+                combined.push(Step::Subtract);
+                combined.push(Step::Add);
+            }
+        }
+        combined
     }
 
     fn indicator(
@@ -142,7 +194,7 @@ impl GroundRange<'_, '_, '_> {
         Some(())
     }
 
-    fn guard(
+    pub(super) fn guard(
         &mut self,
         condition: ValueId,
         at: Point,
