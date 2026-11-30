@@ -33,22 +33,25 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
             })
             .collect(),
     };
-    module.types.structural_types.push(StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        quotient_carrier: None,
-        id: ty,
-        identity: Default::default(),
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::Sum {
-            cases: vec![variant(1, 1), variant(2, 5), variant(3, 0)],
-        },
-        scalar_restriction: None,
-        requires: vec![],
-    });
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ty,
+            identity: Default::default(),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Sum {
+                cases: vec![variant(1, 1), variant(2, 5), variant(3, 0)],
+            },
+            scalar_restriction: None,
+            requires: vec![],
+        });
     let caller = module.machines[0].id;
     let mut helper = module.machines[0].clone();
     helper.id = MachineId::new(2).unwrap();
@@ -192,7 +195,8 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
     Arc::get_mut(&mut execution.program)
         .unwrap()
         .fixture_module_mut()
-        .types.structural_types[0]
+        .types
+        .structural_types[0]
         .shape = StructuralTypeShape::Opaque;
     assert!(execution.observe_direct_call(operation.id, call).is_err());
     assert_eq!(

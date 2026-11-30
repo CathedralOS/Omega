@@ -1,0 +1,628 @@
+use crate::boundary::errors::TerminalInterpretError;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::record::storage::ConstructorStorage;
+use crate::storage::structural_storage::contents::{self, StorageLeafKind};
+use crate::{TerminalBoundaryStorageValue, TerminalStorageContents};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalStructuralContents {
+    pub argument_index: u32,
+    pub values: Vec<TerminalBoundaryStorageValue>,
+}
+
+#[derive(Clone, Copy)]
+struct ContentsOrigin {
+    argument_index: Option<u32>,
+    place: semantic_vocabulary::PlaceId,
+}
+
+impl ContentsOrigin {
+    fn invalid(self, reason: &'static str) -> TerminalInterpretError {
+        match self.argument_index {
+            Some(argument_index) => TerminalInterpretError::StructuralContentsArgumentInvalid {
+                argument_index,
+                reason,
+            },
+            None => TerminalInterpretError::StructuralContentsResultInvalid { reason },
+        }
+    }
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn bind_structural_contents(
+        &mut self,
+        arguments: &[TerminalStructuralContents],
+    ) -> Result<(), TerminalInterpretError> {
+        if arguments.is_empty() {
+            return Ok(());
+        }
+        let mut staged = ConstructorStorage::new(self.account.as_ref());
+        let mut cursor = self.local_structural_identities.cursor();
+        for argument in arguments {
+            let invalid = |reason| TerminalInterpretError::StructuralContentsArgumentInvalid {
+                argument_index: argument.argument_index,
+                reason,
+            };
+            let parameter = self
+                .program
+                .machine(self.current_machine)?
+                .structural_parameters
+                .get(argument.argument_index as usize)
+                .ok_or_else(|| invalid("contents name no structural argument"))?;
+            let root = self.structural_value(parameter.place)?.clone();
+            self.stage_structural_contents(
+                ContentsOrigin {
+                    argument_index: Some(argument.argument_index),
+                    place: parameter.place,
+                },
+                &root,
+                &argument.values,
+                &[],
+                &mut staged,
+                &mut cursor,
+            )?;
+        }
+        staged.publish(self)?;
+        self.local_structural_identities.commit_cursor(cursor);
+        Ok(())
+    }
+
+    pub(crate) fn stage_structural_result_contents(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+        root: &crate::TerminalStructuralValue,
+        values: &[TerminalBoundaryStorageValue],
+        staged: &mut ConstructorStorage,
+        cursor: &mut Option<u64>,
+    ) -> Result<(), TerminalInterpretError> {
+        self.stage_structural_contents(
+            ContentsOrigin {
+                argument_index: None,
+                place,
+            },
+            root,
+            values,
+            &[],
+            staged,
+            cursor,
+        )
+    }
+
+    fn stage_structural_contents(
+        &self,
+        origin: ContentsOrigin,
+        root: &crate::TerminalStructuralValue,
+        values: &[TerminalBoundaryStorageValue],
+        prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        staged: &mut ConstructorStorage,
+        cursor: &mut Option<u64>,
+    ) -> Result<(), TerminalInterpretError> {
+        let invalid = |reason| origin.invalid(reason);
+        if values.windows(2).any(|pair| pair[0].path >= pair[1].path) {
+            return Err(invalid(
+                "contents must have unique paths in canonical order",
+            ));
+        }
+        if let Ok(plan) = crate::boundary::values::AggregatePlan::new(
+            self.structural_declaration(root.structural_type)?,
+            |identity| self.structural_types().get(&identity),
+        ) && plan.count()? != values.len()
+        {
+            return Err(invalid(
+                "contents differ from the complete declared leaf count",
+            ));
+        }
+        let description = contents::describe_at(
+            self,
+            root,
+            terminal_psi::StructuralAccess::MutableBorrow,
+            Some(values),
+            prefix,
+        )
+        .map_err(|error| error.in_argument_preparation("describe complete entry contents"))?;
+        if description.requires_erased_establishment {
+            return Err(invalid(
+                "scalar/case contents cannot establish erased bindings",
+            ));
+        }
+        let leaves = description.leaves;
+        let has_backing = values.iter().any(|value| {
+            matches!(
+                &value.contents,
+                TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
+            )
+        });
+        if !has_backing
+            && leaves.iter().any(|leaf| {
+                matches!(
+                    leaf.kind,
+                    StorageLeafKind::Opaque { .. } | StorageLeafKind::ByteField { .. }
+                )
+            })
+        {
+            return Err(invalid(
+                "scalar/case contents cannot establish opaque or reference backing",
+            ));
+        }
+        let mut visible = leaves
+            .iter()
+            .filter(|leaf| {
+                matches!(
+                    leaf.kind,
+                    StorageLeafKind::Scalar { .. }
+                        | StorageLeafKind::Case { .. }
+                        | StorageLeafKind::ByteField { .. }
+                        | StorageLeafKind::Opaque { .. }
+                )
+            })
+            .collect::<Vec<_>>();
+        let byte_arrays = leaves
+            .iter()
+            .filter(|leaf| matches!(leaf.kind, StorageLeafKind::ByteArray { .. }))
+            .collect::<Vec<_>>();
+        visible.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if visible.len() != values.len() {
+            return Err(invalid(
+                "contents must supply every active scalar and case exactly once",
+            ));
+        }
+        for (leaf, value) in visible.into_iter().zip(values) {
+            let plain_root;
+            let root = if matches!(
+                value.contents,
+                TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
+            ) {
+                let path = leaf
+                    .path
+                    .strip_prefix(prefix)
+                    .ok_or_else(|| invalid("immutable contents lost their containing path"))?;
+                plain_root = self.immutable_contents_root(root, path)?;
+                &plain_root
+            } else {
+                root
+            };
+            if let TerminalStorageContents::Elements { length, values } = &value.contents {
+                if leaf.path != value.path {
+                    return Err(invalid(
+                        "sequence contents do not name the complete active path",
+                    ));
+                }
+                let StorageLeafKind::Opaque {
+                    destination,
+                    declaration,
+                } = &leaf.kind
+                else {
+                    return Err(invalid("sequence contents name no descriptor"));
+                };
+                let mut home = root.clone();
+                home.path = destination.path.clone();
+                home.structural_type = *declaration;
+                self.stage_immutable_sequence_contents(
+                    origin, &home, *length, values, staged, cursor,
+                )?;
+                continue;
+            }
+            if let TerminalStorageContents::Bytes(bytes) = &value.contents {
+                if leaf.path != value.path {
+                    return Err(invalid(
+                        "byte contents do not name the complete active path",
+                    ));
+                }
+                self.stage_immutable_contents(root, leaf, bytes, staged)
+                    .map_err(|error| {
+                        error.in_argument_preparation("bind immutable byte contents")
+                    })?;
+                continue;
+            }
+            leaf.validate_value(value).map_err(invalid)?;
+            match (&leaf.kind, value.contents.clone()) {
+                (
+                    StorageLeafKind::Scalar { destination, .. },
+                    TerminalStorageContents::Scalar { value, .. },
+                ) => {
+                    if !byte_arrays
+                        .iter()
+                        .any(|array| leaf.path.starts_with(&array.path))
+                    {
+                        staged.stage_scalar_endpoint(destination, value)?;
+                    }
+                }
+                (
+                    StorageLeafKind::Case {
+                        destination,
+                        structural_type,
+                        case,
+                    },
+                    TerminalStorageContents::Case(_),
+                ) => {
+                    staged.stage_case(destination.clone(), *structural_type, *case)?;
+                }
+                _ => return Err(invalid("contents do not select a scalar or case")),
+            }
+        }
+        for leaf in &leaves {
+            match &leaf.kind {
+                StorageLeafKind::ByteArray {
+                    destination,
+                    structural_type,
+                    ..
+                } => {
+                    let values = values
+                        .iter()
+                        .skip(values.partition_point(|value| value.path < leaf.path))
+                        .take_while(|value| value.path.starts_with(&leaf.path))
+                        .map(|value| match value.contents.clone() {
+                            TerminalStorageContents::Scalar { value, .. } => Ok(value),
+                            _ => Err(invalid("byte array element is not a scalar")),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    staged.stage_array(self, *structural_type, &values, destination)?;
+                }
+                StorageLeafKind::EmptyScalarArray {
+                    destination,
+                    structural_type,
+                } => {
+                    staged.stage_array(self, *structural_type, &[], destination)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Plain backing may initialize a sibling of a qualified member, but
+    /// cannot establish a membership on the selected storage. Translate the
+    /// stored field IDs through their declaration before checking overlap;
+    /// keep the parent's memberships and project only this leaf's carrier.
+    fn immutable_contents_root(
+        &self,
+        root: &crate::TerminalStructuralValue,
+        path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+    ) -> Result<crate::TerminalStructuralValue, TerminalInterpretError> {
+        use crate::boundary::errors::malformed;
+        // The contents walk already validated the leaf. With no memberships
+        // there is nothing to project; inline byte fields need no extra
+        // standalone descriptor declaration merely to retain plain backing.
+        if root.qualifications.is_empty() && root.projected_qualifications.is_empty() {
+            return Ok(root.clone());
+        }
+        let path = terminal_semantics::canonical_structural_storage_path(
+            self.structural_types().values(),
+            root.structural_type,
+            path,
+        )
+        .ok_or_else(|| {
+            malformed().in_argument_preparation("immutable contents need their exact declared path")
+        })?;
+        if !terminal_semantics::structural_memberships_disjoint_from_write(
+            &root.qualifications,
+            &root.projected_qualifications,
+            &path,
+        ) {
+            return Err(malformed().in_argument_preparation(
+                "immutable contents cannot establish overlapping qualifications",
+            ));
+        }
+        let mut selected = root.clone();
+        (selected.qualifications, selected.projected_qualifications) =
+            terminal_psi::StructuralPathQualification::select(
+                &root.qualifications,
+                &root.projected_qualifications,
+                &path,
+            );
+        Ok(selected)
+    }
+
+    fn stage_immutable_sequence_contents(
+        &self,
+        origin: ContentsOrigin,
+        root: &crate::TerminalStructuralValue,
+        length: usize,
+        values: &[TerminalBoundaryStorageValue],
+        staged: &mut ConstructorStorage,
+        cursor: &mut Option<u64>,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::boundary::errors::malformed;
+        use crate::storage::element_views::{
+            ElementView, immutable_sequence::ImmutableStructuralSequence,
+        };
+        use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+        use terminal_psi::{StructuralAccess, StructuralTypeShape};
+        let declaration = self.structural_declaration(root.structural_type)?;
+        let StructuralTypeShape::ElementView {
+            element,
+            access: None | Some(StructuralAccess::SharedBorrow),
+        } = declaration.shape
+        else {
+            return Err(
+                malformed().in_argument_preparation("sequence contents require immutable backing")
+            );
+        };
+        let element_declaration = self.structural_declaration(element)?;
+        if !root.qualifications.is_empty()
+            || !root.projected_qualifications.is_empty()
+            || declaration.owns_linear_claim
+            || element_declaration.owns_linear_claim
+            || !element_declaration.no_code_affine_cleanup
+            || !element_declaration.descriptor_cleanup
+            || values.windows(2).any(|pair| pair[0].path >= pair[1].path)
+            || values.iter().any(|value| {
+                !matches!(value.path.first(), Some(Path::FixedIndex(index))
+                if usize::try_from(*index).is_ok_and(|index| index < length))
+            })
+        {
+            return Err(malformed()
+                .in_argument_preparation("sequence contents have no complete immutable roster"));
+        }
+        let elements = ImmutableStructuralSequence::from_values(
+            length,
+            (0..length).map(|index| {
+                let index = u64::try_from(index).map_err(|_| malformed())?;
+                let prefix = [Path::FixedIndex(index)];
+                let start =
+                    values.partition_point(|value| value.path.as_slice() < prefix.as_slice());
+                let end = start
+                    + values[start..].partition_point(|value| value.path.starts_with(&prefix));
+                let child = crate::TerminalStructuralValue::minted(
+                    self.local_structural_identities.allocate_staged(cursor)?,
+                    element,
+                    Vec::new(),
+                );
+                self.stage_structural_contents(
+                    origin,
+                    &child,
+                    &values[start..end],
+                    &prefix,
+                    staged,
+                    cursor,
+                )?;
+                Ok(child)
+            }),
+            self.account.as_ref(),
+        )?;
+        staged.stage_element_view(
+            crate::boundary::values::StructuralRuntimePlace::from(root),
+            ElementView::immutable_sequence(elements, root.clone(), origin.place),
+        )
+    }
+
+    fn stage_immutable_contents(
+        &self,
+        root: &crate::TerminalStructuralValue,
+        leaf: &crate::storage::structural_storage::contents::StorageLeaf,
+        bytes: &[u8],
+        staged: &mut ConstructorStorage,
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::boundary::errors::malformed;
+        use crate::boundary::values::{
+            StructuralByteSequenceRuntimeField, StructuralFieldNamespace,
+        };
+        use crate::storage::byte_sequences::{
+            ByteSequenceView, binding::ByteSequenceBinding, storage::ByteSequenceStorage,
+        };
+        if !root.qualifications.is_empty() || !root.projected_qualifications.is_empty() {
+            return Err(malformed()
+                .in_argument_preparation("byte contents cannot establish qualifications"));
+        }
+        match &leaf.kind {
+            StorageLeafKind::Opaque {
+                destination,
+                declaration,
+            } => {
+                let declaration = self.structural_declaration(*declaration)?;
+                if !declaration.shape.is_shared_readable_byte_view()
+                    || declaration.owns_linear_claim
+                {
+                    return Err(malformed().in_argument_preparation(
+                        "byte contents require an immutable byte declaration",
+                    ));
+                }
+                let mut home = root.clone();
+                home.path = destination.path.clone();
+                home.structural_type = declaration.id;
+                let view =
+                    ByteSequenceView::new(ByteSequenceStorage::copy(bytes, self.account.as_ref())?)
+                        .with_descriptor_home(home);
+                staged.stage_byte_descriptor(
+                    destination.clone(),
+                    ByteSequenceBinding::Immutable(view),
+                )
+            }
+            StorageLeafKind::ByteField {
+                parent,
+                field,
+                declaration,
+            } => {
+                if !declaration
+                    .byte_sequence_carrier()
+                    .is_some_and(|carrier| carrier.is_shared_readable_view())
+                    || !declaration.byte_predicates().holds_for(bytes)
+                {
+                    return Err(malformed().in_argument_preparation(
+                        "byte field contents differ from their access or predicates",
+                    ));
+                }
+                let namespace = if matches!(
+                    leaf.path.iter().rev().nth(1),
+                    Some(semantic_vocabulary::CanonicalStructuralPathSegment::Case(_))
+                ) {
+                    StructuralFieldNamespace::CasePayload
+                } else {
+                    StructuralFieldNamespace::Member
+                };
+                staged.stage_byte_field(
+                    StructuralByteSequenceRuntimeField {
+                        parent: parent.clone(),
+                        namespace,
+                        field: *field,
+                    },
+                    ByteSequenceBinding::Immutable(ByteSequenceView::new(
+                        ByteSequenceStorage::copy(bytes, self.account.as_ref())?,
+                    )),
+                )
+            }
+            _ => Err(malformed()
+                .in_argument_preparation("byte contents name scalar or non-byte storage")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::values::{
+        StructuralByteSequenceRuntimeField, StructuralFieldNamespace, StructuralRuntimePlace,
+    };
+    use crate::engine::calls::frames::tests::empty_program;
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment as Path, PlaceId, StructuralDomainId, StructuralFieldId,
+        StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        BindingRelevance, ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralPathQualification, StructuralPathSegment,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn immutable_contents_keep_qualified_siblings_and_refuse_overlapping_memberships() {
+        let record = StructuralTypeId::new(1).unwrap();
+        let bytes = StructuralTypeId::new(2).unwrap();
+        let marker = StructuralTypeId::new(3).unwrap();
+        let field = StructuralFieldId::new(2).unwrap();
+        let domain = StructuralDomainId::new(1).unwrap();
+        for control in 0..5 {
+            let declaration = |id, shape| StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id,
+                identity: TerminalIdentityIndex(0),
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+            };
+            let carrier = ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            };
+            let mut program = empty_program();
+            Arc::get_mut(&mut program)
+                .unwrap()
+                .fixture_module_mut()
+                .types
+                .structural_types
+                .extend([
+                    declaration(
+                        record,
+                        StructuralTypeShape::Record {
+                            fields: vec![
+                                StructuralFieldDeclaration {
+                                    declaration_identity: Default::default(),
+                                    inline_carrier: None,
+                                    id: StructuralFieldId::new(1).unwrap(),
+                                    identity: TerminalIdentityIndex(100),
+                                    relevance: BindingRelevance::Relevant,
+                                    field_type: StructuralFieldType::Structural(marker),
+                                    storage: None,
+                                },
+                                StructuralFieldDeclaration {
+                                    declaration_identity: Default::default(),
+                                    inline_carrier: Some(bytes),
+                                    id: field,
+                                    identity: TerminalIdentityIndex(200),
+                                    relevance: BindingRelevance::Relevant,
+                                    field_type: StructuralFieldType::ByteSequence(carrier),
+                                    storage: None,
+                                },
+                            ],
+                            storage: StructuralRecordStorage::Packed,
+                        },
+                    ),
+                    declaration(bytes, StructuralTypeShape::ByteSequence(carrier)),
+                    declaration(
+                        marker,
+                        StructuralTypeShape::Record {
+                            fields: Vec::new(),
+                            storage: StructuralRecordStorage::Packed,
+                        },
+                    ),
+                ]);
+            let mut execution = TerminalExecution::start_with_program(
+                program,
+                &[],
+                crate::TerminalStructuralInputs::default(),
+                None,
+                None,
+            )
+            .unwrap();
+            // The parent is an already admitted carrier. Its qualified
+            // empty marker is a sibling, not permission established by bytes.
+            let mut root = crate::TerminalStructuralValue::minted(44, record, Vec::new());
+            root.projected_qualifications
+                .push(StructuralPathQualification {
+                    path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(
+                        if control == 1 { 200 } else { 100 },
+                    ))],
+                    domain,
+                });
+            if control == 2 {
+                root.projected_qualifications[0].path.clear();
+            }
+            if control == 3 {
+                root.qualifications.push(domain);
+            }
+            let before = root.clone();
+            let mut original: Arc<[u8]> = Arc::from(b"scope".as_slice());
+            let values = vec![TerminalBoundaryStorageValue {
+                path: vec![Path::Field(if control == 4 {
+                    StructuralFieldId::new(999).unwrap()
+                } else {
+                    field
+                })],
+                contents: TerminalStorageContents::Bytes(Arc::clone(&original)),
+            }];
+            let mut staged = ConstructorStorage::new(None);
+            let mut cursor = None;
+            let result = execution.stage_structural_result_contents(
+                PlaceId::new(1).unwrap(),
+                &root,
+                &values,
+                &mut staged,
+                &mut cursor,
+            );
+            assert_eq!(
+                result.is_ok(),
+                control == 0,
+                "control {control}: {result:?}"
+            );
+            assert_eq!(root, before, "parent memberships are retained");
+            if result.is_ok() {
+                staged.publish(&mut execution).unwrap();
+                Arc::make_mut(&mut original)[0] = b'X';
+                let stored = execution
+                    .structural_byte_sequence_fields
+                    .get(&StructuralByteSequenceRuntimeField {
+                        parent: StructuralRuntimePlace::from(&root),
+                        namespace: StructuralFieldNamespace::Member,
+                        field,
+                    })
+                    .unwrap();
+                assert_eq!(stored.immutable().unwrap().bytes(), b"scope");
+            } else {
+                assert!(
+                    execution
+                        .structural_byte_sequence_fields
+                        .keys()
+                        .next()
+                        .is_none()
+                );
+            }
+        }
+    }
+}

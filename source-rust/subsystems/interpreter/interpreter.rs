@@ -31,29 +31,17 @@
     boundary.
 */
 
-#[path = "embedding/boundary_effects.rs"]
-mod boundary_effects;
-#[path = "embedding/boundary_inputs.rs"]
-mod boundary_inputs;
-#[path = "embedding/boundary_storage_inputs.rs"]
-mod boundary_storage_inputs;
-#[path = "embedding/boundary_values.rs"]
-mod boundary_values;
-#[path = "embedding/call_observations.rs"]
-mod call_observations;
-#[path = "embedding/layout_target.rs"]
-mod layout_target;
-#[path = "embedding/program.rs"]
 mod embedding;
-#[path = "embedding/suspension.rs"]
-mod suspension;
-pub use call_observations::{ObservedTerminalCall, TerminalCallObservation};
-pub use suspension::TerminalSuspension;
+#[path = "embedding/program.rs"]
+mod host_embedding;
 mod instructions;
 mod memory;
 
+pub use embedding::call_observations::{ObservedTerminalCall, TerminalCallObservation};
+pub use embedding::suspension::TerminalSuspension;
 pub use memory::{extents, storage_access};
 
+pub(crate) use embedding::{boundary_inputs, call_observations, layout_target, suspension};
 pub(crate) use instructions::{activation, frame_store};
 pub(crate) use memory::{
     component_byte_loans, materialization as storage_materialization,
@@ -61,9 +49,9 @@ pub(crate) use memory::{
 };
 
 pub(crate) mod boundary {
-    pub(crate) use crate::boundary_effects as effects;
-    pub(crate) use crate::boundary_inputs as structural_inputs;
-    pub(crate) use crate::boundary_values::{
+    pub(crate) use crate::embedding::boundary_effects as effects;
+    pub(crate) use crate::embedding::boundary_inputs as structural_inputs;
+    pub(crate) use crate::embedding::boundary_values::{
         entry_results, errors, memory_ordering, native_code_layouts, result_custody, results,
         values,
     };
@@ -186,7 +174,3 @@ impl TerminalExecution<'_> {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "embedding/reference_completion_tests.rs"]
-mod reference_completion_tests;
