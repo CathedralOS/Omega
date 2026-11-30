@@ -7,7 +7,7 @@
     normalized program behind.
 */
 
-use crate::resolution::selections::signature_free_requirements::{
+use crate::selections::signature_free_requirements::{
     SignatureFreeRequirementResolutionError, resolve_signature_free_requirement,
 };
 use crate::source_resolved::SymbolResolvedTrees;
@@ -85,7 +85,7 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
         };
     }
 
-    crate::resolution::names::assign_nominal_machine_requirement_arguments(program)?;
+    crate::names::assign_nominal_machine_requirement_arguments(program)?;
     Ok(())
 }
 
@@ -204,7 +204,7 @@ fn is_non_callable_argument(program: &SymbolResolvedTrees, argument: &TypeRefere
                 && program.symbols.get(application.base_symbol).kind == symbols::SymbolKind::Data
         }
         TypeReference::ConstExpression(value) => matches!(
-            crate::resolution::tables::body_expressions(program).expression(value.expression),
+            crate::tables::body_expressions(program).expression(value.expression),
             ExpressionNode::Boolean(_)
                 | ExpressionNode::Float(_)
                 | ExpressionNode::UndeterminedNaN(_)

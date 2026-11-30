@@ -1,9 +1,10 @@
-use crate::resolution::{DeferredResolvedFrontier, ResolutionRequest, resolve_deferred};
+use crate::resolver::resolve_deferred;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::continuations::{
     RebasedSeededSymbolResolvedTrees, SeededSymbolResolvedTrees,
 };
+use crate::{DeferredResolvedFrontier, ResolutionRequest};
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 use syntax_trees::SyntaxTrees;

@@ -1,12 +1,12 @@
 /* Hoisting membership and comparison match subjects. */
 
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::statement::hoist_temps::mint_hoist_temp;
-use crate::resolution::lowering::statement::indexed_read_hoisting::{
+use crate::lowering::expression::expression_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::statement::hoist_temps::mint_hoist_temp;
+use crate::lowering::statement::indexed_read_hoisting::{
     OperandHoisting, hoist_operand_indexed_reads, is_runtime_indexed_read,
 };
-use crate::resolution::lowering::statement::statement_nodes::set_expression;
+use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableBorrowExpression,
     TableMembershipExpression,

@@ -2,8 +2,8 @@ use super::BigInt;
 /* Exact anonymous values, independent of their eventual const landing. */
 
 use super::fact_values::ConstFactValue;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use bignum::BigRational;
 use diagnostics::Diagnostic;
 use numeric_literals::LandedIntegerType;
@@ -309,7 +309,7 @@ pub(super) fn authored_operator_can_bind(
     operator: BinaryOperator,
     left: &ConstFactValue,
     right: &ConstFactValue,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> bool {
     let Some(spelling) = binary_operator_spelling(operator) else {
         return false;
@@ -334,7 +334,7 @@ fn parameter_binds(
     syntax: &SyntaxTrees,
     parameter_type: Option<syntax_trees::types::TypeReferenceHandle>,
     operand: &ConstFactValue,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> bool {
     let Some(parameter_type) = parameter_type else {
         return true;

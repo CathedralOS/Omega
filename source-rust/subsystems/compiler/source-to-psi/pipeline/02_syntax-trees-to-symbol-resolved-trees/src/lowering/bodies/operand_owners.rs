@@ -5,7 +5,7 @@
     no name, source span or matching type shape reconstructs the association.
 */
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_resolved::types::{OperandLifetimeOwner, OperandLifetimeOwnerHandle};
 use diagnostics::Diagnostic;
 use syntax_trees::item::ItemHandle;

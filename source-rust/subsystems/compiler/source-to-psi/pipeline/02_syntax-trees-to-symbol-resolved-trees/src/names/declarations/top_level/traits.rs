@@ -3,17 +3,17 @@ use crate::source_symbols::SymbolTable;
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::top_level_symbol_for_source;
-use crate::resolution::names::top_level::{
+use crate::names::lookup::top_level_symbol_for_source;
+use crate::names::top_level::{
     SignatureSymbolTables, assign_callable_signature_symbols, next_child_of_kind,
     trait_parameter_tables,
 };
-use crate::resolution::names::type_references::{
+use crate::names::type_references::{
     assign_trait_bound_slot_argument_symbols,
     assign_type_reference_argument_symbols_with_constraints,
 };
 
-pub(in crate::resolution::names) fn assign_trait_symbols(
+pub(in crate::names) fn assign_trait_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) -> Vec<Diagnostic> {
@@ -95,11 +95,11 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
         .resolve_type_parameter_kind_symbols(
             trait_definition.type_parameters,
             &mut local_type_parameters,
-            crate::resolution::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
+            crate::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
             true,
         );
 
-        crate::resolution::names::top_level::assign_conformance_bound_symbols(
+        crate::names::top_level::assign_conformance_bound_symbols(
             symbols,
             child_type_references,
             type_constraints,

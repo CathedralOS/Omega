@@ -1,6 +1,6 @@
 /* Wire schema derivation for lowered data definitions. */
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_resolved::data::{DataDefinition, DataMember, DataProperties};
 use crate::source_resolved::wire::{WireField, WireMember, WireReserved, WireSchema};
 

@@ -1,16 +1,16 @@
 /* Public declaration value encodings and validated initializers. */
 
-use crate::resolution::constants::initializer_normalization;
-use crate::resolution::declarations::generic_data::{
+use crate::constants::initializer_normalization;
+use crate::declarations::generic_data::{
     canonicalize_selected_declared_const_definition, const_destination_requires_proof,
 };
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::lowering::expression::lower_expression_into_table;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_symbols::JoinedPath;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use diagnostics::Diagnostic;
 use numeric_literals::EvaluatedConstant;
 use numeric_literals::FloatFormat;
@@ -144,7 +144,7 @@ pub(super) fn prepare_initializer_destinations(
 pub(crate) fn evaluated_declaration_value(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<EvaluatedConstant, String> {
     use numeric_literals::EvaluatedConstant;
     // A literal payload does not establish the selected declaration's
@@ -197,7 +197,7 @@ pub(crate) fn evaluated_declaration_value(
 pub(crate) fn public_declaration_value_encoding(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<String, String> {
     canonicalize_selected_declared_const_definition(syntax, definition, selection)
         .map(|value| value.encoding)
@@ -206,7 +206,7 @@ pub(crate) fn public_declaration_value_encoding(
 fn validate_scalar_initializer(
     syntax: &SyntaxTrees,
     constant: &syntax_trees::item::ConstDefinition,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<(), String> {
     use numeric_literals::FloatFormat;
     use syntax_trees::expression::ExpressionNode;
@@ -266,11 +266,11 @@ fn validate_scalar_initializer(
 pub(crate) fn validate_const_definition(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<(), Diagnostic> {
     if !definition.type_reference.is_valid()
         || definition.preparation().normalization.is_some()
-        || crate::resolution::constants::requires_const_initializer_evaluation(syntax, definition)
+        || crate::constants::requires_const_initializer_evaluation(syntax, definition)
         || const_destination_requires_proof(syntax, definition, selection)
     {
         // Resolution retains the request and its declaration identities.
@@ -329,17 +329,17 @@ pub(crate) fn validate_const_definition(
 }
 
 pub(crate) fn retain_const_initializer(
-    lowerer: &mut crate::resolution::lowering::lowerer::Lowerer,
+    lowerer: &mut crate::lowering::lowerer::Lowerer,
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
 ) -> Result<ExpressionHandle, Diagnostic> {
-    let pending = lowerer.const_resolution_mode
-        != crate::resolution::lowering::lowerer::ConstResolutionMode::Complete;
+    let pending =
+        lowerer.const_resolution_mode != crate::lowering::lowerer::ConstResolutionMode::Complete;
     if !pending
         && definition.type_reference.is_valid()
         && definition.preparation().normalization.is_none()
         && !has_scalar_initializer(syntax, definition)
-        && !crate::resolution::constants::requires_const_initializer_evaluation(syntax, definition)
+        && !crate::constants::requires_const_initializer_evaluation(syntax, definition)
         && !const_destination_requires_proof(
             syntax,
             definition,

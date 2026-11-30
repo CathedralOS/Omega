@@ -4,8 +4,8 @@
     with no target. The call keeps that `work` state.
 */
 
-use crate::resolution::frontend_fixture::Lexer;
-use crate::resolution::{ResolutionRequest, resolve};
+use crate::frontend_fixture::Lexer;
+use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use crate::source_resolved::expression::ExpressionNode;
 use symbols::SymbolKind;
 
@@ -57,8 +57,7 @@ fn root_owned_qualified_calls_retain_the_callable_without_a_value_receiver() {
     let source_id = sources.add("main.omg".into(), text.to_owned()).source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let program = resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -118,8 +117,7 @@ fn static_module_call_keeps_the_state_named_the_call_target() {
         .source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let program = resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -210,8 +208,7 @@ fn module_receiver_statement_matches_the_static_pass() {
         .source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let program = resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -281,8 +278,7 @@ fn file_qualified_calls_and_value_receivers_have_distinct_owners() {
     let mut syntax = syntax_trees::SyntaxTrees::new(caller_id);
     for (id, text) in [(library_id, library), (caller_id, caller)] {
         let tokens = Lexer::new(text).tokenize().expect("tokenize retained unit");
-        crate::resolution::frontend_fixture::parse(&mut syntax, id, &tokens)
-            .expect("parse retained unit");
+        crate::frontend_fixture::parse(&mut syntax, id, &tokens).expect("parse retained unit");
     }
     let program = resolve(ResolutionRequest {
         syntax,
@@ -513,8 +509,7 @@ fn static_argument_kinds(text: &str) -> Vec<(&'static str, Option<SymbolKind>)> 
     let source_id = sources.add("main.omg".into(), text.to_owned()).source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let program = resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -593,8 +588,7 @@ fn resolved_call_in(directory: &str, text: &str, target: &str) -> ResolvedCall {
         .source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let program = resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -621,7 +615,7 @@ fn resolved_file_call(declaration: &str, target: &str) -> ResolvedCall {
             source_admission::SourceOrigin::User,
         );
         let tokens = Lexer::new(text).tokenize().unwrap();
-        crate::resolution::frontend_fixture::parse(&mut syntax, source.source_id, &tokens).unwrap();
+        crate::frontend_fixture::parse(&mut syntax, source.source_id, &tokens).unwrap();
     }
     let program = resolve(ResolutionRequest {
         syntax,
@@ -694,7 +688,7 @@ fn source_is_rejected(text: &str) -> bool {
         )
         .source_id;
     let tokens = Lexer::new(text).tokenize().expect("tokenize");
-    crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).is_err()
+    crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).is_err()
 }
 
 /*
@@ -742,8 +736,7 @@ fn build_operands_follow_imports_and_refuse_ambiguity() {
         let mut syntax = syntax_trees::SyntaxTrees::new(caller_id);
         for (id, text) in &units {
             let tokens = Lexer::new(text).tokenize().expect("tokenize unit");
-            crate::resolution::frontend_fixture::parse(&mut syntax, *id, &tokens)
-                .expect("parse unit");
+            crate::frontend_fixture::parse(&mut syntax, *id, &tokens).expect("parse unit");
         }
         let bindings = imports
             .iter()

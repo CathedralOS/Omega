@@ -8,8 +8,8 @@
 */
 
 use super::place_operand_capture::{SelectorCapture, capture_reference_initializer_selectors};
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::expression::expression_table;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, TableNamePath};
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::statement::{LocalData, LocalDataStorage, Statement};
@@ -107,7 +107,7 @@ pub(crate) fn mint_hoist_temp(
     is resolved normally; the syntax occurrence selects the capture, not text
     similarity between two independently authored expressions.
 */
-pub(in crate::resolution::lowering) fn reference_temp(
+pub(in crate::lowering) fn reference_temp(
     lowerer: &mut Lowerer,
     name: DiagnosticName,
 ) -> ExpressionHandle {

@@ -67,7 +67,7 @@ pub(super) fn insert_measure_symbol_children(
 */
 fn insert_generic_parameter_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     parameters: &[crate::source_resolved::data::TypeParameter],
     bounds: &[crate::source_resolved::machine::GenericConformanceBound],
@@ -110,7 +110,7 @@ fn insert_generic_parameter_children(
 
 pub(super) fn insert_callable_signature_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     owner_symbol: SymbolHandle,
     signature: &crate::source_resolved::signature::StateSignature,
@@ -141,9 +141,9 @@ pub(super) fn insert_callable_signature_children(
     );
 }
 
-pub(in crate::resolution::names::symbol_table) fn insert_conformance_symbol_children(
+pub(in crate::names::symbol_table) fn insert_conformance_symbol_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     conformance_symbol: SymbolHandle,
     conformance: &crate::source_resolved::trait_definition::Conformance,

@@ -1,5 +1,5 @@
 /* Private discovered templates and pending rewrites; not a program representation. */
-use crate::resolution::declarations::declaration_selection;
+use crate::declarations::declaration_selection;
 use arena::HandleSpan;
 use std::collections::HashMap;
 use syntax_trees::SyntaxTrees;

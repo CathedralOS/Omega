@@ -9,7 +9,7 @@
 //! Arm uses have already become references to the saved dispatch subject;
 //! the patterns retain the authored names and their diagnostic spans.
 
-use crate::resolution::names::scopes::DeclarationTypeScopes;
+use crate::names::scopes::DeclarationTypeScopes;
 use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::expression::{
     ExpressionHandle, ExpressionNode, ExpressionTable, MatchFieldAction, MatchPattern,
@@ -21,7 +21,7 @@ use crate::source_resolved::types::{PackageOpening, TypeReference, TypeReference
 use crate::source_resolved::{GenericBindingOverlap, SymbolResolvedTrees};
 use diagnostics::Diagnostic;
 
-pub(in crate::resolution::names) fn check_bindings_for_machines(
+pub(in crate::names) fn check_bindings_for_machines(
     program: &SymbolResolvedTrees,
     selected_machines: &[symbols::SymbolHandle],
     declaration_type_scopes: Option<&DeclarationTypeScopes>,
@@ -36,7 +36,7 @@ pub(in crate::resolution::names) fn check_bindings_for_machines(
 
 /// Each visited annotation sees the formal openings of its state and the
 /// local openings that were introduced before it in the same lexical block.
-pub(in crate::resolution::names) fn inspect_machine_bindings(
+pub(in crate::names) fn inspect_machine_bindings(
     program: &SymbolResolvedTrees,
     selected_machines: Option<&[symbols::SymbolHandle]>,
     declaration_type_scopes: Option<&DeclarationTypeScopes>,
@@ -45,7 +45,7 @@ pub(in crate::resolution::names) fn inspect_machine_bindings(
     if selected_machines.is_some_and(|selected| selected.is_empty()) {
         return Ok(Vec::new());
     }
-    let selected = selected_machines.map(crate::resolution::SelectedMachines::new);
+    let selected = selected_machines.map(crate::resolver::SelectedMachines::new);
     let symbols = &program.symbols;
     let declarations = &program.tables.declarations;
     let expressions = &program.tables.bodies.expressions;
@@ -68,14 +68,14 @@ pub(in crate::resolution::names) fn inspect_machine_bindings(
             continue;
         }
         let machine = symbols.name(definition.symbol);
-        let mut visible = crate::resolution::names::scopes::declaration_type_scope(
+        let mut visible = crate::names::scopes::declaration_type_scope(
             program.machine_type_parameters(definition),
             inherited.parameters(definition.symbol),
         );
         if definition.attached_data_symbol.is_valid()
             && let Some(data) = program.data_definition_by_symbol(definition.attached_data_symbol)
         {
-            visible = crate::resolution::names::scopes::declaration_type_scope(
+            visible = crate::names::scopes::declaration_type_scope(
                 &visible,
                 program.data_type_parameters(data.type_parameters),
             );
@@ -191,10 +191,7 @@ fn record_opening_names<'program>(
             || type_parameters.iter().any(|parameter| {
                 parameter.name.as_str() == name
                     && parameter.symbol.is_valid()
-                    && crate::resolution::names::type_references::introduces_type(
-                        symbols,
-                        &parameter.kind,
-                    )
+                    && crate::names::type_references::introduces_type(symbols, &parameter.kind)
             })
         {
             diagnostics.push(

@@ -22,7 +22,7 @@
 */
 
 mod assembly;
-pub(in crate::resolution::lowering) mod hoist_temps;
+pub(in crate::lowering) mod hoist_temps;
 mod indexed_read_hoisting;
 mod match_subject_hoisting;
 mod place_operand_capture;
@@ -31,26 +31,25 @@ mod statement_nodes {
 
     use super::assembly::lower;
     use crate::declaration_selection::BuildOperation;
-    use crate::resolution::lowering::expression::expression_table;
-    use crate::resolution::lowering::expression::lower_private_expression_into_table;
-    use crate::resolution::lowering::expression::lower_static_machine_argument;
-    use crate::resolution::lowering::lowerer::Lowerer;
-    use crate::resolution::lowering::name::lower_name;
-    use crate::resolution::lowering::name::lower_names;
-    use crate::resolution::lowering::statement::hoist_temps::hoist_into_temp;
-    use crate::resolution::lowering::statement::indexed_read_hoisting::{
+    use crate::lowering::expression::expression_table;
+    use crate::lowering::expression::lower_private_expression_into_table;
+    use crate::lowering::expression::lower_static_machine_argument;
+    use crate::lowering::lowerer::Lowerer;
+    use crate::lowering::name::lower_name;
+    use crate::lowering::name::lower_names;
+    use crate::lowering::statement::hoist_temps::hoist_into_temp;
+    use crate::lowering::statement::indexed_read_hoisting::{
         OperandHoisting, hoist_child, hoist_operand_indexed_reads,
     };
-    use crate::resolution::lowering::statement::match_subject_hoisting::{
+    use crate::lowering::statement::match_subject_hoisting::{
         guard_hoists_operands, hoist_comparison_match_subject, hoist_membership_match_subject,
         is_reference_struct_parameter_member,
     };
-    use crate::resolution::lowering::statement::place_operand_capture::{
+    use crate::lowering::statement::place_operand_capture::{
         SelectorCapture, capture_address_operands, capture_reference_initializer_selectors,
         capture_subject_address_operands,
     };
-    use crate::resolution::lowering::statement::value_call_hoisting::hoist_scalar_value_call_comparison;
-    use crate::resolution::tables::syntax_expressions;
+    use crate::lowering::statement::value_call_hoisting::hoist_scalar_value_call_comparison;
     use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
     use crate::source_resolved::name::DiagnosticName;
     use crate::source_resolved::signature::CrashCause;
@@ -61,6 +60,7 @@ mod statement_nodes {
         Statement, Transition, TransitionExit, TransitionGuard, TransitionTarget,
     };
     use crate::source_resolved::types::TypeReference;
+    use crate::tables::syntax_expressions;
     use arena::HandleSpan;
     use diagnostics::Diagnostic;
     use symbols::SymbolHandle;
@@ -152,12 +152,11 @@ mod statement_nodes {
                     )?
                 } else {
                     let exposure = lowerer.current_authored_expression_exposure.take();
-                    let lowered =
-                        crate::resolution::lowering::expression::lower_expression_into_table(
-                            lowerer,
-                            syntax_trees,
-                            binding.implementation_operand,
-                        );
+                    let lowered = crate::lowering::expression::lower_expression_into_table(
+                        lowerer,
+                        syntax_trees,
+                        binding.implementation_operand,
+                    );
                     lowerer.current_authored_expression_exposure = exposure;
                     lowered?
                 }
@@ -401,7 +400,7 @@ mod statement_nodes {
                 Ok(hoisted)
             }
             StatementNode::LocalData(local_data) => {
-                let mut declaration = crate::resolution::lowering::state::lower_local_declaration(
+                let mut declaration = crate::lowering::state::lower_local_declaration(
                     lowerer,
                     syntax_trees,
                     local_data,
@@ -458,7 +457,7 @@ mod statement_nodes {
                         lower_statement_expression(lowerer, syntax_trees, source.subject)?;
                     let capture = expression_table(lowerer).insert_transition_subject(subject);
                     let pattern =
-                        crate::resolution::lowering::expression::match_dispatch::lower_destructure_pattern(
+                        crate::lowering::expression::match_dispatch::lower_destructure_pattern(
                             lowerer,
                             syntax_trees,
                             source.pattern,
@@ -471,7 +470,7 @@ mod statement_nodes {
                         unreachable!()
                     };
                     lowerer.expression_match_captures.push(
-                        crate::resolution::lowering::lowerer::MatchArmCapture {
+                        crate::lowering::lowerer::MatchArmCapture {
                             syntax_capture: source.capture,
                             syntax_head: source.pattern.head,
                             resolved_capture: capture,
@@ -625,7 +624,7 @@ mod statement_nodes {
         *expression_table(lowerer).expression_mut(handle) = node;
     }
 
-    pub(in crate::resolution::lowering) fn lower_statement_expression(
+    pub(in crate::lowering) fn lower_statement_expression(
         lowerer: &mut Lowerer,
         syntax_trees: &SyntaxTrees,
         expression: syntax::expression::ExpressionHandle,
@@ -766,8 +765,8 @@ mod statement_nodes {
 }
 mod value_call_hoisting;
 
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::statement::statement_nodes::lower_statement_node;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::statement::statement_nodes::lower_statement_node;
 use crate::source_resolved::statement::Statement;
 use diagnostics::Diagnostic;
 use syntax_trees::{self as syntax, SyntaxTrees};
@@ -798,8 +797,8 @@ pub(crate) fn lower_block_value(
     syntax_trees: &SyntaxTrees,
     block: syntax::expression::TableBlockExpression,
 ) -> Result<crate::source_resolved::expression::ExpressionHandle, Diagnostic> {
-    use crate::resolution::lowering::expression::expression_table;
-    use crate::resolution::lowering::statement::indexed_read_hoisting::{
+    use crate::lowering::expression::expression_table;
+    use crate::lowering::statement::indexed_read_hoisting::{
         OperandHoisting, hoist_operand_indexed_reads,
     };
     use crate::source_resolved::expression::{
@@ -828,7 +827,7 @@ pub(crate) fn lower_block_value(
         statements.extend(lowered);
     }
     let tail = if block.tail.is_valid() {
-        let tail = crate::resolution::lowering::expression::lower_private_expression_into_table(
+        let tail = crate::lowering::expression::lower_private_expression_into_table(
             lowerer,
             syntax_trees,
             block.tail,

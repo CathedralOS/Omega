@@ -2,11 +2,11 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{SymbolTableAppender, SymbolTableBuilder};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::symbol_table::names::{
+use crate::names::symbol_table::names::{
     operator_symbol_name, operator_symbol_seed, parameter_seeds, symbol_seed,
 };
 
-pub(in crate::resolution::names::symbol_table) fn insert_domain_symbol_children(
+pub(in crate::names::symbol_table) fn insert_domain_symbol_children(
     builder: &mut impl SymbolTableAppender,
     program: &SymbolResolvedTrees,
     domain_symbol: SymbolHandle,
@@ -47,7 +47,7 @@ pub(in crate::resolution::names::symbol_table) fn insert_domain_symbol_children(
     }
 }
 
-pub(in crate::resolution::names::symbol_table) fn insert_operator_symbol_children(
+pub(in crate::names::symbol_table) fn insert_operator_symbol_children(
     builder: &mut impl SymbolTableAppender,
     program: &SymbolResolvedTrees,
     operator_symbol: SymbolHandle,

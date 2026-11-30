@@ -80,9 +80,9 @@ pub(crate) use selections::{
 };
 use uses::bind_constant_uses;
 
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::names::assign_constant_expression_symbols;
-use crate::resolution::tables::syntax_expressions;
+use crate::lowering::lowerer::Lowerer;
+use crate::names::assign_constant_expression_symbols;
+use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 use initializer_dependencies::bind_named_implementation_const_calls;
 use syntax_trees::SyntaxTrees;
@@ -167,14 +167,12 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         bind_named_implementation_const_calls(program, &const_expression_roots)
             .map_err(|message| vec![Diagnostic::error(message)])?;
     }
-    if lowerer.const_resolution_mode
-        == crate::resolution::lowering::lowerer::ConstResolutionMode::Complete
-    {
+    if lowerer.const_resolution_mode == crate::lowering::lowerer::ConstResolutionMode::Complete {
         declaration_values::prepare_initializer_destinations(program, first_const)
             .map_err(|diagnostic| vec![diagnostic])?;
     }
     if !const_expression_roots.is_empty() {
-        crate::resolution::selections::authored_selections::finalize_constant_expression_selections(
+        crate::selections::authored_selections::finalize_constant_expression_selections(
             program,
             const_expression_roots,
         )

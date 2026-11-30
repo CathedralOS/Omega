@@ -6,29 +6,26 @@
     a selected local child, while retaining the child's exact binder and target.
 */
 
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::{
     SymbolResolvedTrees, machine::GenericConformanceBound, name::DiagnosticName,
     signature::StateSignature, trait_definition::TraitDefinition,
 };
 use crate::source_symbols::SymbolTable;
+use crate::tables::resolved_declarations;
 use symbols::{SymbolHandle, SymbolKind};
 
 // File imports and all trait declarations must be installed before a binder's methods can be selected.
-pub(in crate::resolution::names) type PendingEvidence = Vec<(SymbolHandle, DiagnosticName)>;
+pub(in crate::names) type PendingEvidence = Vec<(SymbolHandle, DiagnosticName)>;
 
-pub(in crate::resolution::names) fn install_evidence(
+pub(in crate::names) fn install_evidence(
     program: &SymbolResolvedTrees,
     symbols: &mut SymbolTable,
     pending: PendingEvidence,
 ) {
     for (binder, trait_name) in pending {
         let select = |name: &DiagnosticName| {
-            let symbol = crate::resolution::names::lookup::top_level_symbol_for_source(
-                symbols,
-                SymbolKind::Trait,
-                name,
-            );
+            let symbol =
+                crate::names::lookup::top_level_symbol_for_source(symbols, SymbolKind::Trait, name);
             exact_trait(program, symbol)
         };
         let Ok(declaration) = select(&trait_name) else {

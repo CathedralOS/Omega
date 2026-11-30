@@ -1,12 +1,12 @@
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTableAppender;
+use crate::tables::resolved_declarations;
 use symbols::{SymbolHandle, SymbolKind};
 
 use super::super::names::{parameter_seeds, symbol_seed};
 use crate::source_resolved::proposition::PropositionBinderKind;
 
-pub(in crate::resolution::names) fn insert_proposition_symbol_children(
+pub(in crate::names) fn insert_proposition_symbol_children(
     builder: &mut impl SymbolTableAppender,
     program: &SymbolResolvedTrees,
     proposition_symbol: SymbolHandle,

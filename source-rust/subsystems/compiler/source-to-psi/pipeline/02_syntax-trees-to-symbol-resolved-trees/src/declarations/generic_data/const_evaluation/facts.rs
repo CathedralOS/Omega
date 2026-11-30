@@ -14,18 +14,18 @@ use super::super::{
     Diagnostic, ExpressionHandle, ExpressionNode, HashMap, HashSet, Item, ProofFact, SyntaxTrees,
     TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use syntax_trees::expression::UnaryOperator;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::identifier::JoinedSyntaxPath;
 
-use crate::resolution::declarations::generic_data::const_evaluation::validate_anonymous_remainder;
-use crate::resolution::declarations::generic_data::evaluate_const_fact_binary;
-use crate::resolution::declarations::generic_data::integer_literal_value;
-use crate::resolution::declarations::generic_data::{
+use crate::declarations::generic_data::const_evaluation::validate_anonymous_remainder;
+use crate::declarations::generic_data::evaluate_const_fact_binary;
+use crate::declarations::generic_data::integer_literal_value;
+use crate::declarations::generic_data::{
     ConstFactValue, ConstScalarSpelling, ConstScalarValue, domain_index_parameters,
     syntax_type_identity,
 };
@@ -36,7 +36,7 @@ use super::anonymous::{
 use super::arguments::validate_declared_integer;
 use super::values::CanonicalConstNode;
 use super::values::canonicalize_selected_declaration_value;
-use crate::resolution::declarations::generic_data::source_modules::module_path;
+use crate::declarations::generic_data::source_modules::module_path;
 use language_core::Multiplicity;
 use numeric_literals::LandedIntegerType;
 use syntax_trees::item::DataMember;
@@ -53,7 +53,7 @@ pub(crate) fn evaluate_const_fact_expression(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     parameter_values: &HashMap<String, impl Clone + Into<ConstScalarValue>>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstFactValue>, String> {
     evaluate_const_fact_expression_at(
@@ -74,7 +74,7 @@ fn evaluate_const_fact_expression_at(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     parameter_values: &HashMap<String, impl Clone + Into<ConstScalarValue>>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     subject: Option<ConstFactSubject<'_>>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstFactValue>, String> {
@@ -257,7 +257,7 @@ pub(crate) fn evaluate_const_membership_fact(
     membership: &syntax_trees::item::ProofMembershipFact,
     parameter_values: &HashMap<String, BigInt>,
     parameter_types: &HashMap<String, LandedIntegerType>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<bool>, String> {
     if !membership.domain_arguments.is_empty() {
@@ -511,8 +511,8 @@ pub(super) fn prove_const_data_predicates(
     syntax: &SyntaxTrees,
     definition: &syntax_trees::item::DataDefinition,
     value: &CanonicalConstNode,
-    substitution: &crate::resolution::declarations::declaration_selection::GenericApplicationSubstitution,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    substitution: &crate::declarations::declaration_selection::GenericApplicationSubstitution,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<(), String> {
     use super::values::CanonicalConstNode;
     let (fields, case_name) = match value {
@@ -635,7 +635,7 @@ fn evaluate_selected_const_fact(
     subject: Option<ConstFactSubject<'_>>,
     carrier: &str,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstFactValue>, String> {
     let membership = match fact {
@@ -735,7 +735,7 @@ fn evaluate_const_domain_constraint(
     domain: &syntax_trees::types::DomainConstraint,
     carrier: &str,
     subject_binding: ConstSubjectBinding<'_>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<DomainFactProof>, String> {
     if domain.arguments.is_empty() {
@@ -773,7 +773,7 @@ fn evaluate_named_const_domain(
     subject_binding: ConstSubjectBinding<'_>,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     reference: source_text::SourceSpan,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<DomainFactProof>, String> {
     let domain = match selection {
@@ -828,7 +828,7 @@ fn evaluate_named_const_domain(
 fn module_domain_key(
     syntax: &SyntaxTrees,
     domain: &DomainDefinition,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> String {
     match module_path(selection, domain.name.source_span().source_id) {
         Some(module) => format!("{module}::{}", domain.name.as_str(syntax)),
@@ -873,7 +873,7 @@ fn evaluate_selected_domain_facts(
     subject_binding: ConstSubjectBinding<'_>,
     parameter_values: &HashMap<String, ConstScalarValue>,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<DomainFactProof>, String> {
     if visiting
@@ -1045,7 +1045,7 @@ fn evaluate_indexed_const_domain(
     argument_parameters: &[syntax_trees::item::TypeParameter],
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     reference: source_text::SourceSpan,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<DomainFactProof>, String> {
     let domain = match selection {
@@ -1125,13 +1125,11 @@ fn evaluate_indexed_const_domain(
                         parameter.name.as_str(syntax),
                     ));
                 }
-                let Some(integer_type) =
-                    crate::resolution::declarations::generic_data::const_integer_type(
-                        syntax,
-                        parameter_type,
-                        selection,
-                    )
-                else {
+                let Some(integer_type) = crate::declarations::generic_data::const_integer_type(
+                    syntax,
+                    parameter_type,
+                    selection,
+                ) else {
                     return Ok(None);
                 };
                 validate_declared_integer(integer_type, &bound)?;
@@ -1145,7 +1143,7 @@ fn evaluate_indexed_const_domain(
                 integer_type,
             } => {
                 if Some(integer_type)
-                    != crate::resolution::declarations::generic_data::const_integer_type(
+                    != crate::declarations::generic_data::const_integer_type(
                         syntax,
                         parameter_type,
                         selection,
@@ -1204,14 +1202,11 @@ fn evaluate_domain_index_argument(
     argument: TypeReferenceHandle,
     argument_values: &HashMap<String, ConstScalarValue>,
     argument_parameters: &[syntax_trees::item::TypeParameter],
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstScalarValue>, String> {
-    let integer_type = crate::resolution::declarations::generic_data::const_integer_type(
-        syntax,
-        parameter_type,
-        selection,
-    );
+    let integer_type =
+        crate::declarations::generic_data::const_integer_type(syntax, parameter_type, selection);
     let boolean_type = matches!(
         syntax.type_references.type_reference(parameter_type),
         TypeReferenceNode::Named(name) if name.as_str(syntax) == "bool"
@@ -1273,7 +1268,7 @@ fn evaluate_domain_index_argument(
                     .select(syntax, name)
                     .map_err(|diagnostic| diagnostic.message)?
             {
-                let value = crate::resolution::declarations::generic_data::canonicalize_selected_const_definition(
+                let value = crate::declarations::generic_data::canonicalize_selected_const_definition(
                     syntax,
                     &definition,
                     parameter_type,
@@ -1297,22 +1292,19 @@ fn evaluate_domain_index_argument(
             if boolean_type {
                 return Ok(None);
             }
-            let value =
-                crate::resolution::declarations::generic_data::evaluate_const_argument_expression(
-                    syntax,
-                    *expression,
-                    selection,
-                    &HashMap::new(),
-                    &HashSet::new(),
-                    integer_type,
-                    warnings,
-                )
-                .and_then(
-                    crate::resolution::declarations::generic_data::EvaluatedConst::into_concrete,
-                )
-                .map_err(|reason| {
-                    format!("index argument expression for `{family_name}` is invalid: {reason}")
-                })?;
+            let value = crate::declarations::generic_data::evaluate_const_argument_expression(
+                syntax,
+                *expression,
+                selection,
+                &HashMap::new(),
+                &HashSet::new(),
+                integer_type,
+                warnings,
+            )
+            .and_then(crate::declarations::generic_data::EvaluatedConst::into_concrete)
+            .map_err(|reason| {
+                format!("index argument expression for `{family_name}` is invalid: {reason}")
+            })?;
             let integer_type =
                 integer_type.ok_or("const index lost its declared integer carrier")?;
             validate_declared_integer(integer_type, &value)?;
@@ -1338,7 +1330,7 @@ fn prove_const_domain_constraint(
     constraint: &TypeConstraintNode,
     carrier: &str,
     subject_binding: ConstSubjectBinding<'_>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
     subject_label: &str,
 ) -> Result<(), String> {
@@ -1375,11 +1367,11 @@ fn prove_const_domain_constraint(
     fenced rather than publishing a guessed identity. Constraints of other
     kinds keep their own validation sites.
 */
-pub(in crate::resolution::declarations::generic_data) fn prove_const_leaf_domain_constraints(
+pub(in crate::declarations::generic_data) fn prove_const_leaf_domain_constraints(
     syntax: &SyntaxTrees,
     constraints: &[TypeConstraintNode],
     value: &CanonicalConstNode,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Result<(), String> {
     use super::values::CanonicalConstNode;
     if !constraints
@@ -1478,7 +1470,7 @@ pub(crate) fn const_type_requires_declaration_proof(
     syntax: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
     visiting: &mut Vec<source_text::SourceSpan>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> bool {
     use syntax_trees::item::DataMember;
     let origin = syntax_type_references(syntax).generic_application_origin(type_reference);
@@ -1489,9 +1481,7 @@ pub(crate) fn const_type_requires_declaration_proof(
         syntax: &SyntaxTrees,
         name: &Identifier,
         visiting: &mut Vec<source_text::SourceSpan>,
-        selection: Option<
-            &crate::resolution::declarations::declaration_selection::ConstantSelection,
-        >,
+        selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     ) -> bool {
         let Ok(data) = super::values::selected_data(syntax, name, selection) else {
             return false;
@@ -1579,7 +1569,7 @@ fn evaluate_const_domain_expression(
     subject: Option<ConstFactSubject<'_>>,
     carrier: &str,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstFactValue>, String> {
     if let Some(value) = evaluate_anonymous_numeric_expression(syntax, expression)? {

@@ -11,8 +11,8 @@
 */
 
 use crate::declaration_selection::ResolvedAuthoredCallBinding;
-use crate::resolution::SelectedMachines;
-use crate::resolution::selections::body_calls::retarget_machine_calls;
+use crate::resolver::SelectedMachines;
+use crate::selections::body_calls::retarget_machine_calls;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::name::DiagnosticName;
@@ -221,7 +221,7 @@ impl DefaultBodyScope {
     Constant initializers bind that same public requirement during constant
     finalization, before their authored selection is recorded.
 */
-pub(in crate::resolution) fn route_named_implementation_calls(
+pub(crate) fn route_named_implementation_calls(
     program: &mut SymbolResolvedTrees,
     work: &SelectedMachines,
     headers_rewalked: bool,
@@ -485,7 +485,7 @@ fn named_requirement<'name>(
     A machine named by a selection row remains that ordinary machine: it has no
     enclosing conformance context and may be shared by several blocks.
 */
-pub(in crate::resolution) fn route_conformance_requirement_calls(
+pub(crate) fn route_conformance_requirement_calls(
     program: &mut SymbolResolvedTrees,
     work: &SelectedMachines,
     headers_rewalked: bool,
@@ -703,8 +703,7 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         {
             *namespace
         } else {
-            let namespace =
-                crate::resolution::names::owned_conformance_namespace(self.program, machine)?;
+            let namespace = crate::names::owned_conformance_namespace(self.program, machine)?;
             self.owner_namespaces.push((machine, namespace));
             namespace
         };
@@ -1343,7 +1342,7 @@ fn resolve_realizations<'catalog>(
                 .as_str()
                 .rsplit_once("::")
                 .map_or(machine.name.as_str(), |(_, leaf)| leaf);
-            crate::resolution::names::select_machine_entry(leaf, |name| {
+            crate::names::select_machine_entry(leaf, |name| {
                 machine
                     .states
                     .iter()

@@ -12,8 +12,8 @@
 //! binding: a local and a package constant with the same name, and a local
 //! with the same name as the value its initializer reads.
 
-use crate::resolution::frontend_fixture::Lexer;
-use crate::resolution::{ResolutionRequest, resolve};
+use crate::frontend_fixture::Lexer;
+use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionNode;
 use symbols::SymbolHandle;
@@ -41,7 +41,7 @@ fn resolved_in(
             )
             .source_id;
         let tokens = Lexer::new(text).tokenize().unwrap();
-        let unit = crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
+        let unit = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
             .unwrap_or_else(|error| panic!("{path} does not parse: {}", error.message));
         syntax.extend_from(&unit);
     }

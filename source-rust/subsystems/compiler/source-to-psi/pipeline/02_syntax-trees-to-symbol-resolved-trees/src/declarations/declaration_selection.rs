@@ -9,11 +9,11 @@
     Transient symbols remain private and do not escape into normalized syntax.
 */
 
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use std::sync::Arc;
 
-use crate::resolution::names::constructor_type;
+use crate::names::constructor_type;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::type_aliases::AliasBody;
 use crate::source_symbols::{
@@ -232,13 +232,13 @@ impl<'base> ConstantSelection<'base> {
         bindings: Vec<SourceScopedTopLevelBinding>,
         retained: Option<&'base crate::source_resolved::SymbolResolvedTrees>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut namespaces = crate::resolution::names::NamespaceDeclarations::default();
+        let mut namespaces = crate::names::NamespaceDeclarations::default();
         let mut declarations = Vec::new();
         for item in syntax.root_items() {
             match item {
                 Item::Const(definition) => declarations.push((
                     SymbolKind::Const,
-                    crate::resolution::constants::semantic_const_name(syntax, definition),
+                    crate::constants::semantic_const_name(syntax, definition),
                     definition.name.source_span(),
                     None,
                 )),
@@ -330,7 +330,7 @@ impl<'base> ConstantSelection<'base> {
             }
             builder.finish()
         };
-        crate::resolution::names::spelled_integers(syntax).install(&mut symbols);
+        crate::names::spelled_integers(syntax).install(&mut symbols);
         namespaces.register(&mut symbols)?;
         Ok(Self {
             symbols,
@@ -561,7 +561,7 @@ impl<'base> ConstantSelection<'base> {
         }
         self.symbols
             .source_reference_can_see_symbol(reference, symbol)
-            && crate::resolution::names::domain_name_reaches(
+            && crate::names::domain_name_reaches(
                 &self.symbols,
                 symbol,
                 self.symbols.name(symbol),
@@ -1358,7 +1358,7 @@ impl<'base> ConstantSelection<'base> {
         syntax: &'syntax SyntaxTrees,
         name: &Identifier,
     ) -> Result<Option<(&'syntax DataDefinition, Identifier)>, String> {
-        let Some((owner, _, case)) = crate::resolution::names::qualified_payload_free_case_type(
+        let Some((owner, _, case)) = crate::names::qualified_payload_free_case_type(
             &self.symbols,
             name.as_str(syntax),
             name.source_span(),

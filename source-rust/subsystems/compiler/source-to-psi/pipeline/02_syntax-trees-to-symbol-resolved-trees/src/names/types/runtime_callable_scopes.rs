@@ -5,7 +5,7 @@
 //! allocation completes. Nested signatures own their scopes, so a later body or
 //! alias use cannot rebind an earlier contract.
 
-use crate::resolution::lowering::lowerer::PendingSignatureLocation;
+use crate::lowering::lowerer::PendingSignatureLocation;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::callable_values::RuntimeCallableContractHandle;
 use diagnostics::Diagnostic;
@@ -154,7 +154,7 @@ impl CallableScopeOwner {
     }
 }
 
-impl crate::resolution::lowering::lowerer::Lowerer {
+impl crate::lowering::lowerer::Lowerer {
     pub(crate) fn with_runtime_callable_scope<T>(
         &mut self,
         owner: CallableScopeOwner,

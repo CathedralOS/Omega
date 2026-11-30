@@ -1,5 +1,5 @@
+use crate::declarations::assembly;
 use crate::frontend_fixture::{Lexer, parse_syntax_trees};
-use crate::resolution::declarations::assembly;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::{Item, Machine};
@@ -865,14 +865,12 @@ fn full_and_deferred_resolution_check_the_authored_instruction_catalog() {
     let source = "machine main() { asm { unknown_mnemonic } }";
     let tokens = Lexer::new(source).tokenize().unwrap();
     let syntax = parse_syntax_trees(&tokens).expect("the assembly block is well formed");
-    let full =
-        crate::resolution::resolve(crate::resolution::ResolutionRequest::new(syntax.clone()))
-            .map(|_| ())
-            .expect_err("unknown instruction");
-    let deferred =
-        crate::resolution::resolve_deferred(crate::resolution::ResolutionRequest::new(syntax))
-            .map(|_| ())
-            .expect_err("unknown instruction");
+    let full = crate::resolver::resolve_complete(crate::ResolutionRequest::new(syntax.clone()))
+        .map(|_| ())
+        .expect_err("unknown instruction");
+    let deferred = crate::resolver::resolve_deferred(crate::ResolutionRequest::new(syntax))
+        .map(|_| ())
+        .expect_err("unknown instruction");
     for errors in [full, deferred] {
         assert!(
             errors.iter().any(|error| error

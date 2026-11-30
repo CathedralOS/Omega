@@ -8,8 +8,8 @@ mod expressions;
 mod patterns;
 
 pub(crate) use expressions::statement_type_inputs;
-pub(in crate::resolution::declarations) use expressions::visit_expression_type_inputs;
-pub(in crate::resolution::declarations) use expressions::visit_static_argument_type_inputs;
+pub(in crate::declarations) use expressions::visit_expression_type_inputs;
+pub(in crate::declarations) use expressions::visit_static_argument_type_inputs;
 
 pub(super) use assignments::{
     relabel_closed_data_uses_in_constants, relabel_closed_data_uses_in_exact_assignments,
@@ -23,7 +23,7 @@ pub(super) use expressions::{
     ConstructorFrontier, concrete_machine_declarations, selected_machine_expression_handles,
     selected_machine_state_handles,
 };
-pub(in crate::resolution::declarations) use expressions::{
+pub(in crate::declarations) use expressions::{
     collect_expression_handles, collect_statement_expression_handles,
 };
 pub(super) use patterns::{

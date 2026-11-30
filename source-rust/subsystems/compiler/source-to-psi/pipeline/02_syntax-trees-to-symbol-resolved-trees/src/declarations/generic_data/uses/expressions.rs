@@ -4,12 +4,12 @@ use super::super::{
     ExpressionHandle, ExpressionNode, HandleSpan, HashSet, Identifier, Item, StatementNode,
     SyntaxTrees,
 };
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_type_references;
 /*
     Marks expressions reached by a collection walk; `mark` reports whether
     the expression was new, so a shared subtree is walked once.
 */
-pub(in crate::resolution::declarations) trait ExpressionMarks {
+pub(in crate::declarations) trait ExpressionMarks {
     fn mark(&mut self, expression: ExpressionHandle) -> bool;
 }
 
@@ -72,7 +72,7 @@ pub(crate) fn statement_type_inputs(
     inputs
 }
 
-pub(in crate::resolution::declarations) fn visit_expression_type_inputs(
+pub(in crate::declarations) fn visit_expression_type_inputs(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     visit: &mut impl FnMut(syntax_trees::types::TypeReferenceHandle),
@@ -126,7 +126,7 @@ pub(in crate::resolution::declarations) fn visit_expression_type_inputs(
     }
 }
 
-pub(in crate::resolution::declarations) fn visit_static_argument_type_inputs(
+pub(in crate::declarations) fn visit_static_argument_type_inputs(
     syntax: &SyntaxTrees,
     arguments: &[syntax_trees::expression::StaticMachineArgument],
     visit: &mut impl FnMut(syntax_trees::types::TypeReferenceHandle),
@@ -145,12 +145,12 @@ pub(in crate::resolution::declarations) fn visit_static_argument_type_inputs(
 }
 
 #[derive(Default)]
-pub(in crate::resolution::declarations::generic_data) struct ConcreteExpressions(
+pub(in crate::declarations::generic_data) struct ConcreteExpressions(
     std::collections::HashSet<ExpressionHandle>,
 );
 
 impl ConcreteExpressions {
-    pub(in crate::resolution::declarations::generic_data) fn contains(
+    pub(in crate::declarations::generic_data) fn contains(
         &self,
         expression: ExpressionHandle,
     ) -> bool {
@@ -164,7 +164,7 @@ impl ExpressionMarks for ConcreteExpressions {
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn selected_machine_expression_handles(
+pub(in crate::declarations::generic_data) fn selected_machine_expression_handles(
     syntax: &SyntaxTrees,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> ConcreteExpressions {
@@ -178,7 +178,7 @@ pub(in crate::resolution::declarations::generic_data) fn selected_machine_expres
     handles
 }
 
-pub(in crate::resolution::declarations::generic_data) fn selected_machine_state_handles(
+pub(in crate::declarations::generic_data) fn selected_machine_state_handles(
     syntax: &SyntaxTrees,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Vec<syntax_trees::item::StateHandle> {
@@ -194,7 +194,7 @@ pub(in crate::resolution::declarations::generic_data) fn selected_machine_state_
     machines; lowering the conformance later cannot repair stale constructor
     identities. Open enclosing binders remain templates, not concrete work.
 */
-pub(in crate::resolution::declarations::generic_data) fn concrete_machine_declarations<'syntax>(
+pub(in crate::declarations::generic_data) fn concrete_machine_declarations<'syntax>(
     syntax: &'syntax SyntaxTrees,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Vec<&'syntax syntax_trees::item::Machine> {
@@ -254,7 +254,7 @@ pub(in crate::resolution::declarations::generic_data) fn concrete_machine_declar
     machines
 }
 
-pub(in crate::resolution::declarations) fn collect_statement_expression_handles(
+pub(in crate::declarations) fn collect_statement_expression_handles(
     syntax: &SyntaxTrees,
     statement: syntax_trees::statement::StatementHandle,
     handles: &mut impl ExpressionMarks,
@@ -340,7 +340,7 @@ pub(in crate::resolution::declarations) fn collect_statement_expression_handles(
     }
 }
 
-pub(in crate::resolution::declarations) fn collect_expression_handles(
+pub(in crate::declarations) fn collect_expression_handles(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     handles: &mut impl ExpressionMarks,
@@ -439,7 +439,7 @@ pub(in crate::resolution::declarations) fn collect_expression_handles(
     Name remains authored syntax for the ordinary resolver; no binding is chosen
     here. Callers visit concrete machines, whose template binders are already gone.
 */
-pub(in crate::resolution::declarations::generic_data) struct ConstructorFrontier<'a> {
+pub(in crate::declarations::generic_data) struct ConstructorFrontier<'a> {
     pub parameters: HandleSpan<syntax_trees::item::StateParameterHandle>,
     pub prior_statements: &'a [syntax_trees::statement::StatementHandle],
 }

@@ -1,4 +1,4 @@
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::declaration_selection::ConstantSelection;
 use source_text::SourceId;
 
 pub(crate) fn module_path(

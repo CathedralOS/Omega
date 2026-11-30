@@ -2,13 +2,13 @@ use crate::source_symbols::SymbolTable;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expressions::{
+use crate::names::expressions::{
     assign_expression_span_symbols, assign_statement_expression_symbols,
 };
-use crate::resolution::names::paths::resolve_lexical_members;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::paths::resolve_lexical_members;
+use crate::names::scopes::MachineScope;
 
-pub(in crate::resolution::names) fn assign_transition_target_symbols(
+pub(in crate::names) fn assign_transition_target_symbols(
     machine: &MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     state_symbol: SymbolHandle,
@@ -79,7 +79,7 @@ pub(in crate::resolution::names) fn assign_transition_target_symbols(
     let path = statement_path_members.span_or_empty(named.path);
     let target_name = path.last().cloned();
     named.unresolved_name = if let Some((target, receiver)) = path.split_last() {
-        crate::resolution::names::expressions::unresolved_call_name(
+        crate::names::expressions::unresolved_call_name(
             symbols, machine, parameters, receiver, target,
         )
     } else {
@@ -228,7 +228,7 @@ fn terminal_call_expression(
     Callable entry coordinates supply a signature, while the owning machine
     supplies invocation identity. This does not make a body name source-visible.
 */
-pub(in crate::resolution::names) fn terminal_call_target(
+pub(in crate::names) fn terminal_call_target(
     symbols: &SymbolTable,
     target: SymbolHandle,
 ) -> SymbolHandle {

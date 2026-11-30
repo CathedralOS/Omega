@@ -5,7 +5,7 @@
 */
 
 use super::{Expansion, Identifier, SyntaxTrees, TypeReferenceHandle, TypeReferenceNode};
-use crate::resolution::declarations::generic_data::{
+use crate::declarations::generic_data::{
     collect_expression_handles, collect_statement_expression_handles, visit_expression_type_inputs,
 };
 use diagnostics::Diagnostic;

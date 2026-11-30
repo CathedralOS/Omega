@@ -1,11 +1,11 @@
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::scopes::MachineScope;
 use crate::source_symbols::SymbolTable;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::{
+use crate::names::lookup::{
     child_indexed_symbol_by_kinds, child_or_attached_data_child_symbol_by_kinds,
 };
-use crate::resolution::names::paths::{invalid_symbol_pair, resolve_state_scoped_table_path};
+use crate::names::paths::{invalid_symbol_pair, resolve_state_scoped_table_path};
 use crate::source_resolved::expression::ExpressionNode;
 
 /*
@@ -22,7 +22,7 @@ const RECEIVER_MEMBER_KINDS: &[SymbolKind] = &[
 /// A data head selects common fields; a case head selects only its payload.
 /// Sibling payload namespaces never participate, and duplicate spellings do
 /// not become declaration-order selection.
-pub(in crate::resolution::names) fn pattern_field_symbol(
+pub(in crate::names) fn pattern_field_symbol(
     symbols: &SymbolTable,
     head: SymbolHandle,
     spelling: &str,
@@ -51,7 +51,7 @@ pub(in crate::resolution::names) fn pattern_field_symbol(
     Retain the field identities selected by a resolved pattern head. Contracts
     and executable matches carry the same selectors into type checking.
 */
-pub(in crate::resolution::names) fn assign_pattern_field_symbols(
+pub(in crate::names) fn assign_pattern_field_symbols(
     symbols: &SymbolTable,
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     pattern: crate::source_resolved::expression::TableDestructurePattern,
@@ -71,7 +71,7 @@ pub(in crate::resolution::names) fn assign_pattern_field_symbols(
 
 /// A binding from a match arm belongs to the exact constructor its arm
 /// selected, both in a machine and in a mathematical definition.
-pub(in crate::resolution::names) fn saved_payload_field_symbol(
+pub(in crate::names) fn saved_payload_field_symbol(
     symbols: &SymbolTable,
     expressions: &crate::source_resolved::expression::ExpressionTable,
     receiver: crate::source_resolved::expression::ExpressionHandle,
@@ -90,7 +90,7 @@ pub(in crate::resolution::names) fn saved_payload_field_symbol(
     Some(pattern_field_symbol(symbols, head, member.as_str()))
 }
 
-pub(in crate::resolution::names) fn resolve_expression_table_member_symbol(
+pub(in crate::names) fn resolve_expression_table_member_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     state_symbol: SymbolHandle,
@@ -122,7 +122,7 @@ pub(in crate::resolution::names) fn resolve_expression_table_member_symbol(
 }
 
 /* Resolve a receiver expression to its lexical head and selected leaf. */
-pub(in crate::resolution::names) fn resolve_expression_table_receiver_path_symbols(
+pub(in crate::names) fn resolve_expression_table_receiver_path_symbols(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     state_symbol: SymbolHandle,

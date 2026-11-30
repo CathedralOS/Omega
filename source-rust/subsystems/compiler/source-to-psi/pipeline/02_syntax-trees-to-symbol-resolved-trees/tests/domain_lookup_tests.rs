@@ -4,8 +4,8 @@
     one contested membership: the fact does not bind the domain.
 */
 
-use crate::resolution::frontend_fixture::Lexer;
-use crate::resolution::{ResolutionRequest, resolve};
+use crate::frontend_fixture::Lexer;
+use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use crate::source_resolved::domain::ProofFact;
 use symbols::SymbolHandle;
 
@@ -18,8 +18,7 @@ pub(super) fn resolve_result(
         .add("domain-lookup/main.omg".into(), source_text.to_owned())
         .source_id;
     let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("parse");
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
     let core = std::path::Path::new("core");
     sources.add_with_metadata(
         core.join("foundation.omg"),
@@ -32,7 +31,7 @@ pub(super) fn resolve_result(
         None,
         source_admission::SourceOrigin::Toolchain,
     );
-    let imports = crate::resolution::fixture_local_and_core_imports(&syntax, &sources, core);
+    let imports = crate::fixtures::fixture_local_and_core_imports(&syntax, &sources, core);
     resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -69,7 +68,7 @@ fn a_foreign_carrier_keeps_its_symbol_and_the_domain_stays_in_the_declaring_file
     let mut add = |path: &str, text: &str| {
         let id = files.add(path.into(), text.into()).source_id;
         let tokens = Lexer::new(text).tokenize().unwrap();
-        crate::resolution::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+        crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
         id
     };
     let rat = add("units/rat.omg", "public data Rat {}");
@@ -83,7 +82,7 @@ fn a_foreign_carrier_keeps_its_symbol_and_the_domain_stays_in_the_declaring_file
         "use rules.omg as policy; use rat.omg; \
          data Checked requires value in |policy|::Rat::NonZero { value: |rat|::Rat; }",
     );
-    let imports = crate::resolution::fixture_file_bindings(
+    let imports = crate::fixtures::fixture_file_bindings(
         &files,
         &[
             ("units/rules.omg", "units/rat.omg", "chosen"),

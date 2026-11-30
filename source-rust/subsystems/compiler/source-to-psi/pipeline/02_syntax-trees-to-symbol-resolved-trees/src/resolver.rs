@@ -1,40 +1,23 @@
 //! Resolve parsed declarations and retain their pending machine bodies. Generated
 //! and authored extensions use the same declaration index and body completion.
-#![forbid(unsafe_code)]
 
-mod constants;
-mod declarations;
-mod deferred_bodies;
-#[cfg(any(test, feature = "test-support"))]
-mod fixtures;
-mod generated_source;
-mod lowering;
-mod names;
-mod selections;
-mod tables;
-
-use crate::resolution::names::target_siblings::bind_sibling_calls;
-use crate::resolution::names::type_predicates::retain_operands;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::machine_equations::required;
+use crate::declarations::machine_equations::resolve_completing_calls;
+use crate::declarations::machine_equations::validate_declarations;
+use crate::deferred_bodies::DeferredResolvedFrontier;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::mathematical::lower_mathematical_definitions;
+use crate::names::domain_attachments::resolve_machine_domain_homes;
+use crate::names::target_siblings::bind_sibling_calls;
+use crate::names::type_predicates::retain_operands;
+use crate::selections::conformance_blocks::route_conformance_requirement_calls;
+use crate::selections::conformance_blocks::route_named_implementation_calls;
+use crate::selections::machine_token_bindings::reject_duplicate_direct_token_bindings;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
-use declarations::declaration_selection::ConstantSelection;
-use declarations::machine_equations::required;
-use declarations::machine_equations::resolve_completing_calls;
-use declarations::machine_equations::validate_declarations;
-pub use deferred_bodies::{DeferredBodyScope, DeferredResolvedFrontier, ResolvedBodyCompletion};
+use crate::{constants, declarations, lowering, selections};
 use diagnostics::Diagnostic;
-#[cfg(any(test, feature = "test-support"))]
-pub use fixtures::{fixture_file_bindings, fixture_local_and_core_imports};
-pub(super) use generated_source::resolve_deferred_extension;
-#[cfg(test)]
-pub(crate) use generated_source::resolve_extension;
-pub use generated_source::{DeferredResolvedExtension, ExtensionRequest};
-use lowering::lowerer::Lowerer;
-use lowering::mathematical::lower_mathematical_definitions;
-use names::domain_attachments::resolve_machine_domain_homes;
-use selections::conformance_blocks::route_conformance_requirement_calls;
-use selections::conformance_blocks::route_named_implementation_calls;
-use selections::machine_token_bindings::reject_duplicate_direct_token_bindings;
 use std::mem::take;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -47,9 +30,6 @@ pub fn resolve_complete(
 ) -> Result<SymbolResolvedTrees, Vec<Diagnostic>> {
     resolve_deferred(request)?.into_complete_trees()
 }
-
-#[cfg(test)]
-pub(crate) use resolve_complete as resolve;
 
 /*
     One syntax forest and the custody it resolves under.
@@ -102,7 +82,7 @@ pub struct EntryFileResolution<'a> {
     Index declarations without granting their implementations execution. The
     returned owner retains the exact prepared source for subsequent body demand.
 */
-pub(super) fn resolve_deferred(
+pub(crate) fn resolve_deferred(
     request: ResolutionRequest,
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
     resolve_deferred_with_entry_files(request, &[])
@@ -111,7 +91,7 @@ pub(super) fn resolve_deferred(
 /// Resolve declarations and the bodies whose authors are already known to
 /// the handoff. Both enter the first resolved frontier, before any consumer
 /// can retain it as a predecessor.
-pub(super) fn resolve_deferred_with_entry_files(
+pub(crate) fn resolve_deferred_with_entry_files(
     request: ResolutionRequest,
     entry_files: &[source_text::SourceId],
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
@@ -150,7 +130,7 @@ pub(super) fn resolve_deferred_with_entry_files(
             lowerer
                 .source_scoped_top_level_bindings
                 .clone_from(&bindings);
-            deferred_bodies::complete_entry_files(lowerer, syntax, entry_files)?;
+            crate::deferred_bodies::complete_entry_files(lowerer, syntax, entry_files)?;
         }
         finish_resolution(lowerer, syntax, &[])
     };
@@ -184,9 +164,8 @@ fn index_deferred(
     });
     let supplied_operand_owners = take(&mut lowerer.supplied_operand_owners);
     let declaration_inputs = take(&mut lowerer.declaration_inputs);
-    let declaration_scopes = crate::resolution::names::scopes::RetainedDeclarationScopes(
-        lowerer.declaration_scopes.take(),
-    );
+    let declaration_scopes =
+        crate::names::scopes::RetainedDeclarationScopes(lowerer.declaration_scopes.take());
     Ok(DeferredResolvedFrontier {
         syntax,
         trees: Arc::new(lowerer.into_trees()),
@@ -205,12 +184,15 @@ fn index_deferred(
     })
 }
 
-fn index_declarations(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
+pub(crate) fn index_declarations(
+    lowerer: &mut Lowerer,
+    syntax: &SyntaxTrees,
+) -> Result<(), Vec<Diagnostic>> {
     lowerer.defer_machine_bodies = true;
     lowering::lower_items(lowerer, syntax)?;
     lower_mathematical_definitions(lowerer, syntax)?;
     selections::select_operator_homes(lowerer)?;
-    crate::resolution::names::assign_declarations(lowerer, syntax)
+    crate::names::assign_declarations(lowerer, syntax)
 }
 
 /*
@@ -219,7 +201,7 @@ fn index_declarations(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<(),
     rebuilding those tables would move the typed continuation's ledger frontier.
     Exact completed owners append their newly available bodies beside that prefix.
 */
-fn finish_resolution(
+pub(crate) fn finish_resolution(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
     completed_machines: &[SymbolHandle],
@@ -274,15 +256,18 @@ fn finish_resolution(
     Shared name, obligation and declaration settlement precedes both complete
     table normalization and append-only authored implementation completion.
 */
-fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<bool, Vec<Diagnostic>> {
-    deferred_bodies::complete_callable_type_dependencies(lowerer, syntax)?;
+pub(crate) fn settle_resolution(
+    lowerer: &mut Lowerer,
+    syntax: &SyntaxTrees,
+) -> Result<bool, Vec<Diagnostic>> {
+    crate::deferred_bodies::complete_callable_type_dependencies(lowerer, syntax)?;
     constants::finalize_const_declarations(
         syntax,
         &mut lowerer.symbol_resolved_trees,
         &lowerer.pending_const_declarations,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
-    deferred_bodies::complete_initializer_receipt_dependencies(lowerer, syntax)?;
+    crate::deferred_bodies::complete_initializer_receipt_dependencies(lowerer, syntax)?;
     let pure_body = lowerer.is_pure_body_completion();
     if !pure_body {
         resolve_machine_domain_homes(&mut lowerer.symbol_resolved_trees)?;
@@ -300,17 +285,15 @@ fn settle_resolution(lowerer: &mut Lowerer, syntax: &SyntaxTrees) -> Result<bool
     selections::finalize(lowerer)?;
     if !pure_body {
         reject_duplicate_direct_token_bindings(&mut lowerer.symbol_resolved_trees)?;
-        crate::resolution::names::member_namespaces::reject_member_collisions(
-            &lowerer.symbol_resolved_trees,
-        )?;
-        crate::resolution::names::public_interfaces::reject_private_types_in_public_signatures(
+        crate::names::member_namespaces::reject_member_collisions(&lowerer.symbol_resolved_trees)?;
+        crate::names::public_interfaces::reject_private_types_in_public_signatures(
             &lowerer.symbol_resolved_trees,
         )?;
     }
     Ok(pure_body)
 }
 
-fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+pub(crate) fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
@@ -332,7 +315,7 @@ impl SelectedMachines {
     }
 }
 
-fn finish_resolved_tables(
+pub(crate) fn finish_resolved_tables(
     lowerer: &mut Lowerer,
     machines: &[SymbolHandle],
     pure_body: bool,
@@ -352,29 +335,18 @@ fn finish_resolved_tables(
         first_signature_contract,
     );
     if !pure_body {
-        crate::resolution::names::target_machine_families::bind(
-            &mut lowerer.symbol_resolved_trees,
-        )?;
+        crate::names::target_machine_families::bind(&mut lowerer.symbol_resolved_trees)?;
     }
     bind_sibling_calls(
         &mut lowerer.symbol_resolved_trees,
         machines,
         headers_rewalked,
     );
-    crate::resolution::names::recursive_tail_calls::normalize(
-        &mut lowerer.symbol_resolved_trees,
-        machines,
-    );
+    crate::names::recursive_tail_calls::normalize(&mut lowerer.symbol_resolved_trees, machines);
     if !pure_body {
-        crate::resolution::names::target_machine_families::prepare_premises(
+        crate::names::target_machine_families::prepare_premises(
             &mut lowerer.symbol_resolved_trees,
         )?;
     }
     Ok(())
 }
-
-#[cfg(test)]
-use crate::frontend_fixture;
-#[cfg(test)]
-#[path = "../tests/mod.rs"]
-mod tests;

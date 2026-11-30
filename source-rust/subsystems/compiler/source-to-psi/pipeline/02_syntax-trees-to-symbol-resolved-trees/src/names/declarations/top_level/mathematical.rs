@@ -2,7 +2,7 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 use symbols::SymbolKind;
 
-use crate::resolution::names::top_level::next_child_of_kind;
+use crate::names::top_level::next_child_of_kind;
 use crate::source_resolved::data::TypeParameterKind;
 
 /*
@@ -10,7 +10,7 @@ use crate::source_resolved::data::TypeParameterKind;
     `let`/`boundary let`, then its binder and parameter children in the same
     order `insert_mathematical_symbol_children` registered them.
 */
-pub(in crate::resolution::names) fn assign_mathematical_symbols(
+pub(in crate::names) fn assign_mathematical_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
@@ -43,9 +43,8 @@ pub(in crate::resolution::names) fn assign_mathematical_symbols(
                 binder.symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
             }
         }
-        for handle in crate::resolution::names::mathematical::local_arrow_binders(
-            definition, parameters, types,
-        ) {
+        for handle in crate::names::mathematical::local_arrow_binders(definition, parameters, types)
+        {
             if let crate::source_resolved::mathematical::MathematicalType::Arrow {
                 binder: Some((_, symbol)),
                 ..

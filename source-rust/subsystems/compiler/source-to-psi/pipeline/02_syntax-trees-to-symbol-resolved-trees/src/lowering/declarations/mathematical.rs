@@ -11,17 +11,17 @@
     classification to make, not this stage's.
 */
 
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
-use crate::resolution::tables::syntax_expressions;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::expression::expression_table;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_name;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::mathematical::{
     MathematicalBody, MathematicalDefinition, MathematicalParameter, MathematicalType,
     MathematicalTypeHandle,
 };
+use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
 use syntax_trees::{self as syntax, SyntaxTrees};
@@ -36,11 +36,10 @@ pub(crate) fn lower_mathematical_definitions(
     syntax: &SyntaxTrees,
 ) -> Result<(), Vec<Diagnostic>> {
     for handle in syntax.root_mathematical_definition_handles() {
-        let inputs = crate::resolution::lowering::type_inputs::TypeInputScope::new(lowerer);
-        let owner =
-            crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Mathematical(
-                lowerer.symbol_resolved_trees.mathematical_definitions.len(),
-            );
+        let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
+        let owner = crate::names::runtime_callable_scopes::CallableScopeOwner::Mathematical(
+            lowerer.symbol_resolved_trees.mathematical_definitions.len(),
+        );
         let definition = lowerer
             .with_runtime_callable_scope(owner, |lowerer| {
                 lower_mathematical_definition(

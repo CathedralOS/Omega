@@ -11,11 +11,7 @@ use crate::declaration_selection::{
     AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionTarget,
     ResolvedAuthoredCallBinding,
 };
-use crate::resolution::selections::call_identity::{
-    call_declaration_source, selected_declaration_source,
-};
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::resolved_declarations;
+use crate::selections::call_identity::{call_declaration_source, selected_declaration_source};
 use crate::source_resolved::domain::ProofFact;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::signature::SignatureContract;
@@ -25,6 +21,8 @@ use crate::source_resolved::{
     expression::{ExpressionHandle, ExpressionNode},
     machine::MachineBodyStatus,
 };
+use crate::tables::body_expressions;
+use crate::tables::resolved_declarations;
 use arena::Handle;
 use language_core::data_layout_queries::is_data_layout_query_spelling;
 use source_text::SourceSpan;
@@ -485,11 +483,8 @@ mod types {
             self.type_arguments(definition.arguments)?;
             for row in &definition.rows {
                 let machine = if row.source.owns_realization() {
-                    let machine =
-                        crate::resolution::names::owned_conformance_realization(self.program, row)?;
-                    if crate::resolution::names::owned_conformance_namespace(self.program, machine)?
-                        != symbol
-                    {
+                    let machine = crate::names::owned_conformance_realization(self.program, row)?;
+                    if crate::names::owned_conformance_namespace(self.program, machine)? != symbol {
                         return Err(
                             "constant dependency implementation member lost its exact owner".into(),
                         );
@@ -774,7 +769,7 @@ pub(crate) fn collect_declaration(
     {
         let declaration = collector.program.symbols.get(*symbol);
         let namespace = if declaration.kind == SymbolKind::Machine {
-            crate::resolution::names::owned_conformance_namespace(collector.program, *symbol)?
+            crate::names::owned_conformance_namespace(collector.program, *symbol)?
         } else {
             SymbolHandle::invalid()
         };
@@ -827,7 +822,7 @@ pub(crate) fn bind_named_implementation_const_calls(
         .map(|(expression, _)| expression)
         .collect::<Vec<_>>();
     let mut routing =
-        crate::resolution::selections::conformance_blocks::ProvisionalBodyCallRouting::new(program);
+        crate::selections::conformance_blocks::ProvisionalBodyCallRouting::new(program);
     let mut targets = Vec::new();
     for expression in expressions {
         let node = expression_node(program, expression);
@@ -841,7 +836,7 @@ pub(crate) fn bind_named_implementation_const_calls(
             .name_path_node(call.receiver)
             .map_or_else(SymbolHandle::invalid, |path| path.symbol);
         let Some(binding) = routing.named_binding(
-            &crate::resolution::selections::body_calls::CallSite {
+            &crate::selections::body_calls::CallSite {
                 receiver_symbol,
                 target_symbol: call.target_symbol,
                 target: &call.target,
@@ -974,8 +969,7 @@ impl<Node> FromIterator<DependencyWork<Handle<Node>>> for WorkSet<Node> {
 
 struct Collector<'program, 'selection> {
     program: &'program SymbolResolvedTrees,
-    body_call_routing:
-        crate::resolution::selections::conformance_blocks::ProvisionalBodyCallRouting<'program>,
+    body_call_routing: crate::selections::conformance_blocks::ProvisionalBodyCallRouting<'program>,
     dependencies: ConstInitializerDependencies,
     expressions: Vec<DependencyWork<ExpressionHandle>>,
     lexical_owner: SymbolHandle,
@@ -1031,9 +1025,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         Self {
             program,
             body_call_routing:
-                crate::resolution::selections::conformance_blocks::ProvisionalBodyCallRouting::new(
-                    program,
-                ),
+                crate::selections::conformance_blocks::ProvisionalBodyCallRouting::new(program),
             dependencies: ConstInitializerDependencies::default(),
             expressions: Vec::new(),
             lexical_owner: SymbolHandle::invalid(),
@@ -1362,7 +1354,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
 
     fn call_dependency(
         &mut self,
-        site: crate::resolution::selections::body_calls::CallSite<'_>,
+        site: crate::selections::body_calls::CallSite<'_>,
         target_span: SourceSpan,
         occurrences: impl Iterator<
             Item = source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
@@ -1595,7 +1587,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         .name_path_node(call.receiver)
                         .map_or_else(SymbolHandle::invalid, |path| path.symbol);
                     self.call_dependency(
-                        crate::resolution::selections::body_calls::CallSite {
+                        crate::selections::body_calls::CallSite {
                             receiver_symbol,
                             target_symbol: call.target_symbol,
                             target: &call.target,
@@ -1732,10 +1724,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                         return Err("named code dependency has ambiguous implementation rows".into());
                                     }
                                     Some(if row.source.owns_realization() {
-                                        crate::resolution::names::owned_conformance_realization(
-                                            program, row,
-                                        )
-                                        .map_err(str::to_owned)?
+                                        crate::names::owned_conformance_realization(program, row)
+                                            .map_err(str::to_owned)?
                                     } else {
                                         row.realization_machine
                                     })
@@ -1967,7 +1957,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         }
                         if !native_query {
                             self.call_dependency(
-                                crate::resolution::selections::body_calls::CallSite {
+                                crate::selections::body_calls::CallSite {
                                     receiver_symbol: call.receiver_symbol,
                                     target_symbol: call.target_symbol,
                                     target: &call.target,
@@ -2005,7 +1995,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                         .last()
                                         .ok_or("constant transition lost its callable name")?;
                                     self.call_dependency(
-                                        crate::resolution::selections::body_calls::CallSite {
+                                        crate::selections::body_calls::CallSite {
                                             receiver_symbol: target.receiver_symbol,
                                             target_symbol: target.symbol,
                                             target: name,

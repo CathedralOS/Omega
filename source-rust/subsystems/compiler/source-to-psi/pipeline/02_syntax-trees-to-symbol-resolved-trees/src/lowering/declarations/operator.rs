@@ -3,12 +3,12 @@
     `selections::domain_operator_homes`.
 */
 
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::name::lower_operator_path_name;
-use crate::resolution::lowering::state::{lower_signature_contracts, lower_state_parameters};
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_names;
+use crate::lowering::name::lower_operator_path_name;
+use crate::lowering::state::{lower_signature_contracts, lower_state_parameters};
+use crate::lowering::type_reference::lower_type_reference_handle;
 use diagnostics::Diagnostic;
 use syntax_trees::{self as syntax, SyntaxTrees};
 

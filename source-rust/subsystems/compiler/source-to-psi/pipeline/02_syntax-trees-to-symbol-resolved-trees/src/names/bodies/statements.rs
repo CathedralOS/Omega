@@ -11,16 +11,16 @@ mod routing;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
 
-use crate::resolution::names::expressions::{
+use crate::names::expressions::{
     assign_expression_span_symbols, assign_statement_expression_symbols,
 };
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::scopes::MachineScope;
 
-pub(in crate::resolution::names) fn assign_statement_reference_symbols(
+pub(in crate::names) fn assign_statement_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     selected_machines: &[symbols::SymbolHandle],
-    declaration_scopes: Option<&crate::resolution::names::scopes::DeclarationScopeIndex>,
+    declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     assign_machine_references(
         program,
@@ -35,10 +35,10 @@ pub(in crate::resolution::names) fn assign_statement_reference_symbols(
     Signature value expressions and ranking declarations are needed before any
     implementation is selected; no statement or local enters this traversal.
 */
-pub(in crate::resolution::names) fn assign_machine_signature_reference_symbols(
+pub(in crate::names) fn assign_machine_signature_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
-    declaration_scopes: Option<&crate::resolution::names::scopes::DeclarationScopeIndex>,
+    declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     assign_machine_references(program, symbols, None, &mut [], declaration_scopes)
 }
@@ -47,8 +47,8 @@ fn assign_machine_references(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     selected_bodies: Option<&[symbols::SymbolHandle]>,
-    lexical_inputs: &mut [crate::resolution::lowering::state::StateLexicalInputs],
-    declaration_scopes: Option<&crate::resolution::names::scopes::DeclarationScopeIndex>,
+    lexical_inputs: &mut [crate::lowering::state::StateLexicalInputs],
+    declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     if selected_bodies.is_some_and(|selected| selected.is_empty()) {
         return Ok(());
@@ -57,8 +57,7 @@ fn assign_machine_references(
     let scopes = match declaration_scopes {
         Some(scopes) => scopes,
         None => {
-            owned_scopes =
-                crate::resolution::names::scopes::DeclarationScopeIndex::build(program, symbols)?;
+            owned_scopes = crate::names::scopes::DeclarationScopeIndex::build(program, symbols)?;
             &owned_scopes
         }
     };
@@ -117,11 +116,11 @@ fn assign_machine_references(
             .map(|position| &data_definitions[position as usize]);
         let inherited_data_members = data_definition
             .map(|data_definition| data_members.span_or_empty(data_definition.members));
-        let invocation_scope = crate::resolution::names::scopes::declaration_type_scope(
+        let invocation_scope = crate::names::scopes::declaration_type_scope(
             data_type_parameters.span_or_empty(machine_type_parameters),
             conformance_scopes.parameters(machine_symbol),
         );
-        let lexical_type_parameters = crate::resolution::names::scopes::declaration_type_scope(
+        let lexical_type_parameters = crate::names::scopes::declaration_type_scope(
             &invocation_scope,
             data_definition.map_or(&[], |owner| {
                 data_type_parameters.span_or_empty(owner.type_parameters)
@@ -195,7 +194,7 @@ fn assign_machine_references(
             let state_symbol = state.symbol;
             let parameter_frontier = state_parameters.span_or_empty(state.parameters).to_vec();
             let parameters = parameter_frontier.as_slice();
-            let visible = crate::resolution::names::scopes::with_openings(
+            let visible = crate::names::scopes::with_openings(
                 machine_scope.type_parameters,
                 child_type_references,
                 parameters.iter().map(|parameter| &parameter.type_reference),
@@ -204,11 +203,11 @@ fn assign_machine_references(
             for (offset, parameter) in parameters.iter().enumerate() {
                 let mut type_reference = parameter.type_reference.clone();
                 if !child_type_references.package_openings.is_empty() {
-                    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols, child_type_references, type_constraints, &visible, &mut type_reference,
                     );
                 }
-                crate::resolution::names::type_references::assign_type_value_expression_symbols(
+                crate::names::type_references::assign_type_value_expression_symbols(
                     symbols,
                     &machine_scope,
                     parameters,
@@ -222,11 +221,11 @@ fn assign_machine_references(
             }
             if let Some(type_reference) = &mut state.return_type {
                 if !child_type_references.package_openings.is_empty() {
-                    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols, child_type_references, type_constraints, &visible, type_reference,
                     );
                 }
-                crate::resolution::names::type_references::assign_type_value_expression_symbols(
+                crate::names::type_references::assign_type_value_expression_symbols(
                     symbols,
                     &machine_scope,
                     parameters,
@@ -253,7 +252,7 @@ fn assign_machine_references(
                 );
                 for (preceding, reference) in &mut inputs.types {
                     let prior_statements = &inputs.locals[..*preceding];
-                    let visible = crate::resolution::names::scopes::with_local_openings(
+                    let visible = crate::names::scopes::with_local_openings(
                         machine_scope.type_parameters, child_type_references, prior_statements,
                     );
                     let scope = MachineScope {
@@ -345,14 +344,12 @@ fn resolve_ranking_view(
         .collect::<Vec<_>>()
         .join("::");
     let kinds = &[SymbolKind::Machine, SymbolKind::Measure];
-    let lexical = crate::resolution::names::lookup::lexical_declaration_lookup(
-        symbols, machine, &path, kinds,
-    );
+    let lexical = crate::names::lookup::lexical_declaration_lookup(symbols, machine, &path, kinds);
     let selected = match lexical {
         SymbolLookup::NotFound => symbols.lookup_signature_free_top_level_from_source_matching(
             &path,
             kinds,
-            crate::resolution::names::lookup::diagnostic_path_source_span(members),
+            crate::names::lookup::diagnostic_path_source_span(members),
             |_| true,
         ),
         found => found,

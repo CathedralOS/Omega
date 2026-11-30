@@ -1,7 +1,7 @@
 /* Alias arguments bind source subjects under the same frontier as data. */
 
 use super::*;
-use crate::resolution::names::scopes::{LexicalRequirements, attached_machines};
+use crate::names::scopes::{LexicalRequirements, attached_machines};
 use crate::source_resolved::{
     SymbolResolvedTrees,
     data::{DataDefinition, DataDefinitionStorage, TypeParameter, TypeParameterKind},
@@ -145,7 +145,7 @@ fn alias_subjects_use_exact_headers_roles_and_lexical_frontiers() {
             });
         }
         let attached = attached_machines(&program);
-        let binder_roles = crate::resolution::names::scopes::BinderRoles::of(&program, &symbols);
+        let binder_roles = crate::names::scopes::BinderRoles::of(&program, &symbols);
         let parameter = StateParameter {
             symbol: parameter,
             name: name("index"),

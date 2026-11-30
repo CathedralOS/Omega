@@ -10,13 +10,13 @@ use super::{
     ConstantSelection, DeclaredTypeOrigin, SourceLinks, closed_type, declared_type,
     expression_types,
 };
-use crate::resolution::declarations::{
+use crate::declarations::{
     generic_data,
     type_equations::{self, EquationTemplate},
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
 use crate::source_resolved::{SymbolResolvedTrees, expression, types};
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 use syntax_trees::{

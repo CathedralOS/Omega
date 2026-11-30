@@ -1,11 +1,11 @@
 //! Compare selected call declarations when bodies are completed together or individually.
 
-use crate::resolution::frontend_fixture::Lexer;
-use crate::resolution::tables::body_expressions;
-use crate::resolution::{ResolutionRequest, resolve};
+use crate::frontend_fixture::Lexer;
+use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use crate::source_resolved::{
     SymbolResolvedTrees, expression::ExpressionNode, machine::MachineBodyStatus,
 };
+use crate::tables::body_expressions;
 
 fn call_identities(program: &SymbolResolvedTrees) -> Vec<String> {
     body_expressions(program)
@@ -44,7 +44,7 @@ fn call_identities(program: &SymbolResolvedTrees) -> Vec<String> {
 fn compare(source_text: &str) -> (SymbolResolvedTrees, SymbolResolvedTrees) {
     let full = resolve(super::source_request(source_text)).unwrap();
     let mut frontier =
-        crate::resolution::resolve_deferred(super::source_request(source_text)).unwrap();
+        crate::resolver::resolve_deferred(super::source_request(source_text)).unwrap();
     let selected = frontier.shared_trees();
     loop {
         let next = frontier.pending_machines().next();

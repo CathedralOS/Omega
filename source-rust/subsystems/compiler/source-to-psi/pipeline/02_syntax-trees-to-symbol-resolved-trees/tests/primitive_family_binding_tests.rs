@@ -5,8 +5,8 @@
     types alone. Every introducer answers the same rule.
 */
 
-use crate::resolution::frontend_fixture::Lexer;
-use crate::resolution::{ResolutionRequest, resolve};
+use crate::frontend_fixture::Lexer;
+use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use diagnostics::{Diagnostic, RefusalKind, ResolutionRefusalKind};
 
 fn diagnostics(source_text: &str) -> Vec<Diagnostic> {
@@ -15,9 +15,7 @@ fn diagnostics(source_text: &str) -> Vec<Diagnostic> {
     let source_id = sources
         .add("primitive-family/main.omg".into(), source_text.to_owned())
         .source_id;
-    let syntax =
-        crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
     match resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -135,11 +133,10 @@ fn scoped_sources_with_imports(
             )
             .source_id;
         let tokens = Lexer::new(text).tokenize().unwrap();
-        let unit = crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-            .unwrap();
+        let unit = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         syntax.extend_from(&unit);
     }
-    let top_level_bindings = crate::resolution::fixture_file_bindings(&sources, imports);
+    let top_level_bindings = crate::fixtures::fixture_file_bindings(&sources, imports);
     resolve(ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(sources)),
@@ -248,10 +245,8 @@ fn inactive_retained_token_bindings_do_not_rejoin_a_product_frontier() {
     assert!(program.symbols.symbol_source_is_selected(product.symbol));
     assert_ne!(build.attached_domain_symbol, product.attached_domain_symbol);
     let product_home = product.attached_domain_symbol;
-    crate::resolution::selections::machine_token_bindings::reject_duplicate_direct_token_bindings(
-        &mut program,
-    )
-    .unwrap();
+    crate::selections::machine_token_bindings::reject_duplicate_direct_token_bindings(&mut program)
+        .unwrap();
 
     // A newly selected binding still has to name its semantic home. The
     // retained inactive copy must neither reject the valid twin nor supply
@@ -274,9 +269,7 @@ fn inactive_retained_token_bindings_do_not_rejoin_a_product_frontier() {
             )
             .source_id;
         let tokens = Lexer::new(&text).tokenize().unwrap();
-        let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         let result = resolve(ResolutionRequest {
             syntax,
             sources: Some(std::sync::Arc::new(sources)),
@@ -518,7 +511,7 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
         .begin_source_activation(std::sync::Arc::new(sources), Vec::new())
         .unwrap()
         .finish();
-    crate::resolution::names::domain_attachments::resolve_machine_domain_homes(&mut owned)
+    crate::names::domain_attachments::resolve_machine_domain_homes(&mut owned)
         .expect("retained declarations keep the authored projection dependency");
     assert!(!owned.symbols.symbol_source_is_selected(projection_symbol));
     assert_eq!(

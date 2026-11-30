@@ -13,7 +13,7 @@ use crate::declaration_selection::BuildOperation;
 use crate::source_symbols::{JoinedPath, SymbolLookup, SymbolTable};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::{
+use crate::names::lookup::{
     call_target_for_attached_data, child_symbol_by_kinds, diagnostic_path_source_span,
     top_level_symbol_by_kinds, top_level_symbol_for_source,
 };
@@ -22,20 +22,20 @@ use crate::resolution::names::lookup::{
     Formation later decides whether the selected declaration can satisfy the
     demanded role; resolution must retain mathematical targets there as well.
 */
-pub(in crate::resolution::names) const SOURCE_CALL_KINDS: &[SymbolKind] = &[
+pub(in crate::names) const SOURCE_CALL_KINDS: &[SymbolKind] = &[
     SymbolKind::Machine,
     SymbolKind::Operator,
     SymbolKind::Proposition,
     SymbolKind::MathematicalDefinition,
 ];
 
-use crate::resolution::names::scopes::{BinderRole, MachineScope};
-use crate::resolution::names::type_references::call_target_for_type_reference;
+use crate::names::scopes::{BinderRole, MachineScope};
+use crate::names::type_references::call_target_for_type_reference;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::statement::Statement;
 
-pub(in crate::resolution::names) fn resolve_call_target_symbol(
+pub(in crate::names) fn resolve_call_target_symbol(
     machine: &MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     has_receiver: bool,
@@ -291,7 +291,7 @@ pub(in crate::resolution::names) fn resolve_call_target_symbol(
         return proposition_parameter;
     }
 
-    match crate::resolution::names::lookup::lexical_declaration_lookup(
+    match crate::names::lookup::lexical_declaration_lookup(
         symbols,
         machine.symbol,
         target.as_str(),
@@ -318,7 +318,7 @@ pub(in crate::resolution::names) fn resolve_call_target_symbol(
     A visible authored callable shadows the outermost builtin. Ambiguity and
     a machine with no entry retain absence rather than selecting another kind.
 */
-pub(in crate::resolution::names) fn resolve_free_call_target_symbol(
+pub(in crate::names) fn resolve_free_call_target_symbol(
     symbols: &SymbolTable,
     target: &crate::source_resolved::name::DiagnosticName,
 ) -> SymbolHandle {
@@ -348,7 +348,7 @@ pub(in crate::resolution::names) fn resolve_free_call_target_symbol(
     generates the name); explicit `entry foo` states are matched by the call
     target name first.
 */
-pub(in crate::resolution::names) fn resolve_free_machine_entry_state_symbol(
+pub(in crate::names) fn resolve_free_machine_entry_state_symbol(
     symbols: &SymbolTable,
     target: &crate::source_resolved::name::DiagnosticName,
 ) -> SymbolHandle {
@@ -365,7 +365,7 @@ pub(crate) fn machine_entry_symbol(
     machine_symbol: SymbolHandle,
     target: &str,
 ) -> SymbolHandle {
-    crate::resolution::names::select_machine_entry(target, |name| {
+    crate::names::select_machine_entry(target, |name| {
         let state = child_symbol_by_kinds(symbols, machine_symbol, &[SymbolKind::State], name);
         state.is_valid().then_some(state)
     })
@@ -384,7 +384,7 @@ pub(crate) fn machine_entry_symbol(
     roles to choose one: a spelling that is both a constant and a type
     selects nothing when the binder's role is unknown.
 */
-pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
+pub(in crate::names) fn resolve_static_machine_argument_symbol(
     symbols: &SymbolTable,
     machine_symbol: SymbolHandle,
     path: &[crate::source_resolved::name::DiagnosticName],
@@ -453,7 +453,7 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
                 if binding.is_valid() {
                     return binding;
                 }
-                return match crate::resolution::names::lookup::lexical_declaration_lookup(
+                return match crate::names::lookup::lexical_declaration_lookup(
                     symbols,
                     machine_symbol,
                     target.as_str(),
@@ -505,7 +505,7 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
         _ => {}
     }
     if owner.is_empty() {
-        let local_machine = match crate::resolution::names::lookup::lexical_declaration_lookup(
+        let local_machine = match crate::names::lookup::lexical_declaration_lookup(
             symbols,
             machine_symbol,
             target.as_str(),
@@ -535,7 +535,7 @@ pub(in crate::resolution::names) fn resolve_static_machine_argument_symbol(
     proof-static resolver; their final category is checked against the selected
     declaration's own telescope after typed lowering.
 */
-pub(in crate::resolution::names) fn assign_static_argument_symbols(
+pub(in crate::names) fn assign_static_argument_symbols(
     symbols: &SymbolTable,
     scope_symbol: SymbolHandle,
     lexical_parameters: &[crate::source_resolved::data::TypeParameter],
@@ -587,7 +587,7 @@ fn projected_constant(
     };
 }
 
-pub(in crate::resolution::names) fn assign_static_argument_symbol(
+pub(in crate::names) fn assign_static_argument_symbol(
     symbols: &SymbolTable,
     scope_symbol: SymbolHandle,
     lexical_parameters: &[crate::source_resolved::data::TypeParameter],
@@ -647,14 +647,13 @@ fn assign_role_argument_symbol(
             && let crate::source_resolved::types::TypeReference::Named { symbol, name, .. } =
                 child_type_references.get_mut(argument.type_reference)
         {
-            let selected =
-                crate::resolution::names::type_references::resolve_non_value_slot_argument(
-                    symbols,
-                    machine.symbol,
-                    machine.type_parameters,
-                    role,
-                    name,
-                );
+            let selected = crate::names::type_references::resolve_non_value_slot_argument(
+                symbols,
+                machine.symbol,
+                machine.type_parameters,
+                role,
+                name,
+            );
             if selected.is_valid() {
                 *symbol = selected;
             }
@@ -673,10 +672,7 @@ fn assign_role_argument_symbol(
                 parameter.name == *name
                     && match role {
                         BinderRole::Type => {
-                            crate::resolution::names::type_references::introduces_type(
-                                symbols,
-                                &parameter.kind,
-                            )
+                            crate::names::type_references::introduces_type(symbols, &parameter.kind)
                         }
                         BinderRole::Value => matches!(
                             parameter.kind,
@@ -742,7 +738,7 @@ fn assign_role_argument_symbol(
     argument may name, including the owning contract's explicit parameters.
 */
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_call_static_argument_symbol(
+pub(in crate::names) fn assign_call_static_argument_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     subjects: SymbolHandle,
@@ -829,7 +825,7 @@ fn assign_projected_value_symbol(
     declaration selection. This runs only after the declaration resolver above
     has failed: a same-named declaration keeps its static identity.
 */
-pub(in crate::resolution::names) fn assign_runtime_subject_argument_symbol(
+pub(in crate::names) fn assign_runtime_subject_argument_symbol(
     symbols: &SymbolTable,
     state_symbol: SymbolHandle,
     argument: &mut StaticMachineArgument,
@@ -859,7 +855,7 @@ pub(in crate::resolution::names) fn assign_runtime_subject_argument_symbol(
     their binders, and mathematical definitions take proof-static operands
     rather than executable static-machine arguments.
 */
-pub(in crate::resolution::names) fn proof_static_call_target(
+pub(in crate::names) fn proof_static_call_target(
     symbols: &SymbolTable,
     target_symbol: SymbolHandle,
 ) -> bool {
@@ -880,9 +876,9 @@ pub(in crate::resolution::names) fn proof_static_call_target(
     and statement calls share this one owner.
 */
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_call_machine_argument_symbols(
+pub(in crate::names) fn assign_call_machine_argument_symbols(
     symbols: &SymbolTable,
-    machine: &crate::resolution::names::scopes::MachineScope<'_>,
+    machine: &crate::names::scopes::MachineScope<'_>,
     state_symbol: SymbolHandle,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     target: &crate::source_resolved::name::DiagnosticName,
@@ -1092,7 +1088,7 @@ fn descendant_selection_symbol(
     Both lexical and qualified resolution preserve that declaration category.
     Harvesting validates the resolved declaration after typed lowering.
 */
-pub(in crate::resolution::names) fn assign_provider_selection_argument_symbol(
+pub(in crate::names) fn assign_provider_selection_argument_symbol(
     symbols: &SymbolTable,
     argument: &mut StaticMachineArgument,
     allow_operator_family: bool,
@@ -1147,7 +1143,7 @@ pub(in crate::resolution::names) fn assign_provider_selection_argument_symbol(
     A test group names its exact requirement and may supply an adapter.
     Both operands use the Build occurrence’s visibility.
 */
-pub(in crate::resolution::names) fn assign_build_requirement_argument_symbol(
+pub(in crate::names) fn assign_build_requirement_argument_symbol(
     symbols: &SymbolTable,
     argument: &mut StaticMachineArgument,
 ) {
@@ -1172,7 +1168,7 @@ pub(in crate::resolution::names) fn assign_build_requirement_argument_symbol(
     Resolve `Build::select_representation` arguments as declaration identity,
     not as executable static machines.
 */
-pub(in crate::resolution::names) fn assign_representation_selection_argument_symbol(
+pub(in crate::names) fn assign_representation_selection_argument_symbol(
     symbols: &SymbolTable,
     argument: &mut StaticMachineArgument,
     opaque_argument: bool,
@@ -1208,7 +1204,7 @@ pub(in crate::resolution::names) fn assign_representation_selection_argument_sym
     proposition declaration's typed telescope performs the final category
     check.
 */
-pub(in crate::resolution::names) fn resolve_proposition_binder_argument_symbol(
+pub(in crate::names) fn resolve_proposition_binder_argument_symbol(
     symbols: &SymbolTable,
     scope_symbol: SymbolHandle,
     path: &[crate::source_resolved::name::DiagnosticName],

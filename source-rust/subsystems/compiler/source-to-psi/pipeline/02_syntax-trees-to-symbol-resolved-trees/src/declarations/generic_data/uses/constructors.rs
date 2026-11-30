@@ -3,23 +3,23 @@ use super::super::{
     DataMember, ExpressionHandle, ExpressionNode, HandleSpan, Identifier, Item, SyntaxTrees,
     TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::uses::{ConstructorFrontier, closed_sum_path};
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::uses::{ConstructorFrontier, closed_sum_path};
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use syntax_trees::identifier::JoinedSyntaxPath;
 
-use crate::resolution::declarations::generic_data::Instantiation;
-use crate::resolution::declarations::generic_data::closed_argument_identity;
+use crate::declarations::generic_data::Instantiation;
+use crate::declarations::generic_data::closed_argument_identity;
 
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::generic_data::selected_data_item;
+use crate::declarations::declaration_selection;
+use crate::declarations::generic_data::selected_data_item;
 
 /*
     Copied type references retain their original application. Reuse that exact
     template/argument identity rather than indexing generated display spellings.
 */
-pub(in crate::resolution::declarations::generic_data) fn expected_instance<'a>(
+pub(in crate::declarations::generic_data) fn expected_instance<'a>(
     syntax: &SyntaxTrees,
     instances: &'a [Instantiation],
     selection: Option<&declaration_selection::ConstantSelection>,
@@ -41,7 +41,7 @@ pub(in crate::resolution::declarations::generic_data) fn expected_instance<'a>(
     candidates.next().is_none().then_some(instance)
 }
 
-pub(in crate::resolution::declarations::generic_data) fn selected_constructor(
+pub(in crate::declarations::generic_data) fn selected_constructor(
     syntax: &SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
@@ -65,7 +65,7 @@ pub(in crate::resolution::declarations::generic_data) fn selected_constructor(
     })
 }
 
-pub(in crate::resolution::declarations::generic_data) fn selected_case_value(
+pub(in crate::declarations::generic_data) fn selected_case_value(
     syntax: &SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
@@ -77,13 +77,13 @@ pub(in crate::resolution::declarations::generic_data) fn selected_case_value(
         return Some((owner, Some(case)));
     }
     let (prefix, _) = name.as_str(syntax).split_once("::")?;
-    if syntax.root_items().any(|item| matches!(item, Item::Const(constant) if crate::resolution::constants::semantic_const_name(syntax, constant) == prefix)) {
+    if syntax.root_items().any(|item| matches!(item, Item::Const(constant) if crate::constants::semantic_const_name(syntax, constant) == prefix)) {
     return None;
 }
     selected_constructor(syntax, None, name)
 }
 
-pub(in crate::resolution::declarations::generic_data) fn constructor_path_name(
+pub(in crate::declarations::generic_data) fn constructor_path_name(
     syntax: &SyntaxTrees,
     path: HandleSpan<Identifier>,
 ) -> Option<Identifier> {
@@ -99,7 +99,7 @@ pub(in crate::resolution::declarations::generic_data) fn constructor_path_name(
     Keep the authored carrier occurrence separate from the generated lookup
     spelling and final case. Qualified carriers retain their complete prefix.
 */
-pub(in crate::resolution::declarations::generic_data) fn constructor_carrier_span(
+pub(in crate::declarations::generic_data) fn constructor_carrier_span(
     syntax: &SyntaxTrees,
     path: HandleSpan<Identifier>,
 ) -> Option<source_text::SourceSpan> {
@@ -114,7 +114,7 @@ pub(in crate::resolution::declarations::generic_data) fn constructor_carrier_spa
     Derive lookup metadata in the constructor's own source context, after its
     authored template has been selected. The roster remains the identity owner.
 */
-pub(in crate::resolution::declarations::generic_data) fn closed_constructor_carrier(
+pub(in crate::declarations::generic_data) fn closed_constructor_carrier(
     syntax: &SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,
     instance: &Instantiation,
@@ -139,7 +139,7 @@ pub(in crate::resolution::declarations::generic_data) fn closed_constructor_carr
     Some(Identifier::new(lookup, constructor.source_span()))
 }
 
-pub(in crate::resolution::declarations::generic_data) fn relabel_data_literal_for_expected_type(
+pub(in crate::declarations::generic_data) fn relabel_data_literal_for_expected_type(
     syntax: &mut SyntaxTrees,
     expression: ExpressionHandle,
     expected_type: TypeReferenceHandle,

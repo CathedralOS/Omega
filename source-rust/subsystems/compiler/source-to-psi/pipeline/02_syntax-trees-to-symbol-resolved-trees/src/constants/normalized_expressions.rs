@@ -1,6 +1,6 @@
 /* Validation of normalized expressions and const arguments. */
 
-use crate::resolution::tables::syntax_expressions;
+use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 
 /*

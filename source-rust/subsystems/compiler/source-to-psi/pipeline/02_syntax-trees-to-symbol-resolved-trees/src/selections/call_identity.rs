@@ -22,7 +22,7 @@ pub(crate) fn selected_declaration_source(
     target: SymbolHandle,
 ) -> Result<SourceSpan, String> {
     if let Some(requirement) =
-        crate::resolution::names::requirement_namespaces::evidence_requirement(program, target)?
+        crate::names::requirement_namespaces::evidence_requirement(program, target)?
     {
         return program
             .symbols
@@ -62,15 +62,12 @@ pub(crate) fn call_declaration_source(
     }
     // Copied selections can still name an inactive incarnation of this
     // machine. Compare against that exact owner's retained children.
-    let entry = crate::resolution::names::select_machine_entry(
-        program.symbols.name(symbol.parent),
-        |name| {
-            program.symbols.child_handles(symbol.parent)?.find(|child| {
-                program.symbols.get(*child).kind == SymbolKind::State
-                    && program.symbols.name(*child) == name
-            })
-        },
-    );
+    let entry = crate::names::select_machine_entry(program.symbols.name(symbol.parent), |name| {
+        program.symbols.child_handles(symbol.parent)?.find(|child| {
+            program.symbols.get(*child).kind == SymbolKind::State
+                && program.symbols.name(*child) == name
+        })
+    });
     if entry != Some(target) {
         return Err("source-less call target is not its exact owning entry".to_owned());
     }

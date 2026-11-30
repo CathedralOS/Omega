@@ -10,8 +10,8 @@
 */
 
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::selections::service_reaches::PendingAuthoredServiceReach;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::selections::service_reaches::PendingAuthoredServiceReach;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::ExpressionHandle;
@@ -108,10 +108,9 @@ pub(crate) enum ConstResolutionMode {
 }
 pub(crate) struct Lowerer {
     pub(crate) runtime_callable_scopes:
-        crate::resolution::names::runtime_callable_scopes::RuntimeCallableScopes,
+        crate::names::runtime_callable_scopes::RuntimeCallableScopes,
     pub(crate) defer_machine_bodies: bool,
-    pub(crate) pending_machine_bodies:
-        Vec<crate::resolution::lowering::machine::PendingMachineBody>,
+    pub(crate) pending_machine_bodies: Vec<crate::lowering::machine::PendingMachineBody>,
     pub(crate) pending_callable_types:
         Vec<arena::Handle<crate::source_resolved::data::TypeParameter>>,
     pub(crate) pending_type_inputs: Vec<super::type_inputs::LoweredTypeInputs>,
@@ -122,8 +121,7 @@ pub(crate) struct Lowerer {
         super::operand_owners::DeclarationInput,
     )>,
     pub(crate) encountered_pending_type_arguments: Vec<syntax_trees::types::TypeReferenceHandle>,
-    pub(crate) equation_sources:
-        Option<crate::resolution::declarations::machine_equations::SourceLinks>,
+    pub(crate) equation_sources: Option<crate::declarations::machine_equations::SourceLinks>,
     pub(crate) const_resolution_mode: ConstResolutionMode,
     /*
         Constant values may be normalized before structural equations have
@@ -131,7 +129,7 @@ pub(crate) struct Lowerer {
     */
     pub(crate) structural_type_equations_pending: bool,
     pub(crate) constant_selection: Option<ConstantSelection<'static>>,
-    pub(crate) namespace_declarations: crate::resolution::names::NamespaceDeclarations,
+    pub(crate) namespace_declarations: crate::names::NamespaceDeclarations,
     pub(crate) symbol_resolved_trees: SymbolResolvedTrees,
     /*
         Origin rows before this frontier already own exact declaration symbols.
@@ -182,7 +180,7 @@ pub(crate) struct Lowerer {
     */
     pub(crate) pending_const_values: Vec<ExpressionHandle>,
     pub(crate) pending_const_initializers:
-        Vec<crate::resolution::constants::initializer_normalization::PendingInitializer>,
+        Vec<crate::constants::initializer_normalization::PendingInitializer>,
     /*
         Outcome paths are validated against the declared result sum during
         lowering, then stamped with exact declaration symbols after the shared
@@ -243,8 +241,7 @@ pub(crate) struct Lowerer {
     pub(crate) bound_package_openings: usize,
     pub(crate) bound_runtime_callable_contracts: usize,
     /* Declaration-derived lookup tables retained across pure body completion batches. */
-    pub(crate) declaration_scopes:
-        Option<Arc<crate::resolution::names::scopes::DeclarationScopeIndex>>,
+    pub(crate) declaration_scopes: Option<Arc<crate::names::scopes::DeclarationScopeIndex>>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RootWatermarks {
@@ -366,7 +363,7 @@ impl Lowerer {
             const_resolution_mode: ConstResolutionMode::Complete,
             structural_type_equations_pending: true,
             constant_selection: None,
-            namespace_declarations: crate::resolution::names::NamespaceDeclarations::default(),
+            namespace_declarations: crate::names::NamespaceDeclarations::default(),
             symbol_resolved_trees: SymbolResolvedTrees::default(),
             bound_generic_application_origins: 0,
             pending_machine_service_reaches: Vec::new(),

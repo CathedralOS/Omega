@@ -2,19 +2,19 @@ use crate::source_symbols::SymbolTable;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expressions::{
+use crate::names::expressions::{
     assign_expression_span_symbols, assign_statement_expression_symbols,
 };
-use crate::resolution::names::paths::resolve_lexical_members;
-use crate::resolution::names::scopes::MachineScope;
-use crate::resolution::names::targets::{
+use crate::names::paths::resolve_lexical_members;
+use crate::names::scopes::MachineScope;
+use crate::names::targets::{
     assign_call_machine_argument_symbols, assign_transition_target_symbols,
     resolve_call_target_symbol,
 };
-use crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
+use crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints;
 use crate::source_resolved::statement::TransitionGuard;
 
-pub(in crate::resolution::names) fn assign_local_type_symbols(
+pub(in crate::names) fn assign_local_type_symbols(
     machine: &MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     state_symbol: SymbolHandle,
@@ -31,7 +31,7 @@ pub(in crate::resolution::names) fn assign_local_type_symbols(
         machine.type_parameters,
         reference,
     );
-    crate::resolution::names::type_references::assign_type_value_expression_symbols(
+    crate::names::type_references::assign_type_value_expression_symbols(
         symbols,
         machine,
         parameters,
@@ -47,7 +47,7 @@ pub(in crate::resolution::names) fn assign_local_type_symbols(
     stamped predecessors: receivers and locals may name earlier statements,
     never their own binding or a later one.
 */
-pub(in crate::resolution::names) fn assign_statement_slice_symbols(
+pub(in crate::names) fn assign_statement_slice_symbols(
     machine_scope: &MachineScope<'_>,
     statements: &mut [crate::source_resolved::statement::Statement],
     parameters: &[crate::source_resolved::signature::StateParameter],
@@ -78,7 +78,7 @@ pub(in crate::resolution::names) fn assign_statement_slice_symbols(
     }
 }
 
-pub(in crate::resolution::names) fn assign_statement_symbols(
+pub(in crate::names) fn assign_statement_symbols(
     machine: &MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     state_symbol: SymbolHandle,
@@ -89,7 +89,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
     statement: &mut crate::source_resolved::statement::Statement,
     symbols: &SymbolTable,
 ) {
-    let visible = crate::resolution::names::scopes::with_local_openings(
+    let visible = crate::names::scopes::with_local_openings(
         machine.type_parameters,
         child_type_references,
         machine.prior_statements,
@@ -166,7 +166,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
             call.target_symbol = if value_callee {
                 SymbolHandle::invalid()
             } else {
-                crate::resolution::names::targets::normalize_statement_module_call(
+                crate::names::targets::normalize_statement_module_call(
                     symbols,
                     machine.type_parameters,
                     statement_path_members,
@@ -187,7 +187,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
             call.unresolved_name = if value_callee || call.target_symbol.is_valid() {
                 Default::default()
             } else {
-                crate::resolution::names::expressions::unresolved_call_name(
+                crate::names::expressions::unresolved_call_name(
                     symbols,
                     machine,
                     parameters,
@@ -195,7 +195,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
                     &call.target,
                 )
             };
-            crate::resolution::names::expressions::assign_static_arguments_type_symbols(
+            crate::names::expressions::assign_static_arguments_type_symbols(
                 symbols,
                 machine,
                 parameters,
@@ -254,7 +254,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
             let mut selected_guard = None;
             for retained in transition.patterns.iter_mut() {
                 if retained.pattern.application_type.is_valid() {
-                    crate::resolution::names::type_references::reassign_type_reference_symbols_and_values(
+                    crate::names::type_references::reassign_type_reference_symbols_and_values(
                         symbols,
                         machine,
                         parameters,
@@ -265,7 +265,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
                     );
                 }
                 assign_expr!(retained.subject);
-                crate::resolution::names::expressions::assign_pattern_head_symbols(
+                crate::names::expressions::assign_pattern_head_symbols(
                     symbols,
                     machine,
                     parameters,
@@ -274,13 +274,11 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
                     child_type_references,
                     retained.pattern.head,
                 );
-                if let Some((head, application)) =
-                    crate::resolution::names::lookup::normalize_payload_free_head(
-                        symbols,
-                        expression_table,
-                        retained.pattern.head,
-                    )
-                {
+                if let Some((head, application)) = crate::names::lookup::normalize_payload_free_head(
+                    symbols,
+                    expression_table,
+                    retained.pattern.head,
+                ) {
                     retained.pattern.head = head;
                     if !retained.pattern.application_type.is_valid() {
                         retained.pattern.application_type = application;
@@ -294,7 +292,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
                     let handle = retained.pattern.fields.handle_at(position);
                     let field =
                         &expression_table.match_fields(retained.pattern.fields)[position as usize];
-                    let symbol = crate::resolution::names::expression_paths::pattern_field_symbol(
+                    let symbol = crate::names::expression_paths::pattern_field_symbol(
                         symbols,
                         selected,
                         field.member.as_str(),
@@ -310,7 +308,7 @@ pub(in crate::resolution::names) fn assign_statement_symbols(
                 let domain =
                     selected.is_valid() && symbols.get(selected).kind == SymbolKind::Domain;
                 let has_domain_test = domain
-                    && crate::resolution::names::expressions::leading_domain_membership(
+                    && crate::names::expressions::leading_domain_membership(
                         expression_table,
                         retained.pattern.condition,
                         selected,

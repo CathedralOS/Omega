@@ -2,10 +2,10 @@ use crate::source_resolved::SymbolResolvedTrees;
 use std::sync::Arc;
 
 fn parse(text: &str, source: source_text::SourceId) -> syntax_trees::SyntaxTrees {
-    let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+    let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap()
+    crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap()
 }
 
 fn check_rows(program: &SymbolResolvedTrees) {
@@ -88,7 +88,7 @@ machine hold(
         .add("callable/base.omg".into(), text.into())
         .source_id;
     let sources = Arc::new(sources);
-    let base = crate::resolution::resolve(crate::resolution::ResolutionRequest {
+    let base = crate::resolver::resolve_complete(crate::ResolutionRequest {
         syntax: parse(text, source),
         sources: Some(Arc::clone(&sources)),
         top_level_bindings: Vec::new(),
@@ -109,7 +109,7 @@ machine hold(
     let extension = extended_sources
         .add("callable/extension.omg".into(), added.into())
         .source_id;
-    let resumed = crate::resolution::resolve_extension(crate::resolution::ExtensionRequest {
+    let resumed = crate::generated_source::resolve_extension(crate::ExtensionRequest {
         base: Arc::new(base),
         syntax: parse(added, extension),
         sources: Arc::new(extended_sources),

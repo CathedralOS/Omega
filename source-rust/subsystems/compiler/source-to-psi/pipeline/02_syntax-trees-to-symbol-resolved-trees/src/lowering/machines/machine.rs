@@ -7,9 +7,9 @@
     shared with trait definitions.
 */
 
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::tables::syntax_expressions;
-use crate::resolution::tables::syntax_items;
+use crate::lowering::expression::expression_table;
+use crate::tables::syntax_expressions;
+use crate::tables::syntax_items;
 use syntax_trees::identifier::JoinedSyntaxPath;
 mod type_equations {
     /*
@@ -18,8 +18,8 @@ mod type_equations {
         current callers never create assumptions for a declaration's body.
     */
 
-    use crate::resolution::lowering::lowerer::Lowerer;
-    use crate::resolution::lowering::type_reference;
+    use crate::lowering::lowerer::Lowerer;
+    use crate::lowering::type_reference;
     use crate::source_resolved::machine::DeclaredTypeEquation;
     use crate::source_resolved::types::{
         ReferenceTypeReference, ReferenceTypeReferenceStorage, SliceTypeReference,
@@ -31,25 +31,24 @@ mod type_equations {
     use syntax_trees::identifier::JoinedSyntaxPath;
     use syntax_trees::{SyntaxTrees, item::Machine};
 
-    pub(in crate::resolution::lowering) struct MachineTypeEquations {
-        pub(in crate::resolution::lowering) definitions: HandleSpan<DeclaredTypeEquation>,
-        pub(in crate::resolution::lowering) requires_argument_recovery: bool,
-        pub(in crate::resolution::lowering) declares_equations: bool,
+    pub(in crate::lowering) struct MachineTypeEquations {
+        pub(in crate::lowering) definitions: HandleSpan<DeclaredTypeEquation>,
+        pub(in crate::lowering) requires_argument_recovery: bool,
+        pub(in crate::lowering) declares_equations: bool,
     }
 
-    pub(in crate::resolution::lowering) fn lower(
+    pub(in crate::lowering) fn lower(
         lowerer: &mut Lowerer,
         syntax: &SyntaxTrees,
         machine: &Machine,
     ) -> Result<MachineTypeEquations, Diagnostic> {
         let parameters = syntax.items.type_parameters(machine.type_parameters);
-        let equations = crate::resolution::declarations::machine_equations::machine_type_equations(
-            syntax, machine,
-        );
+        let equations =
+            crate::declarations::machine_equations::machine_type_equations(syntax, machine);
         let declares_equations = !equations.is_empty();
         let requires_argument_recovery = equations
             .iter()
-            .any(crate::resolution::declarations::type_equations::TypeEquation::requires_argument_recovery);
+            .any(crate::declarations::type_equations::TypeEquation::requires_argument_recovery);
         let binders = parameters
             .iter()
             .map(|parameter| &parameter.name)
@@ -67,10 +66,7 @@ mod type_equations {
                 parameter: TypeReference::Named {
                     supplied_operand_owner: Default::default(),
                     symbol: symbols::SymbolHandle::invalid(),
-                    name: crate::resolution::lowering::name::lower_name(
-                        syntax,
-                        &parameters[parameter].name,
-                    ),
+                    name: crate::lowering::name::lower_name(syntax, &parameters[parameter].name),
                 },
                 definition: lower_type_operand(lowerer, syntax, definition)?,
             });
@@ -154,16 +150,16 @@ mod type_equations {
 }
 
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::state::{
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_name;
+use crate::lowering::name::lower_names;
+use crate::lowering::state::{
     lower_effect_references, lower_machine_signature_contracts, lower_signature_invokes,
     lower_state_body, lower_state_node,
 };
-use crate::resolution::lowering::type_reference::lower_child_type_references;
+use crate::lowering::type_reference::lower_child_type_references;
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_resolved::machine::{
     GenericConformanceBound, GenericDataMachineOrigin, Machine, MachineBodyStatus, MachineStorage,
@@ -263,9 +259,7 @@ pub(crate) fn machine_interface_exposure(
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
     if machine.is_public
         || (machine.boundary
-            && !crate::resolution::lowering::machine_supply::is_token_bearing_boundary_signature(
-                machine,
-            ))
+            && !crate::lowering::machine_supply::is_token_bearing_boundary_signature(machine))
     {
         AuthoredDeclarationSelectionExposure::PublicInterface
     } else {
@@ -287,7 +281,7 @@ fn lower_lexical_machine_into(
     machine: &syntax::item::Machine,
     lexical_parent: Handle<Machine>,
 ) -> Result<(), Diagnostic> {
-    let owner = crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Machine(
+    let owner = crate::names::runtime_callable_scopes::CallableScopeOwner::Machine(
         lowerer.symbol_resolved_trees.machines.len(),
     );
     lowerer.with_runtime_callable_scope(owner, |lowerer| {
@@ -315,13 +309,9 @@ fn lower_lexical_machine_parts(
     }
     let compiler_provided = machine.target.is_none()
         && !machine.target_family_interface
-        && crate::resolution::lowering::machine_supply::is_bare_bodyless_signature(machine);
+        && crate::lowering::machine_supply::is_bare_bodyless_signature(machine);
     if compiler_provided {
-        crate::resolution::lowering::machine_supply::require_catalog_signature(
-            lowerer,
-            syntax_trees,
-            machine,
-        )?;
+        crate::lowering::machine_supply::require_catalog_signature(lowerer, syntax_trees, machine)?;
     }
     let compiler_selection_partition = compiler_selection_partition(
         &lowerer.symbol_resolved_trees.machines,
@@ -422,7 +412,7 @@ fn lower_lexical_machine_parts(
             source_declarations::MachineSupplyMode::CompilerProvided
         } else if machine.target_family_interface {
             source_declarations::MachineSupplyMode::Requirement
-        } else if crate::resolution::lowering::machine_supply::is_token_bearing_boundary_signature(
+        } else if crate::lowering::machine_supply::is_token_bearing_boundary_signature(
             machine,
         ) || (machine.bodyless
             && machine.boundary
@@ -469,7 +459,7 @@ fn lower_lexical_machine_parts(
         }
     };
     lowerer.pending_machine_service_reaches.push(
-        crate::resolution::selections::service_reaches::PendingAuthoredServiceReach::Authored {
+        crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
             keyword_source_spans: machine.service_reach_keyword_source_spans.clone(),
             authored: service_reaches,
         },
@@ -583,7 +573,7 @@ pub(crate) fn complete_machine_body(
     syntax: &SyntaxTrees,
     pending: &PendingMachineBody,
 ) -> Result<(), Diagnostic> {
-    let inputs = crate::resolution::lowering::type_inputs::TypeInputScope::new(lowerer);
+    let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
     with_pending_machine_scope(lowerer, syntax, pending, |lowerer| {
         for &(state_handle, syntax_state) in &pending.states {
             let state = lowerer
@@ -635,9 +625,7 @@ fn with_pending_machine_scope<T>(
     let previous_defer = replace(&mut lowerer.defer_machine_bodies, false);
     let previous_partition = replace(&mut lowerer.current_compiler_selection_partition, partition);
     let result = lowerer.with_runtime_callable_scope(
-        crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Machine(
-            pending.machine_ordinal,
-        ),
+        crate::names::runtime_callable_scopes::CallableScopeOwner::Machine(pending.machine_ordinal),
         |lowerer| {
             with_machine_body_scope(
                 lowerer,
@@ -835,7 +823,7 @@ fn lower_machine_ranking_view(
     syntax_trees: &SyntaxTrees,
     order: HandleSpan<Identifier>,
 ) -> HandleSpan<DiagnosticName> {
-    crate::resolution::lowering::name::lower_name_members(
+    crate::lowering::name::lower_name_members(
         syntax_trees,
         order,
         &mut lowerer
@@ -959,9 +947,7 @@ fn lower_machine_states(
             && let Some(sources) = &mut lowerer.equation_sources
         {
             sources.declared_types.push((
-                crate::resolution::declarations::machine_equations::DeclaredTypeOrigin::Result(
-                    state,
-                ),
+                crate::declarations::machine_equations::DeclaredTypeOrigin::Result(state),
                 authored_type,
             ));
         }
@@ -981,7 +967,7 @@ fn lower_machine_states(
     any. Lowering reads the catalog before the machine has a symbol, from the
     same toolchain file and declaration path the symbol table later reports.
 */
-pub(in crate::resolution::lowering) fn sealed_intrinsic(
+pub(in crate::lowering) fn sealed_intrinsic(
     lowerer: &Lowerer,
     syntax_trees: &SyntaxTrees,
     machine: &syntax::item::Machine,

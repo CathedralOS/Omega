@@ -3,16 +3,16 @@
     signatures.
 */
 
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::state::lower_state_signature_node;
-use crate::resolution::lowering::type_reference::lower_child_type_references;
-use crate::resolution::tables::syntax_type_references;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_names;
+use crate::lowering::state::lower_state_signature_node;
+use crate::lowering::type_reference::lower_child_type_references;
 use crate::source_resolved::signature::StateSignature;
 use crate::source_resolved::trait_definition::{
     TraitDefinition, TraitRefinementClause, TraitRequirement, TraitStorage,
 };
+use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
@@ -23,15 +23,14 @@ pub(crate) fn lower_trait_definition(
     syntax_trees: &SyntaxTrees,
     trait_definition: &syntax::item::TraitDefinition,
 ) -> Result<TraitDefinition, Diagnostic> {
-    let name = crate::resolution::lowering::name::lower_name(syntax_trees, &trait_definition.name);
+    let name = crate::lowering::name::lower_name(syntax_trees, &trait_definition.name);
     let type_parameters =
         lower_type_parameters(lowerer, syntax_trees, trait_definition.type_parameters)?;
-    let conformance_bounds =
-        crate::resolution::lowering::machine::lower_generic_conformance_bounds(
-            lowerer,
-            syntax_trees,
-            &trait_definition.conformance_bounds,
-        )?;
+    let conformance_bounds = crate::lowering::machine::lower_generic_conformance_bounds(
+        lowerer,
+        syntax_trees,
+        &trait_definition.conformance_bounds,
+    )?;
     let requires = lower_trait_requirements(
         lowerer,
         syntax_trees,
@@ -51,10 +50,10 @@ pub(crate) fn lower_trait_definition(
     let mut refinement_clauses = Vec::with_capacity(trait_definition.refinement_clauses.len());
     for clause in &trait_definition.refinement_clauses {
         let clause_signature = &clause.signature;
-        let lowered = crate::resolution::lowering::state::lower_state_signature_parts(
+        let lowered = crate::lowering::state::lower_state_signature_parts(
             lowerer,
             syntax_trees,
-            crate::resolution::lowering::state::StateSignatureParts {
+            crate::lowering::state::StateSignatureParts {
                 name: &clause_signature.name,
                 spelling: clause_signature.spelling,
                 lifetime_parameters: &clause_signature.lifetime_parameters,
@@ -84,7 +83,7 @@ pub(crate) fn lower_trait_definition(
             requirement: clause
                 .requirement
                 .as_ref()
-                .map(|name| crate::resolution::lowering::name::lower_name(syntax_trees, name)),
+                .map(|name| crate::lowering::name::lower_name(syntax_trees, name)),
             signature: lowered.signature,
             service_reach_keyword_source_spans: lowered.service_reach_keyword_source_spans,
             service_reaches: lowered.service_reaches,
@@ -136,10 +135,7 @@ fn lower_trait_requirements(
                 &mut span,
                 TraitRequirement {
                     symbol: SymbolHandle::invalid(),
-                    name: crate::resolution::lowering::name::lower_name(
-                        syntax_trees,
-                        required_trait,
-                    ),
+                    name: crate::lowering::name::lower_name(syntax_trees, required_trait),
                     lifetime_arguments: Vec::new(),
                     arguments: HandleSpan::empty(),
                 },
@@ -153,7 +149,7 @@ fn lower_trait_requirements(
     One `Name` or `Name<args>` reference in trait-position (parent, `requires`,
     or refinement `= Base` head).
 */
-pub(in crate::resolution::lowering) fn lower_trait_requirement_node(
+pub(in crate::lowering) fn lower_trait_requirement_node(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     handle: syntax::types::TypeReferenceHandle,
@@ -180,7 +176,7 @@ pub(in crate::resolution::lowering) fn lower_trait_requirement_node(
     };
     Ok(TraitRequirement {
         symbol: SymbolHandle::invalid(),
-        name: crate::resolution::lowering::name::lower_name(syntax_trees, name),
+        name: crate::lowering::name::lower_name(syntax_trees, name),
         lifetime_arguments,
         arguments,
     })
@@ -208,18 +204,18 @@ fn lower_trait_machine_signatures(
             .append_to_span(&mut span, lowered.signature);
         lowerer.runtime_callable_scopes.bind(
             lowered.callable_scope,
-            crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Signature(
-                crate::resolution::lowering::lowerer::PendingSignatureLocation::Trait(handle),
+            crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(
+                crate::lowering::lowerer::PendingSignatureLocation::Trait(handle),
             ),
         );
         lowerer.pending_signature_service_reaches.push(
-            crate::resolution::lowering::lowerer::PendingSignatureServiceReach {
-                location: crate::resolution::lowering::lowerer::PendingSignatureLocation::Trait(handle),
-                owner: crate::resolution::lowering::lowerer::PendingSignatureOwner::Trait(
-                    crate::resolution::lowering::name::lower_name(syntax_trees, trait_name),
+            crate::lowering::lowerer::PendingSignatureServiceReach {
+                location: crate::lowering::lowerer::PendingSignatureLocation::Trait(handle),
+                owner: crate::lowering::lowerer::PendingSignatureOwner::Trait(
+                    crate::lowering::name::lower_name(syntax_trees, trait_name),
                 ),
                 reaches:
-                    crate::resolution::selections::service_reaches::PendingAuthoredServiceReach::Authored {
+                    crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
                         keyword_source_spans: lowered.service_reach_keyword_source_spans,
                         authored: lowered.service_reaches,
                     },

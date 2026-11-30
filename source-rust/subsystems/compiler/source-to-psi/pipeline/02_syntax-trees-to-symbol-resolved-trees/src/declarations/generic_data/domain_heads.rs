@@ -14,15 +14,15 @@
     and the selected family's requirements before expanding its atoms.
 */
 
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use diagnostics::Diagnostic;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{DataMember, Item, TypeParameterKind};
 use syntax_trees::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
 
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::declaration_selection::ConstantSelection;
 
 pub(crate) fn normalize(
     syntax: &mut SyntaxTrees,
@@ -164,11 +164,10 @@ pub(crate) fn normalize(
                     );
                 }
                 TypeReferenceNode::Callable { signature } => {
-                    let inputs =
-                        crate::resolution::declarations::callable_signatures::SignatureInputs::of(
-                            syntax,
-                            syntax.items.state_signature(*signature),
-                        );
+                    let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
+                        syntax,
+                        syntax.items.state_signature(*signature),
+                    );
                     for (scope, reference) in &inputs.types {
                         let mut hidden = hidden.clone();
                         hidden.extend(inputs.bound_types(*scope));
@@ -178,13 +177,13 @@ pub(crate) fn normalize(
                         let mut hidden = hidden.clone();
                         hidden.extend(inputs.bound_types(*scope));
                         let mut expressions = std::collections::HashSet::new();
-                        crate::resolution::declarations::generic_data::collect_expression_handles(
+                        crate::declarations::generic_data::collect_expression_handles(
                             syntax,
                             *expression,
                             &mut expressions,
                         );
                         for expression in expressions {
-                            crate::resolution::declarations::generic_data::visit_expression_type_inputs(
+                            crate::declarations::generic_data::visit_expression_type_inputs(
                                 syntax,
                                 expression,
                                 &mut |reference| {

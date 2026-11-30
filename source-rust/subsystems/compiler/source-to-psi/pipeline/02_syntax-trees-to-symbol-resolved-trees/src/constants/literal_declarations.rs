@@ -1,8 +1,8 @@
 //! Closed literals retained before executable initializers are checked.
 
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::declarations::generic_data::canonicalize_selected_declared_const_definition;
-use crate::resolution::tables::syntax_expressions;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::generic_data::canonicalize_selected_declared_const_definition;
+use crate::tables::syntax_expressions;
 use diagnostics::Diagnostic;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionHandle;
@@ -78,7 +78,7 @@ pub(super) fn primitive_literal_declaration(
                 return selection
                     .and_then(|selection| selection.builtin_type(syntax, name))
                     .is_some_and(|atom| {
-                        crate::resolution::constants::is_structural_scalar_carrier(atom)
+                        crate::constants::is_structural_scalar_carrier(atom)
                             || (!is_array
                                 && matches!(
                                     atom,

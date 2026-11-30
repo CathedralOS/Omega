@@ -1,7 +1,7 @@
 /* Resolve one assembly scope without flattening its instruction paths. */
 
 use super::statement_nodes::{lower_statement_expression, lower_statement_node};
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_resolved::statement::{AssemblyBlock, AssemblyControlFlow, AssemblyExit};
 use arena::{Handle, HandleSpan};
 use diagnostics::Diagnostic;
@@ -44,7 +44,7 @@ pub(super) fn lower(
             .collect::<Result<Vec<_>, _>>()?;
         let declarations = &mut lowerer.symbol_resolved_trees.tables.declarations;
         blocks.push(AssemblyBlock {
-            label: crate::resolution::lowering::name::lower_name(syntax_trees, &block.label),
+            label: crate::lowering::name::lower_name(syntax_trees, &block.label),
             requires: declarations.assembly_expressions.insert_many(requires),
             ensures: declarations.assembly_expressions.insert_many(ensures),
             instructions: declarations.state_statements.insert_many(instructions),

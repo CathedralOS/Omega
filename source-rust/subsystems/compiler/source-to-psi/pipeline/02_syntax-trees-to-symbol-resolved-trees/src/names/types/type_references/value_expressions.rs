@@ -13,8 +13,8 @@ use crate::source_symbols::SymbolTable;
 use arena::{Arena, Handle};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expressions::lexical_value_head;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::expressions::lexical_value_head;
+use crate::names::scopes::MachineScope;
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::name::DiagnosticName;
 
@@ -25,12 +25,12 @@ use crate::source_resolved::name::DiagnosticName;
     field names but has no machine activation: no state parameters or locals are
     in scope. Field references remain symbolic, not same-spelled global constants.
 */
-pub(in crate::resolution::names) fn assign_declaration_type_value_expression_symbols(
+pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
-    let attached_machines = crate::resolution::names::scopes::attached_machines(program);
-    let binder_roles = crate::resolution::names::scopes::BinderRoles::of(program, symbols);
+    let attached_machines = crate::names::scopes::attached_machines(program);
+    let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
     let declarations = &mut program.tables.declarations;
     let applications = program
         .roots
@@ -68,7 +68,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
     for (owner, parameters, selection) in applications {
         let scope = MachineScope {
             symbol: owner,
-            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
             resolution_indexes: &program.resolution_indexes,
@@ -88,7 +88,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
             data_payload_fields: &declarations.data_payload_fields,
             type_constraints: &program.tables.types.constraints,
         };
-        crate::resolution::names::expressions::assign_static_arguments_type_symbols(
+        crate::names::expressions::assign_static_arguments_type_symbols(
             symbols,
             &scope,
             &[],
@@ -101,7 +101,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
     let mut resolve_trait_arguments = |owner, parameters, target, arguments| {
         let scope = MachineScope {
             symbol: owner,
-            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
             resolution_indexes: &program.resolution_indexes,
@@ -157,7 +157,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
         .for_each_mut(|declaration| {
             let scope = MachineScope {
                 symbol: declaration.symbol,
-                lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+                lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
                 attached_machines: &attached_machines,
                 binder_roles: &binder_roles,
                 resolution_indexes: &program.resolution_indexes,
@@ -193,7 +193,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
         let parameters = declarations.data_type_parameters.span_or_empty(formals);
         let scope = MachineScope {
             symbol: owner,
-            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
             resolution_indexes: &program.resolution_indexes,
@@ -246,7 +246,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
         let members = declarations.data_members.span_or_empty(definition.members);
         let mut scope = MachineScope {
             symbol: definition.symbol,
-            lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
+            lexical_requirements: crate::names::scopes::LexicalRequirements::none(),
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
             resolution_indexes: &program.resolution_indexes,
@@ -323,7 +323,7 @@ pub(in crate::resolution::names) fn assign_declaration_type_value_expression_sym
     Bind value expressions in an argument list under its declaration owner.
     Type-name binding alone does not select calls or values inside an argument.
 */
-pub(in crate::resolution::names) fn assign_type_argument_value_expression_symbols(
+pub(in crate::names) fn assign_type_argument_value_expression_symbols(
     symbols: &SymbolTable,
     scope: &MachineScope<'_>,
     target: SymbolHandle,
@@ -375,7 +375,7 @@ pub(in crate::resolution::names) fn assign_type_argument_value_expression_symbol
     as a value is bound here to the definition's binder of that name.
     `declared` gives the applied declaration's own parameters.
 */
-pub(in crate::resolution::names) fn bind_binder_value_arguments(
+pub(in crate::names) fn bind_binder_value_arguments(
     symbols: &SymbolTable,
     expressions: &mut ExpressionTable,
     declared: &dyn Fn(SymbolHandle) -> Option<Vec<crate::source_resolved::data::TypeParameter>>,
@@ -386,7 +386,7 @@ pub(in crate::resolution::names) fn bind_binder_value_arguments(
     let TypeReference::Generic(generic) = type_reference else {
         return;
     };
-    if crate::resolution::names::mathematical::bind_sort_level(
+    if crate::names::mathematical::bind_sort_level(
         symbols,
         child_types,
         expressions,
@@ -430,7 +430,7 @@ pub(in crate::resolution::names) fn bind_binder_value_arguments(
 /// The selected declaration determines each non-type argument slot's role:
 /// values read through `value_lookup`, while callable and implementation
 /// slots read matching binders or declarations without letting types hide them.
-pub(in crate::resolution::names) fn bind_named_slot_arguments(
+pub(in crate::names) fn bind_named_slot_arguments(
     symbols: &SymbolTable,
     scope_symbol: SymbolHandle,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
@@ -439,7 +439,7 @@ pub(in crate::resolution::names) fn bind_named_slot_arguments(
     arguments: arena::HandleSpan<TypeReference>,
     value_lookup: impl Fn(&DiagnosticName) -> Option<SymbolHandle>,
 ) {
-    use crate::resolution::names::scopes::BinderRole;
+    use crate::names::scopes::BinderRole;
     for (formal, actual) in parameters.iter().zip(arguments.handles()) {
         let TypeReference::Named { symbol, name, .. } = child_types.get_mut(actual) else {
             continue;
@@ -497,14 +497,14 @@ fn machine_declaration_for_type_slot(
     selected
 }
 
-pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
+pub(in crate::names) fn resolve_non_value_slot_argument(
     symbols: &SymbolTable,
     scope_symbol: SymbolHandle,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
-    role: crate::resolution::names::scopes::BinderRole,
+    role: crate::names::scopes::BinderRole,
     name: &DiagnosticName,
 ) -> SymbolHandle {
-    use crate::resolution::names::scopes::BinderRole;
+    use crate::names::scopes::BinderRole;
     use crate::source_resolved::data::TypeParameterKind;
     let members = name
         .as_str()
@@ -529,7 +529,7 @@ pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
     {
         return binder.symbol;
     }
-    crate::resolution::names::targets::resolve_static_machine_argument_symbol(
+    crate::names::targets::resolve_static_machine_argument_symbol(
         symbols,
         scope_symbol,
         &members,
@@ -538,7 +538,7 @@ pub(in crate::resolution::names) fn resolve_non_value_slot_argument(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_type_value_expression_symbols(
+pub(in crate::names) fn assign_type_value_expression_symbols(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -593,7 +593,7 @@ fn assign_type_value_expressions_with_declarations(
             declaration_references,
         );
     }
-    if crate::resolution::names::mathematical::bind_sort_level(
+    if crate::names::mathematical::bind_sort_level(
         symbols,
         child_types,
         expressions,
@@ -636,7 +636,7 @@ fn assign_type_value_expressions_with_declarations(
             }
             // Supplied operands bind only after the supplying scope has
             // replaced the caller's scope above.
-            crate::resolution::constants::bind_receiving_application(
+            crate::constants::bind_receiving_application(
                 child_types,
                 generic.receiving_application,
                 &generic.base_name,
@@ -740,7 +740,7 @@ fn assign_type_value_expressions_with_declarations(
             {
                 expression.lexical_owner = machine.symbol;
             }
-            crate::resolution::names::expressions::assign_expression_with_declaration_references(
+            crate::names::expressions::assign_expression_with_declaration_references(
                 symbols,
                 machine,
                 parameters,
@@ -789,7 +789,7 @@ fn assign_type_value_expressions_with_declarations(
     type table. Bind its type names and value expressions before replacing
     the child reference.
 */
-pub(in crate::resolution::names) fn reassign_type_reference_symbols_and_values(
+pub(in crate::names) fn reassign_type_reference_symbols_and_values(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -799,7 +799,7 @@ pub(in crate::resolution::names) fn reassign_type_reference_symbols_and_values(
     handle: Handle<TypeReference>,
 ) {
     let mut type_reference = child_types.get(handle).clone();
-    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
         symbols,
         child_types,
         machine.type_constraints,
@@ -822,7 +822,7 @@ pub(in crate::resolution::names) fn reassign_type_reference_symbols_and_values(
     Re-assign symbols on a cloned child type reference, then write it back —
     the tail every symbol-only reassign site repeats.
 */
-pub(in crate::resolution::names) fn reassign_type_reference_symbols(
+pub(in crate::names) fn reassign_type_reference_symbols(
     symbols: &SymbolTable,
     child_types: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<TypeConstraint>,
@@ -830,7 +830,7 @@ pub(in crate::resolution::names) fn reassign_type_reference_symbols(
     handle: Handle<TypeReference>,
 ) {
     let mut type_reference = child_types.get(handle).clone();
-    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
         symbols,
         child_types,
         type_constraints,
@@ -842,7 +842,7 @@ pub(in crate::resolution::names) fn reassign_type_reference_symbols(
 
 /// Resolve named const indices in the domain's own slots. Type indices and
 /// already normalized values retain the selections made for their roles.
-pub(in crate::resolution::names) fn assign_domain_index_values(
+pub(in crate::names) fn assign_domain_index_values(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -854,13 +854,11 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
     if arguments.is_empty() {
         return;
     }
-    let crate::resolution::names::DomainMembership::Unique(domain) =
-        crate::resolution::names::membership_domain_lookup(
-            symbols,
-            domain_name.as_str(),
-            domain_name.source_span(),
-        )
-    else {
+    let crate::names::DomainMembership::Unique(domain) = crate::names::membership_domain_lookup(
+        symbols,
+        domain_name.as_str(),
+        domain_name.source_span(),
+    ) else {
         return;
     };
     let roles = machine.binder_roles.for_declaration(domain);
@@ -877,15 +875,13 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
             continue;
         }
         match role {
-            crate::resolution::names::scopes::BinderRole::Value => {
+            crate::names::scopes::BinderRole::Value => {
                 let selected = if declaration_references.contains(&name.source_span()) {
-                    Some(
-                        crate::resolution::names::lookup::top_level_symbol_for_source(
-                            symbols,
-                            SymbolKind::Const,
-                            name,
-                        ),
-                    )
+                    Some(crate::names::lookup::top_level_symbol_for_source(
+                        symbols,
+                        SymbolKind::Const,
+                        name,
+                    ))
                 } else if supplied_operand_owner.is_valid() {
                     machine
                         .supplied_scope(*supplied_operand_owner)
@@ -897,8 +893,8 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
                     *symbol = selected;
                 }
             }
-            role @ (crate::resolution::names::scopes::BinderRole::Callable
-            | crate::resolution::names::scopes::BinderRole::Implementation) => {
+            role @ (crate::names::scopes::BinderRole::Callable
+            | crate::names::scopes::BinderRole::Implementation) => {
                 let selected = if declaration_references.contains(&name.source_span()) {
                     resolve_non_value_slot_argument(
                         symbols,
@@ -929,7 +925,7 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
                         name,
                     )
                 };
-                let selected = if *role == crate::resolution::names::scopes::BinderRole::Callable {
+                let selected = if *role == crate::names::scopes::BinderRole::Callable {
                     machine_declaration_for_type_slot(symbols, selected)
                 } else {
                     selected
@@ -938,8 +934,8 @@ pub(in crate::resolution::names) fn assign_domain_index_values(
                     *symbol = selected;
                 }
             }
-            crate::resolution::names::scopes::BinderRole::Type
-            | crate::resolution::names::scopes::BinderRole::Declaration => {}
+            crate::names::scopes::BinderRole::Type
+            | crate::names::scopes::BinderRole::Declaration => {}
         }
     }
 }
@@ -966,7 +962,7 @@ fn resolve_index_subject(
         .map(|member| DiagnosticName::from_str(member, name.source_span()))
         .collect::<Vec<_>>();
     let (head_name, suffix) = members.split_first()?;
-    let (_, declared) = crate::resolution::names::paths::resolve_state_scoped_members(
+    let (_, declared) = crate::names::paths::resolve_state_scoped_members(
         symbols,
         machine.symbol,
         SymbolHandle::invalid(),
@@ -995,12 +991,10 @@ fn resolve_index_subject(
     };
     if lexical.is_valid() {
         return Some(
-            crate::resolution::names::paths::resolve_path_members_from_head(
-                symbols, lexical, suffix,
-            )
-            .last()
-            .copied()
-            .unwrap_or_else(SymbolHandle::invalid),
+            crate::names::paths::resolve_path_members_from_head(symbols, lexical, suffix)
+                .last()
+                .copied()
+                .unwrap_or_else(SymbolHandle::invalid),
         );
     }
     if suffix.is_empty() {
@@ -1017,19 +1011,17 @@ fn resolve_index_subject(
         )
     {
         return Some(
-            crate::resolution::names::paths::resolve_path_members_from_head(
-                symbols, declared, suffix,
-            )
-            .last()
-            .copied()
-            .unwrap_or_else(SymbolHandle::invalid),
+            crate::names::paths::resolve_path_members_from_head(symbols, declared, suffix)
+                .last()
+                .copied()
+                .unwrap_or_else(SymbolHandle::invalid),
         );
     }
-    let selected = crate::resolution::names::targets::resolve_static_machine_argument_symbol(
+    let selected = crate::names::targets::resolve_static_machine_argument_symbol(
         symbols,
         machine.symbol,
         &members,
-        crate::resolution::names::scopes::BinderRole::Value,
+        crate::names::scopes::BinderRole::Value,
     );
     (selected.is_valid()
         && matches!(
