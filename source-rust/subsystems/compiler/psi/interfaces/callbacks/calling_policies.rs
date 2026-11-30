@@ -52,9 +52,7 @@ impl CallingAbiDeclaration {
         };
         identity.validate()?;
         if identity.id() != self.id {
-            return Err(
-                "declaration ABI compact coordinate differs from its complete key".into(),
-            );
+            return Err("declaration ABI compact coordinate differs from its complete key".into());
         }
         Ok(identity)
     }

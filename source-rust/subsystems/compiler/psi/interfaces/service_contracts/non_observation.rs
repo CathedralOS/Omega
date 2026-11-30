@@ -1,4 +1,4 @@
-use super::BoundaryMachineDeclaration;
+use super::super::BoundaryMachineDeclaration;
 use crate::{ByteSequenceCarrier, StructuralAccess, StructuralTypeDeclaration};
 use crate::{StructuralTypeShape, structural_children};
 use semantic_vocabulary::StructuralTypeId;

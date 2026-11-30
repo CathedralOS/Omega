@@ -17,10 +17,7 @@ pub trait ReferenceResultShape {
         Item = Result<std::borrow::Cow<'a, TerminalDynamicReferenceRegion>, &'static str>,
     > + 'a;
     fn structural_parameter_count(&self) -> usize;
-    fn structural_parameter(
-        &self,
-        index: usize,
-    ) -> Option<(StructuralTypeId, StructuralAccess)>;
+    fn structural_parameter(&self, index: usize) -> Option<(StructuralTypeId, StructuralAccess)>;
 }
 
 impl ReferenceResultShape for BoundaryMachineDeclaration {
@@ -44,10 +41,7 @@ impl ReferenceResultShape for BoundaryMachineDeclaration {
     fn structural_parameter_count(&self) -> usize {
         self.structural_parameters.len()
     }
-    fn structural_parameter(
-        &self,
-        index: usize,
-    ) -> Option<(StructuralTypeId, StructuralAccess)> {
+    fn structural_parameter(&self, index: usize) -> Option<(StructuralTypeId, StructuralAccess)> {
         self.structural_parameters
             .get(index)
             .map(|p| (p.structural_type, p.access))
@@ -74,10 +68,7 @@ impl ReferenceResultShape for TerminalDynamicSlot {
     fn structural_parameter_count(&self) -> usize {
         self.structural_parameters.len()
     }
-    fn structural_parameter(
-        &self,
-        index: usize,
-    ) -> Option<(StructuralTypeId, StructuralAccess)> {
+    fn structural_parameter(&self, index: usize) -> Option<(StructuralTypeId, StructuralAccess)> {
         self.structural_parameters
             .get(index)
             .map(|p| (p.structural_type, p.access))

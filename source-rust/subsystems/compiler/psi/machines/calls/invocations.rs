@@ -1,4 +1,4 @@
-use super::{OperationKind, Terminator};
+use super::super::{OperationKind, Terminator};
 use crate::{ClaimTransfer, CrashRouteBucket, StructuralArgument};
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, ExternalCompletionKind, InvocationSite, MachineId, ObligationId,
@@ -19,13 +19,13 @@ pub struct BoundaryInvocation<'a> {
 #[derive(Clone, Copy)]
 pub enum BoundaryInvocationCompletion<'a> {
     Normal {
-        result: &'a super::OperationResult,
+        result: &'a super::super::OperationResult,
         receipts: &'a [crate::CompletionReceipt],
     },
     External(ExternalCompletionKind),
 }
 
-impl super::Block {
+impl super::super::Block {
     pub fn boundary_invocations(&self) -> impl Iterator<Item = BoundaryInvocation<'_>> {
         self.operations
             .iter()
@@ -76,11 +76,11 @@ impl super::Block {
     }
 }
 
-impl super::TerminalMachine {
+impl super::super::TerminalMachine {
     pub fn boundary_invocations(&self) -> impl Iterator<Item = BoundaryInvocation<'_>> {
         self.blocks
             .iter()
-            .flat_map(super::Block::boundary_invocations)
+            .flat_map(super::super::Block::boundary_invocations)
     }
 }
 
@@ -133,7 +133,7 @@ impl OperationKind {
     }
 }
 
-impl super::TerminalMachine {
+impl super::super::TerminalMachine {
     pub fn callable_invocations(&self) -> impl Iterator<Item = CallableInvocation<'_>> {
         self.operations().filter_map(|operation| {
             operation
@@ -164,9 +164,9 @@ pub struct ModuleInvocationInputs<'a, Callable = MachineId> {
 }
 
 impl<'a> ModuleInvocationInputs<'a> {
-    pub fn declared(self) -> ModuleInvocationInputs<'a, super::TargetMachineCallable> {
+    pub fn declared(self) -> ModuleInvocationInputs<'a, super::super::TargetMachineCallable> {
         ModuleInvocationInputs {
-            callee: super::TargetMachineCallable::Machine(self.callee),
+            callee: super::super::TargetMachineCallable::Machine(self.callee),
             required_contract: self.required_contract,
             arguments: self.arguments,
             erased_arguments: self.erased_arguments,
@@ -186,7 +186,7 @@ impl OperationKind {
     /// judging interface contracts use the exact declared target here.
     pub fn declared_invocation(
         &self,
-    ) -> Option<ModuleInvocationInputs<'_, super::TargetMachineCallable>> {
+    ) -> Option<ModuleInvocationInputs<'_, super::super::TargetMachineCallable>> {
         if let Self::BoundaryCall {
             boundary,
             arguments,
@@ -196,7 +196,7 @@ impl OperationKind {
         } = self
         {
             return Some(ModuleInvocationInputs {
-                callee: super::TargetMachineCallable::Boundary(*boundary),
+                callee: super::super::TargetMachineCallable::Boundary(*boundary),
                 required_contract: None,
                 arguments,
                 erased_arguments: &[],
@@ -324,7 +324,7 @@ impl Terminator {
         &self,
     ) -> Option<(
         InvocationSite,
-        ModuleInvocationInputs<'_, super::TargetMachineCallable>,
+        ModuleInvocationInputs<'_, super::super::TargetMachineCallable>,
     )> {
         if let Self::ExternalCompletion {
             edge,
@@ -338,7 +338,7 @@ impl Terminator {
             return Some((
                 InvocationSite::ExternalCompletion(*edge),
                 ModuleInvocationInputs {
-                    callee: super::TargetMachineCallable::Boundary(*boundary),
+                    callee: super::super::TargetMachineCallable::Boundary(*boundary),
                     required_contract: None,
                     arguments,
                     erased_arguments: &[],
@@ -397,7 +397,7 @@ pub struct ModuleInvocation<'a> {
     pub inputs: ModuleInvocationInputs<'a>,
 }
 
-impl super::Block {
+impl super::super::Block {
     pub fn module_invocations(&self) -> impl Iterator<Item = ModuleInvocation<'_>> {
         self.operations
             .iter()
@@ -456,11 +456,11 @@ impl super::Block {
     }
 }
 
-impl super::TerminalMachine {
+impl super::super::TerminalMachine {
     pub fn module_invocations(&self) -> impl Iterator<Item = ModuleInvocation<'_>> {
         self.blocks
             .iter()
-            .flat_map(super::Block::module_invocations)
+            .flat_map(super::super::Block::module_invocations)
     }
 }
 
