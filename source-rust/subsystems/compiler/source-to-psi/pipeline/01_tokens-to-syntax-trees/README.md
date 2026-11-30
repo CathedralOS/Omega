@@ -50,8 +50,8 @@ this is not a claim that the entire parser is stackless. Precedence and operator
 policy live in [expressions/operators.rs](src/expressions/operators.rs), beside the
 loop that applies them.
 
-[tests/unit/](tests/unit/) groups behavior tests by grammar feature. Small private
-helper tests remain registered with their owner, but their bodies live there too.
+[src/tests/](src/tests/) groups behavior tests by grammar feature. Small private
+helper tests live beside their owning module.
 [tests/diagnostics.rs](tests/diagnostics.rs) checks public errors;
 [tests/sample_files.rs](tests/sample_files.rs) checks sample source parsing.
 [tests/lexical_handoff.rs](tests/lexical_handoff.rs) checks that comments and
