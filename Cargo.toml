@@ -126,6 +126,7 @@ members = [
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published/issuer",
     "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts",
+    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/issuer",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/execution-reach",
     "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/issuer",

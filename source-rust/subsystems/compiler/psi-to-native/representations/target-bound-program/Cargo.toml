@@ -17,8 +17,10 @@ target-provider-admission = { path = "../../verification/target-providers" }
 psi-authorization = { path = "../../../psi/artifact/authorization" }
 psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 program-entry-contracts = { path = "../program-entry-contracts" }
+program-entry-contracts-issuer = { path = "../program-entry-contracts/issuer" }
 psi-publication-records = { path = "../../../psi/artifact/publication" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
+target-vocabulary = { path = "../target-operations/target-vocabulary" }
 native-intrinsics = { path = "../../targets/intrinsics" }
 direct-boundary-bindings = { path = "../../verification/provider-correspondence/direct-boundaries" }
 provider-correspondence = { path = "../../verification/provider-correspondence" }

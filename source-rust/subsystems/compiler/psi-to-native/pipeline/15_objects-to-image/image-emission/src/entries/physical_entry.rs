@@ -539,7 +539,7 @@ impl PhysicalEntryPartitions {
 
 pub type EncodedPhysicalEntry = published_object::PhysicalProgramObject<
     physical_recipes::physical_entry::PhysicalEntryContext<
-        verified_optimization_input::AdmittedPhysicalEntry,
+        program_entry_contracts::AdmittedPhysicalEntry,
         program_entry_contracts::ProgramEntryPhysicalContractPlan,
     >,
 >;

@@ -103,7 +103,7 @@ pub(crate) fn emit_realization_object(
         let program = &physical.stage.program().frame.instructions;
         let receiver = program_entry
             .map(|entry| {
-                verified_optimization_input::hosted_receiver::AdmittedHostedReceiver::admit(
+                entry.admit_hosted_receiver(
                     program.target,
                     program.contracts.profile(),
                     &physical.stage.facts().semantic.admission,
@@ -116,7 +116,6 @@ pub(crate) fn emit_realization_object(
                         .iter()
                         .find(|function| function.machine == program.entry),
                     program.contracts.function_abi(program.entry),
-                    entry,
                 )
             })
             .transpose()
@@ -181,11 +180,9 @@ pub(crate) fn emit_realization_object(
             entry_planning::physical_entry::plan_physical_entry(
                 entry_planning::physical_entry::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
-                    selection: verified_optimization_input::admit_physical_entry(
-                        &physical.stage.facts().semantic.admission,
-                        entry,
-                    )
-                    .map_err(|reason| realization_error("physical image entry", reason))?,
+                    selection: entry
+                        .admit_physical_entry(&physical.stage.facts().semantic.admission)
+                        .map_err(|reason| realization_error("physical image entry", reason))?,
                     installations: physical.stage.installations().for_entry_planning(),
                     private_entries: &private_entries,
                     physical: calling.plan(),

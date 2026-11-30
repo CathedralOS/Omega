@@ -7,18 +7,18 @@ use physical_recipes::hosted_program::{
     HostedProgram, HostedProgramContext, HostedProgramParts, HostedStackBacking, HostedStackLayout,
     PrivateRamExtent,
 };
-use program_entry_contracts::HostedReceiverCustody;
+use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
 use target_vocabulary::publication::EmissionProgramFacts;
 
-pub struct HostedProgramEntryRequest<'a, Receiver> {
+pub struct HostedProgramEntryRequest<'a> {
     pub frame: &'a PhysicalFrameProgram,
     pub program: &'a EmissionProgramFacts,
-    pub receiver: Option<Receiver>,
+    pub receiver: Option<AdmittedHostedReceiver>,
     pub demand: StackDemand,
 }
 
-pub type PlannedHostedProgramEntry<R> =
-    HostedProgram<crate::PhysicalRecipeOrigin, HostedProgramContext<R>>;
+pub type PlannedHostedProgramEntry =
+    HostedProgram<crate::PhysicalRecipeOrigin, HostedProgramContext<AdmittedHostedReceiver>>;
 
 /// A target realizes a hosted Unit program when some catalogued profile on it
 /// enters through an operating-system loader into a hosted application.
@@ -54,9 +54,9 @@ pub fn needs_hosted_entry(
             })
 }
 
-pub fn plan_hosted_program_entry<R: HostedReceiverCustody>(
-    input: HostedProgramEntryRequest<'_, R>,
-) -> Result<PlannedHostedProgramEntry<R>, Diagnostic> {
+pub fn plan_hosted_program_entry(
+    input: HostedProgramEntryRequest<'_>,
+) -> Result<PlannedHostedProgramEntry, Diagnostic> {
     let program = &input.frame.instructions;
     let target = program.target;
     let profile = input

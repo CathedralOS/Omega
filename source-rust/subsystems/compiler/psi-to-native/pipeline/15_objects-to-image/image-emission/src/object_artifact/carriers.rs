@@ -1,11 +1,11 @@
 use machine_code::{BoundarySettlementRecord, PortEffectRecord, SemanticCodeAttribution};
 use native_object::{ObjectPlan, ObjectSymbolHandle, RelocationPlan};
+use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
 use published_object::{ObjectByteLiteralPool, ObjectForeignCall};
 use semantic_vocabulary::MachineId;
 use target::NativeTarget;
 use target_vocabulary::{CallSiteOwner, TerminalPsiProvenance};
 use terminal_psi::TerminalPsiIdentity;
-use verified_optimization_input::hosted_receiver::AdmittedHostedReceiver;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectArtifact {
@@ -48,9 +48,7 @@ impl ObjectArtifact {
         self.emission_input.publication()
     }
 
-    pub fn emission_facts(
-        &self,
-    ) -> &verified_optimization_input::publication::SemanticEmissionFacts {
+    pub fn emission_facts(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
         &self.emission_input.emission_facts().semantic
     }
 
@@ -88,7 +86,7 @@ impl ObjectArtifact {
         &self,
     ) -> Result<
         (
-            &verified_optimization_input::publication::EmissionFunctionFacts,
+            &target_vocabulary::publication::EmissionFunctionFacts,
             &target_vocabulary::LegalizedFunctionAbi,
         ),
         diagnostics::Diagnostic,
@@ -147,7 +145,7 @@ impl ObjectArtifact {
 
     pub(crate) fn installed_entry_execution(
         &self,
-    ) -> Option<&provider_admission::AdmittedInstalledEntryExecution> {
+    ) -> Option<&provider_cohorts::AdmittedInstalledEntryExecution> {
         self.emission_input
             .installation_authority()
             .installed_entry_execution()

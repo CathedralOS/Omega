@@ -13,8 +13,11 @@ service-surface = { path = "../../../psi/interfaces/service-surface" }
 psi-publication-records = { path = "../../../psi/artifact/publication" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
+operation-operands = { path = "../operation-operands" }
+program-entry-contracts-issuer = { path = "issuer" }
 psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }
+target-vocabulary = { path = "../target-operations/target-vocabulary" }
 terminal-psi = { path = "../../../psi" }
 wire = { path = "../../../../../foundation/wire" }

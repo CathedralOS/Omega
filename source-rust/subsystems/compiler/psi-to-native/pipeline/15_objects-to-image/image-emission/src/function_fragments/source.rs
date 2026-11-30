@@ -201,7 +201,7 @@ pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissi
 pub(super) fn function_facts(
     source: &ObjectEmissionInput,
     machine: MachineId,
-) -> Result<&verified_optimization_input::publication::EmissionFunctionFacts, Error> {
+) -> Result<&target_vocabulary::publication::EmissionFunctionFacts, Error> {
     let mut functions = source
         .emission_facts()
         .semantic

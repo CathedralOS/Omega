@@ -997,7 +997,7 @@ dependencies = [
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
- "provider-admission",
+ "provider-cohorts",
  "psi-entry-memory",
  "psi-publication-records",
  "published-object",
@@ -1012,7 +1012,6 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "wire",
 ]
 
@@ -1422,6 +1421,7 @@ dependencies = [
  "operation-operands",
  "optimization-core",
  "platform-custody",
+ "program-entry-contracts",
  "provider-admission",
  "provider-stack-contribution",
  "psi-entry-memory",
@@ -1541,6 +1541,7 @@ dependencies = [
  "platform-custody",
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",
+ "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
  "provider-demand",
@@ -2232,14 +2233,21 @@ dependencies = [
  "build-providers",
  "calling-conventions",
  "diagnostics",
+ "operation-operands",
+ "program-entry-contracts-issuer",
  "psi-entry-memory",
  "psi-publication-records",
  "semantic-vocabulary",
  "service-surface",
  "target",
+ "target-vocabulary",
  "terminal-psi",
  "wire",
 ]
+
+[[package]]
+name = "program-entry-contracts-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "project-build"
@@ -3558,6 +3566,7 @@ dependencies = [
  "native-intrinsics",
  "operation-operands",
  "program-entry-contracts",
+ "program-entry-contracts-issuer",
  "provider-correspondence",
  "psi-authorization",
  "psi-entry-memory",
@@ -3569,6 +3578,7 @@ dependencies = [
  "target",
  "target-bound-program-issuer",
  "target-provider-admission",
+ "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
@@ -4046,7 +4056,6 @@ dependencies = [
  "operation-operands",
  "optimization-selections",
  "optimization-unit",
- "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
  "psi-authorization",

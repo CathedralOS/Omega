@@ -16,8 +16,7 @@ use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
 mod emission_admission;
-pub mod hosted_receiver;
-pub use emission_admission::{AdmittedPhysicalEntry, EmissionAdmission, admit_physical_entry};
+pub use emission_admission::EmissionAdmission;
 pub mod publication;
 
 mod callable_bindings;

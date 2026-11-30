@@ -5,15 +5,15 @@ use physical_recipes::physical_entry::{
     InstalledPhysicalCpuRequirement, PhysicalEntryParts, PhysicalEntryProgram,
     PhysicalEntryStackRequirement,
 };
-use program_entry_contracts::PhysicalEntrySelection;
+use program_entry_contracts::AdmittedPhysicalEntry;
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
 }
 
-pub type PlannedPhysicalEntry<S> =
-    PhysicalEntryProgram<crate::PhysicalRecipeOrigin, PhysicalEntryContext<S>>;
-type PhysicalEntryContext<S> = physical_recipes::physical_entry::PhysicalEntryContext<
-    S,
+pub type PlannedPhysicalEntry =
+    PhysicalEntryProgram<crate::PhysicalRecipeOrigin, PhysicalEntryContext>;
+type PhysicalEntryContext = physical_recipes::physical_entry::PhysicalEntryContext<
+    AdmittedPhysicalEntry,
     program_entry_contracts::ProgramEntryPhysicalContractPlan,
 >;
 type PlannedRequirements = physical_recipes::physical_entry::PlannedRequirements<
@@ -27,9 +27,9 @@ pub struct PrivatePhysicalEntry<'a> {
     pub entry: &'a crate::callable_entry::PlannedPrivateEntry,
 }
 
-pub struct PhysicalEntryPlanningRequest<'a, S> {
+pub struct PhysicalEntryPlanningRequest<'a> {
     pub frame: &'a crate::PhysicalFrameProgram,
-    pub selection: S,
+    pub selection: AdmittedPhysicalEntry,
     pub installations: installation_admission::EntryInstallationResources<'a>,
     pub private_entries: &'a [PrivatePhysicalEntry<'a>],
     pub physical: &'a BoundaryEntryPlan,
@@ -37,8 +37,8 @@ pub struct PhysicalEntryPlanningRequest<'a, S> {
     pub demand: machine_code::physical_stack::StackDemand,
 }
 
-fn plan_requirements<S: AsRef<PhysicalEntrySelection>>(
-    input: &PhysicalEntryPlanningRequest<'_, S>,
+fn plan_requirements(
+    input: &PhysicalEntryPlanningRequest<'_>,
     switch: &crate::physical_stack_switch::StackSwitchPlan,
     installed_reserve: u64,
 ) -> Result<PlannedRequirements, Diagnostic> {
@@ -132,9 +132,9 @@ fn plan_requirements<S: AsRef<PhysicalEntrySelection>>(
     })
 }
 
-pub fn plan_physical_entry<S: AsRef<PhysicalEntrySelection>>(
-    input: PhysicalEntryPlanningRequest<'_, S>,
-) -> Result<PlannedPhysicalEntry<S>, Diagnostic> {
+pub fn plan_physical_entry(
+    input: PhysicalEntryPlanningRequest<'_>,
+) -> Result<PlannedPhysicalEntry, Diagnostic> {
     let program = &input.frame.instructions;
     if program.target.object_format != target::ObjectFormat::Coff
         || program.target.architecture != target::Architecture::X86_64

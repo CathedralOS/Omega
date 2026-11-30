@@ -29,6 +29,12 @@ const PROVIDER_COHORTS: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts";
 const PROVIDER_COHORTS_ISSUER: &str =
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/issuer";
+const PROGRAM_ENTRY_CONTRACTS: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts";
+const PROGRAM_ENTRY_CONTRACTS_ISSUER: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/issuer";
+const TARGET_BOUND_PROGRAM: &str =
+    "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program";
 // Stage 09 binds each framed body after the driver measures every retained handler.
 const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning";
 
@@ -189,6 +195,24 @@ pub fn forbidden_rules() -> Vec<Rule> {
             vec![""],
             vec![],
             "only provider admission may issue callback and installed-interrupt cohorts",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PROGRAM_ENTRY_CONTRACTS_ISSUER],
+        allowed: vec![
+            Allowance {
+                owner: TARGET_BOUND_PROGRAM,
+                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
+            },
+            Allowance {
+                owner: PROGRAM_ENTRY_CONTRACTS,
+                dependency: PROGRAM_ENTRY_CONTRACTS_ISSUER,
+            },
+        ],
+        ..rule(
+            vec![""],
+            vec![],
+            "only target-bound-program may issue sealed hosted receiver and physical entry bindings",
         )
     });
     rules.push(Rule {
@@ -435,10 +459,21 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
     INSTALLATION_BINDING,
+    PROGRAM_ENTRY_CONTRACTS,
     "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
+    native_stages::IMAGE_EMISSION,
+];
+
+/// Post-selection entry and image consumers that carry private entry memory
+/// records (`psi-entry-memory`) and stay isolated from all earlier native
+/// program forms and provider admission.
+const ENTRY_AND_IMAGE_CONSUMERS: &[&str] = &[
+    PROGRAM_ENTRY_CONTRACTS,
+    INSTALLATION_BINDING,
+    native_stages::IMAGE_EMISSION,
 ];
 
 const PREPARED_EXECUTION_PLAN: &str =
@@ -1240,9 +1275,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         )?);
         violations.extend(transitive_forbidden_violations(
             &metadata,
-            &[INSTALLATION_BINDING],
+            ENTRY_AND_IMAGE_CONSUMERS,
             EARLIER_PROGRAM_FORMS,
-            "entry planning reaches an earlier program form; name shared records from target-vocabulary",
+            "entry contracts, entry planning, and image emission reach an earlier program form; name shared records from target-vocabulary or program-entry-contracts",
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
@@ -1252,9 +1287,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
-            &[INSTALLATION_BINDING],
+            ENTRY_AND_IMAGE_CONSUMERS,
             STAGE_02_WORKING_FORM,
-            "entry planning reaches stage 02's working program; name the record from target-vocabulary",
+            "entry contracts, entry planning, and image emission reach stage 02's working program; name the record from target-vocabulary",
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
@@ -1264,9 +1299,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
-            &[INSTALLATION_BINDING],
+            ENTRY_AND_IMAGE_CONSUMERS,
             PROVIDER_ADMISSION,
-            "entry planning reaches provider admission; read sealed cohorts from provider-cohorts",
+            "entry contracts, entry planning, and image emission reach provider admission; read sealed cohorts from provider-cohorts",
         )?);
         violations.extend(transitive_exact_violations(
             &metadata,
@@ -2418,6 +2453,37 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{owner} -> {PROVIDER_COHORTS_ISSUER}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_target_bound_program_may_issue_program_entry_contracts() {
+        let rules = forbidden_rules();
+        for (owner, permitted) in [
+            (TARGET_BOUND_PROGRAM, true),
+            (PROGRAM_ENTRY_CONTRACTS, true),
+            (native_stages::IMAGE_EMISSION, false),
+            (INSTALLATION_BINDING, false),
+            (native_stages::DRIVER, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    owner,
+                    &[(
+                        "program-entry-contracts-issuer",
+                        PROGRAM_ENTRY_CONTRACTS_ISSUER,
+                        None,
+                    )],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {PROGRAM_ENTRY_CONTRACTS_ISSUER}: {violations:?}"
             );
         }
     }
