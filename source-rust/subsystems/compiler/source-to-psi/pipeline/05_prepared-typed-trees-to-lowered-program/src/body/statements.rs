@@ -1,0 +1,231 @@
+//! Statement, assembly-graph block, arm guard, and control-flow target IR
+//! types for Stage 05 machine bodies.
+
+use super::{CaseSelector, Expression, ValueType};
+use crate::SourceOrigin;
+use semantic_vocabulary::{CrashCause, Proposition};
+
+/// A machine body: slot types (formals first, then locals in binding order)
+/// and its statements in authored order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    pub slots: Vec<ValueType>,
+    pub statements: Vec<Statement>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    /// Reserve this region's private register slot. Its first write supplies its value.
+    AssemblyRegister { slot: usize },
+    /// The catalog supplies the operation's service authority (if any). Its
+    /// source identity contributes to the caller's reach and the same applied
+    /// service owns the published register/port/control operation.
+    RegisterAccess {
+        operation: language_core::inline_assembly::AsmRegisterOperation,
+        inputs: Vec<Expression>,
+        source_service: Option<semantic_vocabulary::ServiceReachId>,
+        service: Option<semantic_vocabulary::ServiceId>,
+        source: SourceOrigin,
+    },
+    /// Load (`lgdt`) or store (`sgdt`) the 10-byte global descriptor table
+    /// register through a checked `[u8; 10]` borrow under `MachineControl`.
+    GlobalDescriptorTable {
+        operation: language_core::inline_assembly::AsmGlobalDescriptorTableOperation,
+        operand: Expression,
+        access: language_core::ReferenceAccess,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+        source: SourceOrigin,
+    },
+    /// Transfer to the next assembly block. Its predicates refer to the
+    /// incoming slots in order; lowering binds them to the actual edge.
+    AssemblyAdjacent {
+        slots: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
+        requires: Vec<Proposition>,
+        label: String,
+        source: SourceOrigin,
+    },
+    /// Checked assembly CFG (`asm { ... }` or general `asm machine`). Block
+    /// `requires` and `ensures` propositions use `scalar_clause_slots`
+    /// (`ValueId(k + 1)`) and `structural_clause_slots` (`PlaceId(k + 1)`).
+    AssemblyGraph {
+        scratch_slots: Vec<usize>,
+        hardware_registers: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
+        scalar_clause_slots: Vec<usize>,
+        structural_clause_slots: Vec<usize>,
+        result_type: Option<ValueType>,
+        blocks: Vec<AssemblyGraphBlock>,
+        source: SourceOrigin,
+    },
+    /// Evaluate `value` and bind `slot` to it: a local's initializer, or an
+    /// assignment of a whole value, which rebinds the slot. A scalar slot
+    /// names the value from then on; a record slot names the fresh root that
+    /// holds the assigned value, which is how the current pipeline lowers
+    /// `r = other;` on a record local. Every arm completes the machine, so
+    /// the statements of a body lie on one spine and a slot has one binding
+    /// at each of them.
+    Bind { slot: usize, value: Expression },
+    /// Save the address of a borrowed dispatch subject before later operands run.
+    Observe { slot: usize, value: Expression },
+    /// Capture an existing reference binding without reading or copying its
+    /// referent. Both slots retain the same storage and access authority.
+    CaptureReference { slot: usize, original: usize },
+    /// `let x [erased]: T = term;`: the slot names `term` and nothing is
+    /// evaluated. contracts.md, "Explicit erased bindings": the binding "may
+    /// supply proof computation or static authorization; it cannot determine
+    /// runtime data or control." `term` is a literal or a slot, the forms
+    /// with no formation condition of their own (contracts.md, "Total
+    /// arithmetic": "Exact operations discharge representability before
+    /// formation"); the reader refuses any other initializer.
+    Witness { slot: usize, term: Expression },
+    /// `let x: T;`: a local declared without an initializer.
+    ///
+    /// A data local is zero-established: its storage holds the zero
+    /// representation, a record's scalar fields zero and a sum its first
+    /// declared case with a zeroed payload
+    /// (`wiki/spec/language/data_and_literals.md`: "The ordinary zero
+    /// representation of a sum selects the first declared case and a
+    /// recursively zeroed payload."). It is an established value when the
+    /// zero satisfies the type's `requires`; otherwise the type is gated
+    /// and the storage may not be observed before a store establishes it
+    /// (`wiki/spec/language/dependent_values.md`: "If zero satisfies the
+    /// default domain, the value is zero-constructible. Otherwise the type
+    /// is gated: construction or checked qualification must establish the
+    /// domain before observation.").
+    ///
+    /// A scalar local is zero-constructed by the same rule
+    /// (`local-without-initializer`): its storage holds zero, which is an
+    /// established value because every scalar type served here (`i8`..`u64`,
+    /// `bool`) admits zero. A constrained scalar type is refused by the
+    /// reader, so no gated scalar reaches lowering. A scalar slot declared
+    /// this way is a storage home, not an SSA value: it is written by
+    /// `Store` with an empty path and read through its place.
+    ///
+    /// `home` is, for a scalar slot, the text identity of its type as the
+    /// typed trees render it. Terminal Psi declares the primitive type of
+    /// such a home with an interned text identity, as it does a record's
+    /// (`RecordType::identity`); lowering copies it there and nothing
+    /// compares it. A record slot has `None`: its `RecordType` holds its own.
+    Declare {
+        slot: usize,
+        home: Option<String>,
+        source: SourceOrigin,
+    },
+    /// End the nominal wrapper at a complete consuming pattern. The following
+    /// field bindings transfer its components under ordinary ownership rules.
+    Decompose { subject: Expression },
+    /// Capture the existing destination expression as a place, then evaluate
+    /// `value` and store it there. Field and index expressions retain the
+    /// same meaning as in a read or loan; no second destination path exists.
+    /// `wiki/spec/language/state_contracts.md`: "Assignments first capture
+    /// their destination place ... They then evaluate the right-hand side".
+    /// A destination made of a slot and fields has nothing to evaluate.
+    Store {
+        /// The primitive storage identity when this use requires an owned scalar
+        /// slot to occupy one place from its binding through a control-flow join.
+        slot_home: Option<String>,
+        destination: Expression,
+        value: Expression,
+        source: SourceOrigin,
+    },
+    /// Evaluate once for effect. The source marker permits discarding a normal
+    /// result; a checked non-returning evaluation produces no result to discard.
+    Evaluate {
+        expression: Expression,
+        discards_result: bool,
+    },
+    /// `transition subject { S::A { .. } -> x  S::B -> y  _ -> z }` over a
+    /// sum: the subject is observed once and exactly the selected arm runs
+    /// (`wiki/spec/language/patterns.md`: "A dispatch evaluates its subject
+    /// once, tests alternatives in authored order, and executes only the
+    /// selected arm."). Every arm completes the machine, so nothing follows
+    /// the statement. `subject` names storage and is not copied. Each arm is
+    /// a case position and its optional field test. Repeated cases retain
+    /// authored order; `default` takes both unnamed tags and failed field
+    /// tests. A case with no complete alternative or fallback is an error that
+    /// lowering reports where it builds the terminator.
+    Dispatch {
+        subject: Expression,
+        arms: Vec<(CaseSelector, Target, SourceOrigin)>,
+        default: Option<(Target, SourceOrigin)>,
+        source: SourceOrigin,
+    },
+    /// An arm that completes the current invocation.
+    Arm {
+        guard: ArmGuard,
+        target: Target,
+        source: SourceOrigin,
+    },
+}
+
+impl Statement {
+    /// An intentional discard in a synthesized body, with the same custody
+    /// obligations as the source `_ =` marker.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn discard(expression: Expression) -> Self {
+        Self::Evaluate {
+            expression,
+            discards_result: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssemblyGraphBlock {
+    pub label: String,
+    pub requires: Vec<Proposition>,
+    pub statements: Vec<Statement>,
+    pub ensures: Vec<Proposition>,
+    pub exit: AssemblyGraphExit,
+    pub source: SourceOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssemblyGraphExit {
+    Fallthrough,
+    Jump(usize),
+    ZeroFlag {
+        zf_slot: usize,
+        target: usize,
+        when_set: bool,
+    },
+    Return,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArmGuard {
+    Always,
+    When(Expression),
+    /// The checker must prove the condition on all remaining arrivals.
+    Final(Expression),
+}
+
+impl ArmGuard {
+    pub fn condition(&self) -> Option<&Expression> {
+        match self {
+            Self::Always => None,
+            Self::When(condition) | Self::Final(condition) => Some(condition),
+        }
+    }
+
+    pub fn closes_dispatch(&self) -> bool {
+        !matches!(self, Self::When(_))
+    }
+}
+
+/// What an arm completes the machine with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// Return the value established in an assembly register. Target admission
+    /// checks that the selected calling plan returns its scalar in this view.
+    AssemblyReturn(language_core::inline_assembly::AsmRegisterView, Expression),
+    /// A value, or a terminal call whose result completes the machine.
+    Value(Expression),
+    /// Unit completion (`{}` arm).
+    Unit,
+    /// A crash with its cause: a no-successor exit, not a completion.
+    /// `wiki/spec/terminal-psi/calls_and_outcomes.md`: "`Trap` and `Abort`
+    /// are closed causes on distinct no-successor terminators."
+    Crash(CrashCause),
+}
