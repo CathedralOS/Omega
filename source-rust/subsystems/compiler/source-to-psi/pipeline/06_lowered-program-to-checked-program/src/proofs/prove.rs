@@ -1451,11 +1451,10 @@ impl<'a> Prover<'a> {
                     direct.err().unwrap_or("no proof")
                 });
         }
-        if self.assumptions.local.is_empty()
-            && self
-                .facts
-                .iter()
-                .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
+        if self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
             && self.has_scalar_counterexample(goal)
         {
             return direct;
