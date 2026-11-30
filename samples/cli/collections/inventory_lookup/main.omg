@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -11,7 +12,7 @@ use {system}/console.omg;
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |byte_observation|::valid_utf8(@self[..]);
 
 data Item<'view> {
     id: i32;
@@ -26,22 +27,22 @@ data Main<'view> {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("inventory_lookup: searching a struct table for the item named Shield");
     main.items[0].id = 10;
-    main.items[0].name = "Sword";
+    main.items[0].name = @"Sword"[..] as +Utf8;
     main.items[1].id = 20;
-    main.items[1].name = "Shield";
+    main.items[1].name = @"Shield"[..] as +Utf8;
     main.items[2].id = 30;
-    main.items[2].name = "Potion";
+    main.items[2].name = @"Potion"[..] as +Utf8;
 
-    transition main.items[0].name == "Shield" {
+    transition (main.items[0].name as -Utf8) == @"Shield"[..] {
         true -> block found0(main),
         _ -> block check1(main)
     }
 
     machine check1(main: @mutable Main) {
-        transition main.items[1].name == "Shield" { true -> block found1(main), _ -> block check2(main) }
+        transition (main.items[1].name as -Utf8) == @"Shield"[..] { true -> block found1(main), _ -> block check2(main) }
     }
     machine check2(main: @mutable Main) {
-        transition main.items[2].name == "Shield" { true -> block found2(main), _ -> block missing(main) }
+        transition (main.items[2].name as -Utf8) == @"Shield"[..] { true -> block found2(main), _ -> block missing(main) }
     }
 
     machine found0(main: @mutable Main) {
@@ -72,6 +73,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    let pause: [u8; 256];
+    let mutable entry_storage: Main = Main {
+        items: [
+            Item { id: 0, name: @""[..] as +Utf8 },
+            Item { id: 0, name: @""[..] as +Utf8 },
+            Item { id: 0, name: @""[..] as +Utf8 }
+        ],
+        pause: pause
+    };
     block main(@mutable entry_storage);
 }
