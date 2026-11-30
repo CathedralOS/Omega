@@ -325,7 +325,7 @@ fn rank_formal(signature: &Signature) -> Option<usize> {
         return None;
     };
     (ranking.range.is_none()
-        && ranking.fixed_bound.is_none()
+        && ranking.fixed_bounds.is_empty()
         && matches!(
             signature.parameters.get(position),
             Some(ValueType::Scalar(

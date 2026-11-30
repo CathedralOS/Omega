@@ -22,9 +22,10 @@ impl TerminalNaturalCycle {
         let values = self.observations.span(values)?;
         (!signature.is_empty()
             && values.len() == signature.len()
-            && values.iter().zip(signature).all(|(value, expected)| {
-                !value.integer_type.is_address() && value.integer_type == expected.integer_type
-            }))
+            && values
+                .iter()
+                .zip(signature)
+                .all(|(value, expected)| value.integer_type == expected.integer_type))
         .then_some(values)
     }
 

@@ -1653,7 +1653,7 @@ impl Program<'_> {
     /// A field's type as a value of `record` at `regions` sees it: the
     /// row's declared type with the declaration's own lifetimes replaced by
     /// the value's (`regions::field_regions`).
-    fn field_type(
+    pub(super) fn field_type(
         &mut self,
         id: MachineId,
         record: Opened,

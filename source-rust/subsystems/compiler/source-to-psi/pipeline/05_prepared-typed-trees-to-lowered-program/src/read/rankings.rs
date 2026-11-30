@@ -6,108 +6,53 @@ use crate::read::refuse_at;
 use super::{Program, Slot};
 use crate::Unserved;
 use crate::body::{Expression, ExpressionKind, Policy, RankRange, Ranking, Strict, ValueType};
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::machine::Machine;
+use crate::source_state::measure::MeasureDefinition;
+use crate::source_state::types::TypeReferenceNode;
 use semantic_vocabulary::RankingViewId;
-use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerWidth, MachineId, ScalarType};
 use source_declarations::RankingViewSelection;
 use terminal_check_tables::Checked;
 
+enum ResolvedView<'a> {
+    Builtin { view: RankingViewId, default: bool },
+    Measure(&'a MeasureDefinition),
+    BoundedRange,
+}
+
 impl Program<'_> {
-    fn ranking_view(&self, id: MachineId, machine: &Machine) -> Checked<(RankingViewId, bool)> {
+    fn resolve_selected_view(
+        &self,
+        id: MachineId,
+        machine: &Machine,
+        selection: RankingViewSelection,
+        check_witness_tag: bool,
+    ) -> Checked<ResolvedView<'_>> {
         let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
-        let custody = self
-            .typed
-            .ranking_expression_custody_for(machine.symbol)
-            .ok_or_else(|| unsupported("ranking view has no resolved selection"))?;
-        let selected = match custody.view {
+        let selected = match selection {
             RankingViewSelection::Builtin(RankingViewId::SLICE_LENGTH) => {
                 (RankingViewId::SLICE_LENGTH, false)
             }
             RankingViewSelection::CanonicalDefault(view) => (view, true),
             RankingViewSelection::Declaration(symbol) => {
-                use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
-                let declaration = self.required_machine(id, symbol, "selected ranking view")?;
-                if self
+                if let Some(measure) = self
                     .typed
-                    .symbols
-                    .sealed_declaration(symbol, declaration.name.as_str())
-                    != Some(SealedIntrinsic::CompilerPrimitive(
-                        CompilerPrimitive::NaturalRanking,
-                    ))
+                    .measures()
+                    .iter()
+                    .find(|measure| measure.symbol == symbol)
                 {
-                    return Err(unsupported(
-                        "selected ranking view is not an admitted compiler ranking declaration",
-                    ));
+                    if self.typed.symbols.symbol_package_identity(symbol)
+                        != self.typed.symbols.symbol_package_identity(machine.symbol)
+                    {
+                        return Err(unsupported(
+                            "declared measure is package-private and cannot be named from another package",
+                        ));
+                    }
+                    return Ok(ResolvedView::Measure(measure));
                 }
-                let catalog = RankingViewId::canonical(declaration.name.as_str())
-                    .and_then(RankingViewId::catalog_declaration)
-                    .ok_or_else(|| {
-                        unsupported("selected ranking declaration has no catalog row")
-                    })?;
-                if declaration.supply_mode
-                    != source_declarations::MachineSupplyMode::CompilerProvided
-                    || declaration.body_is_present
-                    || !declaration.type_parameters.is_empty()
-                    || !declaration.lifetime_parameters.is_empty()
-                    || !declaration.satisfies.is_empty()
-                    || !declaration.contracts.is_empty()
-                    || declaration.spelling.is_some()
-                    || declaration.target.is_some()
-                    || declaration.target_family_interface
-                    || declaration.suspends
-                    || declaration.blocks
-                    || !declaration.invokes.is_empty()
-                    || declaration.service_reach_row
-                        != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
-                    || declaration
-                        .termination_plan
-                        .implementation_witness
-                        .is_some()
-                    || declaration.termination_plan.interface
-                        != source_declarations::TerminationInterface::Published(
-                            source_declarations::TerminationGuarantee::NoGuarantee,
-                        )
-                {
-                    return Err(unsupported(
-                        "selected ranking declaration differs from its closed catalog header",
-                    ));
-                }
-                let Some([entry]) = self.typed.machine_states(declaration).as_array() else {
-                    return Err(unsupported(
-                        "selected ranking declaration needs exactly one entry",
-                    ));
-                };
-                let parameters = self.typed.state_parameters(entry);
-                if parameters.len() != catalog.subject_count {
-                    return Err(unsupported(match catalog.subject_count {
-                        1 => "selected ranking declaration needs exactly one subject",
-                        _ => "selected ranking declaration has another subject count",
-                    }));
-                }
-                let plain_u64 = |reference| {
-                    self.typed
-                        .type_reference_table
-                        .contains_type_reference(reference)
-                        && matches!(
-                            self.typed.type_reference_table.type_reference(reference),
-                            crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
-                                if self.typed.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::U64)
-                        )
-                };
-                if parameters.iter().any(|parameter| {
-                    parameter.is_const
-                        || parameter.is_mutable
-                        || parameter.relevance != language_core::BindingRelevance::Relevant
-                        || !plain_u64(parameter.type_reference)
-                }) || !plain_u64(entry.return_type)
-                    || !entry.contracts.is_empty()
-                    || !entry.statement_nodes.is_empty()
-                {
-                    return Err(unsupported(
-                        "selected ranking declaration must have its exact plain u64 to u64 header",
-                    ));
-                }
-                (catalog.view, false)
+                let view = self.validate_catalog_ranking_machine(id, symbol)?;
+                (view, false)
             }
             RankingViewSelection::Unresolved | RankingViewSelection::Builtin(_) => {
                 return Err(unsupported(
@@ -115,15 +60,108 @@ impl Program<'_> {
                 ));
             }
         };
-        if machine
-            .termination_plan
-            .implementation_witness
-            .as_ref()
-            .is_none_or(|witness| witness.ranking_view != selected.0)
+        if check_witness_tag
+            && machine
+                .termination_plan
+                .implementation_witness
+                .as_ref()
+                .is_none_or(|witness| witness.ranking_view != selected.0)
         {
             return Err(unsupported("ranking tag differs from its selected view"));
         }
-        Ok(selected)
+        Ok(ResolvedView::Builtin {
+            view: selected.0,
+            default: selected.1,
+        })
+    }
+
+    fn validate_catalog_ranking_machine(
+        &self,
+        id: MachineId,
+        symbol: symbols::SymbolHandle,
+    ) -> Checked<RankingViewId> {
+        use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        let declaration = self.required_machine(id, symbol, "selected ranking view")?;
+        if self
+            .typed
+            .symbols
+            .sealed_declaration(symbol, declaration.name.as_str())
+            != Some(SealedIntrinsic::CompilerPrimitive(
+                CompilerPrimitive::NaturalRanking,
+            ))
+        {
+            return Err(unsupported(
+                "selected ranking view is not an admitted compiler ranking declaration",
+            ));
+        }
+        let catalog = RankingViewId::canonical(declaration.name.as_str())
+            .and_then(RankingViewId::catalog_declaration)
+            .ok_or_else(|| unsupported("selected ranking declaration has no catalog row"))?;
+        if declaration.supply_mode != source_declarations::MachineSupplyMode::CompilerProvided
+            || declaration.body_is_present
+            || !declaration.type_parameters.is_empty()
+            || !declaration.lifetime_parameters.is_empty()
+            || !declaration.satisfies.is_empty()
+            || !declaration.contracts.is_empty()
+            || declaration.spelling.is_some()
+            || declaration.target.is_some()
+            || declaration.target_family_interface
+            || declaration.suspends
+            || declaration.blocks
+            || !declaration.invokes.is_empty()
+            || declaration.service_reach_row
+                != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
+            || declaration
+                .termination_plan
+                .implementation_witness
+                .is_some()
+            || declaration.termination_plan.interface
+                != source_declarations::TerminationInterface::Published(
+                    source_declarations::TerminationGuarantee::NoGuarantee,
+                )
+        {
+            return Err(unsupported(
+                "selected ranking declaration differs from its closed catalog header",
+            ));
+        }
+        let Some([entry]) = self.typed.machine_states(declaration).as_array() else {
+            return Err(unsupported(
+                "selected ranking declaration needs exactly one entry",
+            ));
+        };
+        let parameters = self.typed.state_parameters(entry);
+        if parameters.len() != catalog.subject_count {
+            return Err(unsupported(match catalog.subject_count {
+                1 => "selected ranking declaration needs exactly one subject",
+                _ => "selected ranking declaration has another subject count",
+            }));
+        }
+        let plain_u64 = |reference| {
+            self.typed
+                .type_reference_table
+                .contains_type_reference(reference)
+                && matches!(
+                    self.typed.type_reference_table.type_reference(reference),
+                    TypeReferenceNode::Named { symbol, .. }
+                        if self.typed.symbols.builtin_type_atom(*symbol)
+                            == Some(symbols::BuiltinTypeAtom::U64)
+                )
+        };
+        if parameters.iter().any(|parameter| {
+            parameter.is_const
+                || parameter.is_mutable
+                || parameter.relevance != language_core::BindingRelevance::Relevant
+                || !plain_u64(parameter.type_reference)
+        }) || !plain_u64(entry.return_type)
+            || !entry.contracts.is_empty()
+            || !entry.statement_nodes.is_empty()
+        {
+            return Err(unsupported(
+                "selected ranking declaration must have its exact plain u64 to u64 header",
+            ));
+        }
+        Ok(catalog.view)
     }
 
     /// Read the selected view over the body's actual formal bindings. Keep
@@ -161,88 +199,96 @@ impl Program<'_> {
             }
             return Ok(Some(Ranking::without_range(vec![value])));
         }
-        let (view, default) = self.ranking_view(id, machine)?;
-        let view_arguments = self
+        let custody = self
             .typed
             .ranking_expression_custody_for(machine.symbol)
-            .map_or(&[][..], |custody| custody.view_arguments.as_slice());
+            .ok_or_else(|| unsupported("ranking view has no resolved selection"))?;
+        let custody_view = custody.view;
+        let view_arguments = custody.view_arguments.clone();
+        let rank_range_handle = custody.rank_range;
         if view_arguments.len() != witness.view_arguments.len() {
             return Err(unsupported(
                 "ranking view arguments have no resolved expressions",
             ));
         }
-        if view != RankingViewId::NAT_INCREASING_TO && !view_arguments.is_empty() {
-            return Err(unsupported("ranking view arguments"));
-        }
-        let mut fixed_bound = None;
         let subjects =
             crate::source_state::ranking::resolve_machine_witness_subjects(self.typed, machine)
                 .filter(|subjects| !subjects.is_empty())
                 .ok_or_else(|| unsupported("ranking subjects have no resolved expressions"))?;
-        let rank = match (view, subjects.as_slice()) {
-            (RankingViewId::NAT_BOUNDED_DISTANCE, [lower, upper]) => {
-                let (cursor, limit) = self.distance_operands(id, slots, *lower, *upper, default)?;
-                distance(cursor, limit)
-            }
-            (RankingViewId::NAT_INCREASING_TO, [cursor]) => {
-                let [limit] = view_arguments else {
-                    return Err(unsupported("IncreasingTo requires one fixed bound"));
-                };
-                let (cursor, limit) =
-                    self.distance_operands(id, slots, *cursor, *limit, default)?;
-                fixed_bound = Some(Box::new(limit.clone()));
-                distance(cursor, limit)
-            }
-            (RankingViewId::NAT_DESCENDING, [subject]) => {
-                let value = self.expression(id, slots, *subject, None)?;
-                natural_subject(id, &value, default)?;
-                value
-            }
-            (RankingViewId::SLICE_LENGTH, [subject]) => {
-                let value = self.expression(id, slots, *subject, None)?;
-                let source = value.source;
-                self.measured_collection(
+
+        let resolved = if custody_view == RankingViewSelection::Unresolved
+            && witness.view_path.is_empty()
+            && witness.rank_range.is_some()
+        {
+            ResolvedView::BoundedRange
+        } else {
+            self.resolve_selected_view(id, machine, custody_view, true)?
+        };
+
+        let mut fixed_bounds = Vec::new();
+        let measures = match resolved {
+            ResolvedView::Builtin { view, default } => {
+                if view != RankingViewId::NAT_INCREASING_TO && !view_arguments.is_empty() {
+                    return Err(unsupported("ranking view arguments"));
+                }
+                let rank = self.apply_builtin_view(
                     id,
-                    value,
-                    crate::source_state::expression::CollectionMeasure::Length,
-                    source,
+                    slots,
+                    view,
+                    default,
+                    &subjects,
+                    &view_arguments,
+                    &mut fixed_bounds,
+                )?;
+                vec![rank]
+            }
+            ResolvedView::Measure(measure) => {
+                if !view_arguments.is_empty() {
+                    return Err(unsupported("ranking view arguments"));
+                }
+                let measure = measure.clone();
+                self.apply_declared_measure(
+                    id,
+                    machine,
+                    slots,
+                    &measure,
+                    &subjects,
+                    &mut fixed_bounds,
                 )?
             }
-            (RankingViewId::NAT_BOUNDED_DISTANCE, _) => {
-                return Err(unsupported(
-                    "bounded distance requires exactly two subjects",
-                ));
-            }
-            (
-                RankingViewId::NAT_DESCENDING
-                | RankingViewId::NAT_INCREASING_TO
-                | RankingViewId::SLICE_LENGTH,
-                _,
-            ) => {
-                return Err(unsupported(
-                    "selected ranking view requires exactly one subject",
-                ));
-            }
-            _ => {
-                return Err(unsupported(
-                    "ranking view has no normalized integer relation",
-                ));
+            ResolvedView::BoundedRange => {
+                if !view_arguments.is_empty() {
+                    return Err(unsupported("ranking view arguments"));
+                }
+                let [subject] = subjects.as_slice() else {
+                    return Err(unsupported(
+                        "a bounded rank range requires exactly one subject",
+                    ));
+                };
+                let value = self.expression(id, slots, *subject, None)?;
+                vec![value]
             }
         };
-        if !matches!(rank.result, Some(ValueType::Scalar(ScalarType::Integer(integer), _))
-            if !integer.is_address() && integer.bits().is_some())
-        {
-            return Err(unsupported("ranking needs a closed finite integer carrier"));
+
+        if measures.is_empty() {
+            return Err(unsupported("ranking has no normalized integer measure"));
+        }
+        for rank in &measures {
+            if !matches!(
+                rank.result,
+                Some(ValueType::Scalar(ScalarType::Integer(integer), _))
+                    if is_supported_rank_integer(integer)
+            ) {
+                return Err(unsupported("ranking needs a finite integer carrier"));
+            }
         }
         let range = if witness.rank_range.is_some() {
-            let range = self
-                .typed
-                .ranking_expression_custody_for(machine.symbol)
-                .and_then(|selected| selected.rank_range)
+            let [rank] = measures.as_slice() else {
+                return Err(unsupported("a scalar rank range needs exactly one measure"));
+            };
+            let range = rank_range_handle
                 .ok_or_else(|| unsupported("rank range has no resolved endpoints"))?;
-            let crate::source_state::expression::ExpressionNode::Range(range) =
-                *self.node(id, range)?
-            else {
+            let ExpressionNode::Range(range) = *self.node(id, range)? else {
                 return Err(unsupported("ranking range must be a resolved interval"));
             };
             if !range.start.is_valid() || !range.end.is_valid() {
@@ -271,21 +317,385 @@ impl Program<'_> {
             None
         };
         Ok(Some(Ranking {
-            measures: vec![rank],
-            fixed_bound,
+            measures,
+            fixed_bounds,
             range,
         }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_builtin_view(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        view: RankingViewId,
+        default: bool,
+        subjects: &[ExpressionHandle],
+        view_arguments: &[ExpressionHandle],
+        fixed_bounds: &mut Vec<Expression>,
+    ) -> Checked<Expression> {
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        match (view, subjects) {
+            (RankingViewId::NAT_BOUNDED_DISTANCE, [lower, upper]) => {
+                let (cursor, limit) = self.distance_operands(id, slots, *lower, *upper, default)?;
+                Ok(distance(cursor, limit))
+            }
+            (RankingViewId::NAT_INCREASING_TO, [cursor]) => {
+                let [limit] = view_arguments else {
+                    return Err(unsupported("IncreasingTo requires one fixed bound"));
+                };
+                let (cursor, limit) =
+                    self.distance_operands(id, slots, *cursor, *limit, default)?;
+                fixed_bounds.push(limit.clone());
+                Ok(distance(cursor, limit))
+            }
+            (RankingViewId::NAT_DESCENDING, [subject]) => {
+                let value = self.expression(id, slots, *subject, None)?;
+                natural_subject(id, &value, default)?;
+                Ok(value)
+            }
+            (RankingViewId::SLICE_LENGTH, [subject]) => {
+                let value = self.expression(id, slots, *subject, None)?;
+                let source = value.source;
+                self.measured_collection(
+                    id,
+                    value,
+                    crate::source_state::expression::CollectionMeasure::Length,
+                    source,
+                )
+            }
+            (RankingViewId::NAT_BOUNDED_DISTANCE, _) => Err(unsupported(
+                "bounded distance requires exactly two subjects",
+            )),
+            (
+                RankingViewId::NAT_DESCENDING
+                | RankingViewId::NAT_INCREASING_TO
+                | RankingViewId::SLICE_LENGTH,
+                _,
+            ) => Err(unsupported(
+                "selected ranking view requires exactly one subject",
+            )),
+            _ => Err(unsupported(
+                "ranking view has no normalized integer relation",
+            )),
+        }
+    }
+
+    fn apply_declared_measure(
+        &mut self,
+        id: MachineId,
+        machine: &Machine,
+        slots: &[Slot],
+        measure: &MeasureDefinition,
+        subjects: &[ExpressionHandle],
+        fixed_bounds: &mut Vec<Expression>,
+    ) -> Checked<Vec<Expression>> {
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        let body_handles = self
+            .typed
+            .expression_table
+            .expression_handles(measure.body)
+            .to_vec();
+        if body_handles.is_empty() {
+            return Err(unsupported("declared measure has an empty body"));
+        }
+        if !measure.lexicographic {
+            let [subject_handle] = subjects else {
+                return Err(unsupported(
+                    "declared scalar measure requires exactly one subject",
+                ));
+            };
+            let [body_handle] = body_handles.as_slice() else {
+                return Err(unsupported(
+                    "declared scalar measure must contain exactly one expression",
+                ));
+            };
+            let Some(parameter) = &measure.parameter else {
+                return Err(unsupported(
+                    "declared scalar measure has no subject parameter",
+                ));
+            };
+            let subject = self.expression(id, slots, *subject_handle, None)?;
+            let (param_value_type, param_borrowed) = match self
+                .typed
+                .type_reference_table
+                .type_reference(parameter.type_reference)
+            {
+                TypeReferenceNode::Reference {
+                    referee, access, ..
+                } => (self.value_type(id, *referee)?, Some(*access)),
+                _ => (self.value_type(id, parameter.type_reference)?, None),
+            };
+            if !same_measure_type(subject.result, Some(param_value_type)) {
+                return Err(unsupported(
+                    "declared measure subject does not match its parameter type",
+                ));
+            }
+            let return_type = self.value_type(id, measure.return_type)?;
+            let param_slot = Slot {
+                symbol: parameter.symbol,
+                value_type: subject.result.unwrap_or(param_value_type),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: param_borrowed,
+                borrowed_regions: subject
+                    .result
+                    .map_or(crate::body::Regions::NONE, ValueType::regions),
+            };
+            let body = self.expression(id, &[param_slot], *body_handle, Some(return_type))?;
+            if body.result.and_then(ValueType::scalar) != return_type.scalar() {
+                return Err(unsupported(
+                    "declared measure body does not match its declared result type",
+                ));
+            }
+            let substituted = substitute_measure_slot(&body, &subject)
+                .ok_or_else(|| unsupported("declared measure reads outside its subject"))?;
+            return Ok(vec![substituted]);
+        }
+
+        // Lexicographic measure: either record-owner fields on one record
+        // subject (`measure Owner::Name lexicographic { f1, f2 }`), or a
+        // component-per-subject tuple (`measure Pair lexicographic { V1, V2 }`).
+        if subjects.len() == 1 {
+            let subject = self.expression(id, slots, subjects[0], None)?;
+            if let Some(ValueType::Record(record, _, _)) = subject.result
+                && let Some(measures) = self.project_lexicographic_record_fields(
+                    id,
+                    measure,
+                    &subject,
+                    record,
+                    &body_handles,
+                )?
+            {
+                return Ok(measures);
+            }
+        }
+        if subjects.len() != body_handles.len() {
+            return Err(unsupported(
+                "lexicographic measure subject count does not match its components",
+            ));
+        }
+        let mut measures = Vec::with_capacity(subjects.len());
+        for (&subject_handle, &component_handle) in subjects.iter().zip(&body_handles) {
+            let component_selection =
+                self.lexicographic_component_selection(id, component_handle)?;
+            match self.resolve_selected_view(id, machine, component_selection, false)? {
+                ResolvedView::Builtin { view, default } => {
+                    let rank = self.apply_builtin_view(
+                        id,
+                        slots,
+                        view,
+                        default,
+                        &[subject_handle],
+                        &[],
+                        fixed_bounds,
+                    )?;
+                    measures.push(rank);
+                }
+                ResolvedView::Measure(nested) => {
+                    if nested.symbol == measure.symbol {
+                        return Err(unsupported("lexicographic measure cannot refer to itself"));
+                    }
+                    let nested = nested.clone();
+                    let nested_measures = self.apply_declared_measure(
+                        id,
+                        machine,
+                        slots,
+                        &nested,
+                        &[subject_handle],
+                        fixed_bounds,
+                    )?;
+                    measures.extend(nested_measures);
+                }
+                ResolvedView::BoundedRange => {
+                    return Err(unsupported(
+                        "lexicographic measure component has no admitted view",
+                    ));
+                }
+            }
+        }
+        Ok(measures)
+    }
+
+    fn project_lexicographic_record_fields(
+        &mut self,
+        id: MachineId,
+        measure: &MeasureDefinition,
+        subject: &Expression,
+        record: semantic_vocabulary::StructuralTypeId,
+        components: &[ExpressionHandle],
+    ) -> Checked<Option<Vec<Expression>>> {
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        let name_members: Vec<_> = self
+            .typed
+            .measure_path_members(measure.name)
+            .iter()
+            .map(|member| member.as_str().to_owned())
+            .collect();
+        let owner_decl = self.record_source(id, record)?.declaration;
+        let Some(owner_data) = self.typed.data_definition_by_symbol(owner_decl) else {
+            return Ok(None);
+        };
+        if name_members.len() >= 2 {
+            let expected_owner = name_members[..name_members.len() - 1].join("::");
+            if owner_data.name.as_str() != expected_owner {
+                return Err(unsupported(
+                    "lexicographic measure subject does not match its declared owner data",
+                ));
+            }
+        } else if components.len() == 1
+            && matches!(
+                self.node(id, components[0])?,
+                ExpressionNode::Name(path) if path.symbol.is_valid()
+                    && matches!(
+                        self.typed.symbols.get(path.symbol).kind,
+                        symbols::SymbolKind::Machine | symbols::SymbolKind::Measure
+                    )
+            )
+        {
+            return Ok(None);
+        }
+        let mut projected = Vec::with_capacity(components.len());
+        for &component in components {
+            let field_expr = self.project_measure_field_path(id, subject, component)?;
+            let normalized = if matches!(field_expr.result, Some(ValueType::Record(field_record, ..))
+                if self.data_type(id, field_record)?.shape.length_operation().is_some())
+            {
+                let source = field_expr.source;
+                self.measured_collection(
+                    id,
+                    field_expr,
+                    crate::source_state::expression::CollectionMeasure::Length,
+                    source,
+                )?
+            } else {
+                field_expr
+            };
+            projected.push(normalized);
+        }
+        Ok(Some(projected))
+    }
+
+    fn project_measure_field_path(
+        &mut self,
+        id: MachineId,
+        subject: &Expression,
+        component: ExpressionHandle,
+    ) -> Checked<Expression> {
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        let mut field_names = Vec::new();
+        let mut current = component;
+        loop {
+            match self.node(id, current)? {
+                ExpressionNode::Name(path) => {
+                    let members = self.typed.expression_table.name_path_members(path.members);
+                    let [member] = members else {
+                        return Err(unsupported(
+                            "lexicographic measure component must name a field of its owner",
+                        ));
+                    };
+                    field_names.push(member.as_str().to_owned());
+                    break;
+                }
+                ExpressionNode::Member(member) => {
+                    field_names.push(member.member.as_str().to_owned());
+                    current = member.receiver;
+                }
+                _ => {
+                    return Err(unsupported(
+                        "lexicographic measure component must name a field of its owner",
+                    ));
+                }
+            }
+        }
+        field_names.reverse();
+        let mut expr = subject.clone();
+        for field_name in field_names {
+            let Some(ValueType::Record(record, _, regions)) = expr.result else {
+                return Err(unsupported(
+                    "lexicographic measure field projection requires a record subject",
+                ));
+            };
+            let declaration = self.record_source(id, record)?.declaration;
+            let data = self
+                .typed
+                .data_definition_by_symbol(declaration)
+                .ok_or_else(|| {
+                    unsupported("lexicographic measure owner has no data declaration")
+                })?;
+            let field_symbol = self
+                .typed
+                .data_members(data)
+                .iter()
+                .find_map(|member| {
+                    let field = member.as_field()?;
+                    (field.name.as_str() == field_name).then_some(field.symbol)
+                })
+                .ok_or_else(|| {
+                    unsupported("lexicographic measure component names no field of its owner")
+                })?;
+            let opened = super::authority::Opened::constructing(record);
+            let super::places::Member::Field(field_index) =
+                self.member_of(id, opened, field_symbol)?
+            else {
+                return Err(unsupported(
+                    "lexicographic measure component must name a record field",
+                ));
+            };
+            let field_ty = self.field_type(id, opened, regions, field_index)?;
+            let source = expr.source;
+            expr = Expression {
+                call_context: None,
+                result: Some(field_ty),
+                kind: ExpressionKind::Field {
+                    base: Box::new(expr),
+                    field: field_index,
+                },
+                source,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn lexicographic_component_selection(
+        &self,
+        id: MachineId,
+        component: ExpressionHandle,
+    ) -> Checked<RankingViewSelection> {
+        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
+        let ExpressionNode::Name(path) = self.node(id, component)? else {
+            return Err(unsupported(
+                "lexicographic measure component must name an admitted ranking view",
+            ));
+        };
+        if path.symbol.is_valid() {
+            return Ok(RankingViewSelection::Declaration(path.symbol));
+        }
+        let spelling = self
+            .typed
+            .expression_table
+            .name_path_members(path.members)
+            .iter()
+            .map(|member| member.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        if spelling == "Slice::Length" {
+            return Ok(RankingViewSelection::Builtin(RankingViewId::SLICE_LENGTH));
+        }
+        Err(unsupported(
+            "lexicographic measure component has no admitted resolved selection",
+        ))
     }
 
     fn distance_operands(
         &mut self,
         id: MachineId,
         slots: &[Slot],
-        lower: crate::source_state::expression::ExpressionHandle,
-        upper: crate::source_state::expression::ExpressionHandle,
+        lower: ExpressionHandle,
+        upper: ExpressionHandle,
         default: bool,
     ) -> Checked<(Expression, Expression)> {
-        use crate::source_state::expression::ExpressionNode;
         let anonymous = |node: &ExpressionNode| matches!(node, ExpressionNode::Integer(literal) if literal.landing().is_none());
         let lower_anonymous = anonymous(self.node(id, lower)?);
         let upper_anonymous = anonymous(self.node(id, upper)?);
@@ -312,6 +722,60 @@ impl Program<'_> {
         }
         Ok((lower, upper))
     }
+}
+
+fn is_supported_rank_integer(integer: IntegerType) -> bool {
+    match integer.width() {
+        Some(IntegerWidth::Bits(bits)) => bits > 0,
+        Some(IntegerWidth::Parameter(_)) => true,
+        None => false,
+    }
+}
+
+fn same_measure_type(left: Option<ValueType>, right: Option<ValueType>) -> bool {
+    match (left, right) {
+        (
+            Some(ValueType::Record(left_id, left_qual, _)),
+            Some(ValueType::Record(right_id, right_qual, _)),
+        ) => left_id == right_id && left_qual == right_qual,
+        (left, right) => left == right,
+    }
+}
+
+fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Option<Expression> {
+    let mut out = expression.clone();
+    out.kind = match &expression.kind {
+        ExpressionKind::Slot(0) => return Some(subject.clone()),
+        ExpressionKind::Slot(_) => return None,
+        ExpressionKind::Integer(value) => ExpressionKind::Integer(*value),
+        ExpressionKind::Field { base, field } => ExpressionKind::Field {
+            base: Box::new(substitute_measure_slot(base, subject)?),
+            field: *field,
+        },
+        ExpressionKind::CollectionMeasure { base, measure } => ExpressionKind::CollectionMeasure {
+            base: Box::new(substitute_measure_slot(base, subject)?),
+            measure: *measure,
+        },
+        ExpressionKind::Strict {
+            operation,
+            policy,
+            left,
+            right,
+        } => ExpressionKind::Strict {
+            operation: *operation,
+            policy: *policy,
+            left: Box::new(substitute_measure_slot(left, subject)?),
+            right: Box::new(substitute_measure_slot(right, subject)?),
+        },
+        ExpressionKind::Requalify(inner) => {
+            ExpressionKind::Requalify(Box::new(substitute_measure_slot(inner, subject)?))
+        }
+        ExpressionKind::Cast(inner) => {
+            ExpressionKind::Cast(Box::new(substitute_measure_slot(inner, subject)?))
+        }
+        _ => return None,
+    };
+    Some(out)
 }
 
 // Both operands have the same unsigned carrier. The distance is zero past the limit.
@@ -341,7 +805,7 @@ fn natural_subject(id: MachineId, value: &Expression, default: bool) -> Checked<
             "natural ranking needs an unsigned integer subject",
         ));
     };
-    if integer.sign() != IntegerSign::Unsigned {
+    if integer.sign() != IntegerSign::Unsigned || !is_supported_rank_integer(integer) {
         return Err(unsupported(
             "natural ranking needs an unsigned integer subject",
         ));
@@ -349,7 +813,11 @@ fn natural_subject(id: MachineId, value: &Expression, default: bool) -> Checked<
     let catalog = catalog_natural_carrier();
     // Restricting the u64 order and clamped difference to a smaller unsigned
     // carrier preserves both denotations and avoids executing widening casts.
-    if !default && integer != catalog && !integer.can_widen_to(catalog) {
+    if !default
+        && (integer.is_address()
+            || integer.bits().is_none()
+            || (integer != catalog && !integer.can_widen_to(catalog)))
+    {
         return Err(unsupported(
             "selected natural ranking subject cannot embed exactly in its u64 input",
         ));

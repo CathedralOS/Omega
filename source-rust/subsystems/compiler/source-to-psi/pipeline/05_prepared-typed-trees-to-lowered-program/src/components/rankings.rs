@@ -111,7 +111,7 @@ pub(super) fn carry(
     Ok(())
 }
 
-/// A helper inherits both the measure and any bound its recursive transfers
+/// A helper inherits both the measure and any bounds its recursive transfers
 /// must preserve. The declared range belongs to the original invocation.
 fn carry_ranking(
     ranking: &Ranking,
@@ -122,10 +122,13 @@ fn carry_ranking(
         .iter()
         .map(&mut translate)
         .collect::<Option<Vec<_>>>()?;
+    let fixed_bounds = ranking
+        .fixed_bounds
+        .iter()
+        .map(&mut translate)
+        .collect::<Option<Vec<_>>>()?;
     let mut carried = Ranking::without_range(measures);
-    if let Some(bound) = &ranking.fixed_bound {
-        carried.fixed_bound = Some(Box::new(translate(bound)?));
-    }
+    carried.fixed_bounds = fixed_bounds;
     Some(carried)
 }
 
@@ -198,42 +201,73 @@ fn substitute(
         }
         ExpressionKind::Integer(value) => ExpressionKind::Integer(*value),
         ExpressionKind::Strict {
-            operation: Strict::Subtract,
+            operation: operation @ (Strict::Add | Strict::Subtract | Strict::Multiply),
             policy,
             left,
             right,
         } => ExpressionKind::Strict {
-            operation: Strict::Subtract,
+            operation: *operation,
             policy: *policy,
             left: Box::new(substitute(left, owner, caller, actuals)?),
             right: Box::new(substitute(right, owner, caller, actuals)?),
         },
+        ExpressionKind::Requalify(inner) => {
+            ExpressionKind::Requalify(Box::new(substitute(inner, owner, caller, actuals)?))
+        }
+        ExpressionKind::Cast(inner) => {
+            ExpressionKind::Cast(Box::new(substitute(inner, owner, caller, actuals)?))
+        }
+        ExpressionKind::Field { base, field } => ExpressionKind::Field {
+            base: Box::new(substitute_place(base, owner, caller, actuals)?),
+            field: *field,
+        },
         ExpressionKind::CollectionMeasure {
             base,
             measure: crate::source_state::expression::CollectionMeasure::Length,
-        } => {
-            let ExpressionKind::Slot(slot) = base.kind else {
-                return None;
+        } => ExpressionKind::CollectionMeasure {
+            base: Box::new(substitute_place(base, owner, caller, actuals)?),
+            measure: crate::source_state::expression::CollectionMeasure::Length,
+        },
+        _ => return None,
+    };
+    Some(result)
+}
+
+fn substitute_place(
+    place: &Expression,
+    owner: &Signature,
+    caller: &Signature,
+    actuals: impl Fn(usize) -> Option<Expression> + Copy,
+) -> Option<Expression> {
+    match &place.kind {
+        ExpressionKind::Slot(slot) => {
+            let actual = actuals(*slot)?;
+            let actual = match &actual.kind {
+                ExpressionKind::Borrow { place: inner, .. } => inner.as_ref().clone(),
+                _ => actual,
             };
-            let actual = actuals(slot)?;
             let ExpressionKind::Slot(input) = actual.kind else {
                 return None;
             };
-            if !same_shape(owner.parameters.get(slot).copied(), base.result)
-                || !same_rank_input(owner, slot, caller, input)
+            if !same_shape(owner.parameters.get(*slot).copied(), place.result)
+                || !same_rank_input(owner, *slot, caller, input)
                 || caller.parameters.get(input).copied() != actual.result
                 || !matches!(actual.result, Some(ValueType::Record(..)))
             {
                 return None;
             }
-            ExpressionKind::CollectionMeasure {
-                base: Box::new(actual),
-                measure: crate::source_state::expression::CollectionMeasure::Length,
-            }
+            Some(actual)
         }
-        _ => return None,
-    };
-    Some(result)
+        ExpressionKind::Field { base, field } => {
+            let mut result = place.clone();
+            result.kind = ExpressionKind::Field {
+                base: Box::new(substitute_place(base, owner, caller, actuals)?),
+                field: *field,
+            };
+            Some(result)
+        }
+        _ => None,
+    }
 }
 
 /// A whole slice passed to a helper retains its element count. An applied
@@ -271,11 +305,13 @@ fn same_shape(left: Option<ValueType>, right: Option<ValueType>) -> bool {
 
 /// A copied rank may observe only the caller's formal values, using the same
 /// finite expression forms that ranking lowering checks. A local, call, or
-/// field read cannot become an invocation-entry observation by substitution.
+/// computed temporary cannot become an invocation-entry observation by substitution.
 fn integer_input(value: &Expression, caller: &Signature) -> bool {
-    if !matches!(value.result, Some(ValueType::Scalar(ScalarType::Integer(integer), _))
-        if !integer.is_address() && integer.bits().is_some())
-    {
+    if !matches!(
+        value.result,
+        Some(ValueType::Scalar(ScalarType::Integer(integer), _))
+            if integer.width().is_some_and(|width| !matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
+    ) {
         return false;
     }
     match &value.kind {
@@ -285,11 +321,24 @@ fn integer_input(value: &Expression, caller: &Signature) -> bool {
         }
         ExpressionKind::Integer(_) => true,
         ExpressionKind::Strict {
-            operation: Strict::Subtract,
+            operation: Strict::Add | Strict::Subtract | Strict::Multiply,
             left,
             right,
             ..
         } => integer_input(left, caller) && integer_input(right, caller),
+        ExpressionKind::Requalify(inner) => integer_input(inner, caller),
+        ExpressionKind::Field { base, .. } => formal_place(base, caller),
+        _ => false,
+    }
+}
+
+fn formal_place(place: &Expression, caller: &Signature) -> bool {
+    match &place.kind {
+        ExpressionKind::Slot(slot) => {
+            same_shape(caller.parameters.get(*slot).copied(), place.result)
+                && matches!(place.result, Some(ValueType::Record(..)))
+        }
+        ExpressionKind::Field { base, .. } => formal_place(base, caller),
         _ => false,
     }
 }

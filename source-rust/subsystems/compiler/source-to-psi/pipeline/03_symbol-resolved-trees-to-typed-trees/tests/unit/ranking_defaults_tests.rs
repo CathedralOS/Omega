@@ -32,11 +32,19 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
     let program = resolve_and_type(
         r#"
         data Counter { length: i32; }
+        data Inner { remaining: u64; }
+        data State { inner: Inner; }
+        data Holder<'a> { items: @'a [u8]; }
         machine natural(n: u64) terminates by n {}
         machine signed(n: i32) terminates by n {}
         machine slice(items: @[u8]) terminates by items {}
         machine length(items: @[u8]) terminates by items.length {}
         machine field(counter: @Counter) terminates by counter.length {}
+        machine nested_field(state: State) terminates by state.inner.remaining {}
+        machine slice_field<'a>(holder: Holder<'a>) terminates by holder.items {}
+        machine addr_rank(addr: address) terminates by addr {}
+        machine width_unsigned<const N: u64>(n: u<N>) terminates by n {}
+        machine width_signed<const N: u64>(n: i<N>) terminates by n {}
         machine explicit(n: i32) terminates by n -> Nat::Descending {}
         machine pair(index: u64, limit: u64) terminates by (index, limit) {}
         machine distance(index: u64, limit: u64) terminates by (index, limit) -> Nat::BoundedDistance {}
@@ -46,6 +54,11 @@ fn ranking_defaults_follow_typed_carriers_and_selected_length() {
         ("natural", RankingViewId::NAT_DESCENDING),
         ("slice", RankingViewId::SLICE_LENGTH),
         ("length", RankingViewId::NAT_DESCENDING),
+        ("nested_field", RankingViewId::NAT_DESCENDING),
+        ("slice_field", RankingViewId::SLICE_LENGTH),
+        ("addr_rank", RankingViewId::NAT_DESCENDING),
+        ("width_unsigned", RankingViewId::NAT_DESCENDING),
+        ("width_signed", RankingViewId::NULL),
         ("explicit", RankingViewId::NULL),
         ("distance", RankingViewId::NULL),
         ("pair", RankingViewId::NULL),
