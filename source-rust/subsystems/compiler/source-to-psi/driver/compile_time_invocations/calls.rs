@@ -69,7 +69,7 @@ impl PreparedBuildMachineEntry {
 
     pub(crate) fn source_invocation_inputs(&self) -> SourceInvocationInputs<'_> {
         SourceInvocationInputs {
-            site: production::SourceInvocationSite {
+            site: published_source_invocation::SourceInvocationSite {
                 entry: self.entry,
                 source: self.accepted.source(),
                 request_source: &self.source,
@@ -350,9 +350,9 @@ impl PreparedBuildMachineProgram {
     fn caller_compilation<'compilation>(
         &self,
         caller: &'compilation [SymbolHandle],
-        supplies: &'compilation [production::TerminalSourceSupply],
-    ) -> production::TerminalSourceCompilation<'compilation> {
-        production::TerminalSourceCompilation {
+        supplies: &'compilation [crate::source_state::trait_definition::Supply],
+    ) -> lowered_source_publication::Compilation<'compilation> {
+        lowered_source_publication::Compilation {
             declaration_metadata: &[],
             entries: caller,
             // Evaluating this call requests its dependency closure, not a
@@ -373,7 +373,7 @@ impl PreparedBuildMachineProgram {
         &self,
         entry: &mut PreparedBuildMachineEntry,
         targets: &[&str],
-        selections: &[production::provider_choice_inputs::ProviderSelection],
+        selections: &[provider_choice_inputs::ProviderSelection],
     ) -> Result<(), Vec<Diagnostic>> {
         let prior = &entry.accepted;
         let caller = prior
@@ -477,7 +477,7 @@ impl PreparedBuildMachineProgram {
             &crate::source_state::expression::StaticMachineArgument,
             SymbolHandle,
         )>,
-        supplies: &[production::TerminalSourceSupply],
+        supplies: &[crate::source_state::trait_definition::Supply],
     ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
         let mut probe = TypedTrees::clone(&self.source);
         let typed = self.add_caller(

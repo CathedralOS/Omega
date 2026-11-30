@@ -3,7 +3,6 @@
 //! plans or emit code.
 use crate::driver::judge_lowered_source;
 use checked_program_to_psi as production;
-use checked_program_to_psi::provider_choice_inputs;
 use checked_program_to_psi::provider_supply::{
     PreparedTargetSupply, ReachedBoundaryRequirement, SupplySelection, TargetSupplyRequest,
 };
@@ -17,13 +16,13 @@ mod tests;
 /// A selection of an operator family names each coordinate as its own slot.
 pub(crate) fn selected_supplies(
     selection: &crate::compile_product::provider_declarations::ProviderSelection,
-) -> Vec<production::TerminalSourceSupply> {
+) -> Vec<crate::source_state::trait_definition::Supply> {
     use crate::compile_product::provider_declarations::ProviderSelectionSubject;
     let provider = selection.provider_type.symbol;
     match &selection.subject {
         ProviderSelectionSubject::BoundaryTrait(identity)
         | ProviderSelectionSubject::BoundaryRequirement(identity) => {
-            vec![production::TerminalSourceSupply {
+            vec![crate::source_state::trait_definition::Supply {
                 slot: identity.symbol,
                 provider,
             }]
@@ -31,7 +30,7 @@ pub(crate) fn selected_supplies(
         ProviderSelectionSubject::BoundaryOperatorFamily(family) => family
             .coordinates()
             .iter()
-            .map(|coordinate| production::TerminalSourceSupply {
+            .map(|coordinate| crate::source_state::trait_definition::Supply {
                 slot: coordinate.symbol,
                 provider,
             })
@@ -85,7 +84,7 @@ pub(super) enum ProviderWork {
     /// The current publication contains every provider chosen by a target.
     Complete,
     /// New providers are reachable on the current prepared source.
-    JudgeProviders(Vec<production::TerminalSourceSupply>),
+    JudgeProviders(Vec<crate::source_state::trait_definition::Supply>),
     /// A target chose a deferred default whose layouts the source was not
     /// prepared for. The source owner prepares the source again for every
     /// default listed here, those it was already prepared for included, and
@@ -280,7 +279,7 @@ fn scan_provider_work(
             }
             // A named provider may mix source bodies and external members. The
             // exact external member already has a header for Stage 06 to check.
-            let chosen = production::TerminalSourceSupply {
+            let chosen = crate::source_state::trait_definition::Supply {
                 slot: requirement.reached.requirement,
                 provider: selection.provider_type.symbol,
             };
@@ -300,7 +299,7 @@ fn scan_provider_work(
             if numeric.realization.is_some() {
                 continue;
             }
-            let chosen = production::TerminalSourceSupply {
+            let chosen = crate::source_state::trait_definition::Supply {
                 slot: numeric.requirement,
                 provider: numeric.machine,
             };

@@ -121,7 +121,7 @@ fn assert_zero_tail(plan: &BuildTimeValue) {
 /// preparation does, with no deployment and no package authority.
 fn evaluate(
     typed: &mut crate::source_state::TypedTrees,
-    request: production::TerminalSourceCompilation<'_>,
+    request: lowered_source_publication::Compilation<'_>,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
     crate::compile_time_invocations::evaluate_demanded_values(
@@ -340,7 +340,7 @@ fn preparing_a_child_names_its_worker_and_returns_the_rejected_backing() {
         "{key}"
     );
     let entries = [caller];
-    let request = production::TerminalSourceCompilation {
+    let request = lowered_source_publication::Compilation {
         calling: None,
         providers: None,
         declaration_metadata: &[],
@@ -425,7 +425,7 @@ fn judge_activation(
         .iter()
         .map(|name| fixture_entry(&typed, package, name))
         .collect::<Vec<_>>();
-    let request = production::TerminalSourceCompilation {
+    let request = lowered_source_publication::Compilation {
         calling: None,
         providers: None,
         declaration_metadata: &[],
@@ -798,7 +798,7 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
     for (backing, may_return) in [("backing", true), ("@mutable scratch[..]", false)] {
         let mut typed = typed_source(&source.replace("BACKING", backing));
         let entries = [typed.realized_machine_named("keep").unwrap().symbol];
-        let request = production::TerminalSourceCompilation {
+        let request = lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],
@@ -1019,7 +1019,7 @@ machine main() {}
     ];
     evaluate(
         &mut typed,
-        production::TerminalSourceCompilation {
+        lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],
@@ -1065,7 +1065,7 @@ fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
                 entries.push(typed.realized_machine_named(name).unwrap().symbol);
             }
         }
-        let request = production::TerminalSourceCompilation {
+        let request = lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],
@@ -1469,7 +1469,7 @@ fn actual_policy_callers_keep_their_selected_declaration_after_transport() {
     let mut typed = typed_source(include_str!("selected_access_plan_family.omg"));
     let main = typed.realized_machine_named("main").unwrap().symbol;
     let entries = [main];
-    let request = production::TerminalSourceCompilation {
+    let request = lowered_source_publication::Compilation {
         calling: None,
         providers: None,
         declaration_metadata: &[],
@@ -1692,7 +1692,7 @@ fn a_selected_external_observation_survives_evaluation_before_supply() {
     let mut accounting = SourceCompletionAccounting::default();
     evaluate(
         &mut typed,
-        production::TerminalSourceCompilation {
+        lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],
@@ -1746,7 +1746,7 @@ fn with_selected_access_module(
     let mut typed = typed_source(source);
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap();
     let entries = [fixture_entry(&typed, package, entry)];
-    let request = production::TerminalSourceCompilation {
+    let request = lowered_source_publication::Compilation {
         calling: None,
         providers: None,
         declaration_metadata: &[],
@@ -1922,7 +1922,7 @@ machine write_number(ticket: @mutable Ticket in Stamped) { ticket.number = 41; }
         let mut typed = typed_source(&source);
         let main = typed.realized_machine_named("main").unwrap().symbol;
         let entries = [main];
-        let request = production::TerminalSourceCompilation {
+        let request = lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],

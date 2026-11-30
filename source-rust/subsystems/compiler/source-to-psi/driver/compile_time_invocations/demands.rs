@@ -5,7 +5,6 @@ use crate::source_state::references::{
     ComputationDependencyRows, DeclarationSelection, conformance_header_dependencies,
 };
 use crate::source_state::trait_definition::Supply;
-use checked_program_to_psi as production;
 use symbols::SymbolHandle;
 
 /// Every declaration the request reaches from its entries, selections,
@@ -21,7 +20,7 @@ use symbols::SymbolHandle;
 /// `dependencies` must be built from `program` as it is now.
 pub(crate) fn demanded_declarations(
     program: &TypedTrees,
-    request: production::TerminalSourceCompilation<'_>,
+    request: lowered_source_publication::Compilation<'_>,
     scopes: &[super::FixedLayoutTargetScope],
     dependencies: &ComputationDependencyRows,
 ) -> Result<DeclarationSelection, String> {

@@ -3,8 +3,8 @@ use super::provider_settlement::ChosenDefaultLayout;
 use super::source_targets::{SourceTarget, target_named, target_owner};
 use crate::RootBinding;
 use crate::compile_time_invocations::FixedLayoutTargetScope;
-use checked_program_to_psi::provider_choice_inputs::ProviderSelection;
 use diagnostics::Diagnostic;
+use provider_choice_inputs::ProviderSelection;
 use typed_trees::source_state::TypedTrees;
 
 /// The targets whose layouts this source prepares, each with the exact roots

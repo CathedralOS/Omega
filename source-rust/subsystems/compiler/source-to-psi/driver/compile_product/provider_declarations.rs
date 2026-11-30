@@ -14,13 +14,13 @@ mod tests;
 pub use crate::compile_product::provider_choices::retain_provider_defaults;
 use crate::declaration_selection::BuildSelectionOrigin;
 pub use crate::source_state::provider_declarations::ProviderPlanningContext;
-use checked_program_to_psi::provider_choice_inputs::application_id;
-pub use checked_program_to_psi::provider_choice_inputs::{
+use diagnostics::Diagnostic;
+use provider_choice_inputs::application_id;
+pub use provider_choice_inputs::{
     ProviderApplicationId, ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
     ProviderSelection, ProviderSelectionIdentity, ProviderSelectionSubject, TargetProviderDefaults,
     source_application,
 };
-use diagnostics::Diagnostic;
 pub use requests::collect_product_provider_selections;
 pub(crate) use requests::collect_provider_records;
 pub use semantic_vocabulary::source_selections::CompositionMode;

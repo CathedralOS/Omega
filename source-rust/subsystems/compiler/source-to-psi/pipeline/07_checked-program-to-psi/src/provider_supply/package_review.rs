@@ -10,7 +10,7 @@ impl AcceptedTerminalSource {
     pub(super) fn source_package_review_requirements(
         &self,
         target: &str,
-        supplies: &[crate::provider_choice_inputs::NativeBuildSupply],
+        supplies: &[provider_choice_inputs::NativeBuildSupply],
         declared: &[DeclaredBoundaryRequirement],
         provider_bodies: impl IntoIterator<Item = MachineId>,
         admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
@@ -93,7 +93,10 @@ impl AcceptedTerminalSource {
                         bindings.unused_generic_imports.push(materialization);
                         continue;
                     }
-                    let name = self.source().symbols.display_path(selection.requirement, "::");
+                    let name = self
+                        .source()
+                        .symbols
+                        .display_path(selection.requirement, "::");
                     let diagnostic = Diagnostic::error(format!(
                         "no accepted application of native requirement `{name}` for `{target}` during package review"
                     )).with_source_span(selection.source_span);

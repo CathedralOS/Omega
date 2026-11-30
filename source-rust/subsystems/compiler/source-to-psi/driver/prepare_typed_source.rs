@@ -4,8 +4,8 @@
 
 use crate::driver::judge_lowered_source::{FrozenSource, JudgedSource, SettledSource};
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
-use checked_program_to_psi::provider_choice_inputs::ProviderSelection;
 use diagnostics::Diagnostic;
+use provider_choice_inputs::ProviderSelection;
 use std::sync::Arc;
 use typed_trees_to_prepared_typed_trees::{
     EntryApplication, SelectedDeclaration, SelectedProvider,
@@ -39,7 +39,7 @@ pub struct SourcePreparationRequest<'request> {
     pub program: crate::source_state::TypedTrees,
     pub admission: SourceAdmission<'request>,
     /// The exact entries, subjects, bindings and supplies later judged.
-    pub compilation: checked_program_to_psi::TerminalSourceCompilation<'request>,
+    pub compilation: lowered_source_publication::Compilation<'request>,
     pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }
 
@@ -131,9 +131,7 @@ impl<'request> SourcePreparationRequest<'request> {
                         SelectedDeclaration::Provider(SelectedProvider {
                             declaration: provider.symbol,
                             application: provider.applied.then(|| {
-                                checked_program_to_psi::provider_choice_inputs::source_application(
-                                    provider.application,
-                                )
+                                provider_choice_inputs::source_application(provider.application)
                             }),
                         })
                     })
@@ -164,7 +162,7 @@ mod tests {
         let prepared = SourcePreparationRequest {
             program: crate::source_state::TypedTrees::default(),
             accounting: Default::default(),
-            compilation: checked_program_to_psi::TerminalSourceCompilation {
+            compilation: lowered_source_publication::Compilation {
                 calling: None,
                 providers: None,
                 declaration_metadata: &[],
@@ -204,7 +202,7 @@ mod tests {
         let prepared = SourcePreparationRequest {
             program: crate::source_state::TypedTrees::default(),
             accounting: Default::default(),
-            compilation: checked_program_to_psi::TerminalSourceCompilation {
+            compilation: lowered_source_publication::Compilation {
                 calling: None,
                 providers: None,
                 declaration_metadata: &[],

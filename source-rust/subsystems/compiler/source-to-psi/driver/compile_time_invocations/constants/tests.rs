@@ -7,7 +7,6 @@ use crate::source_state::TypedTrees;
 use crate::source_state::data::DataMember;
 use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
 use crate::test_support::frontend_fixture;
-use checked_program_to_psi as production;
 use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
 use source_completion_accounting::{PureEvaluationRecord, PureTerminalEvaluationOutcome};
 use source_provenance::DependencyScope;
@@ -52,7 +51,7 @@ fn typed_source_in(
 /// preparation does, with no deployment and no package authority.
 fn evaluate(
     program: &mut TypedTrees,
-    compilation: production::TerminalSourceCompilation<'_>,
+    compilation: lowered_source_publication::Compilation<'_>,
     source_consent: Option<Arc<dyn InvocationSourceConsent>>,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<Vec<ValueInputs>, Vec<diagnostics::Diagnostic>> {
@@ -63,7 +62,7 @@ fn evaluate(
 /// The same, keeping the reach the receipt join compares.
 fn evaluate_with_reaches(
     program: &mut TypedTrees,
-    compilation: production::TerminalSourceCompilation<'_>,
+    compilation: lowered_source_publication::Compilation<'_>,
     source_consent: Option<Arc<dyn InvocationSourceConsent>>,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<EvaluatedValues, Vec<diagnostics::Diagnostic>> {
@@ -80,8 +79,8 @@ fn evaluate_with_reaches(
     )
 }
 
-fn request(entries: &[symbols::SymbolHandle]) -> production::TerminalSourceCompilation<'_> {
-    production::TerminalSourceCompilation {
+fn request(entries: &[symbols::SymbolHandle]) -> lowered_source_publication::Compilation<'_> {
+    lowered_source_publication::Compilation {
         entries,
         subjects: &[],
         purpose: DependencyScope::Product,
@@ -407,7 +406,7 @@ fn anonymous_const_argument_requires_the_build_capture_that_owns_the_call() {
         let mut accounting = SourceCompletionAccounting::default();
         let result = evaluate(
             &mut candidate,
-            production::TerminalSourceCompilation {
+            lowered_source_publication::Compilation {
                 purpose: DependencyScope::Build,
                 ..request(&[entry])
             },
@@ -472,12 +471,12 @@ fn a_supplied_requirement_only_evaluates_its_provider_member() {
         (requirement("get"), &[reader][..], false),
         (requirement("get"), &[provider][..], false),
     ] {
-        let supplies = [production::TerminalSourceSupply { slot, provider }];
+        let supplies = [crate::source_state::trait_definition::Supply { slot, provider }];
         let mut typed = base.clone();
         let mut accounting = SourceCompletionAccounting::default();
         let result = evaluate(
             &mut typed,
-            production::TerminalSourceCompilation {
+            lowered_source_publication::Compilation {
                 subjects: &subjects,
                 supplies: &supplies,
                 ..request(entries)
@@ -534,11 +533,11 @@ fn an_externally_declared_provider_member_requests_its_parameter_layout() {
     );
     let provider = typed.conformances()[0].symbol;
     let slot = typed.trait_machine_signatures(&typed.traits()[0])[0].symbol;
-    let supplies = [production::TerminalSourceSupply { slot, provider }];
+    let supplies = [crate::source_state::trait_definition::Supply { slot, provider }];
     let mut accounting = SourceCompletionAccounting::default();
     evaluate(
         &mut typed,
-        production::TerminalSourceCompilation {
+        lowered_source_publication::Compilation {
             supplies: &supplies,
             ..request(&[])
         },

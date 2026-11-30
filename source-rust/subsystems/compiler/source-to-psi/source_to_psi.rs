@@ -271,7 +271,7 @@ fn publish_product(
 pub struct CheckedPackageDeclarations {
     published_program: terminal_psi::TerminalPsiIdentity,
     explicit_providers: Vec<compile_product::provider_declarations::ProviderSelection>,
-    native_supplies: Vec<checked_program_to_psi::provider_choice_inputs::NativeBuildSupply>,
+    native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     service_audits: Vec<symbols::SymbolHandle>,
     root_grants: Vec<symbols::root_grants::AuthoredRootGrant>,
     publication: Arc<driver::judge_lowered_source::SourcePublication>,
@@ -286,9 +286,7 @@ impl CheckedPackageDeclarations {
     ) -> &[compile_product::provider_declarations::ProviderSelection] {
         &self.explicit_providers
     }
-    pub fn native_supplies(
-        &self,
-    ) -> &[checked_program_to_psi::provider_choice_inputs::NativeBuildSupply] {
+    pub fn native_supplies(&self) -> &[provider_choice_inputs::NativeBuildSupply] {
         &self.native_supplies
     }
     pub fn service_audits(&self) -> &[symbols::SymbolHandle] {
