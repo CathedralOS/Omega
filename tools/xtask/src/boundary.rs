@@ -1038,7 +1038,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     ),
     (
         "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout/src/lib.rs",
-        "resolve_program",
+        "resolve",
         1,
     ),
     (

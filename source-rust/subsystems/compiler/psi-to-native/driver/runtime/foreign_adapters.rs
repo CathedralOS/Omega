@@ -4,7 +4,7 @@
 
 pub(crate) use entry_planning::native_foreign_bridge::PlannedForeignAdapter;
 pub(crate) type EncodedForeignAdapter = encoded_body::entries::EncodedForeignAdapter;
-pub(crate) use placement::entry_layout::ResolvedForeignAdapter;
+pub(crate) use resolved_layout::entries::ResolvedForeignAdapter;
 pub(crate) type ObjectForeignAdapter = published_object::ForeignAdapterObject;
 
 pub(crate) fn plan(
@@ -32,7 +32,7 @@ pub(crate) fn encode(
 }
 
 pub(crate) fn place(adapter: EncodedForeignAdapter) -> Result<ResolvedForeignAdapter, String> {
-    placement::entry_layout::resolve_foreign_adapter(adapter).map_err(|error| error.to_string())
+    placement::resolve(adapter).map_err(|error| error.to_string())
 }
 
 pub(crate) fn construct(adapter: ResolvedForeignAdapter) -> Result<ObjectForeignAdapter, String> {

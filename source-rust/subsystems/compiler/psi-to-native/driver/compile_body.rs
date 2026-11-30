@@ -317,7 +317,7 @@ pub(crate) fn layout_encoded_body(
         .timings
         .measure(
             StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
-            || placement::resolve_program(program),
+            || placement::resolve(program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
     let retained = match (originals, baseline_for_audit) {

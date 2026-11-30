@@ -57,6 +57,7 @@ encoding-admission = { path = "representations/machine-code/encoding-admission" 
 object-file = { path = "pipeline/14_placed-functions-to-objects" }
 published-object = { path = "representations/object-file/published" }
 placement = { package = "selected-form-encoding-to-resolved-layout", path = "pipeline/12_selected-form-encoding-to-resolved-layout" }
+resolved-layout = { path = "representations/machine-code/resolved" }
 calling-conventions = { path = "targets/calling-conventions" }
 boundary-applications = { path = "representations/operation-evidence/boundary-applications" }
 diagnostics = { path = "../../../foundation/diagnostics" }

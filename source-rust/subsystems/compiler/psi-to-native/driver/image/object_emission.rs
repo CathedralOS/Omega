@@ -234,11 +234,11 @@ pub(crate) fn emit_realization_object(
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
     let hosted_entry = hosted_entry
-        .map(placement::program_entry_layout::resolve_hosted_program)
+        .map(placement::resolve)
         .transpose()
         .map_err(|error| vec![error])?;
     let physical_entry = physical_entry
-        .map(placement::program_entry_layout::resolve_physical_program)
+        .map(placement::resolve)
         .transpose()
         .map_err(|error| vec![error])?;
     let layouts = encoded.try_map(
