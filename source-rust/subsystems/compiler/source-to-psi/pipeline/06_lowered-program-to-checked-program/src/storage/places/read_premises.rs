@@ -134,6 +134,17 @@ impl<'a> Storage<'a> {
             return self.extent_equation(references, tables, operation, producer, &budget);
         }
         let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
+            if let Some(equation) = self.scalar_representation_view_read_equation(
+                references,
+                tables,
+                &leaf,
+                result.id,
+                result.scalar_type,
+                (block, before),
+                concerns,
+            )? {
+                return Ok(Some(equation));
+            }
             return self.entry_input_read_equation(
                 references,
                 tables,
@@ -856,5 +867,201 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(premises)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scalar_representation_view_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        result_id: ValueId,
+        result_type: ScalarType,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        let backing = self.backing(references, leaf, point.0, point.1, concerns)?;
+        let Some(single) = backing.single_place() else {
+            return Ok(None);
+        };
+        let Some((
+            Segment::RepresentationView {
+                stored_scalar: Some(stored_scalar),
+                ..
+            },
+            prefix,
+        )) = single.segments.split_last()
+        else {
+            return Ok(None);
+        };
+        let Some(pair) =
+            terminal_semantics::ScalarRepresentationViewPair::classify(*stored_scalar, result_type)
+        else {
+            return Ok(None);
+        };
+        let integer = match pair {
+            terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { integer }
+            | terminal_semantics::ScalarRepresentationViewPair::BooleanByte { integer } => integer,
+            _ => return Ok(None),
+        };
+        let underlying = Lineage {
+            root: single.root,
+            segments: prefix.to_vec(),
+        };
+        let mut budget = self.snapshot_budget();
+        let reached = self.reaching(
+            references,
+            tables,
+            Asked::Contents(&underlying),
+            point,
+            &mut budget,
+            concerns,
+        )?;
+        let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
+            return Ok(None);
+        };
+        if held_type != *stored_scalar {
+            return Ok(None);
+        }
+        let observed = ScalarTerm::value(result_id, result_type);
+        let (bool_term, int_term) = match pair {
+            terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. } => {
+                (observed, held)
+            }
+            terminal_semantics::ScalarRepresentationViewPair::BooleanByte { .. } => {
+                (held, observed)
+            }
+            _ => return Ok(None),
+        };
+        let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
+            .map_err(|_| self.foreign(concerns, "boolean byte view has no zero carrier"))?;
+        let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
+            .map_err(|_| self.foreign(concerns, "boolean byte view has no unit carrier"))?;
+        let is_zero = Proposition::Equal(
+            int_term.clone(),
+            ScalarTerm::Integer {
+                scalar_type: integer,
+                value: zero,
+            },
+        );
+        let is_one = Proposition::Equal(
+            int_term,
+            ScalarTerm::Integer {
+                scalar_type: integer,
+                value: one,
+            },
+        );
+        let is_false = Proposition::Equal(bool_term.clone(), ScalarTerm::Boolean(false));
+        let is_true = Proposition::Equal(bool_term, ScalarTerm::Boolean(true));
+        Ok(Some(Proposition::Conjunction(vec![
+            Proposition::Implication {
+                premise: Box::new(is_one.clone()),
+                conclusion: Box::new(is_true.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(is_zero.clone()),
+                conclusion: Box::new(is_false.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(is_true),
+                conclusion: Box::new(is_one),
+            },
+            Proposition::Implication {
+                premise: Box::new(is_false),
+                conclusion: Box::new(is_zero),
+            },
+        ])))
+    }
+
+    /// Each proof-gated shared `@bool` view over an 8-bit integer storage leaf
+    /// requires proof that the stored byte is `0` or `1` at the view's formation.
+    pub(crate) fn proof_gated_boolean_view_goals(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+    ) -> Checked<
+        Vec<(
+            ProgramPoint,
+            terminal_check_tables::ExactPlaceId,
+            OperationId,
+            Option<Proposition>,
+        )>,
+    > {
+        let mut goals = Vec::new();
+        for block in &self.lowered.blocks {
+            for (before, operation) in block.operations.iter().enumerate() {
+                let OperationKind::EstablishReference {
+                    source,
+                    storage: Some(storage),
+                } = &operation.kind
+                else {
+                    continue;
+                };
+                let Some(result) = operation.result.structural() else {
+                    continue;
+                };
+                let Some(stored_scalar) = terminal_semantics::is_proof_gated_boolean_view(
+                    self.module,
+                    result.structural_type,
+                    storage.stored_scalar,
+                ) else {
+                    continue;
+                };
+                let concerns = Construct::Operation(operation.id);
+                let created_at = match before.checked_sub(1) {
+                    Some(previous) => ProgramPoint::AfterOperation(block.operations[previous].id),
+                    None => ProgramPoint::BlockEntry(block.id),
+                };
+                let leaf = self.argument(source, concerns)?;
+                let captured = self.interned(tables, &leaf, concerns)?.ok_or_else(|| {
+                    self.foreign(concerns, "reference formation has no captured place row")
+                })?;
+                let ScalarType::Integer(integer) = stored_scalar else {
+                    goals.push((created_at, captured, operation.id, None));
+                    continue;
+                };
+                let mut budget = self.snapshot_budget();
+                let reached = self.reaching(
+                    references,
+                    tables,
+                    Asked::Contents(&leaf),
+                    (block.id, before),
+                    &mut budget,
+                    concerns,
+                )?;
+                let Some((held, held_type)) =
+                    self.reached_scalar_term(tables, reached, concerns)?
+                else {
+                    goals.push((created_at, captured, operation.id, None));
+                    continue;
+                };
+                if held_type != stored_scalar {
+                    goals.push((created_at, captured, operation.id, None));
+                    continue;
+                }
+                let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
+                    .map_err(|_| self.foreign(concerns, "boolean byte view has no zero carrier"))?;
+                let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
+                    .map_err(|_| self.foreign(concerns, "boolean byte view has no unit carrier"))?;
+                let goal = Proposition::Conjunction(vec![
+                    Proposition::LessOrEqual(
+                        ScalarTerm::Integer {
+                            scalar_type: integer,
+                            value: zero,
+                        },
+                        held.clone(),
+                    ),
+                    Proposition::LessOrEqual(
+                        held,
+                        ScalarTerm::Integer {
+                            scalar_type: integer,
+                            value: one,
+                        },
+                    ),
+                ]);
+                goals.push((created_at, captured, operation.id, Some(goal)));
+            }
+        }
+        Ok(goals)
     }
 }
