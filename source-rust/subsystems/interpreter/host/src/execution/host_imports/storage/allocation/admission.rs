@@ -21,7 +21,7 @@ pub(super) fn select(
         (b"free".as_slice(), AllocationOperation::Release),
         (b"memset".as_slice(), AllocationOperation::Initialize),
     ] {
-        if super::super::matches_platform_c_symbol(
+        if super::super::super::matches_platform_c_symbol(
             binding,
             symbol,
             &[
@@ -73,7 +73,7 @@ pub(super) fn validate(
             match &signature.result {
                 BoundaryMachineResult::Scalar(actual) if *actual == address.into() => {}
                 BoundaryMachineResult::Structural(result) => {
-                    let path = super::super::native_word::scalar_payload_path(
+                    let path = super::super::super::native_word::scalar_payload_path(
                         program,
                         result.structural_type,
                         address,
@@ -84,7 +84,7 @@ pub(super) fn validate(
                     let result_root = application.signature.result.ok_or(invalid(
                         "calloc record result calling application carries no result shape",
                     ))?;
-                    let envelope = super::super::native_word::native_word_envelope(
+                    let envelope = super::super::super::native_word::native_word_envelope(
                         &application.signature,
                         result_root,
                     )
@@ -129,7 +129,7 @@ pub(super) fn validate(
                         "free cannot consume a borrowed or multi-argument value",
                     ));
                 }
-                let path = super::super::native_word::scalar_payload_path(
+                let path = super::super::super::native_word::scalar_payload_path(
                     program,
                     parameter.structural_type,
                     address,
@@ -144,7 +144,7 @@ pub(super) fn validate(
                         "owned free calling application has a different argument/result roster",
                     ));
                 }
-                let envelope = super::super::native_word::native_word_envelope(
+                let envelope = super::super::super::native_word::native_word_envelope(
                     &application.signature,
                     application.signature.parameters[0],
                 )
@@ -186,7 +186,7 @@ pub(super) fn validate(
             if parameter.access != StructuralAccess::Owned {
                 return Err(invalid("memset cannot write through a borrowed value"));
             }
-            let path = super::super::native_word::scalar_payload_path(
+            let path = super::super::super::native_word::scalar_payload_path(
                 program,
                 parameter.structural_type,
                 address,
@@ -214,7 +214,7 @@ pub(super) fn validate(
                 ));
             }
             for (index, (byte_size, alignment)) in [(8, 8), (4, 4), (8, 8)].iter().enumerate() {
-                let envelope = super::super::native_word::native_word_envelope(
+                let envelope = super::super::super::native_word::native_word_envelope(
                     &application.signature,
                     application.signature.parameters[index],
                 )
@@ -252,7 +252,7 @@ pub(super) fn validate(
             }
         }
     };
-    super::super::admit_exact_foreign_call(signature, declaration, binding, &native)?;
+    super::super::super::admit_exact_foreign_call(signature, declaration, binding, &native)?;
     if let Some(application) = application
         && (application.plan.plan() != &binding.boundary_entry_plan
             || application.commitment == [0; 32]

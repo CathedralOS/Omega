@@ -47,24 +47,20 @@ macro_rules! handle_effect_requires_dispatch {
     };
 }
 
-mod absolute_value;
-mod affine_transform;
-mod allocation;
-mod borrowed_storage;
-mod buffered_output;
-#[path = "../../clock/bindings.rs"]
 pub(super) mod clock;
-mod descriptor_io;
-mod descriptor_mode;
-#[path = "../../filesystem/bindings.rs"]
+mod embedding;
 mod filesystem;
-mod integer_division;
-mod integer_parsing;
+mod io;
 mod native_provider;
-mod native_word;
-mod network_address;
-mod scalar_codec;
-mod scalar_record;
+mod numerics;
+mod storage;
+
+use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
+use numerics::{
+    absolute_value, affine_transform, integer_division, integer_parsing, native_word, scalar_codec,
+    scalar_record,
+};
+use storage::{allocation, borrowed_storage};
 
 use published_runtime_input::RuntimeHostProvisions as TerminalRuntimeHostProvisions;
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, ScalarType};
@@ -288,8 +284,6 @@ pub(super) fn matches_platform_c_symbol(
         _ => Ok(false),
     }
 }
-
-mod embedding;
 
 pub struct HostContext<'host> {
     output: buffered_output::BufferedStreams,

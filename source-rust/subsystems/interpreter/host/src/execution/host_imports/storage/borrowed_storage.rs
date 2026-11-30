@@ -10,11 +10,10 @@ permits complete case replacement, including initially inactive payloads,
 without publishing unread padding or manufactured data.
 */
 
-#[path = "borrowed_storage_geometry.rs"]
-pub(super) mod geometry;
+pub(in crate::execution::host_imports) mod geometry;
 
-pub(super) use super::scalar_codec::scalar_extent;
-use super::scalar_codec::{decode, encode};
+pub(in crate::execution::host_imports) use super::super::scalar_codec::scalar_extent;
+use super::super::scalar_codec::{decode, encode};
 
 use geometry::{NativeCell, NativeCellKind};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -27,12 +26,12 @@ use terminal_interpreter::{
 use terminal_psi::StructuralAccess;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum StorageTransfer {
+pub(in crate::execution::host_imports) enum StorageTransfer {
     Observe,
     ReplacePrefix,
 }
 
-pub(super) struct CapturedStorage<'layout> {
+pub(in crate::execution::host_imports) struct CapturedStorage<'layout> {
     pub bytes: Vec<u8>,
     covered: Vec<(usize, usize)>,
     cells: Vec<NativeCell<'layout>>,
@@ -41,7 +40,7 @@ pub(super) struct CapturedStorage<'layout> {
     primitive_byte_root: bool,
 }
 
-pub(super) struct PointerOutputPlan {
+pub(in crate::execution::host_imports) struct PointerOutputPlan {
     selected: Vec<Path>,
     overlaps: Vec<Vec<Path>>,
 }

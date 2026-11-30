@@ -3,8 +3,8 @@
 // that byte cell and the declared output lifetime before publishing the endptr
 // reference output.
 
-use super::TerminalRuntimeError;
-use super::borrowed_storage::{CapturedStorage, PointerOutputPlan, StorageTransfer};
+use super::super::TerminalRuntimeError;
+use super::super::borrowed_storage::{CapturedStorage, PointerOutputPlan, StorageTransfer};
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
@@ -21,7 +21,7 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-pub(super) struct IntegerParsingImport {
+pub(in crate::execution::host_imports) struct IntegerParsingImport {
     signature: TerminalImportSignature,
     input_layout: Option<NativeBorrowedStorageLayout>,
     output_path: Vec<StructuralPathSegment>,
@@ -32,7 +32,7 @@ pub(super) struct IntegerParsingImport {
 }
 
 impl IntegerParsingImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -159,7 +159,7 @@ impl IntegerParsingImport {
                 ),
             )
         })?;
-        super::admit_exact_foreign_call(
+        super::super::admit_exact_foreign_call(
             &signature,
             declaration,
             binding,
@@ -208,9 +208,10 @@ impl TerminalEffectHandler for IntegerParsingImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid =
-            super::refusal("strtol invocation differs from its admitted storage/ABI contract");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid = super::super::refusal(
+            "strtol invocation differs from its admitted storage/ABI contract",
+        );
+        let call = super::super::call_operands(effect, invalid)?;
         let [
             TerminalScalarValue::Integer {
                 scalar_type,

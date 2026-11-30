@@ -15,7 +15,7 @@ use terminal_interpreter::{
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind};
 
-use super::TerminalRuntimeError;
+use super::super::TerminalRuntimeError;
 
 const O_TEXT: i128 = 0x4000;
 const O_BINARY: i128 = 0x8000;
@@ -23,14 +23,14 @@ const O_WTEXT: i128 = 0x10000;
 const O_U16TEXT: i128 = 0x20000;
 const O_U8TEXT: i128 = 0x40000;
 
-pub(super) struct DescriptorModeImport {
+pub(in crate::execution::host_imports) struct DescriptorModeImport {
     signature: TerminalImportSignature,
     result_type: IntegerType,
     modes: BTreeMap<i128, i128>,
 }
 
 impl DescriptorModeImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
@@ -40,7 +40,7 @@ impl DescriptorModeImport {
         if !runtime_abi::descriptor_mode_import(locator) {
             return Ok(None);
         }
-        let invalid = super::unprovisioned(
+        let invalid = super::super::unprovisioned(
             "descriptor-mode adapter differs from its exact admitted declaration/ABI",
         );
         let word = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
@@ -58,7 +58,12 @@ impl DescriptorModeImport {
         {
             return Err(invalid());
         }
-        super::admit_exact_foreign_call(&signature, declaration, binding, &native_signature)?;
+        super::super::admit_exact_foreign_call(
+            &signature,
+            declaration,
+            binding,
+            &native_signature,
+        )?;
         Ok(Some(Self {
             signature,
             result_type: word,
@@ -98,8 +103,9 @@ impl TerminalEffectHandler for DescriptorModeImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::refusal("descriptor-mode operands differ from the installed contract");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid =
+            super::super::refusal("descriptor-mode operands differ from the installed contract");
+        let call = super::super::call_operands(effect, invalid)?;
         if !byte_buffers.is_empty() || !storage_buffers.is_empty() {
             return Err(invalid());
         }

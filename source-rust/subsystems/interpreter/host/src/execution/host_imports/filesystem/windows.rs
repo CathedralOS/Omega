@@ -12,9 +12,7 @@ use terminal_psi::BoundaryMachineDeclaration;
 
 use super::{FilesystemContext, Formal, TerminalRuntimeError, rejection};
 
-#[path = "windows_contracts.rs"]
 mod contracts;
-#[path = "windows_mapped.rs"]
 pub(super) mod mapped;
 
 #[derive(Default)]
