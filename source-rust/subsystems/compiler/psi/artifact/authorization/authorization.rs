@@ -88,6 +88,19 @@ impl AuthorizedTerminalArtifact {
         }
         Ok(())
     }
+
+    /// Independently decodes a supplied `TerminalTraceV1` observation profile,
+    /// reconstructs the canonical profile from this authorized artifact, and
+    /// rejects any changed association or commitment mismatch.
+    pub fn verify_observation_profile(
+        &self,
+        supplied: &[u8],
+        expected_commitment: Option<terminal_codec::SemanticFingerprint>,
+    ) -> Result<terminal_codec::ObservationProfile, terminal_codec::ObservationProfileError> {
+        self.artifact
+            .closed_module()
+            .verify_observation_profile_with_commitment(supplied, expected_commitment)
+    }
 }
 
 impl PartialEq for AuthorizedTerminalArtifact {
@@ -204,6 +217,19 @@ impl ContainedTerminalArtifact {
         }
         Ok(())
     }
+
+    /// Independently decodes a supplied `TerminalTraceV1` observation profile,
+    /// reconstructs the canonical profile from this contained artifact, and
+    /// rejects any changed association or commitment mismatch.
+    pub fn verify_observation_profile(
+        &self,
+        supplied: &[u8],
+        expected_commitment: Option<terminal_codec::SemanticFingerprint>,
+    ) -> Result<terminal_codec::ObservationProfile, terminal_codec::ObservationProfileError> {
+        self.artifact
+            .closed_module()
+            .verify_observation_profile_with_commitment(supplied, expected_commitment)
+    }
 }
 
 /// Admits an exact artifact for contained interpretation without producer
@@ -263,6 +289,19 @@ impl AdmittedTerminalArtifact {
             Self::Authorized(authorized) => authorized.require_artifact(artifact),
             Self::Contained(contained) => contained.require_artifact(artifact),
         }
+    }
+
+    /// Independently decodes a supplied `TerminalTraceV1` observation profile,
+    /// reconstructs the canonical profile from this admitted artifact, and
+    /// rejects any changed association or commitment mismatch.
+    pub fn verify_observation_profile(
+        &self,
+        supplied: &[u8],
+        expected_commitment: Option<terminal_codec::SemanticFingerprint>,
+    ) -> Result<terminal_codec::ObservationProfile, terminal_codec::ObservationProfileError> {
+        self.artifact()
+            .closed_module()
+            .verify_observation_profile_with_commitment(supplied, expected_commitment)
     }
 
     /// The host-authorized form, required by every stage past runtime
@@ -559,5 +598,260 @@ mod tests {
             authorized.require_artifact(&changed),
             Err(ArtifactTrustError::ArtifactMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn independent_consumer_verifies_decoded_observation_profile_and_rejects_changed_associations()
+    {
+        use semantic_vocabulary::{
+            BlockId, BoundaryCompletion, BoundaryMachineId, ContractId, CrashCause, EdgeId,
+            ExternalCompletionKind, IntegerSign, IntegerType, MachineId, OperationId,
+            ScalarQualificationSetId, ScalarType, ValueId,
+        };
+        use terminal_codec::{
+            ObservationProfileError, ObservationProfileMismatch, decode_observation_profile,
+            encode_observation_profile,
+        };
+        use terminal_psi::{
+            Block, BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            BoundaryParameterKind, BoundaryRequirementKind, CrashRouteBucket, CrashRouteGuard,
+            MachineContract, NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, TerminalIdentityTableBuilder, TerminalMachine, Terminator,
+            ValueDeclaration,
+        };
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let log_id = identities.intern("host::log");
+        let exit_id = identities.intern("core::ProcessExit::exit_process");
+        let i32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let flag = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let status = ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: i32_ty,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let boundary =
+            |id, identity, completion, scalar, crash_routes| BoundaryMachineDeclaration {
+                id: BoundaryMachineId::new(id).unwrap(),
+                identity,
+                owner: NominalDeclarationIdentity::new(identity),
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Machine,
+                completion,
+                declaration: None,
+                numeric_intrinsic: None,
+                attachment: None,
+                unconditional_termination: false,
+                parameter_order: vec![BoundaryParameterKind::Scalar],
+                scalar_parameters: vec![scalar],
+                result: BoundaryMachineResult::Unit,
+                result_lifetimes: None,
+                owning_service: None,
+                service_reach_is_installation_bound: false,
+                structural_parameters: vec![],
+                crash_routes,
+                result_reference_regions: vec![],
+                requires: vec![],
+                normal_qualifications: vec![],
+                scalar_domain_requirements: vec![],
+                membership_requires: vec![],
+                membership_ensures: vec![],
+                scalar_requires: vec![],
+                scalar_ensures: vec![],
+                reference_outputs: vec![],
+                program_local_root_introductions: vec![],
+                content_guarantees: vec![],
+                fixed_service_reach: vec![],
+                published_service_ceiling: vec![],
+                published_synchronous_entries: vec![],
+            };
+        let log_boundary = boundary(
+            1,
+            log_id,
+            BoundaryCompletion::NormalReturn,
+            ScalarType::Boolean,
+            vec![CrashRouteBucket {
+                cause: CrashCause::Abort,
+                alternatives: vec![CrashRouteGuard::Truth],
+            }],
+        );
+        let exit_boundary = boundary(
+            2,
+            exit_id,
+            BoundaryCompletion::External(ExternalCompletionKind::ProcessExit),
+            i32_ty,
+            vec![],
+        );
+
+        let entry_id = MachineId::new(1).unwrap();
+        let mut entry_block = Block::plain(
+            BlockId::new(1).unwrap(),
+            vec![],
+            Terminator::ExternalCompletion {
+                edge: EdgeId::new(1).unwrap(),
+                boundary: exit_boundary.id,
+                kind: ExternalCompletionKind::ProcessExit,
+                arguments: vec![status.id],
+                structural_arguments: vec![],
+                requirement_obligations: vec![],
+                frontier_lower_bound: vec![],
+            },
+        );
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: log_boundary.id,
+                arguments: vec![flag.id],
+                structural_arguments: vec![],
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        ));
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.identities = identities.build();
+        module
+            .interfaces
+            .boundary_machines
+            .extend([log_boundary, exit_boundary]);
+        module.machines.push(TerminalMachine {
+            id: entry_id,
+            entry: BlockId::new(1).unwrap(),
+            blocks: vec![entry_block],
+            contract: MachineContract {
+                parameters: vec![flag, status],
+                parameter_order: vec![BoundaryParameterKind::Scalar; 2],
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            attachment: None,
+            ranked_scc: None,
+            call_formations: vec![],
+            structural_places: vec![],
+            block_entry_claims: vec![],
+            loan_completions: vec![],
+            content_identity_reshuffles: vec![],
+            content_partition_compositions: vec![],
+        });
+        let optimization = build_identity_optimization_execution_record(&module).unwrap();
+        let produced = CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
+        let received =
+            Arc::new(CanonicalTerminalArtifact::from_bytes(&produced.to_bytes()).unwrap());
+        let producer = HostProducerTrust::accept("observation profile consumer test");
+        let authorized =
+            authorize_terminal_artifact(Arc::clone(&received), Some(&producer)).unwrap();
+        let contained = admit_contained_interpretation(received).unwrap();
+        let admitted = AdmittedTerminalArtifact::from(authorized.clone());
+
+        let commitment = authorized.artifact().view().identity().program_fingerprint;
+        let profile_bytes = authorized
+            .artifact()
+            .closed_module()
+            .observation_profile()
+            .unwrap();
+        let decoded = decode_observation_profile(&profile_bytes).unwrap();
+        assert_eq!(decoded.identity.program_fingerprint, commitment);
+        assert_eq!(decoded.boundary_crash_sites.len(), 1);
+        assert_eq!(decoded.external_event_sites.len(), 1);
+        assert_eq!(decoded.terminal_external_sites.len(), 1);
+
+        // Authorized, contained, and admitted consumers all accept the genuine profile.
+        assert_eq!(
+            authorized
+                .verify_observation_profile(&profile_bytes, Some(commitment))
+                .unwrap(),
+            decoded
+        );
+        assert_eq!(
+            contained
+                .verify_observation_profile(&profile_bytes, Some(commitment))
+                .unwrap(),
+            decoded
+        );
+        assert_eq!(
+            admitted
+                .verify_observation_profile(&profile_bytes, None)
+                .unwrap(),
+            decoded
+        );
+
+        // Expected commitment mismatch rejects before accepting a foreign commitment.
+        let wrong_commitment = terminal_codec::SemanticFingerprint::from_bytes([0xab; 32]);
+        assert_eq!(
+            authorized.verify_observation_profile(&profile_bytes, Some(wrong_commitment)),
+            Err(ObservationProfileError::ExpectedCommitmentMismatch {
+                expected: wrong_commitment,
+                actual: commitment,
+            })
+        );
+
+        // Changed module commitment inside the profile rejects.
+        let mut altered_commitment = decoded.clone();
+        altered_commitment.identity.program_fingerprint = wrong_commitment;
+        let altered_commitment_bytes = encode_observation_profile(&altered_commitment).unwrap();
+        assert_eq!(
+            authorized.verify_observation_profile(&altered_commitment_bytes, None),
+            Err(ObservationProfileError::ProfileMismatch(
+                ObservationProfileMismatch::ModuleCommitment
+            ))
+        );
+
+        // Swapped boundary identity rejects.
+        let mut swapped_boundary = decoded.clone();
+        swapped_boundary.boundary_crash_sites[0].identity = "host::other".into();
+        let swapped_boundary_bytes = encode_observation_profile(&swapped_boundary).unwrap();
+        assert_eq!(
+            authorized.verify_observation_profile(&swapped_boundary_bytes, Some(commitment)),
+            Err(ObservationProfileError::ProfileMismatch(
+                ObservationProfileMismatch::BoundaryCrashSites
+            ))
+        );
+
+        // Dropped terminal-external site rejects.
+        let mut dropped_exit = decoded.clone();
+        dropped_exit.terminal_external_sites.clear();
+        let dropped_exit_bytes = encode_observation_profile(&dropped_exit).unwrap();
+        assert_eq!(
+            authorized.verify_observation_profile(&dropped_exit_bytes, Some(commitment)),
+            Err(ObservationProfileError::ProfileMismatch(
+                ObservationProfileMismatch::TerminalExternalSites
+            ))
+        );
+
+        // Altered root result schema rejects.
+        let mut altered_root = decoded;
+        altered_root.root.result = terminal_codec::ObservationResultSchema::Scalar(
+            terminal_codec::ObservationScalarSchema {
+                comparison: terminal_codec::ObservationComparisonRule::Exact,
+                scalar_type: ScalarType::Boolean,
+            },
+        );
+        let altered_root_bytes = encode_observation_profile(&altered_root).unwrap();
+        assert_eq!(
+            authorized.verify_observation_profile(&altered_root_bytes, Some(commitment)),
+            Err(ObservationProfileError::ProfileMismatch(
+                ObservationProfileMismatch::RootRow
+            ))
+        );
+
+        // Revision-1 domain tag rejects.
+        let mut v1 = profile_bytes.clone();
+        v1[terminal_codec::OBSERVATION_PROFILE_DOMAIN.len() - 1] = b'1';
+        assert_eq!(
+            authorized.verify_observation_profile(&v1, Some(commitment)),
+            Err(ObservationProfileError::InvalidDomainTag)
+        );
+
+        // Trailing bytes reject.
+        let mut trailing = profile_bytes;
+        trailing.push(0);
+        assert_eq!(
+            authorized.verify_observation_profile(&trailing, Some(commitment)),
+            Err(ObservationProfileError::TrailingBytes(1))
+        );
     }
 }

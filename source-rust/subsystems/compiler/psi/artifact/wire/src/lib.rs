@@ -54,6 +54,7 @@ pub use theorem_citations::{
 };
 mod module_wire;
 mod obligation_evidence;
+mod observation_profile;
 mod package_wire;
 mod sections;
 mod semantic_module;
@@ -104,6 +105,18 @@ pub use codec_error::CodecError;
 pub use obligation_evidence::{
     EvidenceSealValidationError, EvidenceSealValidator, EvidenceSeals, ObligationEvidenceSeal,
     canonical_certificate_bytes, decode_operation_evidence, encode_operation_evidence,
+};
+pub use observation_profile::{
+    OBSERVATION_PROFILE_DOMAIN, OBSERVATION_PROFILE_SCHEMA_VERSION, ObservationBoundaryCrashSite,
+    ObservationComparisonRule, ObservationCrashSite, ObservationEdgeSite,
+    ObservationExternalEventKind, ObservationExternalEventSite, ObservationInputSchema,
+    ObservationOperationCrashSite, ObservationOperationSite, ObservationProfile,
+    ObservationProfileError, ObservationProfileMismatch, ObservationResultSchema,
+    ObservationRootRow, ObservationScalarSchema, ObservationStructuralSchema,
+    ObservationTerminalExternalSite, ObservationTrapDenotation, decode_observation_profile,
+    derive_observation_profile, derive_observation_profile_for_validated_module,
+    encode_observation_profile, verify_observation_profile,
+    verify_observation_profile_for_validated_module,
 };
 pub use sections::artifact_manifest::{
     ArtifactManifestError, SectionFingerprint, TerminalArtifactIdentity, TerminalArtifactManifest,

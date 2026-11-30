@@ -73,18 +73,19 @@ match, and source verdicts are reused only when the host trusts the producer.
 
 ## Observation profile
 
-A consumer can reconstruct the static observer from the closed module in a saved
-Psi artifact. The profile starts with its schema version, vocabulary and module
-fingerprint. It records the entry signature and ordered site groups for crashes,
-boundary routes, trapping primitives, ordinary events and external termination.
-Verification reconstructs the canonical bytes and compares the supplied profile
-in full, including row coordinates. Profile agreement identifies the observer.
-A proof of equivalent execution requires additional evidence.
+A consumer can reconstruct the static observer from a validated Psi module or a
+saved Psi artifact. The profile starts with its domain tag, schema version,
+vocabulary and nonzero module fingerprint. It records the entry signature and
+ordered site groups for crashes, boundary routes, trapping primitives, ordinary
+events and external termination. Verification decodes the supplied bytes into
+typed rows, independently reconstructs the module's profile and compares every
+row group and canonical byte representation. Profile agreement identifies the
+observer. A proof of equivalent execution requires additional evidence.
 
 The codec refuses operations and schemas whose observations it cannot describe.
 The inspection CLI writes and checks profiles on request.
 [Observation contract](../../../../../../wiki/spec/terminal-psi/observations.md) ·
-[Codec](../codec/src/observation/mod.rs) · [CLI](../../../../../application/README.md#command-surface)
+[Wire codec](src/observation_profile/mod.rs) · [CLI](../../../../../application/README.md#command-surface)
 
 ## Current-only decoding
 
