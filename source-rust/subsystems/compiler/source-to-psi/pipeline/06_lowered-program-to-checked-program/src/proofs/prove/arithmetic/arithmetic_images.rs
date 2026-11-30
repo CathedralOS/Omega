@@ -1,0 +1,661 @@
+use super::super::*;
+
+impl<'a> Prover<'a> {
+    /// `0 <= a - b` for an unsigned exact subtract, from `b <= a` between the
+    /// two values: the kernel's correlated unsigned subtract maps that
+    /// relation to the lower carrier bound of the difference.
+    pub(in crate::proofs::prove) fn correlated_subtract(
+        &mut self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let (IntegerMathTerm::IntegerLiteral(limit), IntegerMathTerm::Subtract(first, second)) =
+            (left, right)
+        else {
+            return None;
+        };
+        if limit.magnitude() != 0 || limit.negative() {
+            return None;
+        }
+        if let (
+            IntegerMathTerm::MathValue {
+                source_type,
+                value: minuend,
+            },
+            IntegerMathTerm::MathValue {
+                source_type: other,
+                value: subtrahend,
+            },
+        ) = (first.as_ref(), second.as_ref())
+            && source_type == other
+        {
+            let scalar_type = ScalarType::Integer(*source_type);
+            let minuend = ScalarTerm::value(*minuend, scalar_type);
+            let subtrahend = ScalarTerm::value(*subtrahend, scalar_type);
+            if let Ok(relation) = self.prove(&Proposition::LessOrEqual(
+                subtrahend.clone(),
+                minuend.clone(),
+            )) && let Ok(target) =
+                ScalarTerm::exact_integer_subtract(*source_type, minuend, subtrahend.clone())
+            {
+                let witness = IntegerAffineWitness {
+                    root: subtrahend,
+                    target,
+                    definition_axioms: Vec::new(),
+                    literal_axioms: Vec::new(),
+                };
+                if let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness)
+                    && let Ok(image) = map_integer_affine_bound(&form, &relation.conclusion)
+                {
+                    let goal = Proposition::IntegerMathLessOrEqual(left.clone(), right.clone());
+                    if image == goal {
+                        return Some(node(
+                            goal,
+                            ProofRule::IntegerAffineBound {
+                                root_bound: Box::new(relation),
+                                witness,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        // Cross-carrier or literal subtraction (`0 <= a - b`, such as
+        // `address - u64`): prove `b <= a` and translate by `-b`.
+        let ordered = self
+            .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                second.as_ref().clone(),
+                first.as_ref().clone(),
+            ))
+            .ok()?;
+        let translated = translate(
+            ordered,
+            IntegerMathTerm::Subtract(Box::new(left.clone()), second.clone()),
+        )?;
+        let (trans_low, trans_high) = ends(&translated)?;
+        let into = self.closed(Proposition::IntegerMathLessOrEqual(
+            left.clone(),
+            trans_low.clone(),
+        ))?;
+        let out = self.closed(Proposition::IntegerMathLessOrEqual(
+            trans_high.clone(),
+            right.clone(),
+        ))?;
+        chain_math(chain_math(into, translated)?, out)
+    }
+
+    pub(in crate::proofs::prove) fn arithmetic_interval(
+        &mut self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Result<ProofNode, Unproven> {
+        let (term, limit, direction) = match (left, right) {
+            (term, IntegerMathTerm::IntegerLiteral(_)) => (term, right, Direction::Upper),
+            (IntegerMathTerm::IntegerLiteral(_), term) => (term, left, Direction::Lower),
+            (term @ IntegerMathTerm::Add(..), _) => (term, right, Direction::Upper),
+            (_, term @ IntegerMathTerm::Add(..)) => (term, left, Direction::Lower),
+            _ => return Err("arithmetic goal between two open terms"),
+        };
+        let (interval, related) = self.arithmetic_images(term, direction, Some(limit))?;
+        let interval = interval.and_then(|image| self.land(image, term, limit, direction));
+        if interval.is_ok() {
+            return interval;
+        }
+        if let Some(related) = related
+            && let Ok(proof) = self.land(related, term, limit, direction)
+        {
+            return Ok(proof);
+        }
+        interval
+    }
+
+    /// Choose the tightest comparable endpoint for callers that need a
+    /// literal bound. Safety goals can try the correlated proof separately.
+    pub(in crate::proofs::prove) fn arithmetic_image(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Result<ProofNode, Unproven> {
+        let (interval, related) = self.arithmetic_images(term, direction, None)?;
+        let Some(related) = related else {
+            return interval;
+        };
+        let Ok(interval) = interval else {
+            return Ok(related);
+        };
+        let limit = |proof: &ProofNode| match (&proof.conclusion, direction) {
+            (Proposition::IntegerMathLessOrEqual(_, limit), Direction::Upper)
+            | (Proposition::IntegerMathLessOrEqual(limit, _), Direction::Lower) => {
+                Some(limit.clone())
+            }
+            _ => None,
+        };
+        let stronger = limit(&related)
+            .zip(limit(&interval))
+            .is_some_and(|(related, interval)| {
+                direction.prefers(
+                    compare_integer_math_terms(&related, &interval)
+                        .ok()
+                        .flatten(),
+                )
+            });
+        Ok(if stronger { related } else { interval })
+    }
+
+    /// Bound the mathematical expression itself. A correlated premise can
+    /// retain an open endpoint the operands' separate ranges lose.
+    pub(in crate::proofs::prove) fn arithmetic_images(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
+        if let IntegerMathTerm::Embed(scalar) = term {
+            let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = lift_exact_integer_order(
+                &Proposition::LessOrEqual(scalar.as_ref().clone(), scalar.as_ref().clone()),
+            ) else {
+                return Err("embedded arithmetic is not exact integer arithmetic");
+            };
+            if &expanded == term {
+                return Err("embedded arithmetic does not expand");
+            }
+            let (first, second) = if term <= &expanded {
+                (term, &expanded)
+            } else {
+                (&expanded, term)
+            };
+            let equality = self
+                .closed(Proposition::IntegerMathEqual(first.clone(), second.clone()))
+                .ok_or("the kernel refuses the exact arithmetic identity")?;
+            let (interval, related) = self.arithmetic_images(&expanded, direction, preferred)?;
+            let restate = |image: ProofNode| -> Result<ProofNode, Unproven> {
+                let (conclusion, endpoint) = match (&image.conclusion, direction) {
+                    (Proposition::IntegerMathLessOrEqual(actual, limit), Direction::Upper)
+                        if actual == &expanded =>
+                    {
+                        (
+                            Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone()),
+                            0,
+                        )
+                    }
+                    (Proposition::IntegerMathLessOrEqual(limit, actual), Direction::Lower)
+                        if actual == &expanded =>
+                    {
+                        (
+                            Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone()),
+                            1,
+                        )
+                    }
+                    _ => return Err("the expanded arithmetic bound names a different term"),
+                };
+                Ok(node(
+                    conclusion,
+                    ProofRule::IntegerOrderSubstitution {
+                        relation: Box::new(image),
+                        equality: Box::new(equality.clone()),
+                        endpoint,
+                    },
+                ))
+            };
+            return Ok((
+                interval.and_then(restate),
+                related.and_then(|image| restate(image).ok()),
+            ));
+        }
+        if let IntegerMathTerm::Add(inner, addend) = term
+            && matches!(addend.as_ref(), IntegerMathTerm::IntegerLiteral(_))
+            && !matches!(
+                inner.as_ref(),
+                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+            )
+            // A literal-only inner term has no value to translate; the kernel
+            // evaluates it, and recursing here only repeats a failing search.
+            && !closed_mathematical(inner, &|_| false)
+        {
+            let inner_bound = self.arithmetic_image(inner, direction)?;
+            let Proposition::IntegerMathLessOrEqual(left, right) = &inner_bound.conclusion else {
+                return Err("the inner arithmetic bound is not an order");
+            };
+            let conclusion = Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::Add(Box::new(left.clone()), addend.clone()),
+                IntegerMathTerm::Add(Box::new(right.clone()), addend.clone()),
+            );
+            return Ok((
+                Ok(node(
+                    conclusion,
+                    ProofRule::IntegerMathOrderTranslation {
+                        relation: Box::new(inner_bound),
+                        addend: (**addend).clone(),
+                    },
+                )),
+                None,
+            ));
+        }
+        if let IntegerMathTerm::Add(first, second) = term {
+            let target = arithmetic_target(Arithmetic::Add, first, second).ok();
+            let interval = target
+                .as_ref()
+                .ok_or("sum has no scalar signature")
+                .and_then(|target| {
+                    let operands = target.operands();
+                    let [left, right] = operands.as_slice() else {
+                        return Err("sum term does not have two operands");
+                    };
+                    self.image(Arithmetic::Add, left, right, target.clone(), direction)
+                })
+                .or_else(|_| self.mathematical_sum_image(first, second, direction));
+            if interval.as_ref().is_ok_and(|image| {
+                preferred.is_some_and(|limit| {
+                    super::mathematical_bounds::image_satisfies(image, limit, direction)
+                })
+            }) {
+                return Ok((interval, None));
+            }
+            let related = self.related_image(target.as_ref(), term, direction, preferred);
+            return Ok((interval, related));
+        }
+        let (operation, first, second) = match term {
+            IntegerMathTerm::Add(first, second) => (Arithmetic::Add, first, second),
+            IntegerMathTerm::Subtract(first, second) => (Arithmetic::Subtract, first, second),
+            IntegerMathTerm::Multiply(first, second) => (Arithmetic::Multiply, first, second),
+            IntegerMathTerm::ShiftLeft { value, count } => {
+                return Ok((self.shift_left_image(value, count, direction), None));
+            }
+            IntegerMathTerm::MathValue { source_type, value } => {
+                return Ok((
+                    self.value_image(*source_type, *value, term, direction),
+                    None,
+                ));
+            }
+            IntegerMathTerm::IntegerLiteral(_) => {
+                let bound = self
+                    .closed(Proposition::IntegerMathLessOrEqual(
+                        term.clone(),
+                        term.clone(),
+                    ))
+                    .ok_or("the kernel refuses the literal bound");
+                return Ok((bound, None));
+            }
+            _ => return Err("arithmetic goal over a single term"),
+        };
+        let target = arithmetic_target(operation, first, second)?;
+        let operands = target.operands();
+        let [first, second] = operands.as_slice() else {
+            return Err("arithmetic term does not have two operands");
+        };
+        let interval = self.image(operation, first, second, target.clone(), direction);
+        if interval.as_ref().is_ok_and(|image| {
+            preferred.is_some_and(|limit| {
+                super::mathematical_bounds::image_satisfies(image, limit, direction)
+            })
+        }) {
+            return Ok((interval, None));
+        }
+        let related = self.related_image(Some(&target), term, direction, preferred);
+        Ok((interval, related))
+    }
+
+    /// Separate operand ranges lose constraints such as an addition's remaining
+    /// capacity. Offer the retained relations and their exact definitions to the
+    /// existing affine checker; it alone decides which bound follows.
+    pub(in crate::proofs::prove) fn related_image(
+        &mut self,
+        target: Option<&ScalarTerm>,
+        term: &IntegerMathTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Option<ProofNode> {
+        if self.floor_only() {
+            return self.mathematical_relation_image(term, direction, preferred);
+        }
+        let Some(target) = target else {
+            let direct = self.mathematical_relation_image(term, direction, preferred);
+            if direct.as_ref().is_some_and(|image| {
+                preferred.is_none_or(|limit| {
+                    super::mathematical_bounds::image_satisfies(image, limit, direction)
+                })
+            }) {
+                return direct;
+            }
+            return self
+                .mathematical_composed_image(term, direction, preferred)
+                .or(direct);
+        };
+        let exchanged = match target {
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } => ScalarTerm::exact_integer_add(
+                *scalar_type,
+                right.as_ref().clone(),
+                left.as_ref().clone(),
+            )
+            .ok(),
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } => ScalarTerm::exact_integer_multiply(
+                *scalar_type,
+                right.as_ref().clone(),
+                left.as_ref().clone(),
+            )
+            .ok(),
+            _ => None,
+        };
+        let mut target_values = Vec::new();
+        collect_term_values(target, &mut target_values);
+        let mut fallback = None;
+        let mut transport = None;
+        for target in std::iter::once(target).chain(exchanged.as_ref()) {
+            let mut checked_roots: std::collections::HashMap<&ScalarTerm, Option<_>, _> =
+                std::collections::HashMap::with_hasher(CandidateHash::default());
+            for fact in &self.facts {
+                let (left, right, strict) = match fact.proposition() {
+                    Proposition::LessOrEqual(left, right) => (left, right, false),
+                    Proposition::LessThan(left, right) => (left, right, true),
+                    _ => continue,
+                };
+                for (root_endpoint, root) in [left, right].into_iter().enumerate() {
+                    if !target_values.is_empty()
+                        && matches!(root, semantic_vocabulary::scalar_integer_literal!())
+                    {
+                        continue;
+                    }
+                    let recorded = checked_roots
+                        .entry(root)
+                        .or_insert_with(|| {
+                            let def_fact_and_axiom = match root {
+                                ScalarTerm::Value { id, .. } => {
+                                    self.definitions.get(*id).and_then(|slot| *slot).and_then(
+                                        |definition| {
+                                            let fact_index = self.equations[definition];
+                                            self.facts[fact_index]
+                                                .axiom
+                                                .map(|axiom_index| (fact_index, axiom_index))
+                                        },
+                                    )
+                                }
+                                _ => None,
+                            };
+                            if !target_values.is_empty()
+                                && !term_shares_value(root, &target_values)
+                                && !def_fact_and_axiom.is_some_and(|(fact_index, _)| {
+                                    matches!(
+                                        self.facts[fact_index].proposition(),
+                                        Proposition::Equal(eq_left, eq_right)
+                                            if term_shares_value(eq_left, &target_values)
+                                                || term_shares_value(eq_right, &target_values)
+                                    )
+                                })
+                            {
+                                None
+                            } else {
+                                let mut witness = IntegerAffineWitness {
+                                    root: root.clone(),
+                                    target: target.clone(),
+                                    definition_axioms: Vec::new(),
+                                    literal_axioms: Vec::new(),
+                                };
+                                if let Some((_, index)) = def_fact_and_axiom {
+                                    witness.definition_axioms.push(index);
+                                    witness.literal_axioms.push(None);
+                                }
+                                check_integer_affine_witness(self.context, self.axioms, &witness)
+                                    .ok()
+                                    .map(|form| (witness, form))
+                            }
+                        })
+                        .as_ref();
+                    let Some((witness, form)) = recorded else {
+                        continue;
+                    };
+                    let order = Proposition::LessOrEqual(left.clone(), right.clone());
+                    let (conclusion, transported) = match map_integer_affine_bound(form, &order) {
+                        Ok(conclusion) => (conclusion, None),
+                        Err(_) => {
+                            let ScalarTerm::ExactIntegerAdd { left: operand, .. } = target else {
+                                continue;
+                            };
+                            let other = if root_endpoint == 0 { right } else { left };
+                            let is_undefined_value = |term: &ScalarTerm| {
+                                matches!(
+                                    term,
+                                    ScalarTerm::Value { id, .. }
+                                        if self.definitions.get(*id).copied().flatten().is_none()
+                                )
+                            };
+                            if other != operand.as_ref()
+                                && ((matches!(
+                                    other,
+                                    semantic_vocabulary::scalar_integer_literal!()
+                                ) && is_undefined_value(operand))
+                                    || (matches!(
+                                        operand.as_ref(),
+                                        semantic_vocabulary::scalar_integer_literal!()
+                                    ) && is_undefined_value(other))
+                                    || (is_undefined_value(other) && is_undefined_value(operand)))
+                            {
+                                continue;
+                            }
+                            let aligned = if root_endpoint == 0 {
+                                Proposition::LessOrEqual(root.clone(), operand.as_ref().clone())
+                            } else {
+                                Proposition::LessOrEqual(operand.as_ref().clone(), root.clone())
+                            };
+                            let Ok(conclusion) = map_integer_affine_bound(form, &aligned) else {
+                                continue;
+                            };
+                            let scratch = transport.get_or_insert_with(|| {
+                                crate::known::TransportInputs::new(self.equations.len())
+                            });
+                            let Some(equalities) = self.order_transport(&order, &aligned, scratch)
+                            else {
+                                continue;
+                            };
+                            (conclusion, Some((aligned, equalities)))
+                        }
+                    };
+                    let (actual, limit, endpoint) = match (&conclusion, direction) {
+                        (Proposition::IntegerMathLessOrEqual(actual, limit), Direction::Upper) => {
+                            (actual, limit, 0)
+                        }
+                        (Proposition::IntegerMathLessOrEqual(limit, actual), Direction::Lower) => {
+                            (actual, limit, 1)
+                        }
+                        _ => continue,
+                    };
+                    let goal = match direction {
+                        Direction::Upper => {
+                            Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone())
+                        }
+                        Direction::Lower => {
+                            Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone())
+                        }
+                    };
+                    // Commuting the operands must itself have checked evidence.
+                    // This also rejects an image for a different expression.
+                    let (first, second) = if actual <= term {
+                        (actual, term)
+                    } else {
+                        (term, actual)
+                    };
+                    let Some(equality) =
+                        self.closed(Proposition::IntegerMathEqual(first.clone(), second.clone()))
+                    else {
+                        continue;
+                    };
+                    let mut premise = fact.proof(&self.facts);
+                    if strict {
+                        premise = node(
+                            order.clone(),
+                            ProofRule::IntegerOrderWeakening {
+                                relation: Box::new(premise),
+                            },
+                        );
+                    }
+                    if let Some((aligned, equalities)) = transported {
+                        premise = node(
+                            aligned,
+                            ProofRule::ValueEqualityTransport {
+                                premise: Box::new(premise),
+                                equalities,
+                            },
+                        );
+                    }
+                    let preferred = preferred.map_or_else(
+                        || matches!(limit, IntegerMathTerm::IntegerLiteral(_)),
+                        |preferred| {
+                            if preferred == limit {
+                                return true;
+                            }
+                            compare_integer_math_terms(limit, preferred)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|ordering| match direction {
+                                    Direction::Upper => ordering.is_le(),
+                                    Direction::Lower => ordering.is_ge(),
+                                })
+                        },
+                    );
+                    let image = node(
+                        conclusion,
+                        ProofRule::IntegerAffineBound {
+                            root_bound: Box::new(premise),
+                            witness: witness.clone(),
+                        },
+                    );
+                    let candidate = node(
+                        goal,
+                        ProofRule::IntegerOrderSubstitution {
+                            relation: Box::new(image),
+                            equality: Box::new(equality),
+                            endpoint,
+                        },
+                    );
+                    if preferred {
+                        return Some(candidate);
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(candidate);
+                    }
+                }
+            }
+        }
+        // Existing scalar successes return above. A literal-bound query has
+        // no unmet requested limit that needs another search through the facts.
+        if preferred.is_none() {
+            return fallback;
+        }
+        if direction == Direction::Upper
+            && let Some(image) = self.remaining_capacity_image(target, term)
+            && preferred.is_some_and(|limit| {
+                super::mathematical_bounds::image_satisfies(&image, limit, direction)
+            })
+        {
+            return Some(image);
+        }
+        let mathematical = self.mathematical_relation_image(term, direction, preferred);
+        if mathematical.as_ref().is_some_and(|image| {
+            preferred.is_some_and(|limit| {
+                super::mathematical_bounds::image_satisfies(image, limit, direction)
+            })
+        }) {
+            return mathematical;
+        }
+        self.mathematical_composed_image(term, direction, preferred)
+            .or(fallback)
+            .or(mathematical)
+    }
+
+    /// A normalized guard may spell the constant or conversion where the
+    /// operation names its SSA result. Retain the exact definitions that
+    /// make the two orders denote the same operands.
+    pub(in crate::proofs::prove) fn order_transport(
+        &self,
+        retained: &Proposition,
+        aligned: &Proposition,
+        transport: &mut crate::known::TransportInputs,
+    ) -> Option<Vec<ProofNode>> {
+        crate::known::Known::transport_inputs(
+            &self.facts,
+            &self.equations,
+            aligned,
+            &self.definitions,
+            transport,
+        );
+        let definitions = || {
+            transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[self.equations[index]].proposition())
+        };
+        let actual = check_value_equality_denotation(self.context, retained, definitions()).ok()?;
+        let needed = check_value_equality_denotation(self.context, aligned, definitions()).ok()?;
+        (actual == needed).then(|| {
+            transport
+                .selected
+                .iter()
+                .map(|&index| self.facts[self.equations[index]].proof(&self.facts))
+                .collect()
+        })
+    }
+
+    /// The goal `term <= limit` (or `limit <= term`) from `affine`, the
+    /// kernel's image bound on `term`: the image itself when it is the goal,
+    /// or chained with the closed relation between the image and the limit.
+    pub(in crate::proofs::prove) fn land(
+        &mut self,
+        affine: ProofNode,
+        term: &IntegerMathTerm,
+        limit: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Result<ProofNode, Unproven> {
+        let image = affine.conclusion.clone();
+        let image_term = match (&image, direction) {
+            (Proposition::IntegerMathLessOrEqual(term, _), Direction::Upper)
+            | (Proposition::IntegerMathLessOrEqual(_, term), Direction::Lower) => term,
+            _ => return Err("the bound image points the other way"),
+        };
+        if image_term != term {
+            return Err("the bound image is not the goal's term");
+        }
+        let goal = match direction {
+            Direction::Upper => Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone()),
+            Direction::Lower => Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone()),
+        };
+        if image == goal {
+            return Ok(affine);
+        }
+        let (image_left, image_right) = match &image {
+            Proposition::IntegerMathLessOrEqual(left, right) => (left, right),
+            _ => return Err("the bound image is not an order"),
+        };
+        let (first_step, second_step) = match direction {
+            Direction::Upper => (
+                affine,
+                self.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                    image_right.clone(),
+                    limit.clone(),
+                ))
+                .map_err(|_| "the operands' bounds exceed the carrier")?,
+            ),
+            Direction::Lower => (
+                self.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                    limit.clone(),
+                    image_left.clone(),
+                ))
+                .map_err(|_| "the operands' bounds exceed the carrier")?,
+                affine,
+            ),
+        };
+        Ok(node(
+            goal,
+            ProofRule::IntegerLessOrEqualTransitivity {
+                left_less_or_equal_middle: Box::new(first_step),
+                middle_less_or_equal_right: Box::new(second_step),
+            },
+        ))
+    }
+}

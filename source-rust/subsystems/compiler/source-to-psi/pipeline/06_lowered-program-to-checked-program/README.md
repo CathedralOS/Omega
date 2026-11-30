@@ -327,7 +327,7 @@ subset of the assumptions, and decides no obligation.
 [arrivals.rs](src/control_flow/arrivals.rs) admits a loop head's declared invariant.
 [rankings.rs](src/control_flow/rankings.rs) admits a loop's ranking and states its
 comparisons.
-[prove/reach.rs](src/proofs/prove/reach.rs) says which unproved goals the integer
+[prove/search/reach.rs](src/proofs/prove/search/reach.rs) says which unproved goals the integer
 rules could not have decided
 ([below](#what-the-integer-rules-do-not-reach)).
 
@@ -1309,7 +1309,7 @@ four corner products of the operands' bounds), carries that bound through the
 result equation with `ValueEqualityTransport`, and restates it in the carrier
 with `IntegerOrderSubstitution`. The result of a divide, a remainder, a shift, a
 bitwise and or a bitwise or gets its bound from a one-step endpoint chain
-([prove/ranges.rs](src/proofs/prove/ranges.rs)): the witness roots at the operand
+([prove/arithmetic/ranges.rs](src/proofs/prove/arithmetic/ranges.rs)): the witness roots at the operand
 that is a value, cites the result equation as its only definition and lands
 the other operand on the earlier equation that fixes it to a literal, and the
 kernel replays the step on the root's bound. This is the range propagation
@@ -1410,7 +1410,7 @@ so the obligation is `Unproved`. None is worked around here. The programs
 named below were in the deleted `tests/omega/` corpus.
 
 Whether such an obligation rejects the program depends on what it rests on
-([prove/reach.rs](src/proofs/prove/reach.rs)). A goal that depends on a value
+([prove/search/reach.rs](src/proofs/prove/search/reach.rs)). A goal that depends on a value
 defined by an operation the rules give no exact interval is unproved whether
 or not the program is right, so its cause is `NoRuleForGoalForm` and the
 route's verdict is `Incomplete`: the second and third items below, and any

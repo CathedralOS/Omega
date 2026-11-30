@@ -551,7 +551,7 @@ impl crate::Bindings for AtCall<'_, '_> {
                     && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
                     && integer.bits() == Some(8)
                     && let Some(index) = index_literal(self.storage, self.tables, term)
-                        .and_then(read_selectors::fixed_index)
+                        .and_then(reads::read_selectors::fixed_index)
                     && let Some(byte) = self
                         .storage
                         .literal_byte_at(actual.root, index, self.concerns)

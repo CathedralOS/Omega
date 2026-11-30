@@ -339,7 +339,7 @@ impl Held<'_, '_> {
         if !matches!(
             &observed,
             Ok(ScalarTerm::Value { .. }) | Err(crate::Unbound::Unproved(_))
-        ) || ScalarType::Integer(scalar_type) != byte_views::count_type()
+        ) || ScalarType::Integer(scalar_type) != views::byte_views::count_type()
         {
             return observed;
         }

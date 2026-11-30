@@ -95,34 +95,18 @@ use terminal_psi::{
 use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
-mod alignment;
-mod array_extents;
-mod arrivals;
-mod backing;
-use backing::Backing;
-
-mod byte_views;
-mod cleanup;
-mod contents;
-mod goal_observations;
-mod leaves;
+mod bindings;
+mod lifecycle;
+mod lineage;
 mod loans;
 mod log;
-mod read_observations;
-mod read_selectors;
-mod view_cells;
-use read_selectors::{index_literal, index_segment, indexed_place};
-mod view_payloads;
-mod view_writes;
-
-mod bindings;
-mod byte_predicates;
-mod consumptions;
-mod effects;
-mod lineage;
 mod reaching;
-mod read_premises;
-mod shapes;
+mod reads;
+mod structure;
+mod views;
+
+use reads::read_selectors::{index_literal, index_segment, indexed_place};
+use views::Backing;
 
 pub(crate) use bindings::{
     AtCall, AtEntry, AtJoin, CallObservations, InputPlaces, Returned, clause_input,
@@ -335,7 +319,7 @@ impl Reached {
 #[derive(Default)]
 struct BlockObservations {
     at_entry: BTreeMap<Lineage, ValueId>,
-    reads: BTreeMap<read_selectors::ReadCell, Vec<ObservedRead>>,
+    reads: BTreeMap<reads::read_selectors::ReadCell, Vec<ObservedRead>>,
 }
 
 struct ObservedRead {
@@ -934,7 +918,7 @@ pub(crate) struct Storage<'a> {
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a Graph,
     plan: std::sync::Arc<StoragePlan>,
-    arrivals: Vec<Vec<arrivals::Arrival>>,
+    arrivals: Vec<Vec<structure::arrivals::Arrival>>,
 }
 
 /// All indices depend on instructions, places, write frames and layout.
@@ -1010,7 +994,7 @@ impl<'a> Storage<'a> {
                     block
                         .structural_parameters
                         .iter()
-                        .map(|_| arrivals::Arrival::default())
+                        .map(|_| structure::arrivals::Arrival::default())
                         .collect()
                 })
                 .collect(),
