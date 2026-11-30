@@ -1,0 +1,73 @@
+use super::emission::Emission;
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::edge_transfers::invalid;
+use selected_instructions::{
+    SelectedAddressBase, SelectedInstructionKind, SelectedMemoryAccessRole,
+    SelectedStructuralBinding, SelectedStructuralTransport,
+};
+
+type Address = (
+    SelectedAddressBase,
+    u32,
+    u32,
+    selected_instructions::LocalStorageSlotId,
+);
+
+fn address(transport: SelectedStructuralTransport) -> Option<Address> {
+    match transport {
+        SelectedStructuralTransport::Address {
+            base,
+            byte_offset,
+            byte_count,
+            destination,
+        } => Some((base, byte_offset, byte_count, destination)),
+        SelectedStructuralTransport::Unused
+        | SelectedStructuralTransport::WholeValue { .. }
+        | SelectedStructuralTransport::ScalarReference { .. } => None,
+    }
+}
+
+fn computed(base: SelectedAddressBase, byte_offset: u32) -> bool {
+    matches!(base, SelectedAddressBase::Local(_)) || byte_offset != 0
+}
+
+pub(crate) fn store(
+    emission: &mut Emission<'_>,
+    bindings: &[SelectedStructuralBinding],
+) -> Result<(), SelectedInstructionError> {
+    let function = emission.function;
+    let error = || invalid(function);
+    for binding in bindings {
+        let Some((base, byte_offset, byte_count, destination)) = address(binding.transport) else {
+            continue;
+        };
+        let place = binding.semantic.argument.place;
+        let pointer = if computed(base, byte_offset) {
+            let (kind, key, inputs, access) = match base {
+                SelectedAddressBase::Local(slot) => (
+                    SelectedInstructionKind::FrameAddress {
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    },
+                    emission.constraints.keys.frame_address.ok_or_else(error)?,
+                    Vec::new(),
+                    Some((byte_count, SelectedMemoryAccessRole::AddressLocal { slot })),
+                ),
+                SelectedAddressBase::Register(register) => (
+                    SelectedInstructionKind::AddressOffset { byte_offset },
+                    emission.constraints.keys.address_offset.ok_or_else(error)?,
+                    vec![register],
+                    None,
+                ),
+            };
+            emission.emit(kind, key, &inputs, place, byte_offset, access)?
+        } else {
+            let SelectedAddressBase::Register(register) = base else {
+                return Err(error());
+            };
+            register
+        };
+        emission.store_local_word(destination, 0, pointer, binding.semantic.parameter)?;
+    }
+    Ok(())
+}

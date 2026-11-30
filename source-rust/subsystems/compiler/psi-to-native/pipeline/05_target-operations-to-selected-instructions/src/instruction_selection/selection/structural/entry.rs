@@ -1,0 +1,313 @@
+use super::{
+    Builder, IndirectPointerLocation, IntegerSign, IntegerType, PlaceId, ScalarType,
+    SelectedInstructionProvenance, StructuralAccess, ValueLocation, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin,
+};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::aggregate_result_input::{
+    inline_argument_fragments, parameter_homes,
+};
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::structural_inputs::structural_unit_input::{
+    accepts_graph, owned_indirect_pointer, parameter_views,
+};
+
+pub(crate) fn entry(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let Some(signature) = &source.structural else {
+        return Ok(());
+    };
+    let parameters = parameter_views(signature);
+    if !accepts_graph(&source.call_plan, &parameters, source.geometry()) {
+        return Err(SelectedInstructionError::unsupported_shape(function));
+    }
+    builder.transport.parameter_homes = parameter_homes(source, signature);
+    for (parameter_index, parameter) in signature.parameters.iter().enumerate() {
+        let place = parameter.semantic.place;
+        let owned_pointer =
+            owned_indirect_pointer(&parameter.semantic, &parameter.target.placement);
+        if parameter.semantic.access == StructuralAccess::Owned
+            && owned_pointer.is_none()
+            && !inline_argument_fragments(&parameter.target.placement)
+        {
+            return Err(invalid());
+        }
+        if parameter.semantic.access == StructuralAccess::Owned
+            && inline_argument_fragments(&parameter.target.placement)
+        {
+            if let Some(ValueLocation::Stack {
+                stack_byte_offset: base,
+                ..
+            }) = parameter.target.placement.locations.first()
+            {
+                let native_parameter = source
+                    .parameters
+                    .len()
+                    .checked_add(parameter_index)
+                    .ok_or_else(|| invalid())?;
+                if source.call_plan.parameters.get(native_parameter)
+                    != Some(&parameter.target.placement)
+                {
+                    return Err(invalid());
+                }
+                let address = transport_register(builder, place, 0)?;
+                builder.emit_frame_address(
+                    selected_instructions::FrameStorageSlotId::Incoming {
+                        parameter_index: native_parameter.try_into().map_err(|_| invalid())?,
+                        abi_stack_byte_offset: *base,
+                    },
+                    address,
+                    Default::default(),
+                )?;
+                for location in &parameter.target.placement.locations {
+                    let ValueLocation::Stack {
+                        stack_byte_offset,
+                        value_byte_offset,
+                        ..
+                    } = location
+                    else {
+                        return Err(invalid());
+                    };
+                    let offset = *value_byte_offset;
+                    if stack_byte_offset.checked_sub(*base) != Some(offset) {
+                        return Err(invalid());
+                    }
+                }
+                builder.transport.pointers.push((place, address));
+                retain_owned_home(source, parameter, builder)?;
+                continue;
+            }
+            for location in &parameter.target.placement.locations {
+                let ValueLocation::Register {
+                    register,
+                    value_byte_offset,
+                    ..
+                } = location
+                else {
+                    return Err(invalid());
+                };
+                let fixed = environment
+                    .fixed_register_view(*register)
+                    .ok_or_else(|| invalid())?;
+                let input = fixed_input_register(builder, place, parameter_index, fixed)?;
+                let offset = *value_byte_offset;
+                let output = transport_register(builder, place, offset)?;
+                builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
+                builder.transport.fragments.push((place, offset, output));
+            }
+            retain_owned_home(source, parameter, builder)?;
+            continue;
+        }
+        let used =
+            crate::instruction_selection::selection::parameter_use::referent_used(source, place);
+        if owned_pointer.is_none() && !used {
+            continue;
+        }
+        let stack_pointer_offset = match owned_pointer {
+            Some(IndirectPointerLocation::Stack {
+                stack_byte_offset, ..
+            }) => Some(stack_byte_offset),
+            _ => crate::instruction_selection::structural_inputs::structural_reference_input::stack_pointer_offset(
+                &parameter.target.placement,
+            ),
+        };
+        if let Some(abi_stack_byte_offset) = stack_pointer_offset {
+            let native_parameter = source
+                .parameters
+                .len()
+                .checked_add(parameter_index)
+                .ok_or_else(|| invalid())?;
+            let address = transport_register(builder, place, 0)?;
+            builder.emit_frame_address(
+                selected_instructions::FrameStorageSlotId::Incoming {
+                    parameter_index: native_parameter.try_into().map_err(|_| invalid())?,
+                    abi_stack_byte_offset,
+                },
+                address,
+                SelectedInstructionProvenance::default(),
+            )?;
+            let pointer = transport_register(builder, place, 0)?;
+            builder.emit_load64(
+                0,
+                address,
+                pointer,
+                SelectedInstructionProvenance::default(),
+            )?;
+            builder.transport.pointers.push((place, pointer));
+            if parameter.semantic.access == StructuralAccess::Owned {
+                retain_owned_home(source, parameter, builder)?;
+            }
+            continue;
+        }
+        let pointer = match parameter.target.placement.locations.as_slice() {
+            [
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(pointer),
+                    ..
+                },
+            ] => pointer,
+            [
+                ValueLocation::Register {
+                    register,
+                    value_byte_offset: 0,
+                    byte_size: 8,
+                },
+            ] if matches!(
+                parameter.semantic.access,
+                StructuralAccess::SharedBorrow
+                    | StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow
+            ) =>
+            {
+                register
+            }
+            _ => return Err(invalid()),
+        };
+        let fixed = environment
+            .fixed_register_view(*pointer)
+            .ok_or_else(|| invalid())?;
+        let input = fixed_input_register(builder, place, parameter_index, fixed)?;
+        let output = transport_register(builder, place, 0)?;
+        builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
+        builder.transport.pointers.push((place, output));
+        if parameter.semantic.access == StructuralAccess::Owned {
+            retain_owned_home(source, parameter, builder)?;
+        }
+    }
+    Ok(())
+}
+
+fn fixed_input_register(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    parameter_index: usize,
+    fixed: register_model::RegisterViewId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let input = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
+    builder.registers.push(VirtualRegister {
+        id: input,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?,
+        ),
+        class: builder.class,
+        origin: VirtualRegisterOrigin::StructuralParameter {
+            place,
+            parameter_index,
+        },
+        definition_site: None,
+        entry_fixed_view: Some(fixed),
+    });
+    Ok(input)
+}
+
+fn retain_owned_home(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    parameter: &legalized_operations::LegalizedCallUnitParameter,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let place = parameter.semantic.place;
+    if !builder.transport.parameter_homes[parameter.semantic.position as usize] {
+        return Ok(());
+    }
+    let shape = parameter.target.shape;
+    let slot = selected_instructions::LocalStorageSlotId::StructuralParameter { place };
+    builder
+        .transport
+        .local_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: shape.byte_size.max(1),
+            alignment: shape.alignment,
+        });
+    let pointer = transport_register(builder, place, 0)?;
+    crate::instruction_selection::selection::construction::scalar_graph::structural_case::memory(
+        builder,
+        source.entry_block,
+        place,
+        0,
+        shape.byte_size.max(1),
+        selected_instructions::SelectedMemoryAccessRole::AddressLocal { slot },
+    )?;
+    builder.emit_local_frame_address(slot, pointer, Default::default())?;
+    if let Some(position) = builder
+        .transport
+        .pointers
+        .iter()
+        .position(|(stored, _)| *stored == place)
+    {
+        let incoming = builder.transport.pointers.remove(position).1;
+        super::byte_copy::copy(
+            builder,
+            selected_instructions::SelectedMemoryAccessOrigin::Block(source.entry_block),
+            Default::default(),
+            super::byte_copy::CopyEnd {
+                place,
+                pointer: incoming,
+                byte_offset: 0,
+                elements: &[],
+            },
+            super::byte_copy::CopyEnd {
+                place,
+                pointer,
+                byte_offset: 0,
+                elements: &[],
+            },
+            shape.byte_size,
+        )?;
+        builder.transport.pointers.push((place, pointer));
+        return Ok(());
+    }
+    for location in &parameter.target.placement.locations {
+        let (offset, width) = match location {
+            calling_conventions::register_or_stack_pair_pattern!(
+                value_byte_offset,
+                byte_size,
+                ..
+            ) => ((*value_byte_offset), *byte_size),
+            _ => return Err(invalid()),
+        };
+        let value = builder
+            .transport
+            .fragments
+            .iter()
+            .find(|(stored, byte_offset, _)| *stored == place && *byte_offset == offset)
+            .map(|(_, _, value)| *value)
+            .ok_or_else(|| invalid())?;
+        store_home_range(builder, source, place, pointer, offset, width, value)?;
+    }
+    builder.transport.pointers.push((place, pointer));
+    Ok(())
+}
+
+fn store_home_range(
+    builder: &mut Builder<'_>,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: semantic_vocabulary::PlaceId,
+    home: VirtualRegisterId,
+    offset: u32,
+    width: u32,
+    value: VirtualRegisterId,
+) -> Result<(), SelectedInstructionError> {
+    let (destination, displacement) =
+        super::displaced_memory_pointer(builder, place, home, offset, width, Default::default())?;
+    crate::instruction_selection::selection::construction::scalar_graph::structural_case::memory(
+        builder,
+        source.entry_block,
+        place,
+        offset,
+        width,
+        selected_instructions::SelectedMemoryAccessRole::WritePlace,
+    )?;
+    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
+        builder,
+        destination,
+        value,
+        displacement,
+        width,
+    )
+}

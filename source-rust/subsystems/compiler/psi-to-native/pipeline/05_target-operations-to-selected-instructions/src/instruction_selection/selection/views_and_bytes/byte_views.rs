@@ -1,0 +1,475 @@
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    PlaceId, ScalarType, SelectedInstructionKind, SelectedMemoryAccessRole, ValueId,
+    VirtualRegisterId, memory, obligation_provenance,
+};
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    byte_concatenation, byte_field_store,
+};
+use crate::instruction_selection::selection::established_view_input::readable_byte_type;
+use terminal_psi::control_flow::ByteSequenceOperand;
+
+pub(crate) fn write(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<(), SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ByteSequenceWrite {
+        destination,
+        index,
+        value,
+        length,
+        obligation,
+        accepted_fact,
+    } = row.kind
+    else {
+        return Err(invalid());
+    };
+    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
+    if readable_byte_type(function, destination).is_none()
+        || row.result.is_some()
+        || index_type
+            != semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| invalid())?,
+            )
+        || value_type
+            != semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8)
+                    .map_err(|_| invalid())?,
+            )
+    {
+        return Err(invalid());
+    }
+    let pointer = backing_pointer(function, builder, row, destination)?;
+    let physical_index = backing_index(builder, row, destination, index_register)?;
+    let address = transport_register(builder, destination, 0)?;
+    builder.emit_byte_view_address(
+        pointer,
+        physical_index,
+        address,
+        obligation_provenance(row, &[index, length], &[obligation]),
+    )?;
+    charge_backing_roots(
+        function,
+        builder,
+        row,
+        destination,
+        length,
+        |extent| SelectedMemoryAccessRole::WriteByteSpan {
+            length: extent,
+            obligation,
+            accepted_fact,
+        },
+        0,
+        1,
+        SelectedMemoryAccessRole::WriteByteSequence {
+            index,
+            value,
+            length,
+            obligation,
+            accepted_fact,
+        },
+    )?;
+    builder.emit_store(
+        0,
+        1,
+        address,
+        value_register,
+        operation_provenance(row, vec![index, value, length]),
+    )
+}
+
+pub(crate) fn byte_observation(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    match &row.kind {
+        LegalizedScalarInstructionKind::ByteSequenceRead { source, .. } => {
+            if readable_byte_type(function, *source).is_none() {
+                return Err(invalid());
+            }
+            byte_sequence_read(function, builder, row)
+        }
+        LegalizedScalarInstructionKind::ByteSequenceLength {
+            source,
+            length_byte_offset,
+            ..
+        } => {
+            let (_, terminal_psi::StructuralTypeShape::ByteSequence(carrier)) =
+                crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, source).ok_or(invalid())?
+            else {
+                return Err(invalid());
+            };
+            if let terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. } = carrier {
+                let result = row.result.ok_or(invalid())?;
+                let output =
+                    builder.register(result.value, result.definition_site, result.scalar_type)?;
+                builder.emit_materialize_i64(
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(capacity)),
+                    output,
+                    provenance(row),
+                )?;
+                return Ok(output);
+            }
+            let expected = if matches!(
+                carrier,
+                terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+            ) {
+                0
+            } else {
+                8
+            };
+            if *length_byte_offset != expected {
+                return Err(invalid());
+            }
+            if source.path.is_empty() && builder.transport.view(source.place).is_some() {
+                byte_sequence_length(builder, row, source.place, *length_byte_offset)
+            } else {
+                crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::read(
+                    function, builder, row,
+                )
+            }
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn byte_sequence_read(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ByteSequenceRead {
+        source,
+        index,
+        length,
+        obligation,
+        accepted_fact,
+    } = row.kind
+    else {
+        return Err(invalid());
+    };
+    let definition = row.result.ok_or_else(|| invalid())?;
+    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    if definition.scalar_type
+        != semantic_vocabulary::ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8)
+                .map_err(|_| invalid())?,
+        )
+        || index_type
+            != semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| invalid())?,
+            )
+    {
+        return Err(invalid());
+    }
+    let pointer = backing_pointer(function, builder, row, source)?;
+    let physical_index = backing_index(builder, row, source, index_register)?;
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    charge_backing_roots(
+        function,
+        builder,
+        row,
+        source,
+        length,
+        |extent| SelectedMemoryAccessRole::ReadByteSpan {
+            length: extent,
+            obligation,
+            accepted_fact,
+        },
+        unsliced_payload_offset(function, source),
+        1,
+        SelectedMemoryAccessRole::ReadByteSequence {
+            index,
+            length,
+            obligation,
+            accepted_fact,
+        },
+    )?;
+    builder.emit(
+        SelectedInstructionKind::Load8Indexed,
+        builder
+            .constraints
+            .keys
+            .load8_indexed
+            .ok_or_else(|| invalid())?,
+        &[pointer, physical_index, output],
+        operation_provenance(row, vec![index, length, definition.value]),
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn charge_backing_roots(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    length: ValueId,
+    span: impl Fn(ValueId) -> SelectedMemoryAccessRole,
+    sequence_offset: u32,
+    sequence_count: u32,
+    sequence: SelectedMemoryAccessRole,
+) -> Result<(), SelectedInstructionError> {
+    match crate::instruction_selection::selection::byte_view_homes::view_backing_roots(
+        function,
+        &builder.transport.views,
+        place,
+        length,
+    )? {
+        Some(roots) => {
+            for (root, extent) in roots {
+                memory(builder, row, root, 0, 0, span(extent))?;
+            }
+        }
+        None => memory(
+            builder,
+            row,
+            place,
+            sequence_offset,
+            sequence_count,
+            sequence,
+        )?,
+    }
+    Ok(())
+}
+
+pub(crate) fn unsliced_payload_offset(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> u32 {
+    if crate::instruction_selection::selection::byte_concatenation_input::owner_layout_type(
+        function, place,
+    )
+    .is_some()
+    {
+        8
+    } else {
+        0
+    }
+}
+
+fn backing_index(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    index_register: VirtualRegisterId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let Some(view) = builder.transport.view(place).copied() else {
+        return Ok(index_register);
+    };
+    let (index, length, obligation, accepted_fact) = match row.kind {
+        LegalizedScalarInstructionKind::ByteSequenceRead {
+            index,
+            length,
+            obligation,
+            accepted_fact,
+            ..
+        }
+        | LegalizedScalarInstructionKind::ByteSequenceWrite {
+            index,
+            length,
+            obligation,
+            accepted_fact,
+            ..
+        } => (index, length, obligation, accepted_fact),
+        _ => return Err(invalid()),
+    };
+    let offset = transport_register(builder, place, 0)?;
+    builder.emit(
+        SelectedInstructionKind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        },
+        builder.constraints.keys.add_i64,
+        &[view.byte_offset, index_register, offset],
+        obligation_provenance(row, &[index, length, view.root_length], &[obligation]),
+    )?;
+    Ok(offset)
+}
+
+pub(crate) fn backing_pointer(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    source: PlaceId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if let Some(view) = builder.transport.view(source) {
+        return Ok(view.backing_pointer);
+    }
+    crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
+        function,
+        builder,
+        row,
+        &terminal_psi::StructuralArgument {
+            place: source,
+            path: Vec::new(),
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        },
+        &[],
+    )
+}
+
+fn byte_sequence_length(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    source: PlaceId,
+    length_byte_offset: u32,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let result = row.result.ok_or_else(|| invalid())?;
+    if !matches!(length_byte_offset, 0 | 8)
+        || result.scalar_type
+            != semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| invalid())?,
+            )
+    {
+        return Err(invalid());
+    }
+    if let Some(view) = builder.transport.view(source) {
+        let input = view.byte_length;
+        let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+        builder.emit_copy_i64(input, output, operation_provenance(row, vec![result.value]))?;
+        return Ok(output);
+    }
+    let input = builder
+        .transport
+        .pointers
+        .iter()
+        .find(|(place, _)| *place == source)
+        .map(|(_, register)| *register)
+        .ok_or_else(|| invalid())?;
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+    memory(
+        builder,
+        row,
+        source,
+        length_byte_offset,
+        8,
+        SelectedMemoryAccessRole::ReadPlace,
+    )?;
+    let provenance = operation_provenance(row, vec![result.value]);
+    builder.emit_load64(length_byte_offset, input, output, provenance)?;
+    Ok(output)
+}
+
+pub(crate) fn byte_predicate(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ByteSequencePredicate { operand, predicate } = &row.kind
+    else {
+        return Err(invalid());
+    };
+    let result = row.result.ok_or_else(|| invalid())?;
+    let integer =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?);
+    let (_, count, _, count_type) = builder.resolve(operand.length()).ok_or_else(|| invalid())?;
+    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+        || count_type.as_checking() != integer
+    {
+        return Err(invalid());
+    }
+    let base = byte_concatenation::operand_pointer(function, builder, row, operand)?;
+    measured_span_reads(function, builder, row, operand)?;
+    let cursor = byte_field_store::scratch(builder, 2)?;
+    let byte = byte_field_store::scratch(builder, 3)?;
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+    builder.emit(
+        SelectedInstructionKind::ScanByteSequence {
+            predicate: *predicate,
+        },
+        builder
+            .constraints
+            .keys
+            .scan_byte_sequence
+            .ok_or_else(|| invalid())?,
+        &[base, count, cursor, byte, output],
+        operation_provenance(row, vec![operand.length(), result.value]),
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn byte_equal(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ByteSequenceEqual { left, right } = &row.kind else {
+        return Err(invalid());
+    };
+    let result = row.result.ok_or_else(|| invalid())?;
+    let integer =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?);
+    let (_, left_count, _, left_count_type) =
+        builder.resolve(left.length()).ok_or_else(|| invalid())?;
+    let (_, right_count, _, right_count_type) =
+        builder.resolve(right.length()).ok_or_else(|| invalid())?;
+    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+        || left_count_type.as_checking() != integer
+        || right_count_type.as_checking() != integer
+    {
+        return Err(invalid());
+    }
+    let left_base = byte_concatenation::operand_pointer(function, builder, row, left)?;
+    let right_base = byte_concatenation::operand_pointer(function, builder, row, right)?;
+    measured_span_reads(function, builder, row, left)?;
+    measured_span_reads(function, builder, row, right)?;
+    let cursor = byte_field_store::scratch(builder, 4)?;
+    let left_byte = byte_field_store::scratch(builder, 5)?;
+    let right_byte = byte_field_store::scratch(builder, 6)?;
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+    builder.emit(
+        SelectedInstructionKind::CompareByteSequences,
+        builder
+            .constraints
+            .keys
+            .compare_byte_sequences
+            .ok_or_else(|| invalid())?,
+        &[
+            left_base,
+            left_count,
+            right_base,
+            right_count,
+            cursor,
+            left_byte,
+            right_byte,
+            output,
+        ],
+        operation_provenance(row, vec![left.length(), right.length(), result.value]),
+    )?;
+    Ok(output)
+}
+
+fn measured_span_reads(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    operand: &ByteSequenceOperand,
+) -> Result<(), SelectedInstructionError> {
+    let (offset, roots) = crate::instruction_selection::selection::construction::scalar_graph::structural::byte_concatenation::operand_span(function, builder, operand)?;
+    for (root, length) in roots {
+        memory(
+            builder,
+            row,
+            root,
+            offset,
+            0,
+            SelectedMemoryAccessRole::ReadMeasuredSpan { length },
+        )?;
+    }
+    Ok(())
+}

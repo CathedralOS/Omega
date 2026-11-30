@@ -1,0 +1,487 @@
+use crate::instruction_selection::selection::place_declaration::{
+    declares_block_parameter, declares_operation_result,
+};
+use crate::instruction_selection::selection::scalar_call_abi::input_site::{
+    producer_before_use, use_cut,
+};
+
+use legalized_operations::{
+    LegalizedScalarArgument, LegalizedScalarInstructionKind, LegalizedScalarTerminator,
+};
+use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
+use target_vocabulary::{TargetStructuralArgument, TargetStructuralArgumentSource};
+use terminal_psi::StructuralTypeShape;
+
+pub(crate) mod access;
+pub(crate) use access::view_access;
+
+pub(crate) fn requires_descriptor(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> bool {
+    transferred(source, place)
+        || source.blocks.iter().any(|block| matches!(&block.terminator,
+            LegalizedScalarTerminator::InvokeNoNormal { call, .. } if call.arguments.iter().any(|argument|
+                matches!(argument, LegalizedScalarArgument::Structural { semantic, .. }
+                    if semantic.place == place))))
+        || source.blocks.iter().any(|block| matches!(&block.terminator,
+            LegalizedScalarTerminator::Return(returned) | LegalizedScalarTerminator::ReturnCleanup { returned, .. } if matches!(&returned.value,
+                legalized_operations::LegalizedScalarReturnValue::SharedDescriptor { place: returned } if *returned == place)
+                || matches!(&returned.value,
+                legalized_operations::LegalizedScalarReturnValue::Structural { source: legalized_operations::LegalizedStructuralCaseSource::OperationResult { result, .. } } if result.place == place)))
+        || source.instructions()
+            .any(|row| match &row.kind {
+                LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument|
+                    matches!(argument, LegalizedScalarArgument::Structural { semantic, .. }
+                        if semantic.place == place)),
+                LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
+                    .structural_arguments.iter().any(|argument| argument.place == place),
+                LegalizedScalarInstructionKind::EstablishReference { source: argument, .. }
+                | LegalizedScalarInstructionKind::UpgradeMutability { source: argument, .. }
+                | LegalizedScalarInstructionKind::EstablishAccessReference { source: argument, .. } =>
+                    argument.place == place
+                        && crate::instruction_selection::selection::reference_input::establishment(source, row).is_some_and(|address|
+                            address.place == place && address.pointer_slots.is_empty()),
+                LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceSubslice { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewSubslice { source, .. }
+                | LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { source, .. }
+                | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { source, .. } =>
+                    source.place == place && !source.path.is_empty(),
+                LegalizedScalarInstructionKind::ActivateTaskRegister { gdt, task_state, scratch, .. } =>
+                    [gdt, task_state, scratch].into_iter().any(|argument| argument.place == place && !argument.path.is_empty()),
+LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
+                    [gdt, scratch].into_iter().any(|argument| argument.place == place && !argument.path.is_empty()),
+                LegalizedScalarInstructionKind::ObserveStorageLocation { source, path, .. }
+                | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, path, .. }
+                | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, path, .. } =>
+                    *source == place && !path.is_empty(),
+                LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
+                | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => fields.iter().any(|field|
+                    matches!(&field.value, terminal_psi::RecordFieldValue::Structural(argument)
+                        if argument.place == place)),
+                LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } =>
+                    elements.iter().any(|argument| argument.place == place),
+                LegalizedScalarInstructionKind::StructuralByteViewFieldStore { source, .. }
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => *source == place,
+                LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
+                source.place == place
+            }
+            LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. } => {
+                    left.place == place || right.place == place
+                }
+                LegalizedScalarInstructionKind::StoreStructuralField { value, .. } => *value == place,
+                _ => false,
+            })
+}
+
+pub(crate) fn transferred(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> bool {
+    source
+        .blocks
+        .iter()
+        .any(|block| transferred_places(&block.terminator).any(|used| used == place))
+}
+
+pub(super) fn transferred_places(
+    terminator: &legalized_operations::LegalizedScalarTerminator,
+) -> impl Iterator<Item = PlaceId> + '_ {
+    let successors = match terminator {
+        legalized_operations::LegalizedScalarTerminator::EliminateEmpty { .. }
+        | legalized_operations::LegalizedScalarTerminator::Crash { .. }
+        | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
+        | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
+        | legalized_operations::LegalizedScalarTerminator::Return(_)
+        | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { .. }
+        | legalized_operations::LegalizedScalarTerminator::StructuralCase { .. } => [None, None],
+        legalized_operations::LegalizedScalarTerminator::Jump { successor, .. } => {
+            [Some(successor), None]
+        }
+        legalized_operations::LegalizedScalarTerminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => [Some(when_true), Some(when_false)],
+    };
+    successors.into_iter().flatten().flat_map(|successor| {
+        successor
+            .structural_bindings
+            .iter()
+            .map(|binding| binding.semantic.argument.place)
+    })
+}
+
+pub(crate) fn view_type(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    declared_view_type(source, place).filter(|identity| {
+        source.structural.as_ref().is_some_and(|signature| {
+            signature.structural_types.iter().any(|declaration| {
+                declaration.id == *identity && declaration.shape.is_borrowed_byte_carrier()
+            })
+        })
+    })
+}
+
+pub(crate) fn element_view_type(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    declared_view_type(source, place).filter(|identity| {
+        source.structural.as_ref().is_some_and(|signature| {
+            signature.structural_types.iter().any(|declaration| {
+                declaration.id == *identity
+                    && matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+            })
+        })
+    })
+}
+
+fn declared_view_type(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    let signature = source.structural.as_ref()?;
+    let parameter = signature
+        .parameters
+        .iter()
+        .map(|parameter| &parameter.semantic)
+        .chain(source.block_structural_parameters())
+        .find(|parameter| parameter.place == place);
+    if let Some(parameter) = parameter {
+        terminal_semantics::descriptor_parameter_access(
+            parameter,
+            signature.structural_types.iter(),
+        )?;
+        return Some(parameter.structural_type);
+    }
+    source.instructions().find_map(|row| {
+        if let Some(result) = row.kind.get_structural_result()
+            && result.place == place
+        {
+            return Some(result.structural_type);
+        }
+        match &row.kind {
+            LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
+                destination,
+                structural_type,
+                ..
+            } if destination.id == place => Some(structural_type.id),
+            _ => None,
+        }
+    })
+}
+
+pub(crate) fn accepts(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    call: OperationId,
+    target: &TargetStructuralArgument,
+) -> Option<()> {
+    accepts_at(
+        source,
+        semantic_vocabulary::InvocationSite::Operation(call),
+        target,
+    )
+}
+
+pub(crate) fn accepts_at(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    call: semantic_vocabulary::InvocationSite,
+    target: &TargetStructuralArgument,
+) -> Option<()> {
+    use_cut(source, call)?;
+    if let TargetStructuralArgumentSource::BlockParameter { block, place } = target.source {
+        let owner = source.block(block)?;
+        let parameter = owner.structural_parameter(place)?;
+        let signature = source.structural.as_ref()?;
+        let access = terminal_semantics::descriptor_parameter_access(
+            parameter,
+            signature.structural_types.iter(),
+        )?;
+        return (place == target.place
+            && parameter.structural_type == target.root_structural_type
+            && matches!(
+                access,
+                terminal_psi::StructuralAccess::SharedBorrow
+                    | terminal_psi::StructuralAccess::MutableBorrow
+            )
+            && (target.access == access
+                || target.access == terminal_psi::StructuralAccess::SharedBorrow
+                    && access == terminal_psi::StructuralAccess::MutableBorrow)
+            && terminal_semantics::view_descriptor_projected_qualifications(
+                signature.structural_types.iter(),
+                parameter.structural_type,
+                &parameter.projected_qualifications,
+            )
+            && declares_block_parameter(signature, place, block, parameter.position))
+        .then_some(());
+    }
+    let (psi_operation, element_view_source) = match &target.source {
+        TargetStructuralArgumentSource::EstablishedByteView { psi_operation } => {
+            (*psi_operation, false)
+        }
+        TargetStructuralArgumentSource::EstablishedElementView { psi_operation } => {
+            (*psi_operation, true)
+        }
+        _ => return None,
+    };
+    {
+        let actual = view_access(source, target.place)?;
+        if target.access != actual
+            && !(target.access == terminal_psi::StructuralAccess::SharedBorrow
+                && actual == terminal_psi::StructuralAccess::MutableBorrow)
+        {
+            return None;
+        }
+    }
+    let signature = source.structural.as_ref()?;
+    let producer = producer_before_use(source, psi_operation, call)?;
+    if producer.2.result.is_some() {
+        return None;
+    }
+    if let Some(result) = producer.2.kind.get_structural_result()
+        && !terminal_semantics::borrowed_referent_matches(
+            signature.structural_types.iter(),
+            result.structural_type,
+            target.structural_type,
+        )
+    {
+        return None;
+    }
+    match &producer.2.kind {
+        LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
+            destination,
+            structural_type,
+            ..
+        } => {
+            if destination.id != target.place
+                || element_view_source
+                || !signature.structural_places.contains(destination)
+                || !signature.structural_types.contains(structural_type)
+                || structural_type.id != target.root_structural_type
+                || terminal_semantics::borrowed_referent_presentation(
+                    signature.structural_types.iter(),
+                    structural_type.id,
+                    target.structural_type,
+                ) != Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
+                || !structural_type.shape.is_borrowed_byte_view()
+                || !matches!(destination.kind, StructuralPlaceKind::ByteSequenceLiteral { structural_type: identity, .. } if identity == structural_type.id)
+            {
+                return None;
+            }
+        }
+        LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. } => {
+            if result.place != target.place
+                || !result.qualifications.is_empty()
+                || !terminal_semantics::view_descriptor_projected_qualifications(signature.structural_types.iter(), result.structural_type, &result.projected_qualifications)
+                || !result.claims.is_empty()
+                || element_view_source
+                || !declares_operation_result(
+                    signature,
+                    result.place,
+                    psi_operation,
+                    result.structural_type,
+                )
+                || !signature.structural_types.iter().any(|declaration| {
+                    declaration.id == result.structural_type
+                        && declaration.shape.is_borrowed_byte_view()
+                })
+            {
+                return None;
+            }
+        }
+        LegalizedScalarInstructionKind::ElementViewSubslice { result, .. } => {
+            if result.place != target.place
+                || !result.qualifications.is_empty()
+                || !terminal_semantics::view_descriptor_projected_qualifications(signature.structural_types.iter(), result.structural_type, &result.projected_qualifications)
+                || !result.claims.is_empty()
+                || !element_view_source
+                || !declares_operation_result(
+                    signature,
+                    result.place,
+                    psi_operation,
+                    result.structural_type,
+                )
+                || !signature.structural_types.iter().any(|declaration| {
+                    declaration.id == result.structural_type
+                        && matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+                })
+            {
+                return None;
+            }
+        }
+        LegalizedScalarInstructionKind::EstablishElementView {
+            result,
+            destination,
+            element,
+            ..
+        } => {
+            if result.place != target.place
+                || *destination != target.place
+                || !result.qualifications.is_empty()
+                || !terminal_semantics::view_descriptor_projected_qualifications(signature.structural_types.iter(), result.structural_type, &result.projected_qualifications)
+                || !result.claims.is_empty()
+                || !declares_operation_result(
+                    signature,
+                    result.place,
+                    psi_operation,
+                    result.structural_type,
+                )
+                || !signature.structural_types.iter().any(|declaration| {
+                    declaration.id == result.structural_type
+                        && if element_view_source {
+                            matches!(declaration.shape, StructuralTypeShape::ElementView { element: declared, .. } if declared == *element)
+                        } else {
+                            declaration.shape.is_borrowed_byte_carrier()
+                        }
+                })
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+pub(crate) fn accepts_view_loan(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    call: semantic_vocabulary::InvocationSite,
+    target: &TargetStructuralArgument,
+) -> Option<()> {
+    let TargetStructuralArgumentSource::EstablishedElementView { psi_operation } = target.source
+    else {
+        return None;
+    };
+    let access = view_access(source, target.place)?;
+    if target.access != access
+        && !(access == terminal_psi::StructuralAccess::MutableBorrow
+            && matches!(
+                target.access,
+                terminal_psi::StructuralAccess::SharedBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow
+            ))
+    {
+        return None;
+    }
+    let signature = source.structural.as_ref()?;
+    let producer = producer_before_use(source, psi_operation, call)?;
+    if producer.2.result.is_some() {
+        return None;
+    }
+    let (result, destination) = match &producer.2.kind {
+        LegalizedScalarInstructionKind::EstablishElementView {
+            result,
+            destination,
+            ..
+        } => (result, Some(*destination)),
+        LegalizedScalarInstructionKind::ElementViewSubslice { result, .. } => (result, None),
+        _ => return None,
+    };
+    (destination.is_none_or(|destination| destination == target.place)
+        && result.place == target.place
+        && result.structural_type == target.root_structural_type
+        && matches!(
+            result.multiplicity,
+            terminal_psi::nonlinear_multiplicity_pair_pattern!()
+        )
+        && result.qualifications.is_empty()
+        && terminal_semantics::view_descriptor_projected_qualifications(
+            signature.structural_types.iter(),
+            result.structural_type,
+            &result.projected_qualifications,
+        )
+        && result.claims.is_empty()
+        && declares_operation_result(
+            signature,
+            result.place,
+            psi_operation,
+            result.structural_type,
+        )
+        && signature.structural_types.iter().any(|declaration| {
+            declaration.id == result.structural_type
+                && matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+        }))
+    .then_some(())
+}
+
+pub(crate) fn readable_byte_type(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<semantic_vocabulary::StructuralTypeId> {
+    view_type(source, place).or_else(|| {
+        crate::instruction_selection::selection::byte_concatenation_input::owner_layout_type(
+            source, place,
+        )
+    })
+}
+
+pub(crate) fn completed_descriptor<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    place: PlaceId,
+) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
+    let (operation, result) =
+        crate::instruction_selection::selection::aggregate_result_input::operation_result(
+            source, place,
+        )?;
+    let signature = source.structural.as_ref()?;
+    (matches!(
+        result.multiplicity,
+        terminal_psi::nonlinear_multiplicity_pair_pattern!()
+    ) && terminal_semantics::view_descriptor_projected_qualifications(
+        signature.structural_types.iter(),
+        result.structural_type,
+        &result.projected_qualifications,
+    ) && result.qualification_establishments.is_empty()
+        && result.claims.is_empty()
+        && terminal_semantics::descriptor_results::is_descriptor(
+            signature.structural_types.iter(),
+            result.structural_type,
+        ))
+    .then_some((operation, result))
+}
+
+pub(crate) fn descriptor_home<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    place: PlaceId,
+) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
+    let (operation, result) = completed_descriptor(source, place)?;
+    let row = source
+        .instructions()
+        .find(|row| row.operation == operation)?;
+    matches!(
+        &row.kind,
+        LegalizedScalarInstructionKind::EstablishStructuralLocal { result: established, .. }
+            if established == result
+    )
+    .then_some((operation, result))
+}
+
+pub(crate) fn descriptor_result<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    place: PlaceId,
+) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
+    let (operation, result) = completed_descriptor(source, place)?;
+    let row = source
+        .instructions()
+        .find(|row| row.operation == operation)?;
+    let LegalizedScalarInstructionKind::Call(call) = &row.kind else {
+        return None;
+    };
+    if call.descriptor_origins.is_empty()
+        || call.structural_result.as_ref() != Some(result)
+        || crate::instruction_selection::selection::aggregate_result_input::call_result(
+            source, call,
+        )
+        .map(|(result, _)| result)
+            != Some(result)
+    {
+        return None;
+    }
+    Some((operation, result))
+}

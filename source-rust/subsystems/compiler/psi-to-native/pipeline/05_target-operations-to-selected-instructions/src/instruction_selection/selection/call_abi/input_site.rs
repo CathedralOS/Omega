@@ -1,0 +1,163 @@
+use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarTerminator};
+use semantic_vocabulary::{BlockId, InvocationSite, OperationId};
+
+pub(crate) fn installation_call<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    operation: OperationId,
+    role: target_vocabulary::InstallationCallRole,
+) -> Option<&'input legalized_operations::LegalizedScalarCall> {
+    let mut rows = source
+        .instructions()
+        .filter(|row| row.operation == operation);
+    let row = rows.next()?;
+    if rows.next().is_some() {
+        return None;
+    }
+    let legalized_operations::LegalizedScalarInstructionKind::InstallStaticInterrupt {
+        calls, ..
+    } = &row.kind
+    else {
+        return None;
+    };
+    Some(
+        &calls[match role {
+            target_vocabulary::InstallationCallRole::Validate => 0,
+            target_vocabulary::InstallationCallRole::Work => 1,
+        }],
+    )
+}
+
+pub(crate) fn use_cut(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    site: InvocationSite,
+) -> Option<(BlockId, usize)> {
+    let mut found = None;
+    for block in &source.blocks {
+        match site {
+            InvocationSite::Operation(operation) => {
+                for (position, row) in block.instructions.iter().enumerate() {
+                    if row.operation == operation && found.replace((block.id, position)).is_some() {
+                        return None;
+                    }
+                }
+            }
+            InvocationSite::InvokeNoNormal(edge) => {
+                if matches!(&block.terminator,
+                    LegalizedScalarTerminator::InvokeNoNormal { psi_edge, .. } if *psi_edge == edge)
+                    && found
+                        .replace((block.id, block.instructions.len()))
+                        .is_some()
+                {
+                    return None;
+                }
+            }
+            InvocationSite::Cleanup {
+                edge,
+                action_ordinal,
+            } => {
+                // This cut locates static storage and preceding producers;
+                // it is not a pre-action content or authority snapshot.
+                // Runtime argument copies execute in exact roster order.
+                let owner = target_vocabulary::CallSiteOwner::CleanupAction {
+                    edge,
+                    action_ordinal,
+                };
+                for (actual, _) in block.terminator.cleanup_calls() {
+                    if *actual == owner
+                        && found
+                            .replace((block.id, block.instructions.len()))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                }
+            }
+            InvocationSite::ExternalCompletion(edge) => {
+                if matches!(&block.terminator,
+                    LegalizedScalarTerminator::ExternalCompletion { psi_edge, .. } if *psi_edge == edge)
+                    && found
+                        .replace((block.id, block.instructions.len()))
+                        .is_some()
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn cleanup_call<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    site: InvocationSite,
+) -> Option<&'input legalized_operations::LegalizedScalarCall> {
+    let InvocationSite::Cleanup {
+        edge,
+        action_ordinal,
+    } = site
+    else {
+        return None;
+    };
+    let (block, position) = use_cut(source, site)?;
+    let block = source.block(block)?;
+    if position != block.instructions.len() {
+        return None;
+    }
+    let owner = target_vocabulary::CallSiteOwner::CleanupAction {
+        edge,
+        action_ordinal,
+    };
+    let mut calls = block
+        .terminator
+        .cleanup_calls()
+        .filter(|(actual, _)| *actual == owner);
+    let (_, call) = calls.next()?;
+    calls.next().is_none().then_some(call)
+}
+
+pub(crate) fn producer_before_use<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    producer: OperationId,
+    site: InvocationSite,
+) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
+    let used = use_cut(source, site)?;
+    let mut producers = source.blocks.iter().flat_map(|block| {
+        block
+            .instructions
+            .iter()
+            .enumerate()
+            .filter(move |(_, row)| row.operation == producer)
+            .map(move |(position, row)| (block.id, position, row))
+    });
+    let produced = producers.next()?;
+    if producers.next().is_some() || produced.0 == used.0 && produced.1 >= used.1 {
+        return None;
+    }
+    Some(produced)
+}
+
+pub(crate) fn no_normal_result<'source>(
+    source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
+    site: InvocationSite,
+    call: &legalized_operations::LegalizedScalarCall,
+) -> Option<&'source operation_operands::values::AbstractFunctionResult> {
+    let InvocationSite::InvokeNoNormal(edge) = site else {
+        return None;
+    };
+    let (block, position) = use_cut(source, site)?;
+    let block = source.block(block)?;
+    if position != block.instructions.len() {
+        return None;
+    }
+    match &block.terminator {
+        LegalizedScalarTerminator::InvokeNoNormal {
+            psi_edge,
+            call: retained,
+            declared_result,
+            ..
+        } if *psi_edge == edge && retained == call => Some(declared_result),
+        _ => None,
+    }
+}
+#[cfg(test)]
+mod cleanup_tests;
