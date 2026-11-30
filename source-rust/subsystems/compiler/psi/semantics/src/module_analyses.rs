@@ -741,11 +741,15 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
         let roots = roots.into_iter().collect::<Vec<_>>();
         let family = self.family(kind);
-        let reached = self.reach(roots.iter().copied(), |slot, pending| {
-            if let Ok(row) = self.shared_row(kind, family, slot) {
-                push_callees(row, pending);
-            }
-        });
+        let reached = if worker_budget::current_workers() > 1 && roots.len() >= 2 {
+            self.reach_shared_parallel(kind, family, roots.iter().copied())
+        } else {
+            self.reach(roots.iter().copied(), |slot, pending| {
+                if let Ok(row) = self.shared_row(kind, family, slot) {
+                    push_callees(row, pending);
+                }
+            })
+        };
         let dynamic_slots = self.dynamic_slots();
         if reached.slots.iter().any(|slot| {
             family.adapted(*slot).is_some() && dynamic_slots.binary_search(slot).is_ok()
@@ -992,6 +996,62 @@ impl<'m> ModuleAnalyses<'m> {
             }
             reached.slots.push(slot);
             visit(slot, &mut pending);
+        }
+        reached.slots.sort_unstable();
+        reached.missing.sort_unstable();
+        reached.missing.dedup();
+        reached
+    }
+
+    /// Breadth-first reach for shared rows: adapts each newly discovered
+    /// frontier's uninitialized slots in parallel before collecting callees.
+    fn reach_shared_parallel(
+        &self,
+        kind: DescriptorSlotKind,
+        family: &DescriptorRowFamily,
+        roots: impl IntoIterator<Item = MachineId>,
+    ) -> ReachedMachines {
+        use rayon::prelude::*;
+
+        let mut frontier: Vec<MachineId> = roots.into_iter().collect();
+        let mut visited = vec![false; self.module.machines.len()];
+        let mut reached = ReachedMachines {
+            slots: Vec::new(),
+            missing: Vec::new(),
+        };
+        let mut batch_slots = Vec::new();
+        let mut to_adapt = Vec::new();
+        while !frontier.is_empty() {
+            batch_slots.clear();
+            to_adapt.clear();
+            for machine in frontier.drain(..) {
+                let Some(slot) = self.machine_slots.slot(machine) else {
+                    reached.missing.push(machine);
+                    continue;
+                };
+                if std::mem::replace(&mut visited[slot], true) {
+                    continue;
+                }
+                reached.slots.push(slot);
+                batch_slots.push(slot);
+                if family.by_slot[slot].get().is_none() {
+                    to_adapt.push(slot);
+                }
+            }
+            if to_adapt.len() >= 2 {
+                to_adapt.par_iter().with_max_len(1).for_each(|&slot| {
+                    let _ = self.shared_row(kind, family, slot);
+                });
+            } else {
+                for &slot in &to_adapt {
+                    let _ = self.shared_row(kind, family, slot);
+                }
+            }
+            for &slot in &batch_slots {
+                if let Ok(row) = self.shared_row(kind, family, slot) {
+                    push_callees(row, &mut frontier);
+                }
+            }
         }
         reached.slots.sort_unstable();
         reached.missing.sort_unstable();
