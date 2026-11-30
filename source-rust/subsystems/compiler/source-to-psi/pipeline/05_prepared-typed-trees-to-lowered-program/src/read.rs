@@ -521,6 +521,13 @@ pub(crate) struct Program<'t> {
     region_variables: Vec<regions::RegionVariable>,
     /// What an elided lifetime stands for where a type is being read.
     elision: regions::Elision,
+    /// Synthetic region parameters bound to elided reference handles while
+    /// reading the substituted members of an applied generic record.
+    elided_member_regions: Vec<(
+        crate::source_state::types::TypeReferenceHandle,
+        usize,
+        regions::Region,
+    )>,
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
     elided_lifetimes: Vec<(SymbolHandle, usize)>,
@@ -760,6 +767,7 @@ impl<'t> Program<'t> {
             fixed_regions: Vec::new(),
             region_variables: Vec::new(),
             elision: regions::Elision::Declaration,
+            elided_member_regions: Vec::new(),
             elided_lifetimes: Vec::new(),
             expected: None,
             fields_minted: 0,

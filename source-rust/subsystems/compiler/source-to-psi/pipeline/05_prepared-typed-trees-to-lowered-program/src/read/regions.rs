@@ -365,6 +365,7 @@ impl Program<'_> {
     ) -> Checked<Vec<Region>> {
         let source = self.record_source(id, record)?;
         let mut own = self.own_regions(source.declaration);
+        let mut next_ordinal = own.len();
         if let Some(application) = &source.application {
             for (_, argument) in &application.substitutions {
                 let parameters = super::source_records::retained_regions(
@@ -378,7 +379,20 @@ impl Program<'_> {
                         Unserved::Typing("record application lost its argument regions"),
                     )
                 })?;
-                own.extend(parameters.into_iter().map(Region::Parameter));
+                for parameter in parameters {
+                    match parameter {
+                        super::source_records::RetainedRegion::Named(parameter) => {
+                            own.push(Region::Parameter(parameter));
+                        }
+                        super::source_records::RetainedRegion::Elided(_, _) => {
+                            own.push(Region::Parameter(LifetimeParameterIdentity {
+                                declaration: source.declaration,
+                                ordinal: next_ordinal,
+                            }));
+                            next_ordinal += 1;
+                        }
+                    }
+                }
             }
         }
         Ok(own)
@@ -1146,13 +1160,24 @@ impl Program<'_> {
                 } => {
                     self.named_reference_region(machine, reference, lexical_owner, tag.as_str())?
                 }
-                // Elided: a fresh lifetime of the signature, a region variable
-                // of a local, refused in a field, or the one identity it has
-                // anywhere else.
-                _ => match self.elided_region(machine)? {
-                    Some(region) => region,
-                    None => self.fixed_region(identity.to_owned()),
-                },
+                // Elided: a synthetic parameter bound to a substituted type
+                // argument while reading record members, else a fresh lifetime
+                // of the signature, a region variable of a local, refused in a
+                // field, or the one identity it has anywhere else.
+                _ => {
+                    if let Some(region) = self.elided_member_regions.iter().rev().find_map(
+                        |(bound_handle, bound_slot, region)| {
+                            (*bound_handle == reference && *bound_slot == 0).then_some(*region)
+                        },
+                    ) {
+                        region
+                    } else {
+                        match self.elided_region(machine)? {
+                            Some(region) => region,
+                            None => self.fixed_region(identity.to_owned()),
+                        }
+                    }
+                }
             },
         )
     }

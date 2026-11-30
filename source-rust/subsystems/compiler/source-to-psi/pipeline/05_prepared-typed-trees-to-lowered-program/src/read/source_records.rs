@@ -689,7 +689,9 @@ fn checked_source_application(
 }
 
 mod application_regions;
-pub(super) use application_regions::retained_regions;
+pub(super) use application_regions::{
+    RetainedRegion, bind_elided_member_regions, retained_regions,
+};
 
 fn validate_applied_members(
     typed: &crate::source_state::TypedTrees,
@@ -724,12 +726,19 @@ fn validate_applied_members(
             return false;
         };
         expected.len() == actual.len()
-            && expected.iter().zip(actual).all(|(before, after)| {
-                *before == after
-                    || (before.declaration == template.symbol
-                        && after.declaration == selected.symbol
-                        && before.ordinal == after.ordinal)
-            })
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|(before, after)| match (*before, after) {
+                    (RetainedRegion::Named(before), RetainedRegion::Named(after)) => {
+                        before == after
+                            || (before.declaration == template.symbol
+                                && after.declaration == selected.symbol
+                                && before.ordinal == after.ordinal)
+                    }
+                    (RetainedRegion::Elided(_, _), RetainedRegion::Elided(_, _)) => true,
+                    _ => false,
+                })
     };
     let same_field = |expected: &DataField, actual: &DataField, owner| {
         typed.data_constructor_field(reference, template.symbol, expected.symbol) == Some(actual)
@@ -2237,10 +2246,10 @@ mod tests {
             .unwrap();
         let nested = fixture.apply(first, first);
         let pair = fixture.apply(nested, nested);
-        let expected = vec![LifetimeParameterIdentity {
+        let expected = vec![RetainedRegion::Named(LifetimeParameterIdentity {
             declaration: left,
             ordinal: 0,
-        }];
+        })];
         assert_eq!(
             retained_regions(&fixture.typed, &Default::default(), pair),
             Some(expected)
@@ -2370,6 +2379,26 @@ mod tests {
             refusal.detail.contains("storage obligations"),
             "{refusal:?}"
         );
+        let unretained_named =
+            fixture
+                .typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Reference {
+                    referee: fixture.u64_type,
+                    access: language_core::ReferenceAccess::Shared,
+                    lifetime: Some("missing".into()),
+                });
+        let unretained_application = fixture.apply(unretained_named, unretained_named);
+        let mut program = Program::new(&fixture.typed, false);
+        let refusal = program
+            .record_at(machine(), unretained_application)
+            .unwrap_err();
+        assert!(
+            refusal
+                .detail
+                .contains("reference regions are not retained"),
+            "{refusal:?}"
+        );
         let borrowed = fixture
             .typed
             .type_reference_table
@@ -2380,13 +2409,14 @@ mod tests {
             });
         let reference_application = fixture.apply(borrowed, borrowed);
         let mut program = Program::new(&fixture.typed, false);
+        program.elision = super::super::regions::Elision::Members;
         let refusal = program
             .record_at(machine(), reference_application)
             .unwrap_err();
         assert!(
             refusal
                 .detail
-                .contains("reference regions are not retained"),
+                .contains("data field that elides a view's lifetime"),
             "{refusal:?}"
         );
         let formal = fixture

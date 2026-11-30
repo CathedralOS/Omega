@@ -282,6 +282,7 @@ impl Program<'_> {
             ));
         }
         let mut tuple = self.region_tuple(declared).to_vec();
+        let mut next_ordinal = self.own_regions(data.symbol).len();
         for ((binder, original), supplied) in application.substitutions.iter().zip(supplied) {
             if typed.symbols.get(*binder).parent != *base_symbol
                 || application.scope.type_identity(typed, *original)
@@ -314,7 +315,35 @@ impl Program<'_> {
                     Unserved::Type("record occurrence changed its borrowed argument tuple"),
                 ));
             }
-            tuple.extend(regions.into_iter().map(super::regions::Region::Parameter));
+            for region in regions {
+                match region {
+                    super::source_records::RetainedRegion::Named(parameter) => {
+                        tuple.push(super::regions::Region::Parameter(parameter));
+                    }
+                    super::source_records::RetainedRegion::Elided(handle, slot) => {
+                        let ordinal = next_ordinal;
+                        next_ordinal += 1;
+                        let bound = self.elided_member_regions.iter().rev().find_map(
+                            |(bound_handle, bound_slot, region)| {
+                                (*bound_handle == handle && *bound_slot == slot).then_some(*region)
+                            },
+                        );
+                        let resolved = match bound {
+                            Some(region) => region,
+                            None => match self.elided_region(id)? {
+                                Some(region) => region,
+                                None => super::regions::Region::Parameter(
+                                    crate::source_state::type_identity::LifetimeParameterIdentity {
+                                        declaration: data.symbol,
+                                        ordinal,
+                                    },
+                                ),
+                            },
+                        };
+                        tuple.push(resolved);
+                    }
+                }
+            }
         }
         Ok(self.intern_regions(tuple))
     }
@@ -344,7 +373,19 @@ impl Program<'_> {
             _ => &[],
         };
         if arguments.is_empty() {
-            let elided = self.elided_regions(id, data.symbol)?;
+            let bound: Option<Vec<_>> = (0..data.lifetime_parameters.len())
+                .map(|slot| {
+                    self.elided_member_regions.iter().rev().find_map(
+                        |(bound_handle, bound_slot, region)| {
+                            (*bound_handle == reference && *bound_slot == slot).then_some(*region)
+                        },
+                    )
+                })
+                .collect();
+            let elided = match bound {
+                Some(regions) => regions,
+                None => self.elided_regions(id, data.symbol)?,
+            };
             return Ok(self.intern_regions(elided));
         }
         let retained = table.operand_lifetimes(reference);
@@ -617,12 +658,27 @@ impl Program<'_> {
                 )?;
                 self.resolving.push((symbol, application.clone()));
                 let enclosing = std::mem::replace(&mut self.lifetime_owner, symbol);
+                let elision =
+                    std::mem::replace(&mut self.elision, super::regions::Elision::Declaration);
+                let elided_bindings = application.as_ref().map_or_else(Vec::new, |application| {
+                    super::source_records::bind_elided_member_regions(
+                        typed,
+                        data,
+                        application,
+                        self.own_regions(symbol).len(),
+                    )
+                });
+                let prev_elided =
+                    std::mem::replace(&mut self.elided_member_regions, elided_bindings);
                 let read = (|| {
                     if let Some(application) = &application {
                         self.admit_record_argument_types(id, symbol, application)?;
                     }
+                    self.elision = super::regions::Elision::Members;
                     self.declared_members(id, typed.data_members(data))
                 })();
+                self.elided_member_regions = prev_elided;
+                self.elision = elision;
                 self.lifetime_owner = enclosing;
                 self.resolving.pop();
                 read?;
@@ -716,6 +772,15 @@ impl Program<'_> {
         // or not the members were served.
         let enclosing = std::mem::replace(&mut self.lifetime_owner, symbol);
         let elision = std::mem::replace(&mut self.elision, super::regions::Elision::Declaration);
+        let elided_bindings = application.as_ref().map_or_else(Vec::new, |application| {
+            super::source_records::bind_elided_member_regions(
+                typed,
+                data,
+                application,
+                self.own_regions(symbol).len(),
+            )
+        });
+        let prev_elided = std::mem::replace(&mut self.elided_member_regions, elided_bindings);
         let read = (|| {
             // A closed metadata row is not argument admission. Each supplied
             // type must itself be a type this same checked route can serve.
@@ -748,6 +813,7 @@ impl Program<'_> {
             self.elision = super::regions::Elision::Members;
             self.declared_members(id, members)
         })();
+        self.elided_member_regions = prev_elided;
         self.lifetime_owner = enclosing;
         self.elision = elision;
         self.resolving.pop();

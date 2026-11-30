@@ -388,3 +388,115 @@ machine count(inner: @Inner) -> u32 { inner.count }
     };
     accepted.publish_invocation().unwrap();
 }
+
+/// Generic records applied to elided references in locals or signatures bind
+/// each elided argument occurrence to a synthetic region parameter on the
+/// instantiated record, while keeping `Elision::Members` strict on fields
+/// authored directly with elided lifetimes.
+#[test]
+fn generic_record_applications_retain_elided_local_reference_lifetimes() {
+    let outcome_verdict = judge_build(
+        r#"
+data Holder { value: u32; }
+data Outcome<T> {
+    case Ready(view: T);
+    case Empty;
+}
+machine open(holder: @Holder) -> Outcome<@Holder> {
+    Outcome::Ready { view: holder }
+}
+machine build_entry(a: @Holder) -> u32 {
+    let opened: Outcome<@Holder> = open(a);
+    transition opened {
+        Outcome::Ready { view } -> read_one(view),
+        Outcome::Empty -> 0
+    }
+    machine read_one(only: @Holder) -> u32 { only.value }
+}
+"#,
+    )
+    .unwrap();
+    let RouteVerdict::Accepted(accepted) = outcome_verdict else {
+        panic!("Outcome<@Holder> failed: {outcome_verdict:?}")
+    };
+    accepted.publish_invocation().unwrap();
+
+    let pair_verdict = judge_build(
+        r#"
+data Holder { value: u32; }
+data Pair<T, U> { left: T; right: U; }
+machine read_pair(left: @Holder, right: @Holder) -> u32 {
+    left.value ^ right.value
+}
+machine build_entry() -> u32 {
+    let first: Holder = Holder { value: 10u32 };
+    let second: Holder = Holder { value: 20u32 };
+    let pair: Pair<@Holder, @Holder> = Pair { left: @first, right: @second };
+    read_pair(pair.left, pair.right)
+}
+"#,
+    )
+    .unwrap();
+    let RouteVerdict::Accepted(accepted) = pair_verdict else {
+        panic!("Pair<@Holder, @Holder> failed: {pair_verdict:?}")
+    };
+    accepted.publish_invocation().unwrap();
+
+    // Negative twin 1: an authored elided reference field on a generic record
+    // must still be refused even when its type parameter receives an elided reference.
+    assert!(
+        refusal(
+            r#"
+data Holder { value: u32; }
+data Bad<T> { authored: @Holder; carried: T; }
+machine build_entry(value: @Holder) -> u32 {
+    let bad: Bad<@Holder> = Bad { authored: value, carried: value };
+    bad.carried.value
+}
+"#
+        )
+        .contains("typing data field that elides a view's lifetime")
+    );
+
+    // Negative twin 2: a data field naming a generic record applied to an
+    // elided reference must still be refused under `Elision::Members`.
+    assert!(
+        refusal(
+            r#"
+data Holder { value: u32; }
+data Box<T> { carried: T; }
+data BadField { wrapped: Box<@Holder>; }
+machine build_entry(value: @Holder) -> u32 {
+    let bad: BadField = BadField { wrapped: Box { carried: value } };
+    bad.wrapped.carried.value
+}
+"#
+        )
+        .contains("typing data field that elides a view's lifetime")
+    );
+
+    // Negative twin 3: distinct elided references inside generic record
+    // applications remain unrelated across different input lifetimes.
+    assert!(
+        refusal(
+            r#"
+data Holder { value: u32; }
+data Outcome<T> {
+    case Ready(view: T);
+    case Empty;
+}
+machine open_either(first: @Holder, second: @Holder) -> Outcome<@Holder> {
+    Outcome::Ready { view: first }
+}
+machine build_entry(first: @Holder, second: @Holder) -> u32 {
+    let opened: Outcome<@Holder> = open_either(first, second);
+    transition opened {
+        Outcome::Ready { view } -> view.value,
+        Outcome::Empty -> 0
+    }
+}
+"#
+        )
+        .contains("typing result without a lifetime of a signature with several input lifetimes")
+    );
+}

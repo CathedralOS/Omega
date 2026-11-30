@@ -1,17 +1,29 @@
 //! A closed layout may be shared by uses at different lifetimes. Carry the
 //! declared region of each borrowed operand, following its supplying scope.
 use super::*;
+use crate::source_state::data::{DataDefinition, DataField, DataMember};
 use crate::source_state::type_identity::{
     LifetimeParameterIdentity, lifetime_parameter_identity, lifetime_parameter_name,
 };
 use crate::source_state::types::TypeConstraintNode;
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::read) enum RetainedRegion {
+    Named(LifetimeParameterIdentity),
+    /// An elided reference or data-application lifetime at this retained
+    /// occurrence handle and slot index. In locals/signatures it receives a
+    /// fresh elided region; inside the instantiated record's own members it
+    /// binds to the synthetic region parameter minted for the substituted type
+    /// binder.
+    Elided(TypeReferenceHandle, usize),
+}
+
 pub(in crate::read) fn retained_regions(
     typed: &crate::source_state::TypedTrees,
     scope: &Arc<crate::source_state::SourceTypeScope>,
     reference: TypeReferenceHandle,
-) -> Option<Vec<LifetimeParameterIdentity>> {
+) -> Option<Vec<RetainedRegion>> {
     let mut output = Vec::new();
     let mut ancestors = Vec::new();
     let mut pending = vec![(scope.clone(), reference, 0usize)];
@@ -31,7 +43,7 @@ pub(in crate::read) fn retained_regions(
             continue;
         }
         ancestors.push((scope.clone(), reference));
-        let (tags, children) = match table.type_reference(reference) {
+        let (tags, elided_count, children) = match table.type_reference(reference) {
             TypeReferenceNode::Reference {
                 lifetime: Some(tag),
                 referee,
@@ -41,7 +53,18 @@ pub(in crate::read) fn retained_regions(
                 if !pointee.scope.argument_is_closed(typed, pointee.reference) {
                     return None;
                 }
-                (std::slice::from_ref(tag), vec![*referee])
+                (std::slice::from_ref(tag), 0usize, vec![*referee])
+            }
+            TypeReferenceNode::Reference {
+                lifetime: None,
+                referee,
+                ..
+            } => {
+                let pointee = scope.supplied_type_reference(typed, *referee).ok()?;
+                if !pointee.scope.argument_is_closed(typed, pointee.reference) {
+                    return None;
+                }
+                (&[][..], 1usize, vec![*referee])
             }
             TypeReferenceNode::Generic {
                 base_symbol,
@@ -50,13 +73,21 @@ pub(in crate::read) fn retained_regions(
                 ..
             } => {
                 let declared = typed.unique_data_definition_by_symbol(*base_symbol)?;
-                if lifetime_arguments.len() != declared.lifetime_parameters.len() {
+                if lifetime_arguments.is_empty() && !declared.lifetime_parameters.is_empty() {
+                    (
+                        &[][..],
+                        declared.lifetime_parameters.len(),
+                        table.type_reference_handles(*arguments).to_vec(),
+                    )
+                } else if lifetime_arguments.len() == declared.lifetime_parameters.len() {
+                    (
+                        lifetime_arguments.as_slice(),
+                        0usize,
+                        table.type_reference_handles(*arguments).to_vec(),
+                    )
+                } else {
                     return None;
                 }
-                (
-                    lifetime_arguments.as_slice(),
-                    table.type_reference_handles(*arguments).to_vec(),
-                )
             }
             TypeReferenceNode::Constrained {
                 base_type,
@@ -68,10 +99,12 @@ pub(in crate::read) fn retained_regions(
                         children.extend_from_slice(&domain.arguments);
                     }
                 }
-                (&[][..], children)
+                (&[][..], 0usize, children)
             }
             TypeReferenceNode::Slice { element_type }
-            | TypeReferenceNode::FixedArray { element_type, .. } => (&[][..], vec![*element_type]),
+            | TypeReferenceNode::FixedArray { element_type, .. } => {
+                (&[][..], 0usize, vec![*element_type])
+            }
             _ => return None,
         };
         if !tags.is_empty() {
@@ -97,8 +130,11 @@ pub(in crate::read) fn retained_regions(
                 {
                     return None;
                 }
-                output.push(parameter);
+                output.push(RetainedRegion::Named(parameter));
             }
+        }
+        for slot in 0..elided_count {
+            output.push(RetainedRegion::Elided(reference, slot));
         }
         pending.extend(
             children
@@ -108,4 +144,208 @@ pub(in crate::read) fn retained_regions(
         );
     }
     Some(output)
+}
+
+/// Bind elided reference handles inside an instantiated generic record's members
+/// to the synthetic region parameters minted for its substituted type binders.
+/// Authored elided lifetimes on the template's own fields are never bound here,
+/// so `Elision::Members` still rejects them.
+pub(in crate::read) fn bind_elided_member_regions(
+    typed: &crate::source_state::TypedTrees,
+    data: &DataDefinition,
+    application: &crate::source_state::SourceTypeApplication,
+    own_count: usize,
+) -> Vec<(TypeReferenceHandle, usize, crate::read::regions::Region)> {
+    let mut synthetic_by_binder: Vec<(SymbolHandle, Vec<crate::read::regions::Region>)> =
+        Vec::new();
+    let mut next_ordinal = own_count;
+    let mut has_elided = false;
+    for (binder, argument) in &application.substitutions {
+        let Some(regions) = retained_regions(typed, &application.scope, *argument) else {
+            return Vec::new();
+        };
+        let mut elided_regions = Vec::new();
+        for region in regions {
+            if matches!(region, RetainedRegion::Elided(_, _)) {
+                has_elided = true;
+                elided_regions.push(crate::read::regions::Region::Parameter(
+                    LifetimeParameterIdentity {
+                        declaration: data.symbol,
+                        ordinal: next_ordinal,
+                    },
+                ));
+                next_ordinal += 1;
+            }
+        }
+        if !elided_regions.is_empty() {
+            synthetic_by_binder.push((*binder, elided_regions));
+        }
+    }
+    if !has_elided {
+        return Vec::new();
+    }
+    let Some(origin) = data.generic_instance else {
+        return Vec::new();
+    };
+    let TypeReferenceNode::Generic { base_symbol, .. } =
+        typed.type_reference_table.type_reference(origin)
+    else {
+        return Vec::new();
+    };
+    let Some(template) = typed.unique_data_definition_by_symbol(*base_symbol) else {
+        return Vec::new();
+    };
+    let mut bindings = Vec::new();
+    let mut map_field = |expected: &DataField, actual: &DataField| {
+        map_substituted_elided_regions(
+            typed,
+            &application.scope,
+            expected.type_reference,
+            actual.type_reference,
+            &synthetic_by_binder,
+            &mut bindings,
+        );
+    };
+    for (expected, actual) in typed
+        .data_members(template)
+        .iter()
+        .zip(typed.data_members(data))
+    {
+        match (expected, actual) {
+            (DataMember::Field(expected), DataMember::Field(actual)) => {
+                map_field(expected, actual);
+            }
+            (DataMember::Variant(expected), DataMember::Variant(actual)) => {
+                for (expected, actual) in typed
+                    .data_payload_fields(expected)
+                    .iter()
+                    .zip(typed.data_payload_fields(actual))
+                {
+                    map_field(expected, actual);
+                }
+            }
+            _ => {}
+        }
+    }
+    bindings
+}
+
+fn map_substituted_elided_regions(
+    typed: &crate::source_state::TypedTrees,
+    scope: &Arc<crate::source_state::SourceTypeScope>,
+    template_ref: TypeReferenceHandle,
+    actual_ref: TypeReferenceHandle,
+    synthetic_by_binder: &[(SymbolHandle, Vec<crate::read::regions::Region>)],
+    out: &mut Vec<(TypeReferenceHandle, usize, crate::read::regions::Region)>,
+) {
+    let table = &typed.type_reference_table;
+    match (
+        table.type_reference(template_ref),
+        table.type_reference(actual_ref),
+    ) {
+        (TypeReferenceNode::Named { symbol, .. }, _) => {
+            if let Some((_, regions)) = synthetic_by_binder
+                .iter()
+                .find(|(binder, _)| *binder == *symbol)
+                && let Some(actual_regions) = retained_regions(typed, scope, actual_ref)
+            {
+                let elided_handles = actual_regions
+                    .into_iter()
+                    .filter_map(|region| match region {
+                        RetainedRegion::Elided(handle, slot) => Some((handle, slot)),
+                        RetainedRegion::Named(_) => None,
+                    });
+                for ((handle, slot), region) in elided_handles.zip(regions.iter().copied()) {
+                    out.push((handle, slot, region));
+                }
+            }
+        }
+        (
+            TypeReferenceNode::Reference {
+                referee: expected, ..
+            },
+            TypeReferenceNode::Reference {
+                referee: actual, ..
+            },
+        ) => {
+            map_substituted_elided_regions(
+                typed,
+                scope,
+                *expected,
+                *actual,
+                synthetic_by_binder,
+                out,
+            );
+        }
+        (
+            TypeReferenceNode::Slice {
+                element_type: expected,
+            },
+            TypeReferenceNode::Slice {
+                element_type: actual,
+            },
+        )
+        | (
+            TypeReferenceNode::FixedArray {
+                element_type: expected,
+                ..
+            },
+            TypeReferenceNode::FixedArray {
+                element_type: actual,
+                ..
+            },
+        ) => {
+            map_substituted_elided_regions(
+                typed,
+                scope,
+                *expected,
+                *actual,
+                synthetic_by_binder,
+                out,
+            );
+        }
+        (
+            TypeReferenceNode::Constrained {
+                base_type: expected,
+                ..
+            },
+            TypeReferenceNode::Constrained {
+                base_type: actual, ..
+            },
+        ) => {
+            map_substituted_elided_regions(
+                typed,
+                scope,
+                *expected,
+                *actual,
+                synthetic_by_binder,
+                out,
+            );
+        }
+        (
+            TypeReferenceNode::Generic {
+                arguments: expected,
+                ..
+            },
+            TypeReferenceNode::Generic {
+                arguments: actual, ..
+            },
+        ) => {
+            for (&expected, &actual) in table
+                .type_reference_handles(*expected)
+                .iter()
+                .zip(table.type_reference_handles(*actual))
+            {
+                map_substituted_elided_regions(
+                    typed,
+                    scope,
+                    expected,
+                    actual,
+                    synthetic_by_binder,
+                    out,
+                );
+            }
+        }
+        _ => {}
+    }
 }
