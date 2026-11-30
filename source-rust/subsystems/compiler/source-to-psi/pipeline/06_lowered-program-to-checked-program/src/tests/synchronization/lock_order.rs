@@ -498,3 +498,104 @@ machine build_entry() reaches MachineControl + |assembly|::InterruptControl {
         .expect("helper-enabled unmasked shared lock must reject preemption");
     assert_eq!(helper_failure.cause, ProgressFailure::Deadlock);
 }
+
+#[test]
+fn helper_mapped_compare_exchange_outcome_detects_missing_release() {
+    let source = r#"
+use {omega}/language/core/layout.omg;
+
+data WaitCell { state: AtomicU32; }
+
+machine try_claim(cell: @WaitCell) -> u32 {
+    let attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
+        cell.state.compare_exchange(0, 1, ReceivePublish, Receive);
+    transition attempt {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> claimed(),
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> busy(observed)
+    }
+    machine claimed() -> u32 { 0 }
+    machine busy(observed: u32) -> u32 { observed }
+}
+
+machine acquire(cell: @WaitCell) {
+    let prior: u32 = try_claim(cell);
+    transition prior == 0 {
+        true -> done(),
+        _ -> acquire(cell)
+    }
+    machine done() {}
+}
+
+machine build_entry() {
+    let mutable cell: WaitCell;
+    acquire(@cell);
+    acquire(@cell);
+}
+"#;
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+    ];
+    let verdict =
+        judge_build_published(source, &core, terminal_codec::TerminalPublication::Portable)
+            .unwrap();
+    assert!(
+        !matches!(verdict, RouteVerdict::Accepted(_)),
+        "missing release with helper-mapped compare_exchange must be refused: {verdict:?}"
+    );
+}
+
+#[test]
+fn unmodeled_atomic_spin_loop_fails_closed_instead_of_silently_passing() {
+    // An atomic spin loop whose retry condition uses an unmodeled arithmetic
+    // transformation (mul + add) must fail closed when progress cannot be proved.
+    let source = r#"
+data Flag { held: AtomicU32; }
+
+machine spin_opaque(flag: @Flag) {
+    let observed: u32 = flag.held.load(Receive);
+    let transformed: u32 = (observed * 3u32) + 7u32;
+    transition transformed == 10u32 {
+        true -> spin_opaque(flag),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine build_entry() {
+    let mutable flag: Flag;
+    flag.held.store(1, Publish);
+    spin_opaque(@flag);
+}
+"#;
+    let verdict =
+        judge_build_published(source, &[], terminal_codec::TerminalPublication::Portable).unwrap();
+    assert!(
+        !matches!(verdict, RouteVerdict::Accepted(_)),
+        "unmodeled atomic spin loop must fail closed: {verdict:?}"
+    );
+}

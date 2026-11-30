@@ -125,7 +125,7 @@ impl Trace {
             return None;
         }
         if matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
-            && result.is_affine_plain()
+            && (result.is_affine_plain() || result.is_unrestricted_plain())
         {
             bind(&mut self.vacant, result.place, ())?;
             return Some(false);

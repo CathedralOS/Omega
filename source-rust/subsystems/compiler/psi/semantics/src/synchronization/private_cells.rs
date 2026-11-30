@@ -19,7 +19,7 @@ mod wait;
 
 use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, entry_scalars};
 use super::selected::{SelectedCall, Summaries};
-use super::spin::{may_spin, spin_observation};
+use super::spin::{has_atomic_dependent_same_arg_cycle, may_spin, spin_observation};
 use activation::{Bindings, Destination, Frame, ScalarArguments};
 use control::{Execution, Frontier};
 use semantic_vocabulary::BoundaryMachineId;
@@ -133,6 +133,7 @@ pub fn private_wait_failure<'a>(
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
     let mut bailed_out = false;
+    let mut bailed_spin_site = None;
     while let Some(mut path) = paths.next() {
         match advance(
             module,
@@ -157,6 +158,23 @@ pub fn private_wait_failure<'a>(
                 let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
                 if !opaque_return && !path.stack.is_empty() {
                     bailed_out = true;
+                    if bailed_spin_site.is_none() {
+                        for frame in path.stack.iter().rev() {
+                            if may_spin(module, frame.machine)
+                                && spin_observation(module, frame.machine).is_none()
+                                && has_atomic_dependent_same_arg_cycle(module, frame.machine)
+                                && let Some(op) = frame
+                                    .block
+                                    .operations
+                                    .get(frame.position)
+                                    .or_else(|| frame.block.operations.first())
+                                    .or_else(|| frame.machine.operations().next())
+                            {
+                                bailed_spin_site = Some((frame.machine.id, op.id));
+                                break;
+                            }
+                        }
+                    }
                 }
                 if !opaque_return && !imported_obligations && paused.is_none() {
                     continue;
@@ -177,7 +195,18 @@ pub fn private_wait_failure<'a>(
         }
     }
     if unproved.is_none() && paused.is_none() {
-        return super::lock_order::check_lock_order(module, entry, &boundary, bailed_out);
+        if let Some(failure) =
+            super::lock_order::check_lock_order(module, entry, &boundary, bailed_out)
+        {
+            return Some(failure);
+        }
+        if let Some((machine, operation)) = bailed_spin_site {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Unproved,
+            });
+        }
     }
     unproved
 }
