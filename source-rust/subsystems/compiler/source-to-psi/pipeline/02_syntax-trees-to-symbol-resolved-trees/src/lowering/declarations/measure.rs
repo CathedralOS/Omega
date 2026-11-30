@@ -1,11 +1,11 @@
 /* Measure definitions and their optional parameter. */
 
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_operator_path_name;
-use crate::resolution::lowering::state::lower_state_parameter;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
+use crate::lowering::expression::expression_table;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_operator_path_name;
+use crate::lowering::state::lower_state_parameter;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::measure::MeasureDefinition;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;

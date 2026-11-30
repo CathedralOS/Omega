@@ -6,7 +6,7 @@
     source authority and selected callable; it contributes no runtime argument.
 */
 
-use crate::resolution::names::{
+use crate::names::{
     lookup,
     qualified_calls::{StaticCallPrefix, static_call_prefix},
 };
@@ -101,7 +101,7 @@ fn static_call_target(
 // Resolve only after the receiver's ordinary lexical visit. An unresolved
 // receiver before that visit might still be a parameter or local, so a
 // declaration-wide pass cannot safely erase it.
-pub(in crate::resolution::names) fn normalize_expression_module_call(
+pub(in crate::names) fn normalize_expression_module_call(
     symbols: &crate::source_symbols::SymbolTable,
     binders: &[TypeParameter],
     expressions: &mut ExpressionTable,
@@ -173,7 +173,7 @@ pub(in crate::resolution::names) fn normalize_expression_module_call(
     Some(selected)
 }
 
-pub(in crate::resolution::names) fn normalize_statement_module_call(
+pub(in crate::names) fn normalize_statement_module_call(
     symbols: &crate::source_symbols::SymbolTable,
     binders: &[TypeParameter],
     members: &arena::Arena<DiagnosticName>,
@@ -219,7 +219,7 @@ pub(in crate::resolution::names) fn normalize_statement_module_call(
     original authored occurrence and source span; the runtime path has only its
     selected callable coordinate, just as an ordinary normalized call does.
 */
-pub(in crate::resolution::names) fn normalize_terminal_namespace(
+pub(in crate::names) fn normalize_terminal_namespace(
     symbols: &crate::source_symbols::SymbolTable,
     binders: &[TypeParameter],
     members: &mut arena::Arena<DiagnosticName>,

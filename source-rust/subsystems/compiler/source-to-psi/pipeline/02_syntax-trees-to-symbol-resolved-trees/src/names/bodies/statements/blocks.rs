@@ -7,14 +7,14 @@
 */
 
 use super::routing;
-use crate::resolution::names::expressions::assign_statement_expression_symbols;
-use crate::resolution::names::scopes::MachineScope;
+use crate::names::expressions::assign_statement_expression_symbols;
+use crate::names::scopes::MachineScope;
 use crate::source_resolved::{expression, name, signature, statement, types};
 use crate::source_symbols::SymbolTable;
 use arena::{Arena, HandleSpan};
 use symbols::SymbolHandle;
 
-pub(in crate::resolution::names) struct BlockScopeRouting<'scope> {
+pub(in crate::names) struct BlockScopeRouting<'scope> {
     pub statements: &'scope mut Arena<statement::Statement>,
     pub expressions: &'scope mut expression::ExpressionTable,
     pub child_types: &'scope mut crate::source_resolved::types::TypeReferenceArena,
@@ -24,7 +24,7 @@ pub(in crate::resolution::names) struct BlockScopeRouting<'scope> {
 }
 
 impl BlockScopeRouting<'_> {
-    pub(in crate::resolution::names) fn assign(
+    pub(in crate::names) fn assign(
         &mut self,
         machine: &MachineScope<'_>,
         parameters: &[signature::StateParameter],

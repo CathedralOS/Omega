@@ -34,10 +34,10 @@ use super::anonymous::{
 use super::arguments::{admit_integer_operator, apply_integer_operator, validate_declared_integer};
 use super::domains::integer_literal_value;
 use super::remainder::validate_anonymous_remainder;
-use crate::resolution::constants::initializer_normalization::{
+use crate::constants::initializer_normalization::{
     InitializerCustodyPurpose, retained_constant_custody,
 };
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::declaration_selection::ConstantSelection;
 use application_identity::const_value::{CanonicalConstIdentity, DecodedCanonicalConstValue};
 use bignum::BigInt;
 use diagnostics::Diagnostic;
@@ -159,7 +159,7 @@ fn invalid(syntax: &SyntaxTrees, definition: &ConstDefinition, reason: &str) -> 
     vec![
         Diagnostic::error(format!(
             "constant `{}` is invalid: {reason}",
-            crate::resolution::constants::semantic_const_name(syntax, definition)
+            crate::constants::semantic_const_name(syntax, definition)
         ))
         .with_source_span(definition.name.source_span()),
     ]
@@ -183,9 +183,7 @@ pub(crate) fn fold_closed_scalar_initializers(
             continue;
         };
         demanded |= definition.preparation().normalization.is_none()
-            && crate::resolution::constants::requires_const_initializer_evaluation(
-                syntax, definition,
-            );
+            && crate::constants::requires_const_initializer_evaluation(syntax, definition);
         constants.push((span_key(definition.name.source_span()), *item));
     }
     if !demanded {
@@ -272,17 +270,14 @@ fn advance(
     if definition.preparation().pending_target_observation {
         return Ok(Advance::Settled(Fold::Carried));
     }
-    if !crate::resolution::constants::requires_const_initializer_evaluation(syntax, definition) {
+    if !crate::constants::requires_const_initializer_evaluation(syntax, definition) {
         /*
             A literal is already its value. One that does not fit its declared
             type has no value to lend; its own declaration check reports it.
         */
         return Ok(Advance::Settled(
-            match crate::resolution::constants::evaluated_declaration_value(
-                syntax,
-                definition,
-                Some(selection),
-            ) {
+            match crate::constants::evaluated_declaration_value(syntax, definition, Some(selection))
+            {
                 Ok(evaluated) => Fold::Closed(Closed {
                     declaration: definition.name.source_span(),
                     initializer,
@@ -691,9 +686,8 @@ fn materialize(
     syntax
         .expressions
         .set_source_span(folded.value(), initializer);
-    let evaluated =
-        crate::resolution::constants::evaluated_declaration_value(syntax, &folded, Some(selection))
-            .map_err(|reason| invalid(syntax, &folded, &reason))?;
+    let evaluated = crate::constants::evaluated_declaration_value(syntax, &folded, Some(selection))
+        .map_err(|reason| invalid(syntax, &folded, &reason))?;
     let custodies = Custodies {
         authored: custody(shape, dependencies, |custodies| &custodies.authored),
         declaration: custody(shape, dependencies, |custodies| &custodies.declaration),
@@ -727,7 +721,7 @@ mod tests {
         twin that differs in the one thing the fold must refuse.
     */
 
-    use crate::resolution::{ResolutionRequest, resolve};
+    use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
     use crate::source_resolved::SymbolResolvedTrees;
     use application_identity::const_value::CanonicalConstIdentity;
     use numeric_literals::EvaluatedConstant;
@@ -767,18 +761,17 @@ mod tests {
                     source_provenance::DependencyScope::Product,
                 )
                 .source_id;
-            let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+            let tokens = crate::frontend_fixture::Lexer::new(text)
                 .tokenize()
                 .unwrap();
             let unit =
-                crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                    .unwrap();
+                crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
             syntax.extend_from(&unit);
         }
         resolve(ResolutionRequest {
             syntax,
             sources: Some(Arc::new(sources.clone())),
-            top_level_bindings: crate::resolution::fixture_file_bindings(&sources, imports),
+            top_level_bindings: crate::fixtures::fixture_file_bindings(&sources, imports),
             retained_base,
         })
         .map(|program| (program, sources))
@@ -1005,7 +998,7 @@ mod tests {
             panic!("the initializer is retained as written");
         };
         assert_eq!(
-            crate::resolution::constants::selected_expression_constant(&program, sum.left),
+            crate::constants::selected_expression_constant(&program, sum.left),
             None
         );
     }

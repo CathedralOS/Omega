@@ -9,23 +9,23 @@
 */
 
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
-use crate::resolution::lowering::data::lower_data_definition;
-use crate::resolution::lowering::data::lower_type_parameters;
-use crate::resolution::lowering::domain::lower_domain_definition;
-use crate::resolution::lowering::lowerer::ConstResolutionMode;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::machine::lower_machine_into;
-use crate::resolution::lowering::measure::lower_measure_definition;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::operator::lower_operator_definition;
-use crate::resolution::lowering::proposition::lower_proposition_definition;
-use crate::resolution::lowering::trait_definition::lower_trait_definition;
-use crate::resolution::lowering::type_reference::lower_child_type_references;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
-use crate::resolution::tables::syntax_items;
+use crate::lowering::data::lower_data_definition;
+use crate::lowering::data::lower_type_parameters;
+use crate::lowering::domain::lower_domain_definition;
+use crate::lowering::lowerer::ConstResolutionMode;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::machine::lower_machine_into;
+use crate::lowering::measure::lower_measure_definition;
+use crate::lowering::name::lower_name;
+use crate::lowering::name::lower_names;
+use crate::lowering::operator::lower_operator_definition;
+use crate::lowering::proposition::lower_proposition_definition;
+use crate::lowering::trait_definition::lower_trait_definition;
+use crate::lowering::type_reference::lower_child_type_references;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
+use crate::tables::syntax_items;
 use diagnostics::Diagnostic;
 use syntax::item::Item;
 use syntax_trees::identifier::JoinedSyntaxPath;
@@ -36,12 +36,12 @@ pub(crate) fn lower_item(
     syntax_trees: &SyntaxTrees,
     declaration: syntax::item::ItemHandle,
 ) -> Result<(), Diagnostic> {
-    let inputs = crate::resolution::lowering::type_inputs::TypeInputScope::new(lowerer);
+    let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
     let item = syntax_trees.root_item(declaration);
     let conformance_ordinal = lowerer.symbol_resolved_trees.conformances.len();
     let trait_ordinal = lowerer.symbol_resolved_trees.traits.len();
     let data_ordinal = lowerer.symbol_resolved_trees.data_definitions.len();
-    use crate::resolution::names::runtime_callable_scopes::CallableScopeOwner;
+    use crate::names::runtime_callable_scopes::CallableScopeOwner;
     let owner = match item {
         Item::Data(_) => CallableScopeOwner::Data(data_ordinal),
         Item::TypeAlias(_) => {
@@ -58,9 +58,7 @@ pub(crate) fn lower_item(
         Item::Machine(machine)
             if machine.target.is_none()
                 && !machine.target_family_interface
-                && crate::resolution::lowering::machine_supply::is_bare_bodyless_signature(
-                    machine,
-                ) =>
+                && crate::lowering::machine_supply::is_bare_bodyless_signature(machine) =>
         {
             CallableScopeOwner::Operator(lowerer.symbol_resolved_trees.operators.len())
         }
@@ -79,13 +77,11 @@ pub(crate) fn lower_item(
     })?;
     let input = match item {
         Item::Conformance(_) => Some(
-            crate::resolution::lowering::operand_owners::DeclarationInput::Conformance(
-                conformance_ordinal,
-            ),
+            crate::lowering::operand_owners::DeclarationInput::Conformance(conformance_ordinal),
         ),
-        Item::Trait(_) => Some(
-            crate::resolution::lowering::operand_owners::DeclarationInput::Trait(trait_ordinal),
-        ),
+        Item::Trait(_) => Some(crate::lowering::operand_owners::DeclarationInput::Trait(
+            trait_ordinal,
+        )),
         _ => None,
     };
     if let Some(input) = input {
@@ -107,7 +103,7 @@ fn lower_item_with_exposure(
 ) -> Result<(), Diagnostic> {
     match item {
         syntax::item::Item::TypeAlias(alias) => {
-            let alias = crate::resolution::lowering::type_aliases::lower_type_alias_definition(
+            let alias = crate::lowering::type_aliases::lower_type_alias_definition(
                 lowerer,
                 syntax_trees,
                 alias,
@@ -116,7 +112,7 @@ fn lower_item_with_exposure(
         }
         syntax::item::Item::Data(data_definition) => {
             let lowered = lower_data_definition(lowerer, syntax_trees, data_definition)?;
-            crate::resolution::lowering::wire::derive_wire_schema(lowerer, &lowered);
+            crate::lowering::wire::derive_wire_schema(lowerer, &lowered);
             lowerer.symbol_resolved_trees.data_definitions.push(lowered);
         }
         Item::Domain(domain_definition) => {
@@ -282,17 +278,17 @@ fn lower_item_with_exposure(
         }
         Item::Const(definition) => {
             let needs_destination =
-                crate::resolution::declarations::generic_data::const_destination_requires_proof(
+                crate::declarations::generic_data::const_destination_requires_proof(
                     syntax_trees,
                     definition,
                     lowerer.constant_selection.as_ref(),
                 );
             let pending = lowerer.const_resolution_mode != ConstResolutionMode::Complete
-                && crate::resolution::constants::requires_const_initializer_evaluation(
+                && crate::constants::requires_const_initializer_evaluation(
                     syntax_trees,
                     definition,
                 )
-                && !crate::resolution::constants::pending_const_initializer_leaves(
+                && !crate::constants::pending_const_initializer_leaves(
                     syntax_trees,
                     definition,
                     lowerer.constant_selection.as_ref().ok_or_else(|| {
@@ -305,17 +301,14 @@ fn lower_item_with_exposure(
                 })?
                 .is_empty();
             if lowerer.const_resolution_mode == ConstResolutionMode::Complete {
-                crate::resolution::constants::validate_const_definition(
+                crate::constants::validate_const_definition(
                     syntax_trees,
                     definition,
                     lowerer.constant_selection.as_ref(),
                 )?;
             }
-            let initializer = crate::resolution::constants::retain_const_initializer(
-                lowerer,
-                syntax_trees,
-                definition,
-            )?;
+            let initializer =
+                crate::constants::retain_const_initializer(lowerer, syntax_trees, definition)?;
             let evaluated_value = if pending
                 || !definition.type_reference.is_valid()
                 || definition.preparation().pending_target_observation
@@ -324,13 +317,13 @@ fn lower_item_with_exposure(
                 None
             } else if definition.is_public
                 && lowerer.const_resolution_mode == ConstResolutionMode::Complete
-                && !crate::resolution::constants::requires_const_initializer_evaluation(
+                && !crate::constants::requires_const_initializer_evaluation(
                     syntax_trees,
                     definition,
                 )
             {
                 Some(
-                    crate::resolution::constants::evaluated_declaration_value(
+                    crate::constants::evaluated_declaration_value(
                         syntax_trees,
                         definition,
                         lowerer.constant_selection.as_ref(),
@@ -338,16 +331,13 @@ fn lower_item_with_exposure(
                     .map_err(|reason| {
                         Diagnostic::error(format!(
                             "public const `{}` has no canonical declaration identity: {reason}",
-                            crate::resolution::constants::semantic_const_name(
-                                syntax_trees,
-                                definition
-                            ),
+                            crate::constants::semantic_const_name(syntax_trees, definition),
                         ))
                         .with_source_span(definition.name.source_span())
                     })?,
                 )
             } else {
-                crate::resolution::constants::evaluated_declaration_value(
+                crate::constants::evaluated_declaration_value(
                     syntax_trees,
                     definition,
                     lowerer.constant_selection.as_ref(),
@@ -384,18 +374,15 @@ fn lower_item_with_exposure(
                 && let Some(sources) = &mut lowerer.equation_sources
             {
                 sources.declared_types.push((
-                    crate::resolution::declarations::machine_equations::DeclaredTypeOrigin::Constant(ordinal),
+                    crate::declarations::machine_equations::DeclaredTypeOrigin::Constant(ordinal),
                     definition.type_reference,
                 ));
             }
             lowerer.pending_const_declarations.push(
-                crate::resolution::lowering::lowerer::PendingConstDeclaration {
+                crate::lowering::lowerer::PendingConstDeclaration {
                     declaration,
                     scope: definition.scope.clone(),
-                    semantic_name: crate::resolution::constants::semantic_const_name(
-                        syntax_trees,
-                        definition,
-                    ),
+                    semantic_name: crate::constants::semantic_const_name(syntax_trees, definition),
                     source_span: definition.name.source_span(),
                     is_public: definition.is_public,
                 },
@@ -426,7 +413,7 @@ fn item_expression_exposure(item: &Item) -> AuthoredDeclarationSelectionExposure
             Exposure::PublicInterface
         }
         syntax::item::Item::Machine(machine) => {
-            crate::resolution::lowering::machine::machine_interface_exposure(machine)
+            crate::lowering::machine::machine_interface_exposure(machine)
         }
         syntax::item::Item::Operator(operator) if operator.is_public => Exposure::PublicInterface,
         syntax::item::Item::Trait(definition) if definition.is_public => Exposure::PublicInterface,

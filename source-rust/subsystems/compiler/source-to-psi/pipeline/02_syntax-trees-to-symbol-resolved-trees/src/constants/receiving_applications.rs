@@ -48,7 +48,7 @@ pub(crate) fn bind_receiving_application(
 */
 pub(super) fn bind_receiving_parameters(
     program: &mut SymbolResolvedTrees,
-    slots: &[crate::resolution::lowering::lowerer::PendingConstArgumentSlot],
+    slots: &[crate::lowering::lowerer::PendingConstArgumentSlot],
 ) {
     if slots.is_empty() {
         return;
@@ -120,7 +120,7 @@ std::thread_local! {
 pub(super) struct ConstArgumentInputs {
     pub(super) declarations: Vec<Option<usize>>,
     pub(super) duplicate_declarations: Vec<bool>,
-    pub(super) slots: Vec<crate::resolution::lowering::lowerer::PendingConstArgumentSlot>,
+    pub(super) slots: Vec<crate::lowering::lowerer::PendingConstArgumentSlot>,
     pub(super) slot_runs: Vec<std::ops::Range<usize>>,
 }
 
@@ -132,8 +132,8 @@ impl ConstArgumentInputs {
     */
     pub(super) fn prepare(
         program: &SymbolResolvedTrees,
-        pending: &[crate::resolution::lowering::lowerer::PendingConstArgumentSelection],
-        slots: &[crate::resolution::lowering::lowerer::PendingConstArgumentSlot],
+        pending: &[crate::lowering::lowerer::PendingConstArgumentSelection],
+        slots: &[crate::lowering::lowerer::PendingConstArgumentSlot],
     ) -> Result<Self, Diagnostic> {
         let key =
             |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
@@ -202,7 +202,7 @@ impl ConstArgumentInputs {
 /* Read the exact application retained by lowering, never its possible containers. */
 pub(super) fn receiving_parameters<'program>(
     program: &'program SymbolResolvedTrees,
-    slot: &crate::resolution::lowering::lowerer::PendingConstArgumentSlot,
+    slot: &crate::lowering::lowerer::PendingConstArgumentSlot,
 ) -> Result<&'program [crate::source_resolved::data::TypeParameter], Diagnostic> {
     let references = &program
         .tables
@@ -256,7 +256,7 @@ pub(super) fn receiving_parameters<'program>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolution::lowering::lowerer::PendingConstArgumentSlot;
+    use crate::lowering::lowerer::PendingConstArgumentSlot;
     use crate::source_resolved::data::{
         DataDefinition, DataDefinitionStorage, TypeParameter, TypeParameterKind,
     };
@@ -341,7 +341,7 @@ mod tests {
                 evaluated_value: Some(Default::default()),
                 ..Default::default()
             });
-        let selection = crate::resolution::lowering::lowerer::PendingConstArgumentSelection {
+        let selection = crate::lowering::lowerer::PendingConstArgumentSelection {
             origin: syntax_trees::types::ConstArgumentOrigin {
                 declaration: declaration_span,
                 ..Default::default()
@@ -370,7 +370,7 @@ mod tests {
         );
         let mut missing = pending[0].clone();
         missing.origin.declaration.span.start += 1;
-        let error = crate::resolution::constants::selections::finalize_const_argument_selections(
+        let error = crate::constants::selections::finalize_const_argument_selections(
             &mut program,
             &[missing],
             &[],
@@ -385,7 +385,7 @@ mod tests {
             .roots
             .const_declarations
             .push(program.const_declarations[0].clone());
-        let error = crate::resolution::constants::selections::finalize_const_argument_selections(
+        let error = crate::constants::selections::finalize_const_argument_selections(
             &mut program,
             &pending,
             &[],
@@ -688,13 +688,12 @@ mod tests {
             let source_id = sources
                 .add("receiving_application/main.omg".into(), text.to_owned())
                 .source_id;
-            let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+            let tokens = crate::frontend_fixture::Lexer::new(text)
                 .tokenize()
                 .unwrap();
             let syntax =
-                crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                    .unwrap();
-            crate::resolution::resolve(crate::resolution::ResolutionRequest {
+                crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+            crate::resolver::resolve_complete(crate::ResolutionRequest {
                 syntax,
                 sources: Some(std::sync::Arc::new(sources)),
                 top_level_bindings: Vec::new(),

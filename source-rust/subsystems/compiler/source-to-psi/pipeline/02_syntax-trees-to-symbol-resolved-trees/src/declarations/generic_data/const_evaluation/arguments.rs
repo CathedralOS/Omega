@@ -4,25 +4,25 @@ use super::super::{
     BinaryOperator, CanonicalConstValue, Diagnostic, ExpressionHandle, ExpressionNode, HashMap,
     HashSet, Identifier, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::declarations::generic_data::eligibility::base_is_fully_monomorphizable;
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::generic_data::eligibility::base_is_fully_monomorphizable;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use syntax_trees::identifier::JoinedSyntaxPath;
 
-use crate::resolution::declarations::generic_data::ConstScalarSpelling;
-use crate::resolution::declarations::generic_data::GenericData;
-use crate::resolution::declarations::generic_data::discovery::ClosedApplication;
+use crate::declarations::generic_data::ConstScalarSpelling;
+use crate::declarations::generic_data::GenericData;
+use crate::declarations::generic_data::discovery::ClosedApplication;
 
 use super::anonymous::evaluate_anonymous_integer_argument;
-use crate::resolution::declarations::generic_data::canonicalize_monomorphizable_argument_handles;
-use crate::resolution::declarations::generic_data::closed_argument_identity;
-use crate::resolution::declarations::generic_data::const_evaluation::validate_anonymous_remainder;
-use crate::resolution::declarations::generic_data::const_integer_within_budget;
-use crate::resolution::declarations::generic_data::integer_literal_value;
-use crate::resolution::declarations::generic_data::monomorphizable_argument_slugs;
-use crate::resolution::declarations::generic_data::selected_generic_data;
-use crate::resolution::declarations::generic_data::syntax_type_identity;
-use crate::resolution::declarations::generic_data::validate_syntax_integer_range;
+use crate::declarations::generic_data::canonicalize_monomorphizable_argument_handles;
+use crate::declarations::generic_data::closed_argument_identity;
+use crate::declarations::generic_data::const_evaluation::validate_anonymous_remainder;
+use crate::declarations::generic_data::const_integer_within_budget;
+use crate::declarations::generic_data::integer_literal_value;
+use crate::declarations::generic_data::monomorphizable_argument_slugs;
+use crate::declarations::generic_data::selected_generic_data;
+use crate::declarations::generic_data::syntax_type_identity;
+use crate::declarations::generic_data::validate_syntax_integer_range;
 use application_identity::const_value::DecodedCanonicalConstValue;
 use numeric_literals::LandedIntegerType;
 
@@ -35,10 +35,10 @@ use numeric_literals::LandedIntegerType;
     substitute every parameter occurrence exactly -- is left
     UNTOUCHED for the existing type-check-only path (skip, never reject).
 */
-pub(in crate::resolution::declarations::generic_data) fn prepare_closed_application(
+pub(in crate::declarations::generic_data) fn prepare_closed_application(
     syntax: &mut SyntaxTrees,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     type_reference: TypeReferenceHandle,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ClosedApplication>, Diagnostic> {
@@ -83,7 +83,7 @@ pub(in crate::resolution::declarations::generic_data) fn prepare_closed_applicat
         .iter()
         .zip(&argument_handles)
         .map(|(parameter, argument)| (parameter.clone(), *argument))
-        .collect::<crate::resolution::declarations::declaration_selection::GenericApplicationSubstitution>();
+        .collect::<crate::declarations::declaration_selection::GenericApplicationSubstitution>();
     for ((parameter_name, parameter_type), argument) in base_info
         .parameter_names
         .iter()
@@ -303,11 +303,11 @@ pub(in crate::resolution::declarations::generic_data) fn prepare_closed_applicat
     }))
 }
 
-pub(in crate::resolution::declarations::generic_data) fn const_arguments_fit_declarations(
+pub(in crate::declarations::generic_data) fn const_arguments_fit_declarations(
     syntax: &SyntaxTrees,
     base_info: &GenericData,
     arguments: &[TypeReferenceHandle],
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> bool {
     base_info
         .const_parameter_types
@@ -352,10 +352,10 @@ pub(in crate::resolution::declarations::generic_data) fn const_arguments_fit_dec
     carrier range. Shifts and bitwise operations use the matched const parameter's
     declared width and signedness.
 */
-pub(in crate::resolution::declarations::generic_data) fn evaluate_const_argument_expression(
+pub(in crate::declarations::generic_data) fn evaluate_const_argument_expression(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     parameter_values: &HashMap<String, BigInt>,
     symbolic_parameters: &HashSet<String>,
     integer_type: Option<LandedIntegerType>,
@@ -470,7 +470,7 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_const_argument
     is checked even while the left one is still a symbolic const parameter,
     so a template dividing by a literal zero is refused before it is bound.
 */
-pub(in crate::resolution::declarations::generic_data) fn admit_integer_operator(
+pub(in crate::declarations::generic_data) fn admit_integer_operator(
     operator: BinaryOperator,
     right: Option<&BigInt>,
 ) -> Result<(), String> {
@@ -507,7 +507,7 @@ pub(in crate::resolution::declarations::generic_data) fn admit_integer_operator(
     operators have one definition. Values stay exact until the selected
     carrier checks them; host scalar bounds never define their meaning.
 */
-pub(in crate::resolution::declarations::generic_data) fn apply_integer_operator(
+pub(in crate::declarations::generic_data) fn apply_integer_operator(
     operator: BinaryOperator,
     left: &BigInt,
     right: &BigInt,
@@ -590,10 +590,10 @@ pub(in crate::resolution::declarations::generic_data) fn apply_integer_operator(
     Ok(value)
 }
 
-pub(in crate::resolution::declarations::generic_data) fn const_integer_type(
+pub(in crate::declarations::generic_data) fn const_integer_type(
     syntax: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Option<LandedIntegerType> {
     let name = syntax_type_references(syntax)
         .type_reference(type_reference)
@@ -625,10 +625,10 @@ pub(crate) fn validate_declared_integer(
     Ok(())
 }
 
-pub(in crate::resolution::declarations::generic_data) fn generic_const_integer_types(
+pub(in crate::declarations::generic_data) fn generic_const_integer_types(
     syntax: &SyntaxTrees,
     generic_name: &Identifier,
-    selection: Option<&crate::resolution::declarations::declaration_selection::ConstantSelection>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> Vec<Option<LandedIntegerType>> {
     selection
         .and_then(|selection| selection.data(syntax, generic_name).ok())
@@ -647,7 +647,7 @@ pub(in crate::resolution::declarations::generic_data) fn generic_const_integer_t
         .unwrap_or_default()
 }
 
-pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width_operation(
+pub(in crate::declarations::generic_data) fn evaluate_declared_width_operation(
     operator: BinaryOperator,
     left: &BigInt,
     right: &BigInt,
@@ -727,15 +727,13 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width
 }
 
 #[derive(Debug)]
-pub(in crate::resolution::declarations::generic_data) enum EvaluatedConst {
+pub(in crate::declarations::generic_data) enum EvaluatedConst {
     Concrete(BigInt),
     Symbolic(String),
 }
 
 impl EvaluatedConst {
-    pub(in crate::resolution::declarations::generic_data) fn into_concrete(
-        self,
-    ) -> Result<BigInt, String> {
+    pub(in crate::declarations::generic_data) fn into_concrete(self) -> Result<BigInt, String> {
         match self {
             Self::Concrete(value) => Ok(value),
             Self::Symbolic(name) => Err(format!(

@@ -2,12 +2,12 @@ use crate::source_symbols::SymbolTable;
 use symbols::{SymbolHandle, SymbolKind};
 
 use super::receivers::resolve_expression_table_receiver_path_symbols;
-use crate::resolution::names::scopes::MachineScope;
-use crate::resolution::names::targets::resolve_call_target_symbol;
+use crate::names::scopes::MachineScope;
+use crate::names::targets::resolve_call_target_symbol;
 
 /// Recognize a static callback result-relation projection `F::ensures(...)`
 /// where `F` resolves to a `SymbolKind::MachineParameter` in scope.
-pub(in crate::resolution::names) fn resolve_callback_result_relation(
+pub(in crate::names) fn resolve_callback_result_relation(
     machine: &MachineScope<'_>,
     state_symbol: SymbolHandle,
     call: &crate::source_resolved::expression::TableCallExpression,
@@ -39,7 +39,7 @@ pub(in crate::resolution::names) fn resolve_callback_result_relation(
         .then_some(receiver_symbol)
 }
 
-pub(in crate::resolution::names) fn resolve_expression_table_call_target_symbol(
+pub(in crate::names) fn resolve_expression_table_call_target_symbol(
     machine: &MachineScope<'_>,
     parameters: &[crate::source_resolved::signature::StateParameter],
     state_symbol: SymbolHandle,
@@ -100,7 +100,7 @@ pub(in crate::resolution::names) fn resolve_expression_table_call_target_symbol(
                         .any(|&index| attachments.list[index].machine == candidate)
                 },
             ) {
-                return crate::resolution::names::targets::machine_entry_symbol(
+                return crate::names::targets::machine_entry_symbol(
                     symbols,
                     selected,
                     call.target.as_str(),
@@ -127,7 +127,7 @@ pub(in crate::resolution::names) fn resolve_expression_table_call_target_symbol(
             && !path.static_application.is_valid()
             && let [owner] = expression_table.name_path_members(path.members)
         {
-            return crate::resolution::names::lookup::call_target_for_attached_data(
+            return crate::names::lookup::call_target_for_attached_data(
                 symbols,
                 owner.as_str(),
                 call.target.as_str(),

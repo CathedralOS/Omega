@@ -7,21 +7,21 @@
     ordinary declaration scope through generic substitution.
 */
 
-use crate::resolution::declarations::machine_equations::DeclaredTypeOrigin;
-use crate::resolution::lowering::domain::lower_proof_facts;
-use crate::resolution::lowering::expression::lower_static_machine_argument;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::lowerer::PendingSignatureLocation;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::lowering::type_reference::{
+use crate::declarations::machine_equations::DeclaredTypeOrigin;
+use crate::lowering::domain::lower_proof_facts;
+use crate::lowering::expression::lower_static_machine_argument;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::PendingSignatureLocation;
+use crate::lowering::name::lower_name;
+use crate::lowering::name::lower_names;
+use crate::lowering::type_reference::{
     lower_child_type_references, lower_generic_application_origin, lower_type_reference_handle,
 };
-use crate::resolution::tables::syntax_items;
 use crate::source_resolved::data::{
     DataDefinition, DataDefinitionStorage, DataField, DataMember, DataProperties, DataVariant,
     QuotientDefinition, QuotientEquivalenceSelection, TypeParameter, TypeParameterKind,
 };
+use crate::tables::syntax_items;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
@@ -208,13 +208,12 @@ fn lower_data_definition_with_argument_origins(
             })
         })
         .transpose()?;
-    let type_equations =
-        crate::resolution::declarations::generic_data::template_type_equation_offsets(
-            syntax_trees,
-            data_definition,
-            lowerer.constant_selection.as_ref(),
-        )?;
-    let requires_facts = crate::resolution::lowering::domain::lower_proof_facts_excluding(
+    let type_equations = crate::declarations::generic_data::template_type_equation_offsets(
+        syntax_trees,
+        data_definition,
+        lowerer.constant_selection.as_ref(),
+    )?;
+    let requires_facts = crate::lowering::domain::lower_proof_facts_excluding(
         lowerer,
         syntax_trees,
         data_definition.requires_facts,
@@ -232,12 +231,11 @@ fn lower_data_definition_with_argument_origins(
             supply_mode: data_definition.supply_mode,
             lifetime_parameters: lower_names(syntax_trees, &data_definition.lifetime_parameters),
             type_parameters,
-            conformance_bounds:
-                crate::resolution::lowering::machine::lower_generic_conformance_bounds(
-                    lowerer,
-                    syntax_trees,
-                    &data_definition.conformance_bounds,
-                )?,
+            conformance_bounds: crate::lowering::machine::lower_generic_conformance_bounds(
+                lowerer,
+                syntax_trees,
+                &data_definition.conformance_bounds,
+            )?,
             generic_instance: data_definition
                 .generic_instance
                 .map(|origin| lower_generic_application_origin(lowerer, syntax_trees, origin))
@@ -268,11 +266,11 @@ fn lower_parameter_contract(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     contract: &syntax::item::StateSignature,
-) -> Result<crate::resolution::lowering::state::LoweredStateSignature, Diagnostic> {
-    crate::resolution::lowering::state::lower_state_signature_parts(
+) -> Result<crate::lowering::state::LoweredStateSignature, Diagnostic> {
+    crate::lowering::state::lower_state_signature_parts(
         lowerer,
         syntax_trees,
-        crate::resolution::lowering::state::StateSignatureParts {
+        crate::lowering::state::StateSignatureParts {
             name: &contract.name,
             spelling: contract.spelling,
             lifetime_parameters: &contract.lifetime_parameters,
@@ -389,7 +387,7 @@ pub(crate) fn lower_type_parameters(
                                     syntax_trees,
                                     syntax_trees.items.identifier_path_members(*requirement),
                                 ),
-                                trait_arguments: crate::resolution::lowering::type_reference::lower_child_type_references(
+                                trait_arguments: crate::lowering::type_reference::lower_child_type_references(
                                     lowerer,
                                     syntax_trees,
                                     *trait_arguments,
@@ -411,7 +409,7 @@ pub(crate) fn lower_type_parameters(
                     TypeParameterKind::Proposition {
                         contract: crate::source_resolved::data::PropositionParameterSignature {
                             name: lower_name(syntax_trees, &contract.name),
-                            parameters: crate::resolution::lowering::state::lower_state_parameters(
+                            parameters: crate::lowering::state::lower_state_parameters(
                                 lowerer,
                                 syntax_trees,
                                 contract.parameters,
@@ -449,7 +447,7 @@ pub(crate) fn lower_type_parameters(
         .insert_many(parameters);
     for ordinal in 0..span.count() {
         let handle = span.handle_at(ordinal);
-        if crate::resolution::selections::callable_inference::pending(
+        if crate::selections::callable_inference::pending(
             lowerer
                 .symbol_resolved_trees
                 .tables
@@ -469,7 +467,7 @@ pub(crate) fn lower_type_parameters(
                 span.handle_at(u32::try_from(index).expect("type-parameter span fits u32"));
             lowerer.runtime_callable_scopes.bind(
                 callable_scope,
-                crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Signature(
+                crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(
                     PendingSignatureLocation::ParameterContract(handle),
                 ),
             );
@@ -482,11 +480,11 @@ pub(crate) fn lower_type_parameters(
                 .name
                 .clone();
             lowerer.pending_signature_service_reaches.push(
-                crate::resolution::lowering::lowerer::PendingSignatureServiceReach {
+                crate::lowering::lowerer::PendingSignatureServiceReach {
                     location: PendingSignatureLocation::ParameterContract(handle),
-                    owner: crate::resolution::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
+                    owner: crate::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
                     reaches:
-                        crate::resolution::selections::service_reaches::PendingAuthoredServiceReach::Authored {
+                        crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
                             keyword_source_spans,
                             authored,
                         },

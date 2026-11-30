@@ -8,17 +8,17 @@ use crate::source_symbols::SymbolTable;
 use arena::{Arena, HandleSpan};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expressions::{NameRole, assign_struct_literal_symbols};
-use crate::resolution::names::lookup::child_symbol_by_kinds;
-use crate::resolution::names::paths::{
+use crate::names::expressions::{NameRole, assign_struct_literal_symbols};
+use crate::names::lookup::child_symbol_by_kinds;
+use crate::names::paths::{
     resolve_state_scoped_table_path, resolve_state_scoped_table_path_member_symbols,
 };
-use crate::resolution::names::targets::{
+use crate::names::targets::{
     assign_static_argument_symbols, normalize_expression_module_call,
     resolve_free_call_target_symbol,
 };
 
-pub(in crate::resolution::names) fn assign_proposition_expression_symbols(
+pub(in crate::names) fn assign_proposition_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
@@ -85,7 +85,7 @@ fn assign_expression_span_symbols(
     Shared by proposition formulas and mathematical `let`/`boundary let`
     terms (PROOF-CONTRACT-MIGRATION).
 */
-pub(in crate::resolution::names) fn assign_expression_symbols(
+pub(in crate::names) fn assign_expression_symbols(
     expressions: &mut ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<TypeConstraint>,
@@ -135,7 +135,7 @@ fn fixed_core_static_symbols(
 /// A foundation type in a contract owns the expressions in its static
 /// arguments. Resolve the imported constructor first, so unrelated static
 /// applications retain their ordinary declaration binding.
-pub(in crate::resolution::names) fn foundation_arguments(
+pub(in crate::names) fn foundation_arguments(
     symbols: &SymbolTable,
     owner: SymbolHandle,
     parameters: &[TypeParameter],
@@ -266,7 +266,7 @@ fn assign_expression_symbols_in_role(
                         );
                     }
                     if let MatchPattern::Destructure(pattern) = component {
-                        crate::resolution::names::expression_paths::assign_pattern_field_symbols(
+                        crate::names::expression_paths::assign_pattern_field_symbols(
                             symbols,
                             expressions,
                             pattern,
@@ -301,7 +301,7 @@ fn assign_expression_symbols_in_role(
         }
         ExpressionNode::Cast(cast) => {
             recurse!(cast.value);
-            crate::resolution::names::type_references::reassign_type_reference_symbols(
+            crate::names::type_references::reassign_type_reference_symbols(
                 symbols,
                 child_type_references,
                 type_constraints,
@@ -309,7 +309,7 @@ fn assign_expression_symbols_in_role(
                 cast.target_type,
             );
             for handle in cast.semantic_domain_arguments.handles() {
-                crate::resolution::names::type_references::reassign_type_reference_symbols(
+                crate::names::type_references::reassign_type_reference_symbols(
                     symbols,
                     child_type_references,
                     type_constraints,
@@ -373,7 +373,7 @@ fn assign_expression_symbols_in_role(
                 }
             }
             if !target_symbol.is_valid() && !call.receiver.is_valid() {
-                let outcome = crate::resolution::names::paths::unresolved_scoped_call_name(
+                let outcome = crate::names::paths::unresolved_scoped_call_name(
                     symbols,
                     owner_symbol,
                     &[],
@@ -389,7 +389,7 @@ fn assign_expression_symbols_in_role(
         ExpressionNode::Membership(membership) => {
             recurse!(membership.value);
             for handle in membership.domain_arguments.handles() {
-                crate::resolution::names::type_references::reassign_type_reference_symbols(
+                crate::names::type_references::reassign_type_reference_symbols(
                     symbols,
                     child_type_references,
                     type_constraints,
@@ -400,14 +400,12 @@ fn assign_expression_symbols_in_role(
         }
         ExpressionNode::Member(member) => {
             recurse!(member.receiver);
-            if let Some(field) =
-                crate::resolution::names::expression_paths::saved_payload_field_symbol(
-                    symbols,
-                    expressions,
-                    member.receiver,
-                    &member.member,
-                )
-                && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
+            if let Some(field) = crate::names::expression_paths::saved_payload_field_symbol(
+                symbols,
+                expressions,
+                member.receiver,
+                &member.member,
+            ) && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
             {
                 selected.member_symbol = field;
             }
@@ -484,7 +482,7 @@ fn assign_expression_symbols_in_role(
                         symbols.get(head_symbol).kind,
                         SymbolKind::Data | SymbolKind::Module
                     ))
-                && crate::resolution::names::expressions::normalize_qualified_case_value(
+                && crate::names::expressions::normalize_qualified_case_value(
                     symbols,
                     expressions,
                     &path,
@@ -518,7 +516,7 @@ fn assign_expression_symbols_in_role(
                 path.symbol = symbol;
             }
             if !symbol.is_valid() && !path.reserved_result_of.is_valid() {
-                let outcome = crate::resolution::names::paths::unresolved_scoped_name(
+                let outcome = crate::names::paths::unresolved_scoped_name(
                     symbols,
                     owner_symbol,
                     SymbolHandle::invalid(),
@@ -545,7 +543,7 @@ fn assign_expression_symbols_in_role(
         ExpressionNode::Unary(unary) => recurse!(unary.operand),
         ExpressionNode::TypeExpression(type_reference)
         | ExpressionNode::ZeroValue(type_reference) => {
-            crate::resolution::names::type_references::reassign_type_reference_symbols(
+            crate::names::type_references::reassign_type_reference_symbols(
                 symbols,
                 child_type_references,
                 type_constraints,
@@ -564,8 +562,8 @@ fn assign_expression_symbols_in_role(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolution::frontend_fixture::Lexer;
-    use crate::resolution::{ResolutionRequest, resolve};
+    use crate::frontend_fixture::Lexer;
+    use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
     use crate::source_resolved::mathematical::MathematicalBody;
     use symbols::FixedCoreDeclaration;
 
@@ -584,8 +582,7 @@ mod tests {
             .source_id;
         let tokens = Lexer::new(text).tokenize().unwrap();
         let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                .unwrap();
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
         let program = resolve(ResolutionRequest {
             syntax,
             sources: Some(std::sync::Arc::new(sources)),
@@ -657,9 +654,8 @@ mod tests {
             .source_id;
         let tokens = Lexer::new(text).tokenize().unwrap();
         let mut syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                .unwrap();
-        crate::resolution::frontend_fixture::parse(
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+        crate::frontend_fixture::parse(
             &mut syntax,
             user_id,
             &Lexer::new(user_text).tokenize().unwrap(),

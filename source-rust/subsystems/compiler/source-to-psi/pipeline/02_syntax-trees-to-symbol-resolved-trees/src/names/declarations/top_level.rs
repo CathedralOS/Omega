@@ -43,20 +43,20 @@ mod propositions;
 mod traits;
 mod type_aliases;
 
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
+use crate::tables::resolved_declarations;
 use arena::Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::lookup::top_level_symbol_for_source;
-use crate::resolution::names::top_level::data::assign_data_symbols;
-use crate::resolution::names::top_level::domains::assign_domain_symbols;
-use crate::resolution::names::top_level::machines::assign_machine_symbols;
-use crate::resolution::names::top_level::mathematical::assign_mathematical_symbols;
-use crate::resolution::names::top_level::operators::assign_root_operator_symbols;
-use crate::resolution::names::top_level::propositions::assign_proposition_symbols;
-use crate::resolution::names::top_level::traits::assign_trait_symbols;
+use crate::names::lookup::top_level_symbol_for_source;
+use crate::names::top_level::data::assign_data_symbols;
+use crate::names::top_level::domains::assign_domain_symbols;
+use crate::names::top_level::machines::assign_machine_symbols;
+use crate::names::top_level::mathematical::assign_mathematical_symbols;
+use crate::names::top_level::operators::assign_root_operator_symbols;
+use crate::names::top_level::propositions::assign_proposition_symbols;
+use crate::names::top_level::traits::assign_trait_symbols;
 use crate::source_resolved::data::MachineParameterContract;
 use crate::source_resolved::data::PropositionParameterSignature;
 use crate::source_resolved::data::TypeParameter;
@@ -72,7 +72,7 @@ use std::collections::HashSet;
     traits are transparent refinements, and each trait's per-parameter
     proposition/machine-identity kind slots keyed by its top-level symbol.
 */
-pub(in crate::resolution::names) fn trait_parameter_tables(
+pub(in crate::names) fn trait_parameter_tables(
     program: &SymbolResolvedTrees,
 ) -> (
     HashSet<SymbolHandle>,
@@ -132,7 +132,7 @@ pub(in crate::resolution::names) fn trait_parameter_tables(
     )
 }
 
-pub(in crate::resolution::names) fn assign_top_level_symbols(
+pub(in crate::names) fn assign_top_level_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) -> Vec<diagnostics::Diagnostic> {
@@ -195,7 +195,7 @@ fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbo
     });
 }
 
-pub(in crate::resolution::names) fn next_child_of_kind(
+pub(in crate::names) fn next_child_of_kind(
     children: &mut impl Iterator<Item = SymbolHandle>,
     symbols: &SymbolTable,
     kind: SymbolKind,
@@ -216,7 +216,7 @@ pub(in crate::resolution::names) fn next_child_of_kind(
     walk borrows together; the bundle never splits between callers, so the
     walk takes it as one context instead of a nine-position argument list.
 */
-pub(in crate::resolution::names) struct SignatureSymbolTables<'a> {
+pub(in crate::names) struct SignatureSymbolTables<'a> {
     pub symbols: &'a SymbolTable,
     pub data_type_parameters: &'a mut Arena<TypeParameter>,
     pub state_parameters: &'a mut Arena<StateParameter>,
@@ -231,7 +231,7 @@ impl SignatureSymbolTables<'_> {
         Assigns a machine parameter's structural contract signature, when the
         contract carries one — the guard every parameter-kind site performs.
     */
-    pub(in crate::resolution::names) fn assign_parameter_contract_symbols(
+    pub(in crate::names) fn assign_parameter_contract_symbols(
         &mut self,
         contract: &mut MachineParameterContract,
         owner_symbol: SymbolHandle,
@@ -255,7 +255,7 @@ impl SignatureSymbolTables<'_> {
         (`machine_parameter_arm`), and conformances skip the Const/Value arms
         entirely (`resolve_reference_arms`).
     */
-    pub(in crate::resolution::names) fn resolve_type_parameter_kind_symbols(
+    pub(in crate::names) fn resolve_type_parameter_kind_symbols(
         &mut self,
         span: arena::HandleSpan<TypeParameter>,
         local_type_parameters: &mut [TypeParameter],
@@ -270,7 +270,7 @@ impl SignatureSymbolTables<'_> {
             };
             let resolved_kind = match kind {
                 TypeParameterKind::Const { mut type_reference } if resolve_reference_arms => {
-                    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols,
                         self.child_type_references,
                         self.type_constraints,
@@ -280,7 +280,7 @@ impl SignatureSymbolTables<'_> {
                     TypeParameterKind::Const { type_reference }
                 }
                 TypeParameterKind::Value { mut type_reference } if resolve_reference_arms => {
-                    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                         symbols,
                         self.child_type_references,
                         self.type_constraints,
@@ -306,7 +306,7 @@ impl SignatureSymbolTables<'_> {
                         trait_arguments, ..
                     } = &contract
                     {
-                        crate::resolution::names::type_references::assign_type_reference_argument_symbols_with_constraints(
+                        crate::names::type_references::assign_type_reference_argument_symbols_with_constraints(
                             symbols,
                             self.child_type_references,
                             self.type_constraints,
@@ -349,11 +349,11 @@ impl SignatureSymbolTables<'_> {
     trait-argument symbols.
 */
 #[derive(Clone, Copy)]
-pub(in crate::resolution::names) enum MachineParameterArm {
+pub(in crate::names) enum MachineParameterArm {
     ResolveWithAuthoredTraitArguments,
 }
 
-pub(in crate::resolution::names) fn assign_callable_signature_symbols(
+pub(in crate::names) fn assign_callable_signature_symbols(
     tables: &mut SignatureSymbolTables<'_>,
     contract: &mut StateSignature,
     owner_symbol: SymbolHandle,
@@ -385,7 +385,7 @@ pub(in crate::resolution::names) fn assign_callable_signature_symbols(
     // (`Visitor = machine<T>(item: T)` inside a declaration with outer `T`),
     // while remaining at indices `0..contract.type_parameters.len()` for
     // `resolve_type_parameter_kind_symbols`.
-    let mut local_type_parameters = crate::resolution::names::scopes::declaration_type_scope(
+    let mut local_type_parameters = crate::names::scopes::declaration_type_scope(
         tables
             .data_type_parameters
             .span_or_empty(contract.type_parameters),
@@ -423,7 +423,7 @@ pub(in crate::resolution::names) fn assign_callable_signature_symbols(
         .span_mut_or_empty(contract.parameters)
     {
         parameter.symbol = next_child_of_kind(&mut children, tables.symbols, SymbolKind::Parameter);
-        crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+        crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
             tables.symbols,
             tables.child_type_references,
             tables.type_constraints,
@@ -432,7 +432,7 @@ pub(in crate::resolution::names) fn assign_callable_signature_symbols(
         );
     }
     if let Some(return_type) = &mut contract.return_type {
-        crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+        crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
             tables.symbols,
             tables.child_type_references,
             tables.type_constraints,
@@ -443,7 +443,7 @@ pub(in crate::resolution::names) fn assign_callable_signature_symbols(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_proposition_parameter_signature_symbols(
+pub(in crate::names) fn assign_proposition_parameter_signature_symbols(
     symbols: &SymbolTable,
     state_parameters: &mut Arena<StateParameter>,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
@@ -455,7 +455,7 @@ pub(in crate::resolution::names) fn assign_proposition_parameter_signature_symbo
     let mut children = symbols.child_handles(owner_symbol).into_iter().flatten();
     for parameter in state_parameters.span_mut_or_empty(contract.parameters) {
         parameter.symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
-        crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+        crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
             symbols,
             child_type_references,
             type_constraints,
@@ -463,7 +463,7 @@ pub(in crate::resolution::names) fn assign_proposition_parameter_signature_symbo
             &mut parameter.type_reference,
         );
     }
-    crate::resolution::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+    crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
         symbols,
         child_type_references,
         type_constraints,
@@ -477,7 +477,7 @@ pub(in crate::resolution::names) fn assign_proposition_parameter_signature_symbo
     and bound-slot argument symbols; machine and trait declarations run the
     identical pass over `conformance_bounds`.
 */
-pub(in crate::resolution::names) fn assign_conformance_bound_symbols(
+pub(in crate::names) fn assign_conformance_bound_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     type_constraints: &Arena<TypeConstraint>,
@@ -489,14 +489,14 @@ pub(in crate::resolution::names) fn assign_conformance_bound_symbols(
     for bound in bounds {
         bound.trait_symbol =
             top_level_symbol_for_source(symbols, SymbolKind::Trait, &bound.trait_name);
-        crate::resolution::names::type_references::assign_type_reference_argument_symbols_with_constraints(
+        crate::names::type_references::assign_type_reference_argument_symbols_with_constraints(
             symbols,
             child_type_references,
             type_constraints,
             local_type_parameters,
             bound.arguments,
         );
-        crate::resolution::names::type_references::assign_trait_bound_slot_argument_symbols(
+        crate::names::type_references::assign_trait_bound_slot_argument_symbols(
             symbols,
             child_type_references,
             local_type_parameters,

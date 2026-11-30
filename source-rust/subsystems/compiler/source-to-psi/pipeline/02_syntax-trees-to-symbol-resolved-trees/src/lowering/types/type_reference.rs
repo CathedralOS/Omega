@@ -5,11 +5,10 @@
     Dynamic trait references and fixed array lengths lower here as well.
 */
 
-use crate::resolution::lowering::expression::lower_expression_into_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::name::lower_names;
-use crate::resolution::tables::syntax_type_references;
+use crate::lowering::expression::lower_expression_into_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_name;
+use crate::lowering::name::lower_names;
 use crate::source_resolved::types::{
     ConstrainedTypeReference, ConstrainedTypeReferenceStorage, DomainConstraint, FixedArrayLength,
     FixedArrayTypeReference, FixedArrayTypeReferenceStorage, GenericTypeReference,
@@ -17,6 +16,7 @@ use crate::source_resolved::types::{
     ReferenceTypeReferenceStorage, SliceTypeReference, SliceTypeReferenceStorage, TypeConstraint,
     TypeReference,
 };
+use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
@@ -90,7 +90,7 @@ fn lower_type_reference_contents(
         .encountered_pending_type_arguments
         .extend(syntax_type_references(syntax_trees).pending_const_arguments(type_reference));
     if !lowerer.structural_type_equations_pending {
-        crate::resolution::declarations::generic_data::validate_materialized_type_equations(
+        crate::declarations::generic_data::validate_materialized_type_equations(
             syntax_trees,
             type_reference,
             lowerer.constant_selection.as_ref(),
@@ -101,12 +101,12 @@ fn lower_type_reference_contents(
     if let Some(normalization) =
         syntax_type_references(syntax_trees).const_argument_normalization(type_reference)
     {
-        crate::resolution::constants::validate_normalized_const_argument(
+        crate::constants::validate_normalized_const_argument(
             syntax_trees,
             syntax_trees.type_references.type_reference(type_reference),
             normalization,
         )?;
-        crate::resolution::constants::validate_normalized_expression(syntax_trees, normalization)?;
+        crate::constants::validate_normalized_expression(syntax_trees, normalization)?;
         let derived = lowerer
             .derived_const_argument_expressions
             .contains(&normalization.authored_expression);
@@ -132,11 +132,10 @@ fn lower_type_reference_contents(
             let exposure = if lowerer.derived_const_argument_origins.contains(origin) {
                 None
             } else {
-                let authored_here =
-                    !crate::resolution::constants::constant_initializer_owns_selection(
-                        syntax_trees,
-                        origin.reference,
-                    );
+                let authored_here = !crate::constants::constant_initializer_owns_selection(
+                    syntax_trees,
+                    origin.reference,
+                );
                 Some(if authored_here {
                     lowerer.current_authored_expression_exposure.unwrap_or(
                     crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
@@ -146,7 +145,7 @@ fn lower_type_reference_contents(
                 })
             };
             lowerer.pending_const_argument_selections.push(
-                crate::resolution::lowering::lowerer::PendingConstArgumentSelection {
+                crate::lowering::lowerer::PendingConstArgumentSelection {
                     origin: origin.clone(),
                     exposure,
                     is_argument_value: origin.reference == normalization.reference,
@@ -168,7 +167,7 @@ fn lower_type_reference_contents(
                 AuthoredDeclarationSelectionKind as Kind,
                 AuthoredDeclarationSelectionLateBinding as LateBinding,
             };
-            let exposure = if crate::resolution::constants::constant_initializer_owns_selection(
+            let exposure = if crate::constants::constant_initializer_owns_selection(
                 syntax_trees,
                 *reference,
             ) {
@@ -233,7 +232,7 @@ fn lower_type_reference_contents(
         let input = syntax_type_references(syntax_trees)
             .supplied_operand_owner(type_reference)
             .map_err(Diagnostic::error)?;
-        let owner = crate::resolution::lowering::operand_owners::retain(lowerer, input);
+        let owner = crate::lowering::operand_owners::retain(lowerer, input);
         lowered.retain_supplied_operand_owner(owner);
         lowered
     } else {
@@ -289,15 +288,14 @@ fn lower_alias_application(
         .type_references
         .supplied_operand_owner(reference)
         .map_err(Diagnostic::error)?;
-    let supplied_operand_owner =
-        crate::resolution::lowering::operand_owners::retain(lowerer, owner);
+    let supplied_operand_owner = crate::lowering::operand_owners::retain(lowerer, owner);
     Ok(TypeReference::Generic(GenericTypeReference {
         storage: GenericTypeReferenceStorage {
             supplied_operand_owner,
             openings: HandleSpan::empty(),
             receiving_application,
             base_symbol: SymbolHandle::invalid(),
-            base_name: crate::resolution::lowering::name::lower_name(syntax, base_name),
+            base_name: crate::lowering::name::lower_name(syntax, base_name),
             lifetime_arguments: lower_names(syntax, lifetime_arguments),
             arguments,
         },
@@ -339,7 +337,7 @@ fn lower_package_arguments<'a>(
     ),
     Diagnostic,
 > {
-    use crate::resolution::declarations::declaration_selection::package_opening_positions;
+    use crate::declarations::declaration_selection::package_opening_positions;
     use std::borrow::Cow;
 
     let supplied = syntax.type_references.type_reference_handles(arguments);
@@ -434,7 +432,7 @@ fn lower_type_reference_node(
         } => {
             let (ordinary, openings) =
                 lower_package_arguments(lowerer, syntax_trees, base_name, *arguments)?;
-            crate::resolution::declarations::generic_data::validate_direct_const_arguments(
+            crate::declarations::generic_data::validate_direct_const_arguments(
                 syntax_trees,
                 base_name,
                 &ordinary,
@@ -477,17 +475,15 @@ fn lower_type_reference_node(
                 .runtime_callable_contracts
                 .append(Default::default());
             lowerer.runtime_callable_scopes.retain(contract);
-            let lowered = crate::resolution::lowering::state::lower_state_signature_node(
+            let lowered = crate::lowering::state::lower_state_signature_node(
                 lowerer,
                 syntax_trees,
                 syntax_trees.items.state_signature(*signature),
             )?;
             lowerer.runtime_callable_scopes.bind(
                 lowered.callable_scope,
-                crate::resolution::names::runtime_callable_scopes::CallableScopeOwner::Signature(
-                    crate::resolution::lowering::lowerer::PendingSignatureLocation::RuntimeCallable(
-                        contract,
-                    ),
+                crate::names::runtime_callable_scopes::CallableScopeOwner::Signature(
+                    crate::lowering::lowerer::PendingSignatureLocation::RuntimeCallable(contract),
                 ),
             );
             let owner = lowered.signature.name.clone();
@@ -499,13 +495,13 @@ fn lower_type_reference_node(
                 .get_mut(contract)
                 .signature = lowered.signature;
             lowerer.pending_signature_service_reaches.push(
-                crate::resolution::lowering::lowerer::PendingSignatureServiceReach {
-                    location: crate::resolution::lowering::lowerer::PendingSignatureLocation::RuntimeCallable(
+                crate::lowering::lowerer::PendingSignatureServiceReach {
+                    location: crate::lowering::lowerer::PendingSignatureLocation::RuntimeCallable(
                         contract,
                     ),
-                    owner: crate::resolution::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
+                    owner: crate::lowering::lowerer::PendingSignatureOwner::Requirement(owner),
                     reaches:
-                        crate::resolution::selections::service_reaches::PendingAuthoredServiceReach::Authored {
+                        crate::selections::service_reaches::PendingAuthoredServiceReach::Authored {
                             keyword_source_spans: lowered.service_reach_keyword_source_spans,
                             authored: lowered.service_reaches,
                         },
@@ -530,7 +526,7 @@ fn lower_type_reference_node(
     let input = syntax_type_references(syntax_trees)
         .supplied_operand_owner(type_reference)
         .map_err(Diagnostic::error)?;
-    let owner = crate::resolution::lowering::operand_owners::retain(lowerer, input);
+    let owner = crate::lowering::operand_owners::retain(lowerer, input);
     lowered.retain_supplied_operand_owner(owner);
     Ok(lowered)
 }
@@ -739,7 +735,7 @@ fn lower_indexed_argument_slice(
     exact argument spans. Carry that relationship privately through resolution;
     source names and equal encoded atoms cannot reconstruct a receiving slot.
 */
-pub(in crate::resolution::lowering) fn retain_const_argument_slots(
+pub(in crate::lowering) fn retain_const_argument_slots(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     arguments: &[syntax::types::TypeReferenceHandle],
@@ -763,7 +759,7 @@ pub(in crate::resolution::lowering) fn retain_const_argument_slots(
             {
                 if pending.origin == *selected {
                     lowerer.pending_const_argument_slots.push(
-                        crate::resolution::lowering::lowerer::PendingConstArgumentSlot {
+                        crate::lowering::lowerer::PendingConstArgumentSlot {
                             selection,
                             application: arena::Handle::invalid(),
                             arguments: lowered_arguments,

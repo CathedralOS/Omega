@@ -19,16 +19,16 @@
 */
 
 mod calls;
-pub(in crate::resolution::names) mod projected_receivers;
+pub(in crate::names) mod projected_receivers;
 mod receivers;
 mod stamping;
 
-pub(in crate::resolution::names) use calls::{
+pub(in crate::names) use calls::{
     resolve_callback_result_relation, resolve_expression_table_call_target_symbol,
 };
-pub(in crate::resolution::names) use projected_receivers::needs_declared_projection;
-pub(in crate::resolution::names) use receivers::{
+pub(in crate::names) use projected_receivers::needs_declared_projection;
+pub(in crate::names) use receivers::{
     assign_pattern_field_symbols, pattern_field_symbol, resolve_expression_table_member_symbol,
     resolve_expression_table_receiver_path_symbols, saved_payload_field_symbol,
 };
-pub(in crate::resolution::names) use stamping::stamp_receiver_path_symbols_in_table;
+pub(in crate::names) use stamping::stamp_receiver_path_symbols_in_table;

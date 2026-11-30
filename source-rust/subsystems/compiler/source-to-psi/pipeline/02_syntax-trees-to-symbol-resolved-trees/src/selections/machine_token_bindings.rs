@@ -48,9 +48,9 @@
     membership/access rules nor the machine's lexical body context.
 */
 
-use crate::resolution::tables::body_expressions;
+use crate::tables::body_expressions;
 
-use crate::resolution::names::domain_attachments::domain_named;
+use crate::names::domain_attachments::domain_named;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::machine::Machine;
@@ -877,8 +877,8 @@ fn one_domain_symbol_reached_through_two_routes_is_one_candidate() {
     );
     assert!(symbols.domain_name_reaches(quantity, "Quantity", reference));
     assert!(matches!(
-        crate::resolution::names::membership_domain_lookup(&symbols, "Quantity", reference),
-        crate::resolution::names::DomainMembership::Unique(symbol) if symbol == quantity
+        crate::names::membership_domain_lookup(&symbols, "Quantity", reference),
+        crate::names::DomainMembership::Unique(symbol) if symbol == quantity
     ));
 }
 

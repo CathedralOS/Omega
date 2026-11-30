@@ -12,11 +12,11 @@
 */
 
 use super::{ConstantSelection, SourceLinks};
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::data::DataMember;
 use crate::source_resolved::types::TypeReference;
 use crate::source_resolved::{SymbolResolvedTrees, expression, statement, types};
+use crate::tables::body_expressions;
+use crate::tables::resolved_declarations;
 use arena::{Handle, HandleSpan};
 use diagnostics::Diagnostic;
 use expression::ExpressionNode;

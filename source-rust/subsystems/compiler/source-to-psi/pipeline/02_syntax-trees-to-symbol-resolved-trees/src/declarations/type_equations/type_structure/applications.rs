@@ -18,13 +18,13 @@
 */
 
 use super::super::{Binding, Solver, const_binder_envelope, normalized_boolean_argument};
-use crate::resolution::declarations::generic_data::{
+use crate::declarations::generic_data::{
     ClosedArgumentIdentity, DomainCarrier, DomainHead, canonicalize_selected_const_definition,
     closed_argument_identity, closed_name_identity, domain_application_head,
     domain_index_telescope, selected_domain_family,
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
 use bignum::BigInt;
 use diagnostics::Diagnostic;
@@ -715,7 +715,7 @@ impl Solver<'_, '_> {
         ClosedArgumentIdentity currently omits application lifetimes. Do not
         let a whole recovered element conceal one from repeated-equality checks.
     */
-    pub(in crate::resolution::declarations::type_equations) fn require_lifetime_free_argument(
+    pub(in crate::declarations::type_equations) fn require_lifetime_free_argument(
         &self,
         reference: TypeReferenceHandle,
         span: SourceSpan,

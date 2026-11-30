@@ -7,7 +7,7 @@
     one member namespace with the cases.
 */
 
-use crate::resolution::resolve;
+use crate::resolver::resolve_complete as resolve;
 use crate::source_resolved::expression::ExpressionNode;
 
 const COMMAND: &str = include_str!("fixtures/nested_data/run/command/main.omg");

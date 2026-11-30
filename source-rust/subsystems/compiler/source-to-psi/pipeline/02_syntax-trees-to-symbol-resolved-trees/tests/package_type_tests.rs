@@ -1,4 +1,4 @@
-use crate::resolution::resolve;
+use crate::resolver::resolve_complete as resolve;
 use crate::source_resolved::data::{DataMember, TypeParameterKind};
 use crate::source_resolved::types::TypeReference;
 

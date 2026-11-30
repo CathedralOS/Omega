@@ -1,5 +1,5 @@
 use super::source_request;
-use crate::resolution::resolve;
+use crate::resolver::resolve_complete as resolve;
 
 #[test]
 fn closed_data_equations_recover_an_omitted_static_argument() {

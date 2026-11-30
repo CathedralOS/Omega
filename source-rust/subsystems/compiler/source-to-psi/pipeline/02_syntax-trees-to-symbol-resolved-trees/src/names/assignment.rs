@@ -11,7 +11,7 @@ use super::namespaces::{requirement_namespaces, scopes};
 use super::spelled_integers::{SpelledIntegers, spelled_integers};
 use super::symbol_table::{self, build_symbol_table, insert_selected_machine_children};
 use super::types::{runtime_callable_scopes, runtime_callable_types, type_references};
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
@@ -33,7 +33,7 @@ fn assign_program_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     generic_origin_frontier: usize,
-    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
+    storage: crate::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
 ) -> Vec<Diagnostic> {
@@ -125,12 +125,12 @@ fn assign_symbols(
     program: &mut SymbolResolvedTrees,
     sources: Option<Arc<SourceMap>>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
     namespace_declarations: &NamespaceDeclarations,
     generic_origin_frontier: usize,
     operand_bindings: &[(
         crate::source_resolved::types::OperandLifetimeOwnerHandle,
-        crate::resolution::lowering::operand_owners::DeclarationInput,
+        crate::lowering::operand_owners::DeclarationInput,
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
@@ -152,13 +152,13 @@ fn assign_symbols(
     scopes::record_declaration_owners(program, &mut symbols)?;
     program.symbols = symbols;
     let runtime_callable_contracts = symbol_table::append_runtime_callable_symbols(program, 0);
-    crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
+    crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
         &symbols,
         generic_origin_frontier,
-        crate::resolution::lowering::lowerer::StorageWatermarks::default(),
+        crate::lowering::lowerer::StorageWatermarks::default(),
         runtime_callable_scopes,
         &runtime_callable_contracts,
     );
@@ -174,14 +174,14 @@ fn assign_symbols_against_resolved_base(
     program: &mut SymbolResolvedTrees,
     sources: Arc<SourceMap>,
     source_scoped_top_level_bindings: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
-    roots: crate::resolution::lowering::lowerer::RootWatermarks,
-    storage: crate::resolution::lowering::lowerer::StorageWatermarks,
-    const_declarations: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    roots: crate::lowering::lowerer::RootWatermarks,
+    storage: crate::lowering::lowerer::StorageWatermarks,
+    const_declarations: &[crate::lowering::lowerer::PendingConstDeclaration],
     namespace_declarations: &NamespaceDeclarations,
     generic_origin_frontier: usize,
     operand_bindings: &[(
         crate::source_resolved::types::OperandLifetimeOwnerHandle,
-        crate::resolution::lowering::operand_owners::DeclarationInput,
+        crate::lowering::operand_owners::DeclarationInput,
     )],
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     integers: &SpelledIntegers,
@@ -211,7 +211,7 @@ fn assign_symbols_against_resolved_base(
     program.symbols = symbols;
     let runtime_callable_contracts =
         symbol_table::append_runtime_callable_symbols(program, storage.runtime_callable_contracts);
-    crate::resolution::lowering::operand_owners::bind_program(program, operand_bindings)?;
+    crate::lowering::operand_owners::bind_program(program, operand_bindings)?;
     let symbols = program.symbols.clone();
     let diagnostics = assign_program_symbols(
         program,
@@ -310,7 +310,7 @@ pub(crate) fn assign_declarations(
     lowerer.declarations_extended = true;
     lowerer.declaration_scopes = None;
     let integers = spelled_integers(syntax);
-    let operand_bindings = crate::resolution::lowering::operand_owners::bindings(lowerer)?;
+    let operand_bindings = crate::lowering::operand_owners::bindings(lowerer)?;
     let seeded_roots = lowerer.seed.map(|seed| (seed.roots, seed.storage));
     let first_machine = seeded_roots.map_or(0, |(roots, _)| roots.machines);
     match seeded_roots {
@@ -378,9 +378,8 @@ pub(crate) fn assign_declarations(
         .symbol_resolved_trees
         .generic_binding_overlaps
         .extend(header_overlaps);
-    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
-        &lowerer.symbol_resolved_trees,
-    );
+    let current =
+        crate::lowering::lowerer::StorageWatermarks::capture(&lowerer.symbol_resolved_trees);
     lowerer.validated_expressions = current.expressions;
     lowerer.validated_statements = current.state_statements;
     lowerer.bound_state_parameters = current.state_parameters;
@@ -488,7 +487,7 @@ pub(crate) fn assign_body_symbols(
         selected_machines,
         Some(&declaration_scopes.declaration_type_scopes),
     )?;
-    let selected = crate::resolution::SelectedMachines::new(selected_machines);
+    let selected = crate::resolver::SelectedMachines::new(selected_machines);
     lowerer
         .symbol_resolved_trees
         .generic_binding_overlaps
@@ -497,9 +496,8 @@ pub(crate) fn assign_body_symbols(
         .symbol_resolved_trees
         .generic_binding_overlaps
         .extend(body_overlaps);
-    let current = crate::resolution::lowering::lowerer::StorageWatermarks::capture(
-        &lowerer.symbol_resolved_trees,
-    );
+    let current =
+        crate::lowering::lowerer::StorageWatermarks::capture(&lowerer.symbol_resolved_trees);
     lowerer.validated_expressions = current.expressions;
     lowerer.validated_statements = current.state_statements;
     lowerer.bound_state_parameters = current.state_parameters;

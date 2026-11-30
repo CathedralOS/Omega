@@ -18,9 +18,9 @@ use super::{
     declaration_selection::ConstantSelection,
     type_equations::{self, EquationTemplate},
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
 use crate::source_resolved::SymbolResolvedTrees;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
 use arena::Handle;
 use diagnostics::Diagnostic;
@@ -37,7 +37,7 @@ mod argument_types;
 mod completion;
 use super::generic_data::canonicalize_selected_declared_const_definition;
 use super::generic_data::closed_argument_identity;
-use crate::resolution::lowering::lowerer::{ConstResolutionMode, Lowerer};
+use crate::lowering::lowerer::{ConstResolutionMode, Lowerer};
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::statement::Statement;
@@ -264,32 +264,29 @@ impl CompletionScan {
         // occurrence with its call; a function selected on its own still needs
         // the refusal in `expression`. Match both the handle and selected declaration.
         let mut call_callees = Vec::new();
-        let mut retain_callee =
-            |callee: ExpressionHandle, target: symbols::SymbolHandle, name: &str| {
-                if !callee.is_valid() || !target.is_valid() {
-                    return;
-                }
-                let ExpressionNode::Name(path) = trees.tables.bodies.expressions.expression(callee)
-                else {
-                    return;
-                };
-                if !path.symbol.is_valid() {
-                    return;
-                }
-                // A name selects the machine; a call selects its exact entry state.
-                // Reuse call resolution's entry rule rather than accepting any child.
-                let selected = path.symbol;
-                if selected == target
-                    || (trees.symbols.get(selected).kind == symbols::SymbolKind::Machine
-                        && crate::resolution::names::machine_entry_symbol(
-                            &trees.symbols,
-                            selected,
-                            name,
-                        ) == target)
-                {
-                    call_callees.push(callee);
-                }
+        let mut retain_callee = |callee: ExpressionHandle,
+                                 target: symbols::SymbolHandle,
+                                 name: &str| {
+            if !callee.is_valid() || !target.is_valid() {
+                return;
+            }
+            let ExpressionNode::Name(path) = trees.tables.bodies.expressions.expression(callee)
+            else {
+                return;
             };
+            if !path.symbol.is_valid() {
+                return;
+            }
+            // A name selects the machine; a call selects its exact entry state.
+            // Reuse call resolution's entry rule rather than accepting any child.
+            let selected = path.symbol;
+            if selected == target
+                || (trees.symbols.get(selected).kind == symbols::SymbolKind::Machine
+                    && crate::names::machine_entry_symbol(&trees.symbols, selected, name) == target)
+            {
+                call_callees.push(callee);
+            }
+        };
         for (_, resolved) in &sources.expressions {
             if let ExpressionNode::Call(call) =
                 trees.tables.bodies.expressions.expression(*resolved)

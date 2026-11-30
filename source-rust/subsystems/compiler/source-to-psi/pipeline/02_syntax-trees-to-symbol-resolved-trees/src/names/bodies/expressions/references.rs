@@ -1,20 +1,20 @@
 use crate::source_symbols::{JoinedPath, SymbolTable};
 use symbols::{SymbolHandle, SymbolKind};
 
-use crate::resolution::names::expression_paths::{
+use crate::names::expression_paths::{
     needs_declared_projection, resolve_expression_table_call_target_symbol,
     resolve_expression_table_member_symbol, resolve_expression_table_receiver_path_symbols,
     stamp_receiver_path_symbols_in_table,
 };
-use crate::resolution::names::lookup::{
+use crate::names::lookup::{
     child_symbol_by_kinds, diagnostic_path_source_span, top_level_symbol_for_source,
 };
-use crate::resolution::names::paths::{
+use crate::names::paths::{
     resolve_path_members_from_head, resolve_state_scoped_table_path,
     resolve_state_scoped_table_path_member_symbols,
 };
-use crate::resolution::names::scopes::MachineScope;
-use crate::resolution::names::targets::assign_call_machine_argument_symbols;
+use crate::names::scopes::MachineScope;
+use crate::names::targets::assign_call_machine_argument_symbols;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_resolved::expression::ExpressionNode;
@@ -116,7 +116,7 @@ fn nested_receiver_call_target_symbol(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::resolution::names) fn assign_call_symbol(
+pub(in crate::names) fn assign_call_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -138,16 +138,15 @@ pub(in crate::resolution::names) fn assign_call_symbol(
         stamp_receiver_path_symbols_in_table(expression_table, receiver, head_symbol, symbol);
     }
 
-    let callback_relation =
-        crate::resolution::names::expression_paths::resolve_callback_result_relation(
-            machine,
-            state_symbol,
-            call,
-            expression_table,
-            symbols,
-        );
+    let callback_relation = crate::names::expression_paths::resolve_callback_result_relation(
+        machine,
+        state_symbol,
+        call,
+        expression_table,
+        symbols,
+    );
     let normalized = callback_relation.or_else(|| {
-        crate::resolution::names::targets::normalize_expression_module_call(
+        crate::names::targets::normalize_expression_module_call(
             symbols,
             machine.type_parameters,
             expression_table,
@@ -201,7 +200,7 @@ pub(in crate::resolution::names) fn assign_call_symbol(
 }
 
 /// Signature clauses and bodies retain the same occurrence-level lookup evidence.
-pub(in crate::resolution::names) fn retain_unresolved_call(
+pub(in crate::names) fn retain_unresolved_call(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -230,7 +229,7 @@ pub(in crate::resolution::names) fn retain_unresolved_call(
 
 /// Calls and values share the same lexical frontier. A retained callable
 /// value is an unserved selection, never evidence that its name is absent.
-pub(in crate::resolution::names) fn unresolved_call_name(
+pub(in crate::names) fn unresolved_call_name(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -241,15 +240,10 @@ pub(in crate::resolution::names) fn unresolved_call_name(
     if lexical_value_head(machine, parameters, head.as_str(), !receiver.is_empty()).is_valid() {
         return Default::default();
     }
-    crate::resolution::names::paths::unresolved_scoped_call_name(
-        symbols,
-        machine.symbol,
-        receiver,
-        target,
-    )
+    crate::names::paths::unresolved_scoped_call_name(symbols, machine.symbol, receiver, target)
 }
 
-pub(in crate::resolution::names) fn assign_member_symbol(
+pub(in crate::names) fn assign_member_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     state_symbol: SymbolHandle,
@@ -302,7 +296,7 @@ pub(in crate::resolution::names) fn assign_member_symbol(
     }
 }
 
-pub(in crate::resolution::names) fn assign_membership_symbol(
+pub(in crate::names) fn assign_membership_symbol(
     symbols: &SymbolTable,
     expression_table: &mut ExpressionTable,
     domain: arena::HandleSpan<DiagnosticName>,
@@ -311,12 +305,12 @@ pub(in crate::resolution::names) fn assign_membership_symbol(
     let name = expression_table.name_path_members(domain).joined_path();
     let members = expression_table.name_path_members(domain);
     let reference_span = diagnostic_path_source_span(members);
-    let selected = crate::resolution::names::membership_selection(symbols, &name, reference_span);
+    let selected = crate::names::membership_selection(symbols, &name, reference_span);
     let (domain_symbol, case_type_symbol, case_symbol) = match selected {
-        Ok(Some(crate::resolution::names::MembershipSelection::Domain(domain))) => {
+        Ok(Some(crate::names::MembershipSelection::Domain(domain))) => {
             (domain, SymbolHandle::invalid(), SymbolHandle::invalid())
         }
-        Ok(Some(crate::resolution::names::MembershipSelection::Case { owner, case })) => {
+        Ok(Some(crate::names::MembershipSelection::Case { owner, case })) => {
             (SymbolHandle::invalid(), owner, case)
         }
         _ => (
@@ -336,7 +330,7 @@ pub(in crate::resolution::names) fn assign_membership_symbol(
     Select only bindings already in the lexical value frontier. Later locals
     in the state arena must not capture an earlier reference.
 */
-pub(in crate::resolution::names) fn lexical_value_head(
+pub(in crate::names) fn lexical_value_head(
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
     member: &str,
@@ -383,7 +377,7 @@ pub(in crate::resolution::names) fn lexical_value_head(
         .unwrap_or_else(SymbolHandle::invalid)
 }
 
-pub(in crate::resolution::names) fn assign_name_symbol(
+pub(in crate::names) fn assign_name_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -404,7 +398,7 @@ pub(in crate::resolution::names) fn assign_name_symbol(
     );
 }
 
-pub(in crate::resolution::names) fn assign_pattern_head_symbol(
+pub(in crate::names) fn assign_pattern_head_symbol(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     parameters: &[StateParameter],
@@ -430,7 +424,7 @@ pub(in crate::resolution::names) fn assign_pattern_head_symbol(
     payload-free case. Namespace and lexical-supplier resolution is shared.
 */
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::resolution::names) enum NameRole {
+pub(in crate::names) enum NameRole {
     Value,
     PatternHead,
 }
@@ -504,11 +498,11 @@ fn assign_name_in_role(
         if members.len() >= 2 {
             let joined = members.joined_path();
             let reference = diagnostic_path_source_span(members);
-            if let Ok(Some(crate::resolution::names::MembershipSelection::Domain(domain))) =
-                crate::resolution::names::membership_selection(symbols, &joined, reference)
+            if let Ok(Some(crate::names::MembershipSelection::Domain(domain))) =
+                crate::names::membership_selection(symbols, &joined, reference)
             {
                 symbol = domain;
-                member_symbols = crate::resolution::names::paths::qualified_declaration_owners(
+                member_symbols = crate::names::paths::qualified_declaration_owners(
                     symbols,
                     members,
                     head_symbol,
@@ -543,11 +537,8 @@ fn assign_name_in_role(
     {
         symbol = path.symbol;
         let members = expression_table.name_path_members(path.members);
-        member_symbols = crate::resolution::names::paths::qualified_declaration_owners(
-            symbols,
-            members,
-            head_symbol,
-        );
+        member_symbols =
+            crate::names::paths::qualified_declaration_owners(symbols, members, head_symbol);
         member_symbols.push(symbol);
     }
     if symbol.is_valid()
@@ -579,7 +570,7 @@ fn assign_name_in_role(
         if symbol.is_valid() || path.reserved_result_of.is_valid() || predicate_subject {
             Default::default()
         } else {
-            crate::resolution::names::paths::unresolved_scoped_name(
+            crate::names::paths::unresolved_scoped_name(
                 symbols,
                 machine.symbol,
                 lookup_state,
@@ -595,7 +586,7 @@ fn assign_name_in_role(
     symbols: the existing constructor selector retains their source authority.
     Membership has a separate domain-path node and never enters this value route.
 */
-pub(in crate::resolution::names) fn normalize_qualified_case_value(
+pub(in crate::names) fn normalize_qualified_case_value(
     symbols: &SymbolTable,
     expression_table: &mut ExpressionTable,
     path: &TableNamePath,
@@ -608,11 +599,7 @@ pub(in crate::resolution::names) fn normalize_qualified_case_value(
     let name = members.joined_path();
     let source_span = diagnostic_path_source_span(members);
     let (owner, case_symbol, case) =
-        match crate::resolution::names::qualified_payload_free_case_type(
-            symbols,
-            &name,
-            source_span,
-        ) {
+        match crate::names::qualified_payload_free_case_type(symbols, &name, source_span) {
             Ok(Some(selected)) => selected,
             Ok(None) => return false,
             Err(_) => return true,
@@ -635,7 +622,7 @@ pub(in crate::resolution::names) fn normalize_qualified_case_value(
     true
 }
 
-pub(in crate::resolution::names) fn assign_struct_literal_symbols(
+pub(in crate::names) fn assign_struct_literal_symbols(
     symbols: &SymbolTable,
     expression_table: &mut ExpressionTable,
     expression: ExpressionHandle,
@@ -650,7 +637,7 @@ pub(in crate::resolution::names) fn assign_struct_literal_symbols(
             Some(case_name.clone()),
             top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name),
         )
-    } else if let Ok(Some((symbol, case))) = crate::resolution::names::constructor_type(
+    } else if let Ok(Some((symbol, case))) = crate::names::constructor_type(
         symbols,
         literal.type_name.as_str(),
         literal.type_name.source_span(),

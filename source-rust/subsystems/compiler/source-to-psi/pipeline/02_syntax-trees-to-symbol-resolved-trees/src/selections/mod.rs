@@ -26,7 +26,7 @@ pub(crate) mod service_reaches;
 pub(crate) mod signature_free_requirements;
 mod static_arguments;
 
-use crate::resolution::lowering::lowerer::Lowerer;
+use crate::lowering::lowerer::Lowerer;
 use crate::source_symbols::JoinedPath;
 use diagnostics::Diagnostic;
 
@@ -101,7 +101,7 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
     let seeded_completed = lowerer
         .seed
         .is_some()
-        .then(|| crate::resolution::SelectedMachines::new(&lowerer.completed_machines));
+        .then(|| crate::resolver::SelectedMachines::new(&lowerer.completed_machines));
     let expression_work = lowerer
         .symbol_resolved_trees
         .tables
@@ -220,7 +220,7 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         first_storage,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
-    crate::resolution::names::bind_service_application_arguments(
+    crate::names::bind_service_application_arguments(
         &mut lowerer.symbol_resolved_trees,
         first_storage.service_reach_definitions,
         first_roots.traits,
@@ -268,7 +268,7 @@ macro_rules! leaf_carrier_type_reference_pattern {
             | crate::source_resolved::types::TypeReference::Unit
     };
 }
-use crate::resolution::constants::initializer_dependencies::bind_named_implementation_const_calls;
+use crate::constants::initializer_dependencies::bind_named_implementation_const_calls;
 use authored_selections::finalize_conformance_reference_selections;
 pub(super) use leaf_carrier_type_reference_pattern;
 use machine_parameter_requirements::normalize_nominal_machine_parameter_requirements;

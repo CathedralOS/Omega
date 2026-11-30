@@ -1,13 +1,13 @@
 /* Hoisting runtime-indexed operand reads into synthetic locals. */
 
-use crate::resolution::lowering::expression::expression_table;
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::statement::hoist_temps::hoist_into_temp;
-use crate::resolution::lowering::statement::match_subject_hoisting::{
+use crate::lowering::expression::expression_table;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::statement::hoist_temps::hoist_into_temp;
+use crate::lowering::statement::match_subject_hoisting::{
     borrow_membership_subject, is_reference_struct_parameter_member,
 };
-use crate::resolution::lowering::statement::place_operand_capture::capture_address_operands;
-use crate::resolution::lowering::statement::statement_nodes::set_expression;
+use crate::lowering::statement::place_operand_capture::capture_address_operands;
+use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
     TableCastExpression, TableMembershipExpression, TableRangeExpression, TableUnaryExpression,

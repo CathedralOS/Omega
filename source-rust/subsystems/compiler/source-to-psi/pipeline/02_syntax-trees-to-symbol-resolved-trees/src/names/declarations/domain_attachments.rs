@@ -11,14 +11,14 @@ pub(crate) fn domain_named(
     program: &SymbolResolvedTrees,
     name: &DiagnosticName,
 ) -> Option<SymbolHandle> {
-    match crate::resolution::names::membership_domain_lookup(
+    match crate::names::membership_domain_lookup(
         &program.symbols,
         name.as_str(),
         name.source_span(),
     ) {
-        crate::resolution::names::DomainMembership::Unique(symbol) => Some(symbol),
-        crate::resolution::names::DomainMembership::NotFound
-        | crate::resolution::names::DomainMembership::Multiple { .. } => None,
+        crate::names::DomainMembership::Unique(symbol) => Some(symbol),
+        crate::names::DomainMembership::NotFound
+        | crate::names::DomainMembership::Multiple { .. } => None,
     }
 }
 

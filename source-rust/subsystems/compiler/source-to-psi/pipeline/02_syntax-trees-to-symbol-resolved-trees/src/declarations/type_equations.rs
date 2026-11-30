@@ -31,12 +31,12 @@
     an equation does not discharge the selected constructor's own obligations.
 */
 
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::closed_argument_identity;
-use crate::resolution::declarations::generic_data::closed_name_identity;
+use crate::declarations::declaration_selection;
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::closed_argument_identity;
+use crate::declarations::generic_data::closed_name_identity;
 
-use crate::resolution::declarations::generic_data::selected_data_item;
+use crate::declarations::generic_data::selected_data_item;
 use application_identity::const_value::{
     CanonicalConstValue, DecodedCanonicalConstValue, boolean_literal_spelling,
 };

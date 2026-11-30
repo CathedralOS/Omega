@@ -14,20 +14,18 @@ use crate::declaration_selection::{
     AuthoredDeclarationSelectionLateBinding as LateBinding, BuildOperation,
     ResolvedAuthoredCallBinding,
 };
-use crate::resolution::lowering::lowerer::{
-    PendingAuthoredExpression, PendingAuthoredProofMembership,
-};
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::resolved_declarations;
+use crate::lowering::lowerer::{PendingAuthoredExpression, PendingAuthoredProofMembership};
 use crate::source_selections::{
     AuthoredDeclarationSelection, AuthoredDeclarationSelectionOccurrenceId,
     AuthoredDeclarationSelectionRecordError, CompilerDerivedSelectionPartition,
 };
+use crate::tables::body_expressions;
+use crate::tables::resolved_declarations;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
 /* Handle-keyed maps take the integer hasher; none is iterated for output order. */
-use crate::resolution::names::qualified_payload_free_case_type;
-use crate::resolution::names::type_predicates::type_operand_nodes;
+use crate::names::qualified_payload_free_case_type;
+use crate::names::type_predicates::type_operand_nodes;
 use crate::source_resolved::domain::ProofFact;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::{
@@ -233,9 +231,9 @@ pub(crate) fn finalize_authored_expression_selections(
     pending: &[PendingAuthoredExpression],
     pending_proof_memberships: &[PendingAuthoredProofMembership],
     projected_alias_calls: &[ExpressionHandle],
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
     first_signature_contract: usize,
-    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
+    seeded_completed_machines: Option<&crate::resolver::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     for pending_expression in pending {
         if body_expressions(program).authored_expression_exposure(pending_expression.expression)
@@ -361,14 +359,13 @@ pub(super) fn normalize_case_membership_facts(
         let members = program.domain_path_members(membership.domain);
         let source_span = path_span(members, SourceSpan::default());
         let name = members.joined_path();
-        let selected =
-            crate::resolution::names::membership_selection(&program.symbols, &name, source_span)
-                .map_err(|message| {
-                    Diagnostic::error(message)
-                        .with_refusal_kind(diagnostics::ResolutionRefusalKind::AmbiguousMembership)
-                        .with_source_span(source_span)
-                })?;
-        let Some(crate::resolution::names::MembershipSelection::Case {
+        let selected = crate::names::membership_selection(&program.symbols, &name, source_span)
+            .map_err(|message| {
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::AmbiguousMembership)
+                    .with_source_span(source_span)
+            })?;
+        let Some(crate::names::MembershipSelection::Case {
             owner: case_type_symbol,
             case: case_symbol,
         }) = selected
@@ -509,7 +506,7 @@ fn collect_authored_statement_call_candidates(
 fn finalize_authored_statement_call_selections(
     program: &mut SymbolResolvedTrees,
     first_machine: usize,
-    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
+    seeded_completed_machines: Option<&crate::resolver::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
     let mut candidates = Vec::new();
@@ -867,7 +864,7 @@ fn selection_already_recorded(
 
 fn conformance_bound_candidates(
     program: &SymbolResolvedTrees,
-    first_roots: crate::resolution::lowering::lowerer::RootWatermarks,
+    first_roots: crate::lowering::lowerer::RootWatermarks,
 ) -> Vec<UnattachedCandidate> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
 
@@ -937,7 +934,7 @@ fn collect_conformance_bound_candidates(
 fn finalize_statement_static_argument_selections(
     program: &mut SymbolResolvedTrees,
     first_machine: usize,
-    seeded_completed_machines: Option<&crate::resolution::SelectedMachines>,
+    seeded_completed_machines: Option<&crate::resolver::SelectedMachines>,
 ) -> Result<(), Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Exposure;
     use crate::source_resolved::statement::Statement;
@@ -1299,9 +1296,7 @@ fn expression_candidates(
 
     match expressions.expression(expression) {
         ExpressionNode::Binary(_)
-            if crate::resolution::names::type_predicates::is_type_predicate(
-                program, expression,
-            ) => {}
+            if crate::names::type_predicates::is_type_predicate(program, expression) => {}
         ExpressionNode::Indexed(_) if type_operands.contains(&expression) => {}
         ExpressionNode::Binary(_) | ExpressionNode::Indexed(_) | ExpressionNode::Unary(_) => {
             candidates.push(Candidate {
@@ -1388,7 +1383,7 @@ fn expression_candidates(
             let needs_carrier = !membership.domain_symbol.is_valid()
                 && !membership.case_type_symbol.is_valid()
                 && matches!(
-                    crate::resolution::names::membership_selection(
+                    crate::names::membership_selection(
                         &program.symbols,
                         &members.joined_path(),
                         reference,
@@ -1400,7 +1395,7 @@ fn expression_candidates(
                             )
                             .with_source_span(reference)
                     })?,
-                    Some(crate::resolution::names::MembershipSelection::DomainNeedsCarrier),
+                    Some(crate::names::MembershipSelection::DomainNeedsCarrier),
                 );
             if membership.domain_symbol.is_valid() || needs_carrier {
                 candidates.push(Candidate {
@@ -1478,7 +1473,7 @@ fn expression_candidates(
                 // A type-scoped constant is selected by the whole authored path.
                 // Its final segment keeps that same selection after substitution.
                 let symbol = if !symbol.is_valid() && offset + 1 == members.len() {
-                    crate::resolution::constants::selected_expression_constant(program, expression)
+                    crate::constants::selected_expression_constant(program, expression)
                         .map_or(symbol, |(_, constant)| constant)
                 } else {
                     symbol
@@ -1494,7 +1489,7 @@ fn expression_candidates(
         }
         ExpressionNode::StructLiteral(literal) => {
             if !literal.type_symbol.is_valid() {
-                let _ = crate::resolution::names::constructor_type(
+                let _ = crate::names::constructor_type(
                     &program.symbols,
                     literal.type_name.as_str(),
                     literal.type_name.source_span(),
@@ -1764,7 +1759,7 @@ fn finalize_expression_groups(
         contract_clause_expression_handles(program, first_signature_contract);
     let mut operand_nodes = Vec::new();
     for &(expression, _) in &authored_expressions {
-        if crate::resolution::names::type_predicates::is_type_predicate(program, expression)
+        if crate::names::type_predicates::is_type_predicate(program, expression)
             && let ExpressionNode::Binary(binary) =
                 program.tables.bodies.expressions.expression(expression)
         {
@@ -2046,7 +2041,7 @@ fn attach_expression_static_argument(
 #[cfg(test)]
 mod copied_call_tests {
     use super::{CandidateTarget, Kind, reconcile_copy_targets};
-    use crate::resolution::{ResolutionRequest, resolve};
+    use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
     use crate::source_resolved::expression::ExpressionNode;
     use crate::source_symbols::SymbolTableBuilder;
     use std::sync::Arc;
@@ -2073,12 +2068,10 @@ mod copied_call_tests {
         let source = sources
             .add("calls/evidence.omg".into(), text.into())
             .source_id;
-        let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+        let tokens = crate::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
-        let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
         let mut program = resolve(ResolutionRequest {
             syntax,
             sources: Some(Arc::new(sources)),
@@ -2190,11 +2183,10 @@ mod copied_call_tests {
             .add("calls/activation.omg".into(), text.into())
             .source_id;
         let parse = || {
-            let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+            let tokens = crate::frontend_fixture::Lexer::new(text)
                 .tokenize()
                 .unwrap();
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                .unwrap()
+            crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap()
         };
         let sources = Arc::new(sources);
         let mut projected = resolve(ResolutionRequest {
@@ -2235,12 +2227,11 @@ mod copied_call_tests {
         let arguments = bound.arguments;
         let argument_values = projected.child_type_references(arguments).to_vec();
         assert_eq!(argument_values.len(), 1);
-        let signature = crate::resolution::names::requirement_namespaces::evidence_requirement(
-            &projected, original,
-        )
-        .unwrap()
-        .unwrap()
-        .clone();
+        let signature =
+            crate::names::requirement_namespaces::evidence_requirement(&projected, original)
+                .unwrap()
+                .unwrap()
+                .clone();
         let declared =
             super::super::call_identity::selected_declaration_source(&projected, original).unwrap();
         projected.roots.traits.retain(|_| false);
@@ -2272,10 +2263,8 @@ mod copied_call_tests {
                 .is_none()
         );
         assert_eq!(
-            crate::resolution::names::requirement_namespaces::evidence_requirement(
-                &projected, original
-            )
-            .unwrap(),
+            crate::names::requirement_namespaces::evidence_requirement(&projected, original)
+                .unwrap(),
             Some(&signature)
         );
         assert_eq!(
@@ -2294,7 +2283,7 @@ mod copied_call_tests {
                 .is_none()
         );
 
-        let resumed = crate::resolution::resolve_extension(crate::resolution::ExtensionRequest {
+        let resumed = crate::generated_source::resolve_extension(crate::ExtensionRequest {
             base: Arc::new(projected),
             syntax: parse(),
             sources: Arc::clone(&sources),
@@ -2410,11 +2399,10 @@ mod copied_call_tests {
             .add("calls/static.omg".into(), text.into())
             .source_id;
         let parse = || {
-            let tokens = crate::resolution::frontend_fixture::Lexer::new(text)
+            let tokens = crate::frontend_fixture::Lexer::new(text)
                 .tokenize()
                 .unwrap();
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                .unwrap()
+            crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap()
         };
         let sources = Arc::new(sources);
         let mut projected = resolve(ResolutionRequest {
@@ -2462,7 +2450,7 @@ mod copied_call_tests {
             .finish();
         projected.rebuild_tables();
         assert!(!projected.symbols.symbol_source_is_selected(original_owner));
-        let resumed = crate::resolution::resolve_extension(crate::resolution::ExtensionRequest {
+        let resumed = crate::generated_source::resolve_extension(crate::ExtensionRequest {
             base: Arc::new(projected),
             syntax: parse(),
             sources: Arc::clone(&sources),

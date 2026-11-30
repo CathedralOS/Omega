@@ -1,7 +1,7 @@
 //! Check the owner of a qualified call while its lexical binding and spelling
 //! are both available. Expressions, statements and terminal calls share the
 //! same owner rules in full and deferred resolution.
-use crate::resolution::symbol_key;
+use crate::resolver::symbol_key;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
 use crate::source_resolved::expression::ExpressionNode;
@@ -12,7 +12,7 @@ use crate::source_symbols::{SymbolLookup, SymbolTable};
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 
-pub(in crate::resolution::names) fn validate_from(
+pub(in crate::names) fn validate_from(
     program: &SymbolResolvedTrees,
     first_expression: usize,
     first_statement: usize,
@@ -166,7 +166,7 @@ fn supplies_record(
 }
 
 fn declared_owners(symbols: &SymbolTable, prefix: &DiagnosticName) -> SymbolLookup {
-    use crate::resolution::names::lookup::{DomainMembership, membership_domain_lookup};
+    use crate::names::lookup::{DomainMembership, membership_domain_lookup};
     let records = symbols.lookup_signature_free_top_level_from_source_matching(
         prefix.as_str(),
         &[SymbolKind::Trait, SymbolKind::Conformance],
@@ -189,7 +189,7 @@ fn declared_owners(symbols: &SymbolTable, prefix: &DiagnosticName) -> SymbolLook
     }
 }
 
-pub(in crate::resolution::names) enum StaticCallPrefix {
+pub(in crate::names) enum StaticCallPrefix {
     Owner(SymbolHandle),
     Namespace,
     KeepReceiver,
@@ -199,7 +199,7 @@ pub(in crate::resolution::names) enum StaticCallPrefix {
 /// owner first. A named implementation or supplied record retains its receiver;
 /// a domain operator uses its full source-qualified machine name. Ambiguity
 /// keeps the authored prefix available for the diagnostic before member lookup.
-pub(in crate::resolution::names) fn static_call_prefix(
+pub(in crate::names) fn static_call_prefix(
     symbols: &SymbolTable,
     binders: &[TypeParameter],
     path: &[DiagnosticName],

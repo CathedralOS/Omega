@@ -19,11 +19,9 @@
 */
 
 use super::{Binding, Solver, collect_expression_binder_mentions};
-use crate::resolution::declarations::generic_data::{
-    closed_argument_identity, closed_fixed_array_length,
-};
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::generic_data::{closed_argument_identity, closed_fixed_array_length};
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use bignum::BigInt;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
@@ -129,7 +127,7 @@ pub(super) fn collect_binder_mentions(
             // types and its contract, but its own binders shadow that input.
             // Filter the original positions so hiding one name never
             // renumbers another constructor argument.
-            let inputs = crate::resolution::declarations::callable_signatures::SignatureInputs::of(
+            let inputs = crate::declarations::callable_signatures::SignatureInputs::of(
                 syntax,
                 syntax.items.state_signature(*signature),
             );
@@ -353,7 +351,7 @@ impl Solver<'_, '_> {
                 let actual_length = closed_fixed_array_length(
                 self.syntax,
                 &actual_length,
-                &crate::resolution::declarations::declaration_selection::GenericApplicationSubstitution::new(
+                &crate::declarations::declaration_selection::GenericApplicationSubstitution::new(
                 ),
                 self.selection,
             )

@@ -29,29 +29,29 @@ use super::super::{
     ExpressionNode, FixedArrayLength, HandleSpan, Identifier, Item, SyntaxTrees,
     TypeReferenceHandle, TypeReferenceNode,
 };
-use crate::resolution::tables::syntax_items;
-use crate::resolution::tables::syntax_type_references;
+use crate::tables::syntax_items;
+use crate::tables::syntax_type_references;
 use syntax_trees::identifier::JoinedSyntaxPath;
 
 use super::facts::prove_const_data_predicates;
-use crate::resolution::declarations::declaration_selection::{
+use crate::declarations::declaration_selection::{
     ConstantSelection, GenericApplicationSubstitution, resolved_generic_argument,
     substituted_generic_arguments,
 };
-use crate::resolution::declarations::generic_data::ClosedArgumentIdentity;
-use crate::resolution::declarations::generic_data::arguments::{
+use crate::declarations::generic_data::ClosedArgumentIdentity;
+use crate::declarations::generic_data::arguments::{
     closed_argument_identity, closed_parameter_argument_identity,
 };
-use crate::resolution::declarations::generic_data::integer_literal_value;
-use crate::resolution::declarations::generic_data::qualified_const_name;
-use crate::resolution::declarations::generic_data::type_reference_slug;
+use crate::declarations::generic_data::integer_literal_value;
+use crate::declarations::generic_data::qualified_const_name;
+use crate::declarations::generic_data::type_reference_slug;
 use application_identity::const_value::DecodedCanonicalConstValue;
 use numeric_literals::LandedIntegerType;
 use symbols::SymbolKind;
 use syntax_trees::item::TypeParameterKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::resolution::declarations::generic_data) enum CanonicalConstNode {
+pub(in crate::declarations::generic_data) enum CanonicalConstNode {
     Integer {
         integer_type: LandedIntegerType,
         value: BigInt,
@@ -84,7 +84,7 @@ pub(in crate::resolution::declarations::generic_data) enum CanonicalConstNode {
 }
 
 impl CanonicalConstNode {
-    pub(in crate::resolution::declarations::generic_data) fn encoding(&self) -> String {
+    pub(in crate::declarations::generic_data) fn encoding(&self) -> String {
         match self {
             Self::Integer {
                 integer_type,
@@ -126,7 +126,7 @@ impl CanonicalConstNode {
         }
     }
 
-    pub(in crate::resolution::declarations::generic_data) fn display(&self) -> String {
+    pub(in crate::declarations::generic_data) fn display(&self) -> String {
         match self {
             Self::Integer { value, .. } => value.to_string(),
             Self::Boolean(value) => value.to_string(),
@@ -179,7 +179,7 @@ impl CanonicalConstNode {
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn framed(
+pub(in crate::declarations::generic_data) fn framed(
     tag: &str,
     pieces: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> String {
@@ -193,7 +193,7 @@ pub(in crate::resolution::declarations::generic_data) fn framed(
     encoded
 }
 
-pub(in crate::resolution::declarations) fn canonicalize_selected_const_definition(
+pub(in crate::declarations) fn canonicalize_selected_const_definition(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
     parameter_type: TypeReferenceHandle,
@@ -208,7 +208,7 @@ pub(in crate::resolution::declarations) fn canonicalize_selected_const_definitio
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_const_definition_in_application(
+pub(in crate::declarations::generic_data) fn canonicalize_selected_const_definition_in_application(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
     parameter_type: TypeReferenceHandle,
@@ -243,7 +243,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_c
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_index_expression(
+pub(in crate::declarations::generic_data) fn canonicalize_selected_index_expression(
     syntax: &SyntaxTrees,
     value_type: TypeReferenceHandle,
     parameter_type: TypeReferenceHandle,
@@ -261,7 +261,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_i
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_index_expression_in_application(
+pub(in crate::declarations::generic_data) fn canonicalize_selected_index_expression_in_application(
     syntax: &SyntaxTrees,
     parameter_type: TypeReferenceHandle,
     expression: ExpressionHandle,
@@ -300,7 +300,7 @@ fn canonicalize_scoped_index_expression(
     canonical_const_result_in_application(syntax, parameter_type, node, selection, parameter_scope)
 }
 
-pub(in crate::resolution::declarations::generic_data) fn syntax_type_identity(
+pub(in crate::declarations::generic_data) fn syntax_type_identity(
     syntax: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
 ) -> Result<String, String> {
@@ -552,7 +552,7 @@ fn selected_type_label(
         TypeReferenceNode::Named(name)
             if !selection
                 .and_then(|selection| selection.builtin_type(syntax, name))
-                .is_some_and(crate::resolution::constants::is_builtin_scalar_carrier) =>
+                .is_some_and(crate::constants::is_builtin_scalar_carrier) =>
         {
             let origin = syntax.type_references.generic_application_origin(reference);
             if origin.is_valid() && origin != reference {
@@ -837,8 +837,8 @@ fn same_carrier(
         (TypeReferenceNode::Named(left), TypeReferenceNode::Named(right)) => {
             let left_atom = selection.and_then(|selection| selection.builtin_type(syntax, left));
             let right_atom = selection.and_then(|selection| selection.builtin_type(syntax, right));
-            if left_atom.is_some_and(crate::resolution::constants::is_builtin_scalar_carrier)
-                || right_atom.is_some_and(crate::resolution::constants::is_builtin_scalar_carrier)
+            if left_atom.is_some_and(crate::constants::is_builtin_scalar_carrier)
+                || right_atom.is_some_and(crate::constants::is_builtin_scalar_carrier)
             {
                 return Ok(left_atom.is_some() && left_atom == right_atom);
             }
@@ -886,7 +886,7 @@ fn same_carrier(
     an exact checked destination receipt. Neither encoding mode proves a fact.
 */
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::resolution::declarations::generic_data) enum ConstPredicateAdmission {
+pub(in crate::declarations::generic_data) enum ConstPredicateAdmission {
     ProveSyntax,
     CheckedDestination,
 }
@@ -954,7 +954,7 @@ pub(super) fn validate_selected_const_index_type(
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_declaration_value(
+pub(in crate::declarations::generic_data) fn canonicalize_selected_declaration_value(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
     selection: Option<&ConstantSelection>,
@@ -970,7 +970,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_d
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_selected_declaration_value_with_admission(
+pub(in crate::declarations::generic_data) fn canonicalize_selected_declaration_value_with_admission(
     syntax: &SyntaxTrees,
     definition: &ConstDefinition,
     selection: Option<&ConstantSelection>,
@@ -1150,7 +1150,7 @@ fn validate_selected_const_type(
     match syntax.tables.type_references.type_reference(type_reference) {
        TypeReferenceNode::Named(name) => {
            let atom = selection.and_then(|selection| selection.builtin_type(syntax, name));
-           if atom.is_some_and(crate::resolution::constants::is_structural_scalar_carrier) {
+           if atom.is_some_and(crate::constants::is_structural_scalar_carrier) {
                return Ok(());
            }
            if purpose == ConstValuePurpose::Declaration
@@ -1313,7 +1313,7 @@ fn validate_selected_const_type(
    }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_const_expression(
+pub(in crate::declarations::generic_data) fn canonicalize_const_expression(
     syntax: &SyntaxTrees,
     expected_type: TypeReferenceHandle,
     expression: ExpressionHandle,
@@ -1330,7 +1330,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_const_expr
     )
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_const_expression_with_admission(
+pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_admission(
     syntax: &SyntaxTrees,
     expected_type: TypeReferenceHandle,
     expression: ExpressionHandle,
@@ -1387,7 +1387,7 @@ pub(in crate::resolution::declarations::generic_data) fn canonicalize_const_expr
                 admission,
             )?;
             if admission == ConstPredicateAdmission::ProveSyntax {
-                crate::resolution::declarations::generic_data::prove_const_leaf_domain_constraints(
+                crate::declarations::generic_data::prove_const_leaf_domain_constraints(
                     syntax,
                     syntax.tables.type_references.constraints(*constraints),
                     &node,
@@ -1649,7 +1649,7 @@ fn substituted_type_label(
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn canonicalize_data_const_expression_with_admission(
+pub(in crate::declarations::generic_data) fn canonicalize_data_const_expression_with_admission(
     syntax: &SyntaxTrees,
     type_name: &Identifier,
     expression: ExpressionHandle,
@@ -1895,7 +1895,7 @@ fn canonicalize_named_fields_with_admission(
         .ok_or_else(|| "const construction lost a validated active field".to_owned())
 }
 
-pub(in crate::resolution::declarations::generic_data) fn validate_syntax_integer_range(
+pub(in crate::declarations::generic_data) fn validate_syntax_integer_range(
     integer_type: LandedIntegerType,
     value: &BigInt,
 ) -> Result<(), String> {
@@ -1908,7 +1908,7 @@ pub(in crate::resolution::declarations::generic_data) fn validate_syntax_integer
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn validate_canonical_rat(
+pub(in crate::declarations::generic_data) fn validate_canonical_rat(
     value: &CanonicalConstNode,
 ) -> Result<(), String> {
     let CanonicalConstNode::Record { fields, .. } = value else {
@@ -1958,7 +1958,7 @@ pub(in crate::resolution::declarations::generic_data) fn validate_canonical_rat(
     Ok(())
 }
 
-pub(in crate::resolution::declarations::generic_data) fn nat_value(
+pub(in crate::declarations::generic_data) fn nat_value(
     value: &CanonicalConstNode,
 ) -> Result<usize, String> {
     match value {
@@ -1988,10 +1988,7 @@ pub(in crate::resolution::declarations::generic_data) fn nat_value(
     }
 }
 
-pub(in crate::resolution::declarations::generic_data) fn gcd_usize(
-    mut left: usize,
-    mut right: usize,
-) -> usize {
+pub(in crate::declarations::generic_data) fn gcd_usize(mut left: usize, mut right: usize) -> usize {
     while right != 0 {
         let remainder = left % right;
         left = right;
@@ -2000,7 +1997,7 @@ pub(in crate::resolution::declarations::generic_data) fn gcd_usize(
     left
 }
 
-pub(in crate::resolution::declarations::generic_data) fn const_integer_within_budget(
+pub(in crate::declarations::generic_data) fn const_integer_within_budget(
     value: BigInt,
 ) -> Option<BigInt> {
     (value.bit_length() <= MAXIMUM_CONST_INTEGER_BITS).then_some(value)

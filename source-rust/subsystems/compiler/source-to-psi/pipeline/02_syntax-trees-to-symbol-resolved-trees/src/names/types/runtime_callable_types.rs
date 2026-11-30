@@ -1,11 +1,9 @@
 //! Give structural callable contracts their own formals before resolving uses.
 
-use crate::resolution::names::scopes::{
+use crate::names::scopes::{
     DeclarationTypeScopes, declaration_type_scope, evidence_type_parameters,
 };
-use crate::resolution::names::top_level::{
-    SignatureSymbolTables, assign_callable_signature_symbols,
-};
+use crate::names::top_level::{SignatureSymbolTables, assign_callable_signature_symbols};
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::callable_values::RuntimeCallableContractHandle;
 use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
@@ -18,12 +16,12 @@ use symbols::{SymbolHandle, SymbolKind};
 /// its use. Retain only symbols visible at that occurrence. Alias-owned names
 /// are still resolved by the definition-site filter in assign_signatures.
 #[derive(Default)]
-pub(in crate::resolution::names) struct CallableOpenings(
+pub(in crate::names) struct CallableOpenings(
     Vec<Option<(RuntimeCallableContractHandle, Vec<TypeParameter>)>>,
 );
 
 impl CallableOpenings {
-    pub(in crate::resolution::names) fn of(
+    pub(in crate::names) fn of(
         program: &SymbolResolvedTrees,
         contracts: &[RuntimeCallableContractHandle],
         selected_machines: Option<&[SymbolHandle]>,
@@ -35,7 +33,7 @@ impl CallableOpenings {
             return Ok(captured);
         }
         let declarations = &program.tables.declarations.runtime_callable_contracts;
-        crate::resolution::names::repeated_locals::inspect_machine_bindings(
+        crate::names::repeated_locals::inspect_machine_bindings(
             program,
             selected_machines,
             declaration_type_scopes,
@@ -65,7 +63,7 @@ impl CallableOpenings {
     }
 
     /// A callable in a record field sees only type witnesses bound before the field.
-    pub(in crate::resolution::names) fn include_field_types(
+    pub(in crate::names) fn include_field_types(
         &mut self,
         types: &TypeReferenceArena,
         reference: &TypeReference,
@@ -130,7 +128,7 @@ fn visit_callables(
     }
 }
 
-pub(in crate::resolution::names) fn assign_signatures(
+pub(in crate::names) fn assign_signatures(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     contracts: &[RuntimeCallableContractHandle],
@@ -141,7 +139,7 @@ pub(in crate::resolution::names) fn assign_signatures(
         return Ok(());
     }
     let (_, proposition_slots, machine_identity_slots) =
-        crate::resolution::names::top_level::trait_parameter_tables(program);
+        crate::names::top_level::trait_parameter_tables(program);
     let owned_scopes;
     let captured = match declaration_type_scopes {
         Some(scopes) => scopes,
@@ -191,7 +189,7 @@ pub(in crate::resolution::names) fn assign_signatures(
                 .state_parameters
                 .span_mut_or_empty(declaration.signature.parameters)
             {
-                crate::resolution::names::type_references::assign_type_reference_with_definitions(
+                crate::names::type_references::assign_type_reference_with_definitions(
                     symbols,
                     &mut tables.declarations.child_type_references,
                     &tables.types.constraints,
@@ -201,7 +199,7 @@ pub(in crate::resolution::names) fn assign_signatures(
                 );
             }
             if let Some(result) = &mut declaration.signature.return_type {
-                crate::resolution::names::type_references::assign_type_reference_with_definitions(
+                crate::names::type_references::assign_type_reference_with_definitions(
                     symbols,
                     &mut tables.declarations.child_type_references,
                     &tables.types.constraints,
@@ -219,7 +217,7 @@ pub(in crate::resolution::names) fn assign_signatures(
     Ok(())
 }
 
-pub(in crate::resolution::names) fn callable_parameters(
+pub(in crate::names) fn callable_parameters(
     program: &SymbolResolvedTrees,
     symbols: &SymbolTable,
     captured: &DeclarationTypeScopes,
@@ -236,7 +234,7 @@ pub(in crate::resolution::names) fn callable_parameters(
     owner_parameters(program, symbols, captured, openings, owner, parameters)
 }
 
-pub(in crate::resolution::names) fn owner_parameters(
+pub(in crate::names) fn owner_parameters(
     program: &SymbolResolvedTrees,
     symbols: &SymbolTable,
     captured: &DeclarationTypeScopes,

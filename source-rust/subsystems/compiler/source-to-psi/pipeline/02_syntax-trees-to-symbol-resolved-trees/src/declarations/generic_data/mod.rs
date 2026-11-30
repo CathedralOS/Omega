@@ -8,8 +8,8 @@
     private working state; synthesized declarations remain in SyntaxTrees.
 */
 
-use crate::resolution::declarations::declaration_selection;
-use crate::resolution::tables::syntax_type_references;
+use crate::declarations::declaration_selection;
+use crate::tables::syntax_type_references;
 use application_identity::const_value::CanonicalConstValue;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
@@ -31,7 +31,7 @@ mod const_evaluation;
 mod discovery;
 pub(crate) mod domain_heads;
 mod eligibility;
-pub(crate) use crate::resolution::declarations::type_equations as equations;
+pub(crate) use crate::declarations::type_equations as equations;
 pub(crate) use equations::{template_type_equation_offsets, validate_materialized_type_equations};
 pub(crate) mod source_modules;
 mod substitution;
@@ -49,7 +49,7 @@ pub(crate) use arguments::{
     domain_application_head, domain_index_telescope, monomorphizable_argument_slugs,
     normalize_domain_head_positions, selected_domain_family, type_reference_slug,
 };
-pub(in crate::resolution::declarations::generic_data) use arguments::{
+pub(in crate::declarations::generic_data) use arguments::{
     canonicalize_monomorphizable_argument_handles, complete_argument_tuple,
 };
 pub(crate) use const_evaluation::{
@@ -57,7 +57,7 @@ pub(crate) use const_evaluation::{
     evaluate_const_fact_binary, evaluate_const_fact_expression, evaluate_const_membership_fact,
     fold_closed_scalar_initializers,
 };
-pub(in crate::resolution::declarations::generic_data) use const_evaluation::{
+pub(in crate::declarations::generic_data) use const_evaluation::{
     ConstPredicateAdmission, EvaluatedConst, canonicalize_closed_domain_indices,
     canonicalize_selected_declaration_value,
     canonicalize_selected_declaration_value_with_admission, canonicalize_selected_index_expression,
@@ -69,12 +69,12 @@ pub(in crate::resolution::declarations::generic_data) use const_evaluation::{
     replace_machine_const_expression_names_from, syntax_type_identity,
     validate_syntax_integer_range,
 };
-pub(in crate::resolution::declarations) use const_evaluation::{
+pub(in crate::declarations) use const_evaluation::{
     canonicalize_selected_const_definition, collect_type_positions,
 };
 use declaration_selection::ConstantSelection;
 pub(crate) use discovery::{ClosedArgumentIdentity, ClosedConstraintIdentity, selected_data_item};
-pub(in crate::resolution::declarations::generic_data) use discovery::{
+pub(in crate::declarations::generic_data) use discovery::{
     GenericData, GenericDataShape, Instantiation, PendingRewrite, selected_generic_data,
 };
 pub(crate) use substitution::{
@@ -186,7 +186,7 @@ pub(crate) fn validate_direct_const_arguments(
     let has_direct = arguments.iter().any(|argument| {
         syntax_type_references(syntax)
             .const_argument_normalization(*argument)
-            .is_some_and(crate::resolution::constants::normalization_requires_expression)
+            .is_some_and(crate::constants::normalization_requires_expression)
     });
     if !has_direct {
         return Ok(());
@@ -215,10 +215,10 @@ pub(crate) fn validate_direct_const_arguments(
         else {
             continue;
         };
-        if !crate::resolution::constants::normalization_requires_expression(normalization) {
+        if !crate::constants::normalization_requires_expression(normalization) {
             continue;
         }
-        crate::resolution::constants::validate_normalized_expression(syntax, normalization)?;
+        crate::constants::validate_normalized_expression(syntax, normalization)?;
         let TypeParameterKind::Const { type_reference } = parameter.kind else {
             return Err(Diagnostic::error(
                 "direct constant argument no longer selects a const parameter",

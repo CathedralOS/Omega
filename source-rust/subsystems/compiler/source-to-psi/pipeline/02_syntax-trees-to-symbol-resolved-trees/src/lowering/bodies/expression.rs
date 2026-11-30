@@ -6,12 +6,11 @@
     recorded as pending module calls for `symbols` to normalize.
 */
 
-use crate::resolution::lowering::lowerer::Lowerer;
-use crate::resolution::lowering::name::lower_name;
-use crate::resolution::lowering::statement::hoist_temps::reference_temp;
-use crate::resolution::lowering::type_reference::lower_child_type_references;
-use crate::resolution::lowering::type_reference::lower_type_reference_handle;
-use crate::resolution::tables::syntax_expressions;
+use crate::lowering::lowerer::Lowerer;
+use crate::lowering::name::lower_name;
+use crate::lowering::statement::hoist_temps::reference_temp;
+use crate::lowering::type_reference::lower_child_type_references;
+use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::expression::{
     BinaryOperator, EvidenceProjection, ExpressionHandle, ExpressionNode, ExpressionTable,
     StaticMachineArgument, StaticSymbolApplication, TableAtomicExpression, TableBinaryExpression,
@@ -21,6 +20,7 @@ use crate::source_resolved::expression::{
 };
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::types::TypeReference;
+use crate::tables::syntax_expressions;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use language_core::atomic::AtomicOrderingPlan;
@@ -39,19 +39,19 @@ pub(crate) mod match_dispatch {
     */
 
     use super::{expression_table, lower_expression_into_table, lower_name};
-    use crate::resolution::lowering::lowerer::{Lowerer, MatchArmCapture};
-    use crate::resolution::tables::syntax_expressions;
+    use crate::lowering::lowerer::{Lowerer, MatchArmCapture};
     use crate::source_resolved::expression::{
         BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
         TableBinaryExpression, TableDestructurePattern, TableMatchArm, TableMatchExpression,
         TableMatchField, TableMemberExpression, TableSavedSubject,
     };
     use crate::source_resolved::statement::OutcomeProofSelector;
+    use crate::tables::syntax_expressions;
     use arena::Handle;
     use diagnostics::Diagnostic;
     use syntax_trees::{SyntaxTrees, expression as syntax};
 
-    pub(in crate::resolution::lowering) fn lower_match(
+    pub(in crate::lowering) fn lower_match(
         lowerer: &mut Lowerer,
         syntax_trees: &SyntaxTrees,
         dispatch: syntax::TableMatchExpression,
@@ -133,7 +133,7 @@ pub(crate) mod match_dispatch {
         this installs no statements and does not complete or admit the machine.
     */
 
-    pub(in crate::resolution::lowering) fn lower_saved_subject(
+    pub(in crate::lowering) fn lower_saved_subject(
         lowerer: &mut Lowerer,
         syntax_trees: &SyntaxTrees,
         saved: syntax::TableSavedSubject,
@@ -174,12 +174,11 @@ pub(crate) mod match_dispatch {
         capture: Handle<crate::source_resolved::expression::MatchSubjectCapture>,
     ) -> Result<MatchPattern, Diagnostic> {
         let application_type = if pattern.application_type.is_valid() {
-            let reference =
-                crate::resolution::lowering::type_reference::lower_type_reference_handle(
-                    lowerer,
-                    syntax_trees,
-                    pattern.application_type,
-                )?;
+            let reference = crate::lowering::type_reference::lower_type_reference_handle(
+                lowerer,
+                syntax_trees,
+                pattern.application_type,
+            )?;
             lowerer
                 .declaration_child_type_references()
                 .append(reference)
@@ -347,7 +346,7 @@ fn retain_authored_expression(
     if let Some(exposure) = lowerer.current_authored_expression_exposure {
         expression_table(lowerer).set_authored_expression_exposure(lowered, exposure);
         lowerer.pending_authored_expressions.push(
-            crate::resolution::lowering::lowerer::PendingAuthoredExpression {
+            crate::lowering::lowerer::PendingAuthoredExpression {
                 expression: lowered,
                 exposure,
             },
@@ -434,7 +433,7 @@ fn lower_nonbinary_expression_node_into_table(
             match_dispatch::lower_match(lowerer, syntax_trees, *dispatch)
         }
         syntax::expression::ExpressionNode::Block(block) => {
-            crate::resolution::lowering::statement::lower_block_value(lowerer, syntax_trees, *block)
+            crate::lowering::statement::lower_block_value(lowerer, syntax_trees, *block)
         }
         syntax::expression::ExpressionNode::SavedSubject(saved) => {
             match_dispatch::lower_saved_subject(lowerer, syntax_trees, *saved)
@@ -917,9 +916,7 @@ pub(crate) fn lower_static_machine_argument(
     })
 }
 
-pub(in crate::resolution::lowering) fn expression_table(
-    lowerer: &mut Lowerer,
-) -> &mut ExpressionTable {
+pub(in crate::lowering) fn expression_table(lowerer: &mut Lowerer) -> &mut ExpressionTable {
     &mut lowerer.symbol_resolved_trees.tables.bodies.expressions
 }
 

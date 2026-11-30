@@ -6,9 +6,6 @@
     the reach over the body is defined once here.
 */
 
-use crate::resolution::tables::body_expressions;
-use crate::resolution::tables::body_statements;
-use crate::resolution::tables::resolved_declarations;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::domain::ProofFact;
 use crate::source_resolved::expression::ExpressionHandle;
@@ -21,6 +18,9 @@ use crate::source_resolved::statement::TransitionTargetHandle;
 use crate::source_resolved::statement::TransitionTargetNode;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::JoinedPath;
+use crate::tables::body_expressions;
+use crate::tables::body_statements;
+use crate::tables::resolved_declarations;
 use symbols::SymbolHandle;
 
 /* One call the traversal offers to a decision. */

@@ -9,11 +9,15 @@
 //! - [`ExtensionRequest`] appends a later-stratum forest onto a retained resolved base as a
 //!   [`DeferredResolvedExtension`].
 //!
-//! Stage 02's internal `resolution` module and legacy split entry points are not part of its
+//! Stage 02's internal `resolver` module and legacy split entry points are not part of its
 //! public surface:
 //!
-//! ```compile_fail,E0603
+//! ```compile_fail,E0432
 //! use syntax_trees_to_symbol_resolved_trees::resolution;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use syntax_trees_to_symbol_resolved_trees::resolver;
 //! ```
 //!
 //! ```compile_fail,E0432
@@ -48,6 +52,18 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod constants;
+mod declarations;
+mod deferred_bodies;
+#[cfg(any(test, feature = "test-support"))]
+mod fixtures;
+mod generated_source;
+mod lowering;
+mod names;
+mod resolver;
+mod selections;
+mod tables;
+
 #[cfg(test)]
 use source_admission::LoadedSource;
 use source_declarations::{declaration_selection, source_selections};
@@ -60,14 +76,13 @@ use symbol_resolved_trees::source_resolved;
 #[cfg(test)]
 #[path = "../../../../../../../tests/support/frontend_operations.rs"]
 mod frontend_fixture;
+#[cfg(test)]
+#[path = "../tests/mod.rs"]
+mod tests;
 
-#[path = "resolver.rs"]
-mod resolution;
-
-pub use resolution::{
-    DeferredBodyScope, DeferredResolvedExtension, DeferredResolvedFrontier, EntryFileResolution,
-    ExtensionRequest, ResolutionRequest, ResolvedBodyCompletion,
-};
+pub use deferred_bodies::{DeferredBodyScope, DeferredResolvedFrontier, ResolvedBodyCompletion};
+pub use generated_source::{DeferredResolvedExtension, ExtensionRequest};
+pub use resolver::{EntryFileResolution, ResolutionRequest};
 
 mod sealed {
     use diagnostics::Diagnostic;
@@ -92,7 +107,7 @@ impl sealed::ResolutionInputSealed for ResolutionRequest {
     type Output = DeferredResolvedFrontier;
 
     fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
-        resolution::resolve_deferred(self)
+        resolver::resolve_deferred(self)
     }
 }
 impl ResolutionInput for ResolutionRequest {}
@@ -101,7 +116,7 @@ impl sealed::ResolutionInputSealed for EntryFileResolution<'_> {
     type Output = DeferredResolvedFrontier;
 
     fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
-        resolution::resolve_deferred_with_entry_files(self.request, self.entry_files)
+        resolver::resolve_deferred_with_entry_files(self.request, self.entry_files)
     }
 }
 impl ResolutionInput for EntryFileResolution<'_> {}
@@ -110,7 +125,7 @@ impl sealed::ResolutionInputSealed for ExtensionRequest {
     type Output = DeferredResolvedExtension;
 
     fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
-        resolution::resolve_deferred_extension(self)
+        generated_source::resolve_deferred_extension(self)
     }
 }
 impl ResolutionInput for ExtensionRequest {}
@@ -118,7 +133,6 @@ impl ResolutionInput for ExtensionRequest {}
 /// Fixture and complete-tree helpers exposed only for compiler tests and benchmarks.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
-    pub use crate::resolution::{
-        fixture_file_bindings, fixture_local_and_core_imports, resolve_complete,
-    };
+    pub use crate::fixtures::{fixture_file_bindings, fixture_local_and_core_imports};
+    pub use crate::resolver::resolve_complete;
 }

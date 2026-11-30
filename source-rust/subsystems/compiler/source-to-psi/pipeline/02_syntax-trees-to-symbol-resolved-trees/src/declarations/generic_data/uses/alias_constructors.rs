@@ -4,7 +4,7 @@
 */
 
 use super::super::{Instantiation, SyntaxTrees, TypeReferenceHandle};
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::declaration_selection::ConstantSelection;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{DataMember, ItemHandle};
 
@@ -24,13 +24,11 @@ pub(super) fn select(
     payload_free: bool,
 ) -> Option<AliasConstructor> {
     let selection = selection?;
-    let crate::resolution::declarations::constructor_aliases::SelectedAlias {
+    let crate::declarations::constructor_aliases::SelectedAlias {
         carrier,
         case,
         declaration,
-    } = crate::resolution::declarations::constructor_aliases::selected(
-        syntax, selection, expected, authored,
-    )?;
+    } = crate::declarations::constructor_aliases::selected(syntax, selection, expected, authored)?;
     let template = syntax.root_item(instance.template).as_data()?;
     if let Some(case) = &case {
         let mut variants = syntax

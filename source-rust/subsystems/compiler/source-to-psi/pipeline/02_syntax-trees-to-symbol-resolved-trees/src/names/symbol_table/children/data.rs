@@ -3,11 +3,11 @@ use crate::source_symbols::{SymbolTableAppender, SymbolTableBuilder};
 use symbols::{SymbolHandle, SymbolKind};
 
 use super::insert_generic_parameter_children;
-use crate::resolution::names::symbol_table::names::{symbol_seed, type_parameter_seeds};
+use crate::names::symbol_table::names::{symbol_seed, type_parameter_seeds};
 
-pub(in crate::resolution::names::symbol_table) fn insert_data_symbol_children(
+pub(in crate::names::symbol_table) fn insert_data_symbol_children(
     builder: &mut impl SymbolTableAppender,
-    evidence: &mut crate::resolution::names::requirement_namespaces::PendingEvidence,
+    evidence: &mut crate::names::requirement_namespaces::PendingEvidence,
     program: &SymbolResolvedTrees,
     data_symbol: SymbolHandle,
     data_definition: &crate::source_resolved::data::DataDefinition,

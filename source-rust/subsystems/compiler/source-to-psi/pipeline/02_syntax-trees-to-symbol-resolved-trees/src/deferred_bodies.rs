@@ -7,14 +7,14 @@
     separate and retains the actual pending syntax until a consumer demands it.
 */
 
-use super::{SelectedMachines, symbol_key};
-use crate::resolution::constants::initializer_dependencies::ResolvedMachineBodyDemand;
-use crate::resolution::constants::initializer_dependencies::collect_machine_body_demand;
-use crate::resolution::declarations::declaration_selection::ConstantSelection;
-use crate::resolution::declarations::machine_equations::{self, SourceLinks};
-use crate::resolution::lowering::lowerer::{ConstResolutionMode, Lowerer};
-use crate::resolution::lowering::machine::{PendingMachineBody, complete_machine_body};
-use crate::resolution::names::assign_constant_expression_symbols;
+use crate::constants::initializer_dependencies::ResolvedMachineBodyDemand;
+use crate::constants::initializer_dependencies::collect_machine_body_demand;
+use crate::declarations::declaration_selection::ConstantSelection;
+use crate::declarations::machine_equations::{self, SourceLinks};
+use crate::lowering::lowerer::{ConstResolutionMode, Lowerer};
+use crate::lowering::machine::{PendingMachineBody, complete_machine_body};
+use crate::names::assign_constant_expression_symbols;
+use crate::resolver::{SelectedMachines, symbol_key};
 use crate::source_resolved::continuations::{
     RebasedResolvedBodyCompletion, ResolvedSourceActivation,
 };
@@ -107,7 +107,7 @@ pub(super) fn complete_callable_type_dependencies(
             || program
                 .machine_type_parameters(machine)
                 .iter()
-                .any(crate::resolution::selections::callable_inference::pending);
+                .any(crate::selections::callable_inference::pending);
         demanded.push(demand);
         let slot = machine.symbol.arena_index() as usize;
         if by_symbol.len() <= slot {
@@ -129,7 +129,7 @@ pub(super) fn complete_callable_type_dependencies(
         complete_machine_body(lowerer, syntax, body).map_err(|error| vec![error])?;
         completed.push(lowerer.symbol_resolved_trees.machines[body.machine_ordinal].symbol);
     }
-    crate::resolution::names::assign_body_symbols(lowerer, &completed)?;
+    crate::names::assign_body_symbols(lowerer, &completed)?;
     lowerer
         .pending_machine_bodies
         .retain(|body| !demanded.get(body.machine_ordinal).copied().unwrap_or(false));
@@ -174,7 +174,7 @@ pub(super) fn complete_initializer_receipt_dependencies(
             let pending = lowerer.pending_machine_bodies[position].clone();
             complete_machine_body(lowerer, syntax, &pending).map_err(|error| vec![error])?;
         }
-        crate::resolution::names::assign_body_symbols(lowerer, &demand.deferred_machines)?;
+        crate::names::assign_body_symbols(lowerer, &demand.deferred_machines)?;
         let completed = SelectedMachines::new(&demand.deferred_machines);
         lowerer.pending_machine_bodies.retain(|pending| {
             !completed
@@ -196,7 +196,7 @@ pub struct DeferredResolvedFrontier {
     pub(super) supplied_operand_owners: Vec<(ItemHandle, OperandLifetimeOwnerHandle)>,
     pub(super) declaration_inputs: Vec<(
         ItemHandle,
-        crate::resolution::lowering::operand_owners::DeclarationInput,
+        crate::lowering::operand_owners::DeclarationInput,
     )>,
     pub(super) selection: ConstantSelection<'static>,
     pub(super) sources: Option<Arc<crate::source_inputs::SourceMap>>,
@@ -209,7 +209,7 @@ pub struct DeferredResolvedFrontier {
         rows and are recorded afresh for each demanded implementation batch.
     */
     pub(super) equation_sources: Option<SourceLinks>,
-    pub(super) declaration_scopes: crate::resolution::names::scopes::RetainedDeclarationScopes,
+    pub(super) declaration_scopes: crate::names::scopes::RetainedDeclarationScopes,
 }
 
 impl PartialEq for DeferredResolvedFrontier {
@@ -549,11 +549,8 @@ impl DeferredResolvedFrontier {
                     {
                         for row in &conf.rows {
                             let target = if row.source.owns_realization() {
-                                crate::resolution::names::owned_conformance_realization(
-                                    &self.trees,
-                                    row,
-                                )
-                                .unwrap_or(row.realization_machine)
+                                crate::names::owned_conformance_realization(&self.trees, row)
+                                    .unwrap_or(row.realization_machine)
                             } else {
                                 row.realization_machine
                             };
@@ -617,7 +614,7 @@ impl DeferredResolvedFrontier {
             }
             for row in &conf.rows {
                 let target = if row.source.owns_realization() {
-                    crate::resolution::names::owned_conformance_realization(&self.trees, row)
+                    crate::names::owned_conformance_realization(&self.trees, row)
                         .unwrap_or(row.realization_machine)
                 } else {
                     row.realization_machine
@@ -785,7 +782,7 @@ impl DeferredResolvedFrontier {
         let run = |lowerer: &mut Lowerer, syntax: &SyntaxTrees| -> Result<(), Vec<Diagnostic>> {
             append_generated_declarations(lowerer, syntax, syntax_frontier)?;
             lower_selected_bodies(lowerer, syntax, &pending, selected)?;
-            super::finish_resolution(lowerer, syntax, selected)
+            crate::resolver::finish_resolution(lowerer, syntax, selected)
         };
         let (mut lowerer, selection) = if equation_sources.is_some() {
             let seed = || -> Result<Lowerer, Vec<Diagnostic>> {
@@ -826,10 +823,9 @@ impl DeferredResolvedFrontier {
             links.statements.clear();
             links
         });
-        let declaration_scopes = crate::resolution::names::scopes::RetainedDeclarationScopes(
-            lowerer.declaration_scopes.take(),
-        );
-        pending_type_inputs.extend(crate::resolution::lowering::type_inputs::bind(
+        let declaration_scopes =
+            crate::names::scopes::RetainedDeclarationScopes(lowerer.declaration_scopes.take());
+        pending_type_inputs.extend(crate::lowering::type_inputs::bind(
             &lowerer.symbol_resolved_trees,
             &lowerer.pending_type_inputs,
         )?);
@@ -928,11 +924,10 @@ fn append_generated_declarations(
     }
     lowerer.defer_machine_bodies = true;
     for &item in syntax.root_item_handles().iter().skip(frontier) {
-        crate::resolution::lowering::item::lower_item(lowerer, syntax, item)
-            .map_err(|error| vec![error])?;
+        crate::lowering::item::lower_item(lowerer, syntax, item).map_err(|error| vec![error])?;
     }
-    crate::resolution::selections::select_operator_homes(lowerer)?;
-    crate::resolution::names::assign_declarations(lowerer, syntax)
+    crate::selections::select_operator_homes(lowerer)?;
+    crate::names::assign_declarations(lowerer, syntax)
 }
 
 pub(super) fn complete_entry_files(
@@ -976,7 +971,7 @@ fn lower_selected_bodies(
     for body in pending {
         complete_machine_body(lowerer, syntax, body).map_err(|error| vec![error])?;
     }
-    crate::resolution::names::assign_body_symbols(lowerer, selected)
+    crate::names::assign_body_symbols(lowerer, selected)
 }
 
 /*
@@ -1056,7 +1051,7 @@ mod tests {
                 doubled
             }
         "#;
-        let tokens = crate::resolution::frontend_fixture::Lexer::new(source_text)
+        let tokens = crate::frontend_fixture::Lexer::new(source_text)
             .tokenize()
             .unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
@@ -1064,10 +1059,9 @@ mod tests {
             .add("completion/main.omg".into(), source_text.to_owned())
             .source_id;
         let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                .unwrap();
-        let entry_frontier = super::super::resolve_deferred_with_entry_files(
-            super::super::ResolutionRequest {
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+        let entry_frontier = crate::resolver::resolve_deferred_with_entry_files(
+            crate::ResolutionRequest {
                 syntax: syntax.clone(),
                 sources: Some(std::sync::Arc::new(sources.clone())),
                 top_level_bindings: Vec::new(),
@@ -1077,7 +1071,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(entry_frontier.pending_machines().count(), 0);
-        let frontier = super::super::resolve_deferred(super::super::ResolutionRequest {
+        let frontier = crate::resolver::resolve_deferred(crate::ResolutionRequest {
             syntax,
             sources: Some(std::sync::Arc::new(sources)),
             top_level_bindings: Vec::new(),
@@ -1102,7 +1096,7 @@ mod tests {
             .unwrap();
         let state = predecessor.machine_state(predecessor.machine_state_handles(machine.states)[0]);
         let retained_nodes = state.statement_nodes;
-        let retained_statements = crate::resolution::tables::body_statements(&predecessor)
+        let retained_statements = crate::tables::body_statements(&predecessor)
             .statements(retained_nodes)
             .to_vec();
         assert!(!retained_statements.is_empty());
@@ -1126,7 +1120,7 @@ mod tests {
         );
         assert_eq!(second.pending_machines().count(), 0);
         for owner in pending.iter().copied() {
-            let body_size = |trees: &super::SymbolResolvedTrees| {
+            let body_size = |trees: &crate::source_resolved::SymbolResolvedTrees| {
                 let machine = trees
                     .machines
                     .iter()
@@ -1182,7 +1176,7 @@ mod tests {
                 callback(stepped)
             }
         "#;
-        let tokens = crate::resolution::frontend_fixture::Lexer::new(source_text)
+        let tokens = crate::frontend_fixture::Lexer::new(source_text)
             .tokenize()
             .unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
@@ -1193,20 +1187,19 @@ mod tests {
             )
             .source_id;
         let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                .unwrap();
-        let request = || super::super::ResolutionRequest {
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+        let request = || crate::ResolutionRequest {
             syntax: syntax.clone(),
             sources: Some(std::sync::Arc::new(sources.clone())),
             top_level_bindings: Vec::new(),
             retained_base: None,
         };
         let eager =
-            super::super::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
+            crate::resolver::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
         assert_eq!(eager.pending_machines().count(), 0);
 
         let complete_one_by_one = |use_advance: bool| {
-            let mut frontier = super::super::resolve_deferred(request()).unwrap();
+            let mut frontier = crate::resolver::resolve_deferred(request()).unwrap();
             assert!(frontier.pending_machines().count() >= 4);
             loop {
                 let Some(machine) = frontier.pending_machines().next() else {
@@ -1228,7 +1221,7 @@ mod tests {
             frontier
         };
 
-        let summary = |trees: &super::SymbolResolvedTrees| {
+        let summary = |trees: &crate::source_resolved::SymbolResolvedTrees| {
             let mut machine_reaches = trees
                 .machines
                 .iter()
@@ -1303,7 +1296,7 @@ mod tests {
             machine first(value: u64) -> u64 { value + 1u64 }
             machine second(value: u64) -> u64 { value + 2u64 }
         "#;
-        let tokens = crate::resolution::frontend_fixture::Lexer::new(source_text)
+        let tokens = crate::frontend_fixture::Lexer::new(source_text)
             .tokenize()
             .unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
@@ -1311,17 +1304,16 @@ mod tests {
             .add("token_comparisons/main.omg".into(), source_text.to_owned())
             .source_id;
         let syntax =
-            crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-                .unwrap();
-        let request = || super::super::ResolutionRequest {
+            crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+        let request = || crate::ResolutionRequest {
             syntax: syntax.clone(),
             sources: Some(std::sync::Arc::new(sources.clone())),
             top_level_bindings: Vec::new(),
             retained_base: None,
         };
         let eager =
-            super::super::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
-        let mut frontier = super::super::resolve_deferred(request()).unwrap();
+            crate::resolver::resolve_deferred_with_entry_files(request(), &[source_id]).unwrap();
+        let mut frontier = crate::resolver::resolve_deferred(request()).unwrap();
         let pending: Vec<_> = frontier.pending_machines().collect();
         assert_eq!(pending.len(), 4);
         for machine in pending {

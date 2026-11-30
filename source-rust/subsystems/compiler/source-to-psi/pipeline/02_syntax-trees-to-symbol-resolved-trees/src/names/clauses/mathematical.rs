@@ -20,7 +20,7 @@ use crate::source_symbols::SymbolTable;
 use language_core::BuiltinFunction;
 use symbols::FixedCoreDeclaration;
 
-use crate::resolution::names::propositions::assign_expression_symbols;
+use crate::names::propositions::assign_expression_symbols;
 use crate::source_resolved::mathematical::{
     MathematicalDefinition, MathematicalParameter, MathematicalTypeHandle,
 };
@@ -28,7 +28,7 @@ use symbols::SymbolHandle;
 
 /// The symbol table and its write-back use the same traversal so every
 /// dependent arrow has its own declaration even when a binder name repeats.
-pub(in crate::resolution::names) fn local_arrow_binders(
+pub(in crate::names) fn local_arrow_binders(
     definition: &MathematicalDefinition,
     parameters: &arena::Arena<MathematicalParameter>,
     types: &arena::Arena<MathematicalType>,
@@ -67,13 +67,13 @@ pub(in crate::resolution::names) fn local_arrow_binders(
     }
     result
 }
-use crate::resolution::names::type_references::{
+use crate::names::type_references::{
     assign_type_reference_symbol_with_locals_and_constraints, bind_binder_value_arguments,
 };
 
 /// The selected foundation sort puts its argument in the level grammar. The
 /// same words outside that argument keep their ordinary declaration lookup.
-pub(in crate::resolution::names) fn bind_sort_level(
+pub(in crate::names) fn bind_sort_level(
     symbols: &SymbolTable,
     types: &TypeReferenceArena,
     expressions: &mut ExpressionTable,
@@ -150,7 +150,7 @@ pub(in crate::resolution::names) fn bind_sort_level(
     true
 }
 
-pub(in crate::resolution::names) fn assign_mathematical_expression_symbols(
+pub(in crate::names) fn assign_mathematical_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {

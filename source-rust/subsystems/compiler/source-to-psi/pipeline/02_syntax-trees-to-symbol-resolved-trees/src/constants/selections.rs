@@ -1,12 +1,12 @@
 /* Finalizing const selections, declarations and argument selections. */
 
+use crate::constants::carrier;
+#[cfg(test)]
+use crate::constants::receiving_applications::FINALIZATION_WORK;
+use crate::constants::receiving_applications::{self, ConstArgumentInputs};
 use crate::declaration_selection::{
     AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionKind,
 };
-use crate::resolution::constants::carrier;
-#[cfg(test)]
-use crate::resolution::constants::receiving_applications::FINALIZATION_WORK;
-use crate::resolution::constants::receiving_applications::{self, ConstArgumentInputs};
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::name::DiagnosticName;
@@ -24,7 +24,7 @@ use symbols::SymbolKind;
 */
 pub(crate) fn finalize_const_selections(
     program: &mut SymbolResolvedTrees,
-    pending: &[crate::resolution::lowering::lowerer::PendingConstSelection],
+    pending: &[crate::lowering::lowerer::PendingConstSelection],
 ) -> Result<(), Diagnostic> {
     for selection in pending {
         let symbol = selection.declaration;
@@ -55,7 +55,7 @@ pub(crate) fn finalize_const_selections(
 pub(crate) fn finalize_const_declarations(
     syntax_trees: &syntax_trees::SyntaxTrees,
     program: &mut SymbolResolvedTrees,
-    pending: &[crate::resolution::lowering::lowerer::PendingConstDeclaration],
+    pending: &[crate::lowering::lowerer::PendingConstDeclaration],
 ) -> Result<(), Diagnostic> {
     for declaration in pending {
         if !program
@@ -148,8 +148,8 @@ pub(crate) fn const_selection_record_diagnostic(
 /* Bind exact selected declaration custody after ordinary symbol allocation. */
 pub(crate) fn finalize_const_argument_selections(
     program: &mut SymbolResolvedTrees,
-    pending: &[crate::resolution::lowering::lowerer::PendingConstArgumentSelection],
-    slots: &[crate::resolution::lowering::lowerer::PendingConstArgumentSlot],
+    pending: &[crate::lowering::lowerer::PendingConstArgumentSelection],
+    slots: &[crate::lowering::lowerer::PendingConstArgumentSlot],
 ) -> Result<(), Diagnostic> {
     let inputs = ConstArgumentInputs::prepare(program, pending, slots)?;
     let mut selected_arguments = Vec::new();
