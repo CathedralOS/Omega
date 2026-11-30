@@ -688,7 +688,7 @@ machine configure_posix_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 260 });
     Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchown>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 93 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::openat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::openat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 56 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::read>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 63 });
@@ -698,54 +698,47 @@ machine configure_posix_filesystem(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 67 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::pwrite64>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 68 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::close>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::close>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 57 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::lseek>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::lseek>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 62 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::mkdirat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::mkdirat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 34 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::unlinkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::unlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 35 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchmodat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchmodat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 53 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchmod>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchmod>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 52 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::renameat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::renameat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 38 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::linkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::linkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 37 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::symlinkat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::symlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 36 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::readlinkat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 78 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64ByteViews::getdents64>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 61 });
-    // The shared raw schema lends 144 bytes, which also contains ARM64's
-    // 128-byte stat record. Keep that complete schema bound on both targets;
-    // the ARM64 provider below lends its own exact 128-byte output window.
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::newfstatat>(builder, linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 79 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fstat>(builder, linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 80 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64Metadata::newfstatat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 79 });
     Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64Metadata::fstat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 80 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::ftruncate>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::ftruncate>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 46 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::utimensat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::utimensat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 88 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fsync>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fsync>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 82 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fdatasync>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fdatasync>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 83 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::dup>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::dup>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 23 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::flock>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::flock>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 32 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchownat>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchownat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 54 });
-    Build::bind_native::<|linux_x86_64_posix_filesystem_impl|::PosixFilesystemLinux::fchown>(builder, linux_arm64,
+    Build::bind_native::<|linux_arm64_posix_filesystem_impl|::PosixFilesystemLinuxArm64::fchown>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 55 });
 }
 

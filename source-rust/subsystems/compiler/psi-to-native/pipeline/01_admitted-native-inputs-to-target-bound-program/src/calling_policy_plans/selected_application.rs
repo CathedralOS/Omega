@@ -152,6 +152,8 @@ pub(crate) fn native_calling_results(
             )));
         }
         if let Some(application) = selected.iter().find(|application| application.abi == key && application.target == profile.native_target()) {
+            check_binding_entry_control(&supplied.binding, profile, application, &name)
+                .map_err(failure)?;
             result.retain(origin, application.clone());
             continue;
         }
@@ -160,18 +162,7 @@ pub(crate) fn native_calling_results(
                 "native boundary `{name}` needs its selected custom calling policy"
             )));
         }
-        let policy = match &supplied.binding {
-            build_providers::plans::EvaluatedNativeBinding::Import(_)
-            | build_providers::plans::EvaluatedNativeBinding::FunctionField(_) => {
-                calling_conventions::CallingPolicy::native_for_target(profile.native_target())
-            }
-            build_providers::plans::EvaluatedNativeBinding::Syscall(_) => {
-                calling_conventions::CallingPolicy::native_syscall_for_target(
-                    profile.native_target(),
-                )
-                .ok_or_else(|| failure("native syscall has no target calling policy".into()))?
-            }
-        };
+        let policy = calling_conventions::CallingPolicy::native_for_target(profile.native_target());
         for application in super::plan_computation::evaluate_default_calling_applications(
             program,
             std::slice::from_ref(&key),
@@ -184,10 +175,49 @@ pub(crate) fn native_calling_results(
                 "cannot prepare native calling plan for `{name}`: {reason}"
             ))
         })? {
+            check_binding_entry_control(&supplied.binding, profile, &application, &name)
+                .map_err(failure)?;
             result.retain(origin, application);
         }
     }
     Ok(result)
+}
+
+fn check_binding_entry_control(
+    binding: &build_providers::plans::EvaluatedNativeBinding,
+    profile: target::TargetProfile,
+    application: &calling_conventions::BoundaryCallingApplication,
+    name: &str,
+) -> Result<(), String> {
+    let entry_control = application.plan.plan().call.entry_control;
+    match binding {
+        build_providers::plans::EvaluatedNativeBinding::Import(_)
+        | build_providers::plans::EvaluatedNativeBinding::FunctionField(_) => {
+            if entry_control != calling_conventions::EntryControl::CallReturn {
+                return Err(format!(
+                    "native import binding for `{name}` requires CallReturn entry control"
+                ));
+            }
+            Ok(())
+        }
+        build_providers::plans::EvaluatedNativeBinding::Syscall(_) => {
+            let expected_register = match profile.native_target().architecture {
+                target::Architecture::X86_64 => calling_conventions::MachineRegister::X86Rax,
+                target::Architecture::Aarch64 => calling_conventions::MachineRegister::Aarch64X(8),
+            };
+            if entry_control
+                != (calling_conventions::EntryControl::SupervisorCall {
+                    number_register: expected_register,
+                    immediate: 0,
+                })
+            {
+                return Err(format!(
+                    "native syscall binding for `{name}` requires a calling policy with target SupervisorCall entry control"
+                ));
+            }
+            Ok(())
+        }
+    }
 }
 
 impl NativeCallingResults {

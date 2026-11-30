@@ -2,13 +2,11 @@ use calling.omg as abi;
 use filesystem_host.omg as paths;
 use posix_byte_view_calling.omg as byte_views;
 use posix_filesystem_host.omg as raw_fs;
-use targets/linux_x86_64/posix_filesystem_impl.omg;
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/math.omg;
 
-// Linux arm64 POSIX filesystem service: the same kernel-shaped
-// requirements and adapters as linux_x86_64 (`targets/linux_x86_64/
-// posix_filesystem_impl.omg`), satisfied with arm64 system call numbers.
+// Linux arm64 POSIX filesystem service over direct system calls with its own
+// target calling policy and arm64 system call numbers.
 
 // This native requirement application fixes its kernel calling convention.
 boundary trait PosixFilesystemLinuxArm64ByteViews: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
@@ -22,7 +20,7 @@ boundary trait PosixFilesystemLinuxArm64ByteViews: |abi|::Calling<|byte_views|::
 
 // Linux arm64 writes its 128-byte kernel stat record. The caller lends that
 // complete checked window rather than the first byte of a larger view.
-boundary trait PosixFilesystemLinuxArm64Metadata {
+boundary trait PosixFilesystemLinuxArm64Metadata: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
     // The kernel writes its 128-byte record into the front of system's shared
     // 144-byte stat buffer (`PosixFilesystem::stat_buf`).
     machine newfstatat(dirfd: i32, path: @[u8; 4096], buffer: @mutable [u8; 144], flags: i32) -> i32
@@ -33,13 +31,70 @@ boundary trait PosixFilesystemLinuxArm64Metadata {
     crashes none;
 }
 
+boundary trait PosixFilesystemLinuxArm64: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine openat(dirfd: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine close(fd: i32) -> i32
+    reaches none
+    crashes none;
+    machine lseek(fd: i32, offset: i64, whence: i32) -> i64
+    reaches none
+    crashes none;
+    machine mkdirat(dirfd: i32, path: @[u8; 4096], mode: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine unlinkat(dirfd: i32, path: @[u8; 4096], flags: i32) -> i32
+    reaches |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine fchmodat(dirfd: i32, path: @[u8; 4096], mode: u32) -> i32
+    reaches |authority|::FilesystemMetadataMutation
+    crashes none;
+    machine fchmod(fd: i32, mode: u32) -> i32
+    reaches |authority|::FilesystemMetadataMutation
+    crashes none;
+    machine renameat(from_dirfd: i32, from: @[u8; 4096], to_dirfd: i32, to: @[u8; 4096]) -> i32
+    reaches |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine linkat(from_dirfd: i32, from: @[u8; 4096], to_dirfd: i32, to: @[u8; 4096], flags: i32) -> i32
+    reaches |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine symlinkat(target: @[u8; 4096], link_dirfd: i32, link: @[u8; 4096]) -> i32
+    reaches |authority|::FilesystemNamespaceMutation
+    crashes none;
+    machine ftruncate(fd: i32, length: i64) -> i32
+    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    crashes none;
+    machine utimensat(dirfd: i32, path: u64, times: @[u8; 32], flags: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation
+    crashes none;
+    machine fsync(fd: i32) -> i32
+    reaches none
+    crashes none;
+    machine fdatasync(fd: i32) -> i32
+    reaches none
+    crashes none;
+    machine dup(fd: i32) -> i32
+    reaches none
+    crashes none;
+    machine flock(fd: i32, operation: i32) -> i32
+    reaches none
+    crashes none;
+    machine fchownat(dirfd: i32, path: @[u8; 4096], uid: i32, gid: i32, flags: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation
+    crashes none;
+    machine fchown(fd: i32, uid: i32, gid: i32) -> i32
+    reaches |authority|::FilesystemMetadataMutation
+    crashes none;
+}
+
 machine linux_arm64_posix_open(path: @[u8] in |paths|::Path, flags: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::open
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::openat(-100, @terminated, flags, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::openat(-100, @terminated, flags, 0);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -56,7 +111,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::openat(-100, @terminated, flags, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::openat(-100, @terminated, flags, mode);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -73,7 +128,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::openat(-100, @terminated, 577, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::openat(-100, @terminated, 577, mode);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -118,7 +173,7 @@ machine linux_arm64_posix_close(fd: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::close
 
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::close(fd);
+    let outcome: i32 = PosixFilesystemLinuxArm64::close(fd);
     outcome
 }
 
@@ -128,7 +183,7 @@ reaches |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::unlinkat(-100, @terminated, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::unlinkat(-100, @terminated, 0);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -143,7 +198,7 @@ machine linux_arm64_posix_seek(fd: i32, offset: i64, whence: i32) -> i64
     satisfies |raw_fs|::PosixFilesystemHost::seek
 
 {
-    let outcome: i64 = |posix_filesystem_impl|::PosixFilesystemLinux::lseek(fd, offset, whence);
+    let outcome: i64 = PosixFilesystemLinuxArm64::lseek(fd, offset, whence);
     outcome
 }
 
@@ -153,7 +208,7 @@ reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespa
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::mkdirat(-100, @terminated, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::mkdirat(-100, @terminated, mode);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -170,7 +225,7 @@ reaches |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::unlinkat(-100, @terminated, 512);
+    let outcome: i32 = PosixFilesystemLinuxArm64::unlinkat(-100, @terminated, 512);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -187,7 +242,7 @@ reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespa
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::mkdirat(-100, @terminated, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::mkdirat(-100, @terminated, mode);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -204,7 +259,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::openat(dirfd, @terminated, flags, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::openat(dirfd, @terminated, flags, 0);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -221,7 +276,7 @@ reaches |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::unlinkat(dirfd, @terminated, flags);
+    let outcome: i32 = PosixFilesystemLinuxArm64::unlinkat(dirfd, @terminated, flags);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -238,7 +293,7 @@ reaches |authority|::FilesystemMetadataMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fchmodat(-100, @terminated, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fchmodat(-100, @terminated, mode);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -253,7 +308,7 @@ machine linux_arm64_posix_set_file_permissions(fd: i32, mode: u32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::set_file_permissions
 reaches |authority|::FilesystemMetadataMutation
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fchmod(fd, mode);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fchmod(fd, mode);
     outcome
 }
 
@@ -265,7 +320,7 @@ reaches |authority|::FilesystemNamespaceMutation
     let mutable second: [u8; 4096];
     let first_fits: bool = |raw_fs|::posix_terminated_path(from as - |paths|::Path, @mutable first[..]);
     let second_fits: bool = |raw_fs|::posix_terminated_path(to as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::renameat(-100, @first, -100, @second);
+    let outcome: i32 = PosixFilesystemLinuxArm64::renameat(-100, @first, -100, @second);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -284,7 +339,7 @@ reaches |authority|::FilesystemNamespaceMutation
     let mutable second: [u8; 4096];
     let first_fits: bool = |raw_fs|::posix_terminated_path(original as - |paths|::Path, @mutable first[..]);
     let second_fits: bool = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::linkat(-100, @first, -100, @second, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::linkat(-100, @first, -100, @second, 0);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -303,7 +358,7 @@ reaches |authority|::FilesystemNamespaceMutation
     let mutable second: [u8; 4096];
     let first_fits: bool = |raw_fs|::posix_terminated_path(target as - |paths|::Path, @mutable first[..]);
     let second_fits: bool = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::symlinkat(@first, -100, @second);
+    let outcome: i32 = PosixFilesystemLinuxArm64::symlinkat(@first, -100, @second);
     transition first_fits && second_fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -343,7 +398,7 @@ reaches |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::unlinkat(-100, @terminated, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::unlinkat(-100, @terminated, 0);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -360,7 +415,7 @@ reaches |authority|::FilesystemNamespaceMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::unlinkat(-100, @terminated, 512);
+    let outcome: i32 = PosixFilesystemLinuxArm64::unlinkat(-100, @terminated, 512);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -422,7 +477,7 @@ machine linux_arm64_posix_set_len(fd: i32, length: i64) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::set_len
 reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::ftruncate(fd, length);
+    let outcome: i32 = PosixFilesystemLinuxArm64::ftruncate(fd, length);
     outcome
 }
 
@@ -433,7 +488,7 @@ reaches |authority|::FilesystemMetadataMutation
     update(fd, times)
     machine update(fd: i32, times: @[u8; 32]) -> i32 {
         // The raw syscall copies bytes from user storage, without a libc object.
-        |posix_filesystem_impl|::PosixFilesystemLinux::utimensat(fd, 0, times, 0)
+        PosixFilesystemLinuxArm64::utimensat(fd, 0, times, 0)
     }
 }
 
@@ -441,7 +496,7 @@ machine linux_arm64_posix_sync(fd: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::sync
 
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fsync(fd);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fsync(fd);
     outcome
 }
 
@@ -449,7 +504,7 @@ machine linux_arm64_posix_sync_data(fd: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::sync_data
 
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fdatasync(fd);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fdatasync(fd);
     outcome
 }
 
@@ -457,7 +512,7 @@ machine linux_arm64_posix_duplicate(fd: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::duplicate
 
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::dup(fd);
+    let outcome: i32 = PosixFilesystemLinuxArm64::dup(fd);
     outcome
 }
 
@@ -465,7 +520,7 @@ machine linux_arm64_posix_lock_file(fd: i32, operation: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::lock_file
 
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::flock(fd, operation);
+    let outcome: i32 = PosixFilesystemLinuxArm64::flock(fd, operation);
     outcome
 }
 
@@ -475,7 +530,7 @@ reaches |authority|::FilesystemMetadataMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fchownat(-100, @terminated, uid, gid, 0);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fchownat(-100, @terminated, uid, gid, 0);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -492,7 +547,7 @@ reaches |authority|::FilesystemMetadataMutation
 {
     let mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fchownat(-100, @terminated, uid, gid, 256);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fchownat(-100, @terminated, uid, gid, 256);
     transition fits {
         true -> settle(outcome),
         _ -> (-36)
@@ -507,6 +562,6 @@ machine linux_arm64_posix_change_file_owner(fd: i32, uid: i32, gid: i32) -> i32
     satisfies |raw_fs|::PosixFilesystemHost::change_file_owner
 reaches |authority|::FilesystemMetadataMutation
 {
-    let outcome: i32 = |posix_filesystem_impl|::PosixFilesystemLinux::fchown(fd, uid, gid);
+    let outcome: i32 = PosixFilesystemLinuxArm64::fchown(fd, uid, gid);
     outcome
 }

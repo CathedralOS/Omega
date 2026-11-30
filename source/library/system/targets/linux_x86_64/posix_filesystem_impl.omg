@@ -24,7 +24,7 @@ boundary trait PosixFilesystemLinuxX86ByteViews: |abi|::Calling<|byte_views|::Li
 
 // Providers call the exact `PosixFilesystemLinux` leaves; each
 // `PosixFilesystemHost` requirement publishes this trait through `invokes`.
-boundary trait PosixFilesystemLinux {
+boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine openat(dirfd: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     crashes none;
