@@ -332,7 +332,7 @@ fn validate_current(artifact: &ObjectArtifact) -> Result<(), Error> {
         }
         return Ok(());
     }
-    if !crate::object::object_artifact::stack_demand::validate_carried_stack_facts(artifact) {
+    if !crate::object_artifact::stack_demand::validate_carried_stack_facts(artifact) {
         return Err(Error::Mismatch(
             "carried physical stack facts differ from the emitted call graph",
         ));

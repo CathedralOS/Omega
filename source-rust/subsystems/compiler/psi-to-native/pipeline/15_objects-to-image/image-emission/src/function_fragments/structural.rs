@@ -1,0 +1,191 @@
+mod byte_input;
+mod byte_output;
+mod process_exit;
+mod validation;
+
+use super::{Error, attribution, host, source};
+use crate::object_input::ObjectEmissionInput;
+use crate::{ObjectBoundarySettlement, ObjectFunction};
+use machine_code::{
+    SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, semantic_code_site,
+};
+use semantic_vocabulary::MachineId;
+pub(super) use validation::{
+    validate_function, validate_settlement_attributions, validate_settlements,
+};
+
+pub(super) fn fragment(
+    source: &ObjectEmissionInput,
+    machine: MachineId,
+) -> Result<&machine_code::FunctionFragment, Error> {
+    source::fragments(source)
+        .function(machine)
+        .ok_or(Error::Mismatch("missing ordinary function fragment"))
+}
+pub(super) fn requires_call_graph_replay(
+    source: &ObjectEmissionInput,
+    machine: MachineId,
+) -> Result<bool, Error> {
+    Ok(!super::internal_calls::plan(source, machine)?
+        .unpublished_calls
+        .is_empty())
+}
+
+fn boundary_settlements(
+    source: &ObjectEmissionInput,
+    machine: MachineId,
+) -> Result<&[machine_code::boundary_settlements::PhysicalBoundarySettlement], Error> {
+    source
+        .emission_facts()
+        .physical
+        .boundary_settlements
+        .function(machine)
+        .map_err(Error::Mismatch)
+}
+
+fn settlement_offset(
+    fragment: &machine_code::FunctionFragment,
+    row: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
+) -> Result<usize, Error> {
+    let mut blocks = fragment
+        .blocks
+        .iter()
+        .filter(|block| block.block == row.block);
+    let block = blocks
+        .next()
+        .ok_or(Error::Mismatch("settlement has no physical block"))?;
+    if blocks.next().is_some() {
+        return Err(Error::Mismatch("settlement has duplicate physical blocks"));
+    }
+    let mut spans = block
+        .instructions
+        .iter()
+        .filter(|span| span.instruction == row.anchor);
+    let span = spans
+        .next()
+        .ok_or(Error::Mismatch("settlement has no physical anchor"))?;
+    if spans.next().is_some() {
+        return Err(Error::Mismatch("settlement has duplicate physical anchors"));
+    }
+    host(span.offset)
+}
+
+pub(crate) fn placed_text_offset(section_offset: u64, code_offset: usize) -> Result<usize, Error> {
+    host(section_offset)?
+        .checked_add(code_offset)
+        .ok_or(Error::Overflow)
+}
+
+pub(super) fn populate(
+    source: &ObjectEmissionInput,
+    function: &mut ObjectFunction,
+    rows: &[SemanticCodeAttribution],
+) -> Result<(), Error> {
+    let plan = super::internal_calls::publication(source, function.machine)?;
+    let (parameters, homes) = if function.mixed_structural_scalar_abi.is_some() {
+        (
+            &mut function.scalar_structural_parameters,
+            &mut function.scalar_structural_parameter_homes,
+        )
+    } else {
+        (
+            &mut function.unit_parameters,
+            &mut function.unit_parameter_homes,
+        )
+    };
+    parameters.extend_from_slice(&plan.parameters);
+    homes.extend_from_slice(&plan.homes);
+    function
+        .internal_unit_calls
+        .extend(super::internal_calls::place_calls(
+            source,
+            function.machine,
+            rows,
+        )?);
+    Ok(())
+}
+pub(super) fn settlement_attributions(
+    source: &ObjectEmissionInput,
+    machine: MachineId,
+) -> Result<Vec<SemanticCodeAttribution>, Error> {
+    let settlements = boundary_settlements(source, machine)?;
+    let fragment = fragment(source, machine)?;
+    settlements
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.settlement,
+                selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
+            )
+        })
+        .map(|row| {
+            let site = semantic_code_site(row.settlement.invocation_site());
+            Ok(SemanticCodeAttribution {
+                site,
+                operation_ordinal: attribution::ordinal(
+                    source::publication_function(source, machine)?,
+                    site,
+                )?,
+                code_offset: settlement_offset(fragment, row)?,
+                byte_count: 0,
+            })
+        })
+        .collect()
+}
+pub(super) fn settlements(
+    source: &ObjectEmissionInput,
+) -> Result<Vec<ObjectBoundarySettlement>, Error> {
+    let mut result = Vec::new();
+    for placed in &source.text_section().functions {
+        let settlements = boundary_settlements(source, placed.machine)?;
+        let fragment = fragment(source, placed.machine)?;
+        for located in settlements {
+            let selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(row) =
+                &located.settlement
+            else {
+                result.push(match located.settlement {
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte { .. } => byte_input::settlement(source, placed.machine, located)?,
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => process_exit::settlement(source, placed.machine, located)?,
+                    _ => byte_output::settlement(source, placed.machine, located)?,
+                });
+                continue;
+            };
+            let offset = settlement_offset(fragment, located)?;
+            let execution = machine_code::BoundaryExecutionRecord::AdmittedProvider(
+                row.provider_execution.into(),
+            );
+            result.push(ObjectBoundarySettlement {
+                machine: placed.machine,
+                text_offset: placed_text_offset(placed.section_offset, offset)?,
+                settlement: machine_code::BoundarySettlementRecord {
+                    invocation_site: row.operation.into(),
+                    boundary: row.boundary,
+                    execution,
+                    realization: target_vocabulary::BoundaryRealization::ClaimCompletionOnly(
+                        row.realization,
+                    ),
+                    scalar_arguments: Vec::new(),
+                    runtime_scalar_arguments: Vec::new(),
+                    arguments: row.arguments.clone(),
+                    byte_sequence_arguments: Vec::new(),
+                    completion_claim_sources: row.completion_claim_sources.clone(),
+                    completion_receipts: row.completion_receipts.clone(),
+                    completion_provider_custody: machine_code::derive_completion_provider_custody(
+                        execution,
+                        &row.completion_claim_sources,
+                        &row.completion_receipts,
+                    )
+                    .ok_or(Error::Mismatch("completion custody"))?,
+                    native_result: machine_code::BoundaryResultRecord::Unit,
+                    operation_ordinal: attribution::ordinal(
+                        source::publication_function(source, placed.machine)?,
+                        SemanticCodeSite::Operation(row.operation),
+                    )?,
+                    code_offset: offset,
+                    byte_count: 0,
+                },
+            });
+        }
+    }
+    Ok(result)
+}

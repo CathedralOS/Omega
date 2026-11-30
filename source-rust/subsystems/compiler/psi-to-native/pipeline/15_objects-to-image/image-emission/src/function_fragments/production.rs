@@ -1,0 +1,200 @@
+use super::{Error, attribution, host, source};
+use crate::{
+    ObjectArtifact, ObjectCodeAttribution, ObjectFunction, ObjectScalarCallStack,
+    ObjectScalarStack, ObjectUnitCallStack, ObjectUnitStack,
+};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProjectedObject(());
+
+/// Carry the issued sections and relocations into image composition. The
+/// function and stack evidence describes the object-relative coordinates.
+/// Explicit audits retain their original stage inputs alongside this view.
+pub fn prepare_object_for_image(
+    object: published_object::PublishedFunctionObject,
+) -> Result<ObjectArtifact, Error> {
+    let (publication, shared_sections, replay) = object.into_shared_parts();
+    let published_object::FunctionObjectSections {
+        object,
+        relocations,
+        text_bytes,
+        data_bytes,
+        functions: locations,
+        foreign_calls,
+        retained_entry_storage,
+        byte_literal_pool,
+        code_descriptor_pool,
+        native_code_layout_pool,
+    } = shared_sections.as_ref().clone();
+    let emission_input = Arc::new(crate::object_input::ObjectEmissionInput::from_issued(
+        publication,
+        shared_sections,
+    ));
+    let source = emission_input.as_ref();
+    let callable_invocations = source::callable_invocations(source)?;
+    let profile = super::source::profile(source);
+    let text = source.text_section();
+    let fragments = source::fragments(source);
+    let temporary_stack_bytes = if locations.is_empty() {
+        Vec::new()
+    } else {
+        source::temporary_stack_bytes_by_function(source)?
+    };
+    let mut functions = Vec::new();
+    let mut semantic_code_attribution = Vec::new();
+    let mut requires_graph_storage_replay = false;
+    for location in locations {
+        let machine = location.machine;
+        let (attachment, provenance) = source::fragment_metadata(source, machine)?;
+        let abstracted = source::function_facts(source, machine)?;
+        let abi = source::function_abi(source, machine)?;
+        requires_graph_storage_replay |= abstracted.requires_graph_storage_replay
+            || super::structural::requires_call_graph_replay(source, machine)?;
+        let offset = location.text_offset;
+        let frame = source::frame(source, machine)?;
+        let frame_bytes = u32::try_from(frame.map_or(0, |frame| frame.frame_size_bytes))
+            .map_err(|_| Error::Overflow)?;
+        let alignment = frame.map_or(16, |frame| u32::from(frame.abi_stack_alignment_bytes));
+        let linkage = match text.target.architecture {
+            target::Architecture::X86_64 => 8,
+            target::Architecture::Aarch64 => 0,
+        };
+        let unit = matches!(
+            abstracted.result,
+            operation_operands::values::AbstractFunctionResult::Unit
+        );
+        let mut unit_call_stacks = Vec::new();
+        let mut scalar_call_stacks = Vec::new();
+        fragments.function(machine).ok_or(Error::Mismatch(
+            "missing current fragment for temporary stack replay",
+        ))?;
+        let stack_index = source::temporary_stack_index(&temporary_stack_bytes, machine)?;
+        let function_temporary_stack = temporary_stack_bytes[stack_index].byte_count;
+        let mut local_peak = frame_bytes
+            .checked_add(function_temporary_stack)
+            .ok_or(Error::Overflow)?;
+        for call in source::stack_calls(source, machine, callable_invocations)? {
+            let caller_live_bytes = frame_bytes.checked_add(linkage).ok_or(Error::Overflow)?;
+            local_peak = local_peak.max(caller_live_bytes);
+            let owner = call.owner;
+            let text_offset = host(call.section_offset)?;
+            if unit {
+                unit_call_stacks.push(ObjectUnitCallStack {
+                    owner,
+                    target: call.callee,
+                    text_offset,
+                    active_frame_bytes: frame_bytes,
+                    transient_bytes: linkage,
+                    caller_live_bytes,
+                });
+            } else {
+                scalar_call_stacks.push(ObjectScalarCallStack {
+                    owner,
+                    target: call.callee,
+                    text_offset,
+                    caller_live_bytes,
+                });
+            }
+        }
+        functions.push(ObjectFunction {
+            location,
+            attachment,
+            scalar_abi: abi.scalar.clone(),
+            mixed_structural_scalar_abi: abi.mixed_structural_scalar.clone(),
+            parameter_abi: abi.parameter_abi().map(|(call_plan, parameters, _)| {
+                machine_code::ParameterFunctionAbiRecord {
+                    call_plan: call_plan.clone(),
+                    parameters: parameters.to_vec(),
+                    entry_register_spills: Vec::new(),
+                }
+            }),
+            provenance: provenance.clone(),
+            unit_stack: unit.then_some(ObjectUnitStack {
+                frame_bytes,
+                local_peak_bytes: local_peak,
+                stack_alignment: alignment,
+            }),
+            scalar_stack: (!unit).then_some(ObjectScalarStack {
+                local_peak_bytes: local_peak,
+                stack_alignment: alignment,
+            }),
+            unit_call_stacks,
+            scalar_call_stacks,
+            internal_unit_calls: Vec::new(),
+            unit_parameters: Vec::new(),
+            unit_parameter_homes: Vec::new(),
+            scalar_structural_parameters: Vec::new(),
+            scalar_structural_parameter_homes: Vec::new(),
+        });
+        let fragment = fragments
+            .function(machine)
+            .ok_or(Error::Mismatch("missing current fragment"))?;
+        let mut rows =
+            attribution::produce_current(fragment, source::publication_function(source, machine)?)?;
+        rows.extend(super::structural::settlement_attributions(source, machine)?);
+        rows.sort_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+        super::structural::populate(
+            source,
+            functions
+                .last_mut()
+                .ok_or(Error::Mismatch("missing inserted function"))?,
+            &rows,
+        )?;
+        for attribution in rows {
+            semantic_code_attribution.push(ObjectCodeAttribution {
+                machine,
+                text_offset: offset
+                    .checked_add(attribution.code_offset)
+                    .ok_or(Error::Overflow)?,
+                attribution,
+            });
+        }
+    }
+    let image_data = super::image_data::ObjectImageData::prepare(source)?;
+    let bindings = source.publication().bindings();
+    let imports = Arc::clone(&bindings.imports);
+    let windows_internet = bindings.windows_internet.clone();
+    let mut artifact = ObjectArtifact {
+        emission_input: Arc::clone(&emission_input),
+        image_data,
+        foreign_call_plans: source
+            .emission_facts()
+            .physical
+            .foreign_calls
+            .clone()
+            .map_err(|error| Error::ForeignCalls(error.into()))?,
+        imports,
+        windows_internet,
+        projected: ProjectedObject(()),
+        hosted_entry: None,
+        physical_entry: None,
+        retained_entry_storage,
+        requires_graph_storage_replay,
+        fragment_replay: None,
+        composition_source: None,
+        psi: text.psi,
+        target: text.target,
+        profile,
+        entry: text.semantic_entry,
+        object,
+        relocations,
+        text_bytes,
+        data_bytes,
+        functions,
+        private_functions: Vec::new(),
+        semantic_code_attribution,
+        port_effects: super::port_effects::produce(source)?,
+        boundary_settlements: super::structural::settlements(source)?,
+        foreign_calls,
+        byte_literal_pool,
+        code_descriptor_pool,
+        native_code_layout_pool,
+    };
+    if let Some(replay) = replay {
+        artifact
+            .attach_issued_replay(replay)
+            .map_err(Error::PhysicalEntry)?;
+    }
+    Ok(artifact)
+}
