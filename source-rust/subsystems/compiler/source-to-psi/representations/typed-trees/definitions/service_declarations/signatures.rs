@@ -1,0 +1,1347 @@
+use crate::source_state::TypedTrees;
+use crate::source_state::invocations::InvocationTarget;
+use crate::source_state::provider_declarations::ProviderPlanningContext;
+use crate::source_state::types::TypeReferenceHandle;
+use application_identity::callback_declarations::BOUNDARY_NATIVE_PARAMETER_CAPACITY;
+use application_identity::callback_declarations::BoundaryCallbackBinderDeclaration;
+use application_identity::callback_declarations::BoundaryDirectCallbackDeclaration;
+use application_identity::callback_declarations::BoundaryRuntimeFormal;
+use application_identity::callback_declarations::BoundaryTelescope;
+use arena::Arena;
+use semantic_vocabulary::{
+    PackageKeyIdentity, callback_requirement_id, nominal_callback_binder_id,
+    nominal_callback_native_parameter_id,
+};
+use symbols::SymbolHandle;
+
+pub(crate) mod abi_signatures {
+    use super::{BoundarySignatureDeclaration, PreparedBoundarySignatures};
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::types::TypeReferenceHandle;
+    use application_identity::callback_declarations::BoundaryTelescope;
+    pub use semantic_vocabulary::CallingStaticOperand;
+    use semantic_vocabulary::{CallingGenericFormal, CallingOperandKind, CallingSignatureId};
+    use symbols::SymbolHandle;
+
+    #[derive(Clone, PartialEq, Eq)]
+    pub struct PreparedAbiStorage {
+        pub parameters: Vec<TypeReferenceHandle>,
+        pub result: TypeReferenceHandle,
+        pub substitutions: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct PreparedAbiSource {
+        pub source: SymbolHandle,
+        pub formals: Vec<CallingGenericFormal>,
+        pub default_eligible: bool,
+        pub physical_owner: Result<semantic_vocabulary::CallingDeclarationOwner, String>,
+        pub telescope: Result<BoundaryTelescope, String>,
+        pub storage: Result<PreparedAbiStorage, String>,
+    }
+
+    pub struct PreparedBoundaryAbiSignature {
+        pub id: CallingSignatureId,
+        pub requirement_identity: String,
+        pub declaring_application: String,
+        pub operands: Vec<CallingStaticOperand>,
+        pub projections: Vec<PreparedAbiSource>,
+    }
+
+    impl PreparedBoundaryAbiSignature {
+        /// Build and Product are separate checked programs even when their
+        /// copies of a declaration have the same portable ABI key.
+        pub fn projections_in_context<'a>(
+            &'a self,
+            typed: &'a TypedTrees,
+            context: source_provenance::DependencyScope,
+        ) -> impl Iterator<Item = &'a PreparedAbiSource> {
+            self.projections.iter().filter(move |projection| {
+                projection.source.is_valid()
+                    && typed
+                        .symbols
+                        .symbol_is_in_dependency_scope(projection.source, context)
+            })
+        }
+    }
+
+    pub(crate) fn prepare(catalog: &mut PreparedBoundarySignatures, typed: &TypedTrees) {
+        let mut rows = Vec::new();
+        let mut boundaries = Vec::new();
+        for declaration in catalog.declarations() {
+            let (outer, open) = default_scope(typed, declaration);
+            let projection = if open {
+                Err("declaration ABI requires its complete declaring and non-callback local application".into())
+            } else {
+                declaration
+                    .projection
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .map(|prepared| PreparedAbiStorage {
+                        parameters: prepared.parameter_types.clone(),
+                        result: prepared.return_type,
+                        substitutions: Vec::new(),
+                    })
+            };
+            let id = insert(typed, &mut rows, declaration, outer, Vec::new(), projection);
+            boundaries.push((declaration.symbol, Ok(id)));
+        }
+
+        for closed in typed.closed_requirement_applications() {
+            let Some(declaration) = catalog
+                .declarations()
+                .find(|row| row.symbol == closed.template)
+            else {
+                continue;
+            };
+            let prepared = (|| {
+                let outer = typed
+                    .type_identity_text(closed.portable_trait_application_identity)
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or("declaration ABI lost its portable declaring application")?
+                    .to_owned();
+                let (_, signature) = typed
+                    .trait_machine_signature(closed.template)
+                    .ok_or("declaration ABI lost its exact template")?;
+                let parameters = typed.state_signature_type_parameters(signature);
+                let bindings = typed.static_machine_application_bindings(closed.application);
+                if parameters.len() != bindings.len()
+                    || parameters.len() != closed.portable_local_arguments.len()
+                    || parameters
+                        .iter()
+                        .zip(bindings)
+                        .any(|(parameter, binding)| parameter.symbol != binding.parameter)
+                {
+                    return Err(
+                "declaration ABI static operands differ from the complete declared telescope"
+                    .to_owned(),
+            );
+                }
+                let mut operands = Vec::new();
+                for (ordinal, ((parameter, identity), argument)) in parameters
+                    .iter()
+                    .zip(closed.portable_local_arguments)
+                    .zip(closed.local_arguments)
+                    .enumerate()
+                {
+                    if callback_binder(declaration, parameter).is_some() {
+                        continue;
+                    }
+                    operands.push(CallingStaticOperand {
+                        ordinal: u32::try_from(ordinal)
+                            .map_err(|_| "declaration ABI has too many static operands")?,
+                        kind: operand_kind(&parameter.kind),
+                        identity: typed
+                            .requirement_argument_identity_text(*argument, *identity)
+                            .filter(|identity| !identity.is_empty())
+                            .ok_or("declaration ABI lost a portable static operand")?
+                            .to_owned(),
+                    });
+                }
+                // Storage must use the same closed header as the checked call.
+                // Reapplying root substitutions leaves nested array extents open.
+                Ok(insert(
+                    typed,
+                    &mut rows,
+                    declaration,
+                    outer,
+                    operands,
+                    Ok(PreparedAbiStorage {
+                        parameters: typed
+                            .state_signature_parameters(closed.signature)
+                            .iter()
+                            .map(|parameter| parameter.type_reference)
+                            .collect(),
+                        result: closed.signature.return_type,
+                        substitutions: Vec::new(),
+                    }),
+                ))
+            })();
+            boundaries.push((closed.signature.symbol, prepared));
+        }
+
+        let roots = typed.applied_trait_roots().into_iter().chain(
+            typed
+                .captured_machine_applications
+                .iter()
+                .filter_map(|(_, application)| {
+                    application.conformance_application.trait_scope.scope(typed)
+                }),
+        );
+        for root in roots {
+            root.visit(typed, &mut |scope| {
+                if !scope.declaration.is_boundary {
+                    return;
+                }
+                for declared in typed.trait_machine_signatures(scope.declaration) {
+                    let Some(declaration) = catalog
+                        .declarations()
+                        .find(|row| row.symbol == declared.symbol)
+                    else {
+                        continue;
+                    };
+                    if typed
+                        .state_signature_type_parameters(declared)
+                        .iter()
+                        .any(|parameter| callback_binder(declaration, parameter).is_none())
+                    {
+                        continue;
+                    }
+                    let Some(outer) = scope
+                        .portable_application_identity(typed)
+                        .and_then(|identity| typed.type_identity_text(identity))
+                        .filter(|identity| !identity.is_empty())
+                    else {
+                        continue;
+                    };
+                    let signature = typed
+                        .applied_callable_signature(scope, declaration.symbol)
+                        .or_else(|| {
+                            (scope.substitutions.is_empty()
+                                && scope.declaration.lifetime_parameters.is_empty())
+                            .then_some(declared)
+                        });
+                    let projection = signature
+                        .map(|signature| PreparedAbiStorage {
+                            parameters: typed
+                                .state_signature_parameters(signature)
+                                .iter()
+                                .map(|parameter| parameter.type_reference)
+                                .collect(),
+                            result: signature.return_type,
+                            substitutions: Vec::new(),
+                        })
+                        .ok_or_else(|| {
+                            "declaration ABI lost its applied logical signature".to_owned()
+                        });
+                    insert(
+                        typed,
+                        &mut rows,
+                        declaration,
+                        outer.to_owned(),
+                        Vec::new(),
+                        projection,
+                    );
+                }
+            });
+        }
+
+        let governing_application = |machine: &crate::source_state::machine::Machine| {
+            let mut applications = typed
+                .machine_trait_conformances(machine)
+                .iter()
+                .filter_map(|conformance| {
+                    crate::source_state::machine::resolve_satisfied_declaration(
+                        typed,
+                        machine,
+                        conformance,
+                    )
+                })
+                .filter_map(|declaration| {
+                    boundaries
+                        .iter()
+                        .find(|(symbol, _)| *symbol == declaration.symbol())
+                        .map(|(_, application)| application.clone())
+                });
+            match (applications.next(), applications.next()) {
+                (Some(application), None) => Some(application),
+                _ => None,
+            }
+        };
+        let mut inherited = Vec::new();
+        for machine in typed.machines() {
+            if machine.body_is_present
+                || boundaries
+                    .iter()
+                    .any(|(symbol, _)| *symbol == machine.symbol)
+            {
+                continue;
+            }
+            let application = if machine.target_family_interface {
+                let members = typed
+                    .target_machine_families
+                    .iter()
+                    .find(|family| family.canonical == machine.symbol)
+                    .map_or(&[][..], |family| family.members.as_slice());
+                let mut applications = members
+                    .iter()
+                    .filter_map(|member| typed.machine_by_symbol(member.machine))
+                    .map(governing_application);
+                match applications.next() {
+                    Some(Some(first))
+                        if applications.all(|other| other.as_ref() == Some(&first)) =>
+                    {
+                        Some(first)
+                    }
+                    _ => None,
+                }
+            } else if matches!(
+                machine.supply_mode,
+                source_declarations::MachineSupplyMode::ExternalRealization { .. }
+                    | source_declarations::MachineSupplyMode::Boundary
+            ) {
+                governing_application(machine)
+            } else {
+                None
+            };
+            if let Some(application) = application {
+                inherited.push((machine.symbol, application));
+            }
+        }
+        boundaries.extend(inherited);
+
+        let mut applications = Vec::new();
+        for (handle, application) in catalog.calling.applications() {
+            let prepared = (|| {
+                let declaration = catalog
+                    .applied_declaration(application)
+                    .ok_or("calling census lost its exact signature declaration")?;
+                let scope = application
+                    .declaring_scope
+                    .as_ref()
+                    .and_then(|scope| scope.scope(typed))
+                    .ok_or("calling census lost its exact declaring scope")?;
+                let outer = scope
+                    .portable_application_identity(typed)
+                    .and_then(|identity| typed.type_identity_text(identity))
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or("calling census lost its portable declaring application")?
+                    .to_owned();
+                let (_, declared) = typed
+                    .trait_machine_signature(declaration.symbol)
+                    .ok_or("calling census lost its exact template")?;
+                let locals = typed.state_signature_type_parameters(declared);
+                if locals
+                    .iter()
+                    .all(|parameter| callback_binder(declaration, parameter).is_some())
+                {
+                    let signature = typed
+                        .applied_callable_signature(&scope, declaration.symbol)
+                        .or_else(|| {
+                            (scope.substitutions.is_empty()
+                                && scope.declaration.lifetime_parameters.is_empty())
+                            .then_some(declared)
+                        });
+                    let projection = signature
+                        .map(|signature| PreparedAbiStorage {
+                            parameters: typed
+                                .state_signature_parameters(signature)
+                                .iter()
+                                .map(|parameter| parameter.type_reference)
+                                .collect(),
+                            result: signature.return_type,
+                            substitutions: Vec::new(),
+                        })
+                        .ok_or_else(|| {
+                            "declaration ABI lost its applied logical signature".to_owned()
+                        });
+                    let id = insert(typed, &mut rows, declaration, outer, Vec::new(), projection);
+                    return Ok(vec![id]);
+                }
+                Ok(rows
+                    .iter()
+                    .filter(|row| {
+                        row.requirement_identity == declaration.requirement_identity
+                            && row.declaring_application == outer
+                            && !row.operands.is_empty()
+                    })
+                    .map(|row| row.id)
+                    .collect())
+            })();
+            applications.push((handle, prepared));
+        }
+        for (application, ids) in applications {
+            catalog.calling.set_abi_signatures(application, ids);
+        }
+        catalog.abi_signatures = rows;
+        catalog.boundary_abis = boundaries;
+    }
+
+    fn default_scope(
+        typed: &TypedTrees,
+        declaration: &BoundarySignatureDeclaration,
+    ) -> (String, bool) {
+        let Some((owner, signature)) = typed.trait_machine_signature(declaration.symbol) else {
+            return (declaration.requirement_identity.clone(), false);
+        };
+        let scope = crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(owner);
+        let outer = scope
+            .portable_application_identity(typed)
+            .and_then(|identity| typed.type_identity_text(identity))
+            .unwrap_or_default()
+            .to_owned();
+        let open = !typed.trait_type_parameters(owner).is_empty()
+            || !owner.lifetime_parameters.is_empty()
+            || typed
+                .state_signature_type_parameters(signature)
+                .iter()
+                .any(|parameter| callback_binder(declaration, parameter).is_none());
+        (outer, open)
+    }
+
+    fn callback_binder(
+        declaration: &BoundarySignatureDeclaration,
+        parameter: &TypeParameter,
+    ) -> Option<semantic_vocabulary::StaticMachineBinderId> {
+        let prepared = declaration.projection.as_ref().ok()?;
+        prepared
+            .callback_sources
+            .iter()
+            .zip(&prepared.telescope.binders)
+            .find(|(source, _)| source.parameter_symbol == parameter.symbol)
+            .map(|(_, binder)| binder.binder)
+    }
+
+    fn operand_kind(kind: &TypeParameterKind) -> CallingOperandKind {
+        match kind {
+            TypeParameterKind::Type => CallingOperandKind::Type,
+            TypeParameterKind::Const { .. } => CallingOperandKind::Const,
+            TypeParameterKind::Value { .. } => CallingOperandKind::Value,
+            TypeParameterKind::Proof { .. } => CallingOperandKind::Proof,
+            TypeParameterKind::Machine { .. } => CallingOperandKind::Machine,
+            TypeParameterKind::Implementation => CallingOperandKind::Implementation,
+            TypeParameterKind::Proposition { .. } => CallingOperandKind::Proposition,
+        }
+    }
+
+    fn insert(
+        typed: &TypedTrees,
+        rows: &mut Vec<PreparedBoundaryAbiSignature>,
+        declaration: &BoundarySignatureDeclaration,
+        declaring_application: String,
+        operands: Vec<CallingStaticOperand>,
+        projection: Result<PreparedAbiStorage, String>,
+    ) -> CallingSignatureId {
+        let id = CallingSignatureId::for_application(
+            &declaration.requirement_identity,
+            &declaring_application,
+            operands
+                .iter()
+                .map(|operand| (operand.ordinal, operand.kind, operand.identity.as_str())),
+        );
+        let formals = typed
+            .trait_machine_signature(declaration.symbol)
+            .map(|(_, signature)| {
+                typed
+                    .state_signature_type_parameters(signature)
+                    .iter()
+                    .enumerate()
+                    .map(|(ordinal, parameter)| CallingGenericFormal {
+                        ordinal: ordinal as u32,
+                        kind: operand_kind(&parameter.kind),
+                        callback: callback_binder(declaration, parameter),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let projection = PreparedAbiSource {
+            source: declaration.symbol,
+            formals,
+            default_eligible: declaration.default_eligible,
+            physical_owner: physical_owner(typed, declaration),
+            telescope: declaration
+                .projection
+                .as_ref()
+                .map(|prepared| prepared.telescope.clone())
+                .map_err(Clone::clone),
+            storage: projection,
+        };
+        if let Some(row) = rows.iter_mut().find(|row| {
+            row.id == id
+                && row.requirement_identity == declaration.requirement_identity
+                && row.declaring_application == declaring_application
+                && row.operands == operands
+        }) {
+            // Independent application walks can reach the same declaration
+            // and storage operands. Distinct sources or projections must
+            // still agree when the ABI is materialized in a module.
+            if !row.projections.contains(&projection) {
+                row.projections.push(projection);
+            }
+            return id;
+        }
+        rows.push(PreparedBoundaryAbiSignature {
+            id,
+            requirement_identity: declaration.requirement_identity.clone(),
+            declaring_application,
+            operands,
+            projections: vec![projection],
+        });
+        id
+    }
+
+    fn physical_owner(
+        typed: &TypedTrees,
+        declaration: &BoundarySignatureDeclaration,
+    ) -> Result<semantic_vocabulary::CallingDeclarationOwner, String> {
+        use semantic_vocabulary::CallingDeclarationOwner;
+        if let Some((owner, _)) = typed.trait_machine_signature(declaration.symbol) {
+            return if owner.is_boundary {
+                Ok(CallingDeclarationOwner::BoundaryTrait)
+            } else {
+                Err(format!(
+                    "selected boundary entry requirement owner `{}` is not an exact boundary trait",
+                    typed.trait_declaration_path(owner)
+                ))
+            };
+        }
+        if typed
+            .machine_by_symbol(declaration.symbol)
+            .is_some_and(|machine| {
+                machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement
+            })
+        {
+            return Ok(CallingDeclarationOwner::TopLevelRequirement);
+        }
+        Err("declaration ABI has no exact physical calling owner".into())
+    }
+}
+pub mod calling_applications {
+    use super::BoundarySignatureDeclaration;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::boundary_values::BoundaryTypeBinding;
+    use crate::source_state::trait_definition::{
+        AppliedTraitScope, TraitApplicationArguments, TraitApplicationEnvironment,
+    };
+    use crate::source_state::types::TypeReferenceHandle;
+    use arena::{Arena, Handle, HandleSpan};
+    use diagnostics::Diagnostic;
+    use symbols::SymbolHandle;
+
+    pub struct PreparedCallingRequest {
+        pub boundary: SymbolHandle,
+        /// The exact ordinary parent relationship this owner consumes.
+        pub relationship: SymbolHandle,
+        pub name: String,
+        pub span: source_text::SourceSpan,
+        instances: Result<HandleSpan<PreparedCallingInstance>, Vec<Diagnostic>>,
+    }
+
+    impl Default for PreparedCallingRequest {
+        fn default() -> Self {
+            Self {
+                boundary: SymbolHandle::invalid(),
+                relationship: SymbolHandle::invalid(),
+                name: String::new(),
+                span: source_text::SourceSpan::default(),
+                instances: Ok(HandleSpan::default()),
+            }
+        }
+    }
+
+    pub struct PreparedCallingInstance {
+        pub argument_owner: SymbolHandle,
+        pub policy: Result<crate::source_state::trait_definition::Supply, String>,
+        arguments: HandleSpan<TypeReferenceHandle>,
+        signatures: HandleSpan<PreparedAppliedBoundarySignature>,
+    }
+
+    impl Default for PreparedCallingInstance {
+        fn default() -> Self {
+            Self {
+                argument_owner: SymbolHandle::invalid(),
+                policy: Err("calling application is absent".into()),
+                arguments: HandleSpan::default(),
+                signatures: HandleSpan::default(),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    pub struct PreparedAppliedBoundarySignature {
+        declaration: Handle<BoundarySignatureDeclaration>,
+        bindings: HandleSpan<BoundaryTypeBinding>,
+        pub declaring_scope: Option<TraitApplicationEnvironment>,
+        pub abi_signatures: Vec<semantic_vocabulary::CallingSignatureId>,
+        pub abi_refusal: Option<String>,
+    }
+
+    #[derive(Default)]
+    pub struct PreparedCallingApplications {
+        requests: Arena<PreparedCallingRequest>,
+        instances: Arena<PreparedCallingInstance>,
+        signatures: Arena<PreparedAppliedBoundarySignature>,
+        arguments: Arena<TypeReferenceHandle>,
+        bindings: Arena<BoundaryTypeBinding>,
+    }
+
+    impl PreparedCallingApplications {
+        pub(crate) fn prepare(
+            typed: &TypedTrees,
+            declarations: &Arena<BoundarySignatureDeclaration>,
+        ) -> Self {
+            let vocabularies =
+                crate::source_state::calling_vocabulary::standard_calling_vocabularies(typed);
+            let mut prepared = Self::default();
+            if vocabularies.is_empty() {
+                return prepared;
+            }
+            for boundary in typed
+                .traits()
+                .iter()
+                .filter(|definition| definition.is_boundary)
+            {
+                let relationships = typed
+                    .trait_requirements(boundary)
+                    .iter()
+                    .filter(|requirement| {
+                        vocabularies
+                            .iter()
+                            .any(|(calling, _)| requirement.symbol == calling.symbol)
+                    })
+                    .collect::<Vec<_>>();
+                let Some(relationship) = relationships.first() else {
+                    continue;
+                };
+                let span = relationship.source_span;
+                let instances = (|| {
+                    if relationships.len() != 1 {
+                        return Err(vec![Diagnostic::error(format!(
+                    "boundary trait `{}` selects {} Calling<Policy> policies; exactly one concrete policy may define a boundary contract",
+                    boundary.name, relationships.len(),
+                )).with_source_span(span)]);
+                    }
+                    let arguments = typed
+                        .type_reference_table
+                        .type_reference_handles(relationship.arguments);
+                    if arguments.len() != 1 {
+                        return Err(vec![Diagnostic::error(format!(
+                    "boundary trait `{}` has a Calling relationship with {} policy arguments; expected one",
+                    boundary.name, arguments.len(),
+                )).with_source_span(span)]);
+                    }
+                    let Some((calling, policy)) = vocabularies
+                        .iter()
+                        .find(|(calling, _)| calling.symbol == relationship.symbol)
+                        .copied()
+                    else {
+                        return Err(vec![
+                            Diagnostic::error("calling relationship lost its exact vocabulary")
+                                .with_source_span(span),
+                        ]);
+                    };
+                    let instances =
+                        boundary_policy_instances(typed, boundary).map_err(|reason| {
+                            vec![
+                                Diagnostic::error(format!(
+                                    "boundary trait `{}` cannot evaluate Calling<Policy>: {reason}",
+                                    boundary.name
+                                ))
+                                .with_source_span(span),
+                            ]
+                        })?;
+                    let mut retained = Vec::with_capacity(instances.len());
+                    for instance in instances {
+                        let policy = prepared_policy_machine(
+                            typed,
+                            boundary,
+                            &instance.arguments,
+                            instance.argument_owner,
+                            calling,
+                            policy,
+                        );
+                        let mut signatures = Vec::new();
+                        collect_boundary_signatures(
+                            typed,
+                            boundary,
+                            &instance.arguments,
+                            instance.argument_owner,
+                            &mut signatures,
+                        )
+                        .map_err(|reason| vec![Diagnostic::error(reason).with_source_span(span)])?;
+                        let signatures = signatures
+                            .into_iter()
+                            .map(|signature| {
+                                let declaration = declarations
+                                    .iter()
+                                    .find(|(_, declaration)| {
+                                        declaration.symbol == signature.signature.symbol
+                                            && declaration.requirement_identity
+                                                == signature.requirement_identity
+                                    })
+                                    .map(|(handle, _)| handle)
+                                    .unwrap_or_default();
+                                let bindings = prepared.bindings.insert_many(signature.bindings);
+                                PreparedAppliedBoundarySignature {
+                                    declaration,
+                                    bindings,
+                                    declaring_scope: Some(signature.scope),
+                                    abi_signatures: Vec::new(),
+                                    abi_refusal: None,
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        let signatures = prepared.signatures.insert_many(signatures);
+                        let arguments = prepared.arguments.insert_many(instance.arguments);
+                        retained.push(PreparedCallingInstance {
+                            argument_owner: instance.argument_owner,
+                            policy,
+                            arguments,
+                            signatures,
+                        });
+                    }
+                    Ok(prepared.instances.insert_many(retained))
+                })();
+                prepared.requests.insert(PreparedCallingRequest {
+                    boundary: boundary.symbol,
+                    relationship: relationship.symbol,
+                    name: boundary.name.as_str().to_owned(),
+                    span,
+                    instances,
+                });
+            }
+            prepared
+        }
+
+        pub fn requests(&self) -> impl Iterator<Item = &PreparedCallingRequest> {
+            self.requests.iter().map(|(_, request)| request)
+        }
+
+        pub fn instances(
+            &self,
+            request: &PreparedCallingRequest,
+        ) -> Result<&[PreparedCallingInstance], Vec<Diagnostic>> {
+            let instances = request.instances.as_ref().map_err(Clone::clone)?;
+            Ok(self.instances.span_or_empty(*instances))
+        }
+
+        pub fn arguments(&self, instance: &PreparedCallingInstance) -> &[TypeReferenceHandle] {
+            self.arguments.span_or_empty(instance.arguments)
+        }
+
+        pub fn signatures(
+            &self,
+            instance: &PreparedCallingInstance,
+        ) -> &[PreparedAppliedBoundarySignature] {
+            self.signatures.span_or_empty(instance.signatures)
+        }
+
+        pub fn bindings(
+            &self,
+            signature: &PreparedAppliedBoundarySignature,
+        ) -> &[BoundaryTypeBinding] {
+            self.bindings.span_or_empty(signature.bindings)
+        }
+
+        pub(crate) fn declaration(
+            &self,
+            signature: &PreparedAppliedBoundarySignature,
+        ) -> Handle<BoundarySignatureDeclaration> {
+            signature.declaration
+        }
+
+        pub(crate) fn applications(
+            &self,
+        ) -> impl Iterator<
+            Item = (
+                Handle<PreparedAppliedBoundarySignature>,
+                &PreparedAppliedBoundarySignature,
+            ),
+        > {
+            self.signatures.iter()
+        }
+
+        pub(crate) fn set_abi_signatures(
+            &mut self,
+            application: Handle<PreparedAppliedBoundarySignature>,
+            ids: Result<Vec<semantic_vocabulary::CallingSignatureId>, String>,
+        ) {
+            let application = self.signatures.get_mut(application);
+            match ids {
+                Ok(ids) => application.abi_signatures = ids,
+                Err(reason) => application.abi_refusal = Some(reason),
+            }
+        }
+    }
+
+    struct BoundarySignatureInstance<'input> {
+        signature: &'input crate::source_state::signature::StateSignature,
+        requirement_identity: String,
+        bindings: Vec<BoundaryTypeBinding>,
+        scope: TraitApplicationEnvironment,
+    }
+
+    struct BoundaryPolicyInstance {
+        pub arguments: Vec<TypeReferenceHandle>,
+        pub argument_owner: symbols::SymbolHandle,
+    }
+
+    fn boundary_policy_instances(
+        typed: &TypedTrees,
+        boundary: &crate::source_state::trait_definition::TraitDefinition,
+    ) -> Result<Vec<BoundaryPolicyInstance>, String> {
+        let parameters = typed.trait_type_parameters(boundary);
+        if parameters.is_empty() {
+            return Ok(vec![BoundaryPolicyInstance {
+                arguments: Vec::new(),
+                argument_owner: boundary.symbol,
+            }]);
+        }
+
+        let mut instances = Vec::new();
+        for conformance in typed
+            .conformances()
+            .iter()
+            .filter(|conformance| conformance.trait_symbol == boundary.symbol)
+        {
+            let arguments = typed
+                .type_reference_table
+                .type_reference_handles(conformance.arguments)
+                .to_vec();
+            if arguments.len() != parameters.len() {
+                return Err(format!(
+                    "conformance `{} satisfies {}` supplies {} argument(s), expected {}",
+                    typed.symbols.display_path(conformance.symbol, "::"),
+                    conformance.trait_name,
+                    arguments.len(),
+                    parameters.len()
+                ));
+            }
+            instances.push(BoundaryPolicyInstance {
+                arguments,
+                argument_owner: conformance.symbol,
+            });
+        }
+
+        // A closed application the program names directly, as in
+        // `Owner<Arguments>::member(...)`, may be supplied by a native
+        // Build binding instead of a named implementation. It is then an
+        // application of this boundary that no conformance covers, and
+        // its declared policy must be evaluated for it all the same, so
+        // each such application is an instance too. An application some
+        // conformance already covers keeps that conformance's instance.
+        // These are the applied roots the service catalog also reads, so
+        // an application has an instance exactly when it has a surface.
+        let portable = |scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
+            scope
+                .portable_application_identity(typed)
+                .and_then(|identity| typed.type_identity_text(identity))
+        };
+        let mut covered = typed
+            .conformances()
+            .iter()
+            .filter(|conformance| conformance.trait_symbol == boundary.symbol)
+            .filter_map(|conformance| {
+                crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                    typed,
+                    conformance,
+                )
+                .and_then(|scope| scope.declaring_scope(typed, boundary.symbol))
+                .and_then(|scope| portable(&scope))
+            })
+            .collect::<Vec<_>>();
+        for root in typed.applied_trait_roots() {
+            root.visit(typed, &mut |scope| {
+                // Only a use that applies the boundary by itself: its one
+                // frame of substitutions is then the boundary's arguments.
+                if scope.declaration.symbol != boundary.symbol
+                    || scope.substitution_scope_starts != [0]
+                    || scope.substitutions.len() != parameters.len()
+                {
+                    return;
+                }
+                let Some(identity) = portable(scope) else {
+                    return;
+                };
+                if covered.contains(&identity) {
+                    return;
+                }
+                covered.push(identity);
+                instances.push(BoundaryPolicyInstance {
+                    arguments: scope
+                        .substitutions
+                        .iter()
+                        .map(|(_, argument)| *argument)
+                        .collect(),
+                    argument_owner: scope.argument_owner,
+                });
+            });
+        }
+
+        Ok(instances)
+    }
+
+    fn prepared_policy_machine(
+        typed: &TypedTrees,
+        boundary: &crate::source_state::trait_definition::TraitDefinition,
+        boundary_arguments: &[TypeReferenceHandle],
+        argument_owner: symbols::SymbolHandle,
+        calling_trait: &crate::source_state::trait_definition::TraitDefinition,
+        calling_policy: &crate::source_state::trait_definition::TraitDefinition,
+    ) -> Result<crate::source_state::trait_definition::Supply, String> {
+        use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
+        let boundary_scope = AppliedTraitScope::new(
+            typed,
+            boundary,
+            TraitApplicationArguments {
+                lexical_owner: argument_owner,
+                enclosing_data_applications: &[],
+                arguments: boundary_arguments,
+                lifetimes: &[],
+            },
+        )
+        .ok_or("calling policy has no complete boundary application")?;
+        let calling_scope = boundary_scope
+            .declaring_scope(typed, calling_trait.symbol)
+            .ok_or("calling policy has no unique exact Calling application")?;
+        // The authored trait application already fixes its implementation
+        // operand by declaration identity. This is nomination, not a legacy
+        // checked-application receipt; invocation checks the actual policy
+        // with its concrete input before any calling promise is published.
+        let Some([parameter]) = typed.trait_type_parameters(calling_trait).as_array() else {
+            return Err("Calling must declare one exact implementation parameter".into());
+        };
+        let conformance = calling_scope
+            .named_implementation_argument(typed, parameter.symbol)
+            .map_err(str::to_owned)?;
+        let trait_definition = typed
+            .trait_definition_by_symbol(conformance.trait_symbol)
+            .ok_or_else(|| {
+                format!(
+                    "conformance `{}` names unresolved trait `{}`",
+                    conformance
+                        .alias
+                        .as_ref()
+                        .map_or("<unnamed-conformance>", |name| name.as_str()),
+                    conformance.trait_name
+                )
+            })?;
+        if trait_definition.symbol != calling_policy.symbol || !conformance.arguments.is_empty() {
+            return Err(
+                "calling policy must explicitly select a complete CallingPolicy implementation"
+                    .to_owned(),
+            );
+        }
+        let requirements = typed.trait_machine_signatures(calling_policy);
+        let Some([requirement]) = requirements.as_array() else {
+            return Err(
+                "CallingPolicy must declare exactly one canonical plan requirement".to_owned(),
+            );
+        };
+        if requirement.name.as_str() != "plan" {
+            return Err("CallingPolicy has no canonical plan requirement".to_owned());
+        }
+        let rows = conformance
+            .rows
+            .iter()
+            .filter(|row| {
+                row.declaring_trait == calling_policy.symbol
+                    && row.requirement == requirement.symbol
+            })
+            .collect::<Vec<_>>();
+        let [row] = rows.as_slice() else {
+            return Err(
+                "calling policy implementation must retain exactly one CallingPolicy::plan row"
+                    .to_owned(),
+            );
+        };
+        let machine = typed
+            .machine(row.realization_machine)
+            .ok_or_else(|| "calling policy row has no exact realization machine".to_owned())?;
+        if typed
+            .machine_states(machine)
+            .first()
+            .is_none_or(|state| state.symbol != row.realization_state)
+        {
+            return Err(
+                "calling policy row must select its realization machine's entry state".to_owned(),
+            );
+        }
+        if !typed.machine_type_parameters(machine).is_empty()
+            || !machine.conformance_bounds.is_empty()
+        {
+            return Err("generic calling-policy realization requires an explicitly specialized machine before policy evaluation".to_owned());
+        }
+        Ok(crate::source_state::trait_definition::Supply {
+            slot: requirement.symbol,
+            provider: conformance.symbol,
+        })
+    }
+
+    fn collect_boundary_signatures<'a>(
+        typed: &'a TypedTrees,
+        definition: &'a crate::source_state::trait_definition::TraitDefinition,
+        arguments: &[TypeReferenceHandle],
+        argument_owner: SymbolHandle,
+        signatures: &mut Vec<BoundarySignatureInstance<'a>>,
+    ) -> Result<(), String> {
+        let root = AppliedTraitScope::new(
+            typed,
+            definition,
+            TraitApplicationArguments {
+                lexical_owner: argument_owner,
+                enclosing_data_applications: &[],
+                arguments,
+                lifetimes: &[],
+            },
+        )
+        .ok_or("calling census lost its complete boundary application")?;
+        let mut seen = Vec::new();
+        let mut refusal = None;
+        root.visit_parents_first(typed, &mut |scope| {
+            if !scope.declaration.is_boundary || refusal.is_some() {
+                return;
+            }
+            let Some(application) = scope.portable_application_identity(typed) else {
+                refusal = Some(
+                    "calling census cannot retain its complete declaring application".to_owned(),
+                );
+                return;
+            };
+            for signature in typed.trait_machine_signatures(scope.declaration) {
+                if seen.contains(&(signature.symbol, application)) {
+                    continue;
+                }
+                seen.push((signature.symbol, application));
+                let bindings = scope
+                    .substitutions
+                    .iter()
+                    .map(|(parameter, actual)| BoundaryTypeBinding {
+                        parameter_symbol: *parameter,
+                        actual: *actual,
+                    })
+                    .collect();
+                signatures.push(BoundarySignatureInstance {
+                    signature,
+                    requirement_identity: typed
+                        .trait_requirement_callable_identity_text(scope.declaration, signature),
+                    bindings,
+                    scope: scope.environment(),
+                });
+            }
+        });
+        refusal.map_or(Ok(()), Err)
+    }
+}
+pub use abi_signatures::{
+    CallingStaticOperand, PreparedAbiSource, PreparedAbiStorage, PreparedBoundaryAbiSignature,
+};
+
+pub struct BoundaryCallbackSource {
+    pub parameter_symbol: SymbolHandle,
+    pub requirement_trait: SymbolHandle,
+    pub requirement_machine: SymbolHandle,
+}
+
+pub struct PreparedBoundarySignature {
+    pub telescope: BoundaryTelescope,
+    pub callback_sources: Vec<BoundaryCallbackSource>,
+    pub parameter_types: Vec<TypeReferenceHandle>,
+    pub return_type: TypeReferenceHandle,
+}
+
+pub struct BoundarySignatureDeclaration {
+    pub default_eligible: bool,
+    pub symbol: SymbolHandle,
+    pub package: Option<PackageKeyIdentity>,
+    pub path: String,
+    pub method: String,
+    pub requirement_identity: String,
+    pub projection: Result<PreparedBoundarySignature, String>,
+}
+
+impl Default for BoundarySignatureDeclaration {
+    fn default() -> Self {
+        Self {
+            default_eligible: false,
+            symbol: SymbolHandle::invalid(),
+            package: None,
+            path: String::new(),
+            method: String::new(),
+            requirement_identity: String::new(),
+            projection: Err("boundary signature census has an absent declaration".into()),
+        }
+    }
+}
+
+pub struct PreparedBoundarySignatures {
+    declarations: Arena<BoundarySignatureDeclaration>,
+    calling: calling_applications::PreparedCallingApplications,
+    abi_signatures: Vec<PreparedBoundaryAbiSignature>,
+    boundary_abis: Vec<(
+        SymbolHandle,
+        Result<semantic_vocabulary::CallingSignatureId, String>,
+    )>,
+}
+
+impl PreparedBoundarySignatures {
+    pub(crate) fn prepare(typed: &TypedTrees) -> Self {
+        let product =
+            ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
+        let mut declarations = Arena::new();
+        for definition in typed.traits() {
+            for signature in typed.trait_machine_signatures(definition) {
+                let requirement_identity =
+                    typed.trait_requirement_callable_identity_text(definition, signature);
+                let projection = prepare_trait_signature(typed, signature, &requirement_identity);
+                declarations.insert(BoundarySignatureDeclaration {
+                    default_eligible: product.contains(definition.symbol),
+                    symbol: signature.symbol,
+                    package: typed.symbols.symbol_package_identity(definition.symbol),
+                    path: typed.trait_declaration_path(definition),
+                    method: signature.name.as_str().to_owned(),
+                    requirement_identity,
+                    projection,
+                });
+            }
+        }
+        for machine in typed.machines().iter().filter(|machine| {
+            machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement
+        }) {
+            let Some([entry]) = typed.machine_states(machine).as_array() else {
+                continue;
+            };
+            let requirement_identity = typed
+                .machine_callable_identity_text(machine)
+                .unwrap_or_default();
+            let projection =
+                prepare_top_level_signature(typed, machine, entry, &requirement_identity);
+            declarations.insert(BoundarySignatureDeclaration {
+                default_eligible: product.contains(machine.symbol),
+                symbol: machine.symbol,
+                package: typed.symbols.symbol_package_identity(machine.symbol),
+                path: typed.symbols.display_path(machine.symbol, "::"),
+                method: entry.name.as_str().to_owned(),
+                requirement_identity,
+                projection,
+            });
+        }
+        let calling =
+            calling_applications::PreparedCallingApplications::prepare(typed, &declarations);
+        let mut prepared = Self {
+            declarations,
+            calling,
+            abi_signatures: Vec::new(),
+            boundary_abis: Vec::new(),
+        };
+        abi_signatures::prepare(&mut prepared, typed);
+        prepared
+    }
+
+    pub fn declarations(&self) -> impl Iterator<Item = &BoundarySignatureDeclaration> {
+        self.declarations.iter().map(|(_, declaration)| declaration)
+    }
+
+    pub fn calling(&self) -> &calling_applications::PreparedCallingApplications {
+        &self.calling
+    }
+
+    pub fn abi_signatures(&self) -> &[PreparedBoundaryAbiSignature] {
+        &self.abi_signatures
+    }
+
+    pub fn abi_for_boundary(
+        &self,
+        source: SymbolHandle,
+    ) -> Option<&Result<semantic_vocabulary::CallingSignatureId, String>> {
+        self.boundary_abis
+            .iter()
+            .find(|(owner, _)| *owner == source)
+            .map(|(_, application)| application)
+    }
+
+    pub fn applied_declaration(
+        &self,
+        signature: &calling_applications::PreparedAppliedBoundarySignature,
+    ) -> Option<&BoundarySignatureDeclaration> {
+        let declaration = self.calling.declaration(signature);
+        declaration
+            .is_valid()
+            .then(|| self.declarations.get(declaration))
+    }
+}
+
+fn prepare_top_level_signature(
+    typed: &TypedTrees,
+    machine: &crate::source_state::machine::Machine,
+    entry: &crate::source_state::state::State,
+    owner: &str,
+) -> Result<PreparedBoundarySignature, String> {
+    if machine.body_is_present
+        || !machine.lifetime_parameters.is_empty()
+        || !typed.machine_type_parameters(machine).is_empty()
+    {
+        return Err("compatibility calling plans require one nongeneric bodyless top-level boundary requirement".into());
+    }
+    let parameters = typed.state_parameters(entry);
+    if parameters.len() > BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+        return Err(format!(
+            "top-level boundary requirement has {} native parameters; calling policies currently support at most {BOUNDARY_NATIVE_PARAMETER_CAPACITY}",
+            parameters.len()
+        ));
+    }
+    let parameters = parameters
+        .iter()
+        .enumerate()
+        .map(|(ordinal, parameter)| {
+            Ok(BoundaryRuntimeFormal {
+                identity: nominal_callback_native_parameter_id(owner, parameter.name.as_str()),
+                native_ordinal: u32::try_from(ordinal).map_err(
+                    |_| "top-level boundary requirement has too many runtime parameters",
+                )?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(PreparedBoundarySignature {
+        telescope: BoundaryTelescope {
+            parameters,
+            ..Default::default()
+        },
+        callback_sources: Vec::new(),
+        parameter_types: typed
+            .state_parameters(entry)
+            .iter()
+            .map(|parameter| parameter.type_reference)
+            .collect(),
+        return_type: entry.return_type,
+    })
+}
+
+fn prepare_trait_signature(
+    typed: &TypedTrees,
+    signature: &crate::source_state::signature::StateSignature,
+    owner: &str,
+) -> Result<PreparedBoundarySignature, String> {
+    let mut binders = Vec::new();
+    let mut callback_sources = Vec::new();
+    let mut static_machine_ordinal = 0u32;
+    let invocations =
+        crate::source_state::invocations::declared_signature_invocations(typed, signature)?;
+    for parameter in typed.state_signature_type_parameters(signature) {
+        let crate::source_state::data::TypeParameterKind::Machine { contract } = &parameter.kind
+        else {
+            continue;
+        };
+        let ordinal = static_machine_ordinal;
+        static_machine_ordinal = static_machine_ordinal
+            .checked_add(1)
+            .ok_or_else(|| "boundary signature has too many static machine binders".to_owned())?;
+        let crate::source_state::data::MachineParameterContract::Nominal {
+            trait_definition,
+            requirement,
+            ..
+        } = contract
+        else {
+            continue;
+        };
+        let owner_trait = typed
+            .trait_definition_by_symbol(*trait_definition)
+            .ok_or_else(|| "nominal callback binder lost its declaring trait".to_owned())?;
+        let requirement_row = typed
+            .trait_machine_signature_by_symbol(owner_trait, *requirement)
+            .ok_or_else(|| "nominal callback binder lost its exact requirement".to_owned())?;
+        let requirement_identity =
+            typed.trait_requirement_callable_identity_text(owner_trait, requirement_row);
+        binders.push(BoundaryCallbackBinderDeclaration {
+            binder: nominal_callback_binder_id(owner, ordinal, parameter.name.as_str()),
+            requirement: callback_requirement_id(&requirement_identity),
+            static_machine_ordinal: ordinal,
+            requirement_identity,
+            invokes_synchronously: invocations
+                .contains(&InvocationTarget::Service(*trait_definition)),
+        });
+        callback_sources.push(BoundaryCallbackSource {
+            parameter_symbol: parameter.symbol,
+            requirement_trait: *trait_definition,
+            requirement_machine: *requirement,
+        });
+    }
+    let runtime_parameters = typed.state_signature_parameters(signature);
+    let total = runtime_parameters
+        .len()
+        .checked_add(signature.native_callback_parameters.len())
+        .ok_or_else(|| "boundary native parameter telescope length overflow".to_owned())?;
+    if total > BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+        return Err(format!(
+            "boundary signature has {total} native parameters; calling policies currently support at most {BOUNDARY_NATIVE_PARAMETER_CAPACITY}"
+        ));
+    }
+    let mut direct_callbacks = Vec::new();
+    for direct in &signature.native_callback_parameters {
+        let ordinal = usize::try_from(direct.native_ordinal)
+            .map_err(|_| "native callback parameter ordinal exceeds usize".to_owned())?;
+        if ordinal >= total {
+            return Err(format!(
+                "native callback parameter `{}` has telescope position {}, outside {} declared native parameters",
+                direct.name, direct.native_ordinal, total
+            ));
+        }
+        if direct_callbacks
+            .iter()
+            .any(|prior: &BoundaryDirectCallbackDeclaration| {
+                prior.native_ordinal == direct.native_ordinal || prior.name == direct.name.as_str()
+            })
+            || runtime_parameters
+                .iter()
+                .any(|runtime| runtime.name.as_str() == direct.name.as_str())
+        {
+            return Err(format!(
+                "native callback parameter `{}` repeats a native telescope position or declared parameter name",
+                direct.name
+            ));
+        }
+        let parameter = typed
+            .state_signature_type_parameters(signature)
+            .iter()
+            .find(|parameter| parameter.name.as_str() == direct.binder.as_str())
+            .ok_or_else(|| {
+                format!(
+                    "native callback parameter `{}` names unknown machine binder `{}`",
+                    direct.name, direct.binder
+                )
+            })?;
+        let binder = callback_sources.iter().position(|source| source.parameter_symbol == parameter.symbol)
+        .and_then(|position| binders.get(position))
+        .ok_or_else(|| format!("native callback parameter `{}` binder `{}` does not have one exact nominal callback requirement", direct.name, direct.binder))?;
+        if direct_callbacks
+            .iter()
+            .any(|prior| prior.binder == binder.binder)
+        {
+            return Err(format!(
+                "native callback binder `{}` is assigned to more than one declared native callback parameter",
+                direct.binder
+            ));
+        }
+        direct_callbacks.push(BoundaryDirectCallbackDeclaration {
+            name: direct.name.as_str().to_owned(),
+            identity: nominal_callback_native_parameter_id(owner, direct.name.as_str()),
+            native_ordinal: direct.native_ordinal,
+            binder: binder.binder,
+            requirement: binder.requirement,
+        });
+    }
+    direct_callbacks.sort_unstable_by_key(|parameter| parameter.native_ordinal);
+    let mut native_ordinal = 0u32;
+    let mut parameters = Vec::with_capacity(runtime_parameters.len());
+    for parameter in runtime_parameters {
+        while direct_callbacks
+            .iter()
+            .any(|direct| direct.native_ordinal == native_ordinal)
+        {
+            native_ordinal = native_ordinal
+                .checked_add(1)
+                .ok_or_else(|| "boundary native parameter ordinal overflow".to_owned())?;
+        }
+        parameters.push(BoundaryRuntimeFormal {
+            identity: nominal_callback_native_parameter_id(owner, parameter.name.as_str()),
+            native_ordinal,
+        });
+        native_ordinal = native_ordinal
+            .checked_add(1)
+            .ok_or_else(|| "boundary native parameter ordinal overflow".to_owned())?;
+    }
+    Ok(PreparedBoundarySignature {
+        telescope: BoundaryTelescope {
+            parameters,
+            binders,
+            direct_callbacks,
+        },
+        callback_sources,
+        parameter_types: runtime_parameters
+            .iter()
+            .map(|parameter| parameter.type_reference)
+            .collect(),
+        return_type: signature.return_type,
+    })
+}
