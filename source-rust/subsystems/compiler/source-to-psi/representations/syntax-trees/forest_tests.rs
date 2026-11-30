@@ -296,8 +296,7 @@ fn constant_initializer_normalization_survives_copy_and_clone() {
     definition.preparation_mut().normalization = Some(normalization.clone());
     let constant = Item::Const(definition);
     source.push_root_item(constant.clone());
-    let bytes =
-        record_storage::encode(&source, record_storage::RecordLimits::default()).unwrap();
+    let bytes = record_storage::encode(&source, record_storage::RecordLimits::default()).unwrap();
     let restored: SyntaxTrees =
         record_storage::decode(&bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(restored, source);

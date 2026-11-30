@@ -160,9 +160,7 @@ impl record_storage::Record for SyntaxTextOwner {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/text_owner_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/text_owner_storage_tests.rs"]
 mod storage_tests;

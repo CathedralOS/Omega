@@ -127,5 +127,4 @@ impl std::fmt::Debug for FloatSpelling {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/float_spelling_tests.rs"]
 mod tests;

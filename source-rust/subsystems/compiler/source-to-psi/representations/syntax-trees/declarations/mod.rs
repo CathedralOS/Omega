@@ -18,11 +18,11 @@ pub use capabilities::*;
 pub use conformances::*;
 pub use constant_preparation::*;
 pub use constants::*;
-pub use data_items::*;
+pub use data::*;
 pub use domains::*;
-pub use machine_items::*;
+pub use machines::*;
 pub use parameters::*;
-pub use proof_items::*;
+pub use proofs::*;
 pub use type_aliases::*;
 
 #[derive(
@@ -506,8 +506,13 @@ impl ItemTable {
                 self.state_storage.states.get_mut(owner).statements = body
             }
             StatementBody::TraitDefault(owner) => {
-                self.state_storage.signatures.get_mut(owner)
-                    .default_body.as_mut().expect("selected trait default").statements = body
+                self.state_storage
+                    .signatures
+                    .get_mut(owner)
+                    .default_body
+                    .as_mut()
+                    .expect("selected trait default")
+                    .statements = body
             }
         }
     }
@@ -699,32 +704,22 @@ pub struct NativeCallbackParameterNode {
     pub native_ordinal: u32,
 }
 
-#[path = "constants.rs"]
 pub(crate) mod constants;
 
-#[path = "constant_preparation.rs"]
 pub(crate) mod constant_preparation;
 
-#[path = "capabilities.rs"]
 pub(crate) mod capabilities;
 
-#[path = "conformances.rs"]
 pub(crate) mod conformances;
 
-#[path = "domains.rs"]
 pub(crate) mod domains;
 
-#[path = "parameters.rs"]
 pub(crate) mod parameters;
 
-#[path = "data.rs"]
-pub(crate) mod data_items;
+pub(crate) mod data;
 
-#[path = "machines.rs"]
-pub(crate) mod machine_items;
+pub(crate) mod machines;
 
-#[path = "proofs.rs"]
-pub(crate) mod proof_items;
+pub(crate) mod proofs;
 
-#[path = "type_aliases.rs"]
 pub(crate) mod type_aliases;
