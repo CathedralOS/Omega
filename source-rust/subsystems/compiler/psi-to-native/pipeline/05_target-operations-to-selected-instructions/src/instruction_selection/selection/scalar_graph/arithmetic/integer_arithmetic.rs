@@ -218,28 +218,43 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::TrappingBinary { form, left, right } => {
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
+            let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
             if left_type != scalar_type
-                || !carries(scalar_type, form.carrier)
+                || !carries_trapping(scalar_type, form.carrier)
                 || !trapping_right_type(*form, scalar_type, right_type)
             {
                 return Err(invalid());
             }
-            let output = builder.register(result.value, result.definition_site, scalar_type)?;
-            let constraint = trapping_constraint(*form, &constraints.keys)?;
-            let [left_register, right_register] = binary_operands(
-                builder,
-                constraint,
-                (*left, left_register),
-                (*right, right_register),
-            )?;
-            let scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
-            builder.emit_integer(
-                SelectedInstructionKind::TrappingInteger { form: *form },
-                constraint,
-                &[left_register, right_register, output, scratch],
-                operation_provenance(operation, vec![*left, *right, result.value]),
-            )?;
-            output
+            let provenance = operation_provenance(operation, vec![*left, *right, result.value]);
+            if form.carrier.bits() == integer.bits() {
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let constraint = trapping_constraint(*form, &constraints.keys)?;
+                let [left_register, right_register] = binary_operands(
+                    builder,
+                    constraint,
+                    (*left, left_register),
+                    (*right, right_register),
+                )?;
+                let scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+                builder.emit_integer(
+                    SelectedInstructionKind::TrappingInteger { form: *form },
+                    constraint,
+                    &[left_register, right_register, output, scratch],
+                    provenance,
+                )?;
+                output
+            } else {
+                select_partial_trapping_binary(
+                    builder,
+                    &constraints.keys,
+                    result,
+                    integer,
+                    *form,
+                    (*left, left_register),
+                    (*right, right_register),
+                    provenance,
+                )?
+            }
         }
         LegalizedScalarInstructionKind::TrappingConvert {
             form,
@@ -247,8 +262,9 @@ pub(crate) fn emit(
             operand,
         } => {
             let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
-            if !carries(scalar_type, form.carrier)
-                || !carries(operand_type, *source)
+            let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
+            if !carries_trapping(scalar_type, form.carrier)
+                || !carries_trapping(operand_type, *source)
                 || form.operation
                     != (TrappingOperation::Convert {
                         source: source.sign(),
@@ -256,15 +272,28 @@ pub(crate) fn emit(
             {
                 return Err(invalid());
             }
-            let output = builder.register(result.value, result.definition_site, scalar_type)?;
-            let scratch = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
-            builder.emit_integer(
-                SelectedInstructionKind::TrappingInteger { form: *form },
-                trapping_constraint(*form, &constraints.keys)?,
-                &[input, output, scratch],
-                operation_provenance(operation, vec![*operand, result.value]),
-            )?;
-            output
+            let provenance = operation_provenance(operation, vec![*operand, result.value]);
+            if form.carrier.bits() == integer.bits() {
+                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let scratch = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
+                builder.emit_integer(
+                    SelectedInstructionKind::TrappingInteger { form: *form },
+                    trapping_constraint(*form, &constraints.keys)?,
+                    &[input, output, scratch],
+                    provenance,
+                )?;
+                output
+            } else {
+                select_partial_trapping_convert(
+                    builder,
+                    &constraints.keys,
+                    result,
+                    integer,
+                    *form,
+                    input,
+                    provenance,
+                )?
+            }
         }
         LegalizedScalarInstructionKind::WrappingRemainder {
             left,
@@ -727,9 +756,241 @@ fn obligated_binary_provenance(
     }
 }
 
-fn carries(scalar_type: semantic_vocabulary::ClosedScalarType, carrier: SaturatingCarrier) -> bool {
-    matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-        if SaturatingCarrier::from_integer(integer.as_checking()) == Some(carrier))
+fn carries_trapping(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    carrier: SaturatingCarrier,
+) -> bool {
+    let Some(integer) = fixed_integer_word(scalar_type) else {
+        return false;
+    };
+    let expected = SaturatingCarrier::from_integer(integer.as_checking()).unwrap_or(
+        if integer.sign() == IntegerSign::Signed {
+            SaturatingCarrier::I64
+        } else {
+            SaturatingCarrier::U64
+        },
+    );
+    expected == carrier
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_partial_trapping_binary(
+    builder: &mut Builder<'_>,
+    keys: &SelectedConstraintKeys,
+    result: legalized_operations::LegalizedValueDefinition,
+    integer: semantic_vocabulary::ClosedIntegerType,
+    form: TrappingForm,
+    left: (semantic_vocabulary::ValueId, VirtualRegisterId),
+    right: (semantic_vocabulary::ValueId, VirtualRegisterId),
+    provenance: SelectedInstructionProvenance,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let physical_type = semantic_vocabulary::ClosedScalarType::Integer(
+        semantic_vocabulary::ClosedIntegerType::new(form.carrier.sign(), 64)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    if matches!(
+        form.operation,
+        TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight
+    ) {
+        emit_partial_trapping_shift_count_check(
+            builder,
+            keys,
+            integer.bits(),
+            right.1,
+            provenance.clone(),
+        )?;
+    }
+    if form.operation == TrappingOperation::Remainder && integer.sign() == IntegerSign::Signed {
+        // Signed partial-width `MIN % -1` traps just like `MIN / -1`, even though
+        // the 64-bit remainder is 0. Checking the 64-bit quotient against the
+        // partial-width signed range traps on `right == 0` and `MIN / -1`.
+        let div_form = TrappingForm {
+            operation: TrappingOperation::Divide,
+            carrier: SaturatingCarrier::I64,
+        };
+        let div_constraint = trapping_constraint(div_form, keys)?;
+        let [div_left, div_right] = binary_operands(builder, div_constraint, left, right)?;
+        let div_raw = builder.register(result.value, result.definition_site, physical_type)?;
+        let div_scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+        builder.emit_integer(
+            SelectedInstructionKind::TrappingInteger { form: div_form },
+            div_constraint,
+            &[div_left, div_right, div_raw, div_scratch],
+            provenance.clone(),
+        )?;
+        let div_unpinned =
+            builder.copy(div_raw, result.value, result.definition_site, physical_type)?;
+        emit_partial_trapping_range_check(
+            builder,
+            keys,
+            integer,
+            div_unpinned,
+            provenance.clone(),
+        )?;
+    }
+    let constraint = trapping_constraint(form, keys)?;
+    let [left_register, right_register] = binary_operands(builder, constraint, left, right)?;
+    let raw = builder.register(result.value, result.definition_site, physical_type)?;
+    let scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+    builder.emit_integer(
+        SelectedInstructionKind::TrappingInteger { form },
+        constraint,
+        &[left_register, right_register, raw, scratch],
+        provenance.clone(),
+    )?;
+    let raw = builder.copy(raw, result.value, result.definition_site, physical_type)?;
+    let needs_range_check = matches!(
+        (integer.sign(), form.operation),
+        (
+            IntegerSign::Unsigned,
+            TrappingOperation::Add | TrappingOperation::Multiply | TrappingOperation::ShiftLeft,
+        ) | (
+            IntegerSign::Signed,
+            TrappingOperation::Add
+                | TrappingOperation::Subtract
+                | TrappingOperation::Multiply
+                | TrappingOperation::Divide
+                | TrappingOperation::ShiftLeft,
+        )
+    );
+    if needs_range_check {
+        emit_partial_trapping_range_check(builder, keys, integer, raw, provenance)?;
+    }
+    builder.copy(
+        raw,
+        result.value,
+        result.definition_site,
+        result.scalar_type,
+    )
+}
+
+fn select_partial_trapping_convert(
+    builder: &mut Builder<'_>,
+    keys: &SelectedConstraintKeys,
+    result: legalized_operations::LegalizedValueDefinition,
+    integer: semantic_vocabulary::ClosedIntegerType,
+    form: TrappingForm,
+    input: VirtualRegisterId,
+    provenance: SelectedInstructionProvenance,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let physical_type = semantic_vocabulary::ClosedScalarType::Integer(
+        semantic_vocabulary::ClosedIntegerType::new(form.carrier.sign(), 64)
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let raw = builder.register(result.value, result.definition_site, physical_type)?;
+    let scratch = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
+    builder.emit_integer(
+        SelectedInstructionKind::TrappingInteger { form },
+        trapping_constraint(form, keys)?,
+        &[input, raw, scratch],
+        provenance.clone(),
+    )?;
+    let raw = builder.copy(raw, result.value, result.definition_site, physical_type)?;
+    emit_partial_trapping_range_check(builder, keys, integer, raw, provenance)?;
+    builder.copy(
+        raw,
+        result.value,
+        result.definition_site,
+        result.scalar_type,
+    )
+}
+
+fn emit_partial_trapping_shift_count_check(
+    builder: &mut Builder<'_>,
+    keys: &SelectedConstraintKeys,
+    bits: u16,
+    count_register: VirtualRegisterId,
+    provenance: SelectedInstructionProvenance,
+) -> Result<(), SelectedInstructionError> {
+    // Shift counts <= 64 bits are zero- or sign-extended to 64 bits, so adding
+    // `u64::MAX - (bits - 1)` overflows u64 iff `count < 0` or `count >= bits`.
+    let count_bias = u64::MAX - u64::from(bits - 1);
+    let bias_register = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(count_bias)),
+        bias_register,
+        provenance.clone(),
+    )?;
+    let check_form = TrappingForm {
+        operation: TrappingOperation::Add,
+        carrier: SaturatingCarrier::U64,
+    };
+    let check_output = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
+    let check_scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+    builder.emit_integer(
+        SelectedInstructionKind::TrappingInteger { form: check_form },
+        trapping_constraint(check_form, keys)?,
+        &[count_register, bias_register, check_output, check_scratch],
+        provenance,
+    )
+}
+
+fn emit_partial_trapping_range_check(
+    builder: &mut Builder<'_>,
+    keys: &SelectedConstraintKeys,
+    integer: semantic_vocabulary::ClosedIntegerType,
+    raw: VirtualRegisterId,
+    provenance: SelectedInstructionProvenance,
+) -> Result<(), SelectedInstructionError> {
+    let bits = integer.bits();
+    if integer.sign() == IntegerSign::Unsigned {
+        // `raw + (u64::MAX << bits)` overflows u64 iff `raw > (1 << bits) - 1`.
+        let upper_bias = u64::MAX << bits;
+        let bias_register = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
+        builder.emit_materialize_i64(
+            IntegerValue::Unsigned(u128::from(upper_bias)),
+            bias_register,
+            provenance.clone(),
+        )?;
+        let check_form = TrappingForm {
+            operation: TrappingOperation::Add,
+            carrier: SaturatingCarrier::U64,
+        };
+        let check_output = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
+        let check_scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+        builder.emit_integer(
+            SelectedInstructionKind::TrappingInteger { form: check_form },
+            trapping_constraint(check_form, keys)?,
+            &[raw, bias_register, check_output, check_scratch],
+            provenance,
+        )
+    } else {
+        // For signed `i<W>` (`1 <= W <= 63`), `bias = i64::MAX - ((1 << (W - 1)) - 1)`.
+        // `raw + bias` overflows i64 iff `raw > max(i<W>)`, and `raw - bias`
+        // overflows i64 iff `raw < min(i<W>)`.
+        let max_signed = (1_i64 << (bits - 1)) - 1;
+        let signed_bias = (i64::MAX - max_signed) as u64;
+        let bias_register = instruction_scratch(builder, 0, IntegerSign::Signed)?;
+        builder.emit_materialize_i64(
+            IntegerValue::Unsigned(u128::from(signed_bias)),
+            bias_register,
+            provenance.clone(),
+        )?;
+        let add_form = TrappingForm {
+            operation: TrappingOperation::Add,
+            carrier: SaturatingCarrier::I64,
+        };
+        let add_output = instruction_scratch(builder, 2, IntegerSign::Signed)?;
+        let add_scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+        builder.emit_integer(
+            SelectedInstructionKind::TrappingInteger { form: add_form },
+            trapping_constraint(add_form, keys)?,
+            &[raw, bias_register, add_output, add_scratch],
+            provenance.clone(),
+        )?;
+        let sub_form = TrappingForm {
+            operation: TrappingOperation::Subtract,
+            carrier: SaturatingCarrier::I64,
+        };
+        let sub_output = instruction_scratch(builder, 2, IntegerSign::Signed)?;
+        let sub_scratch = instruction_scratch(builder, 3, IntegerSign::Unsigned)?;
+        builder.emit_integer(
+            SelectedInstructionKind::TrappingInteger { form: sub_form },
+            trapping_constraint(sub_form, keys)?,
+            &[raw, bias_register, sub_output, sub_scratch],
+            provenance,
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -932,8 +1193,7 @@ fn trapping_right_type(
 ) -> bool {
     match form.operation {
         TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight => {
-            matches!(right_type, semantic_vocabulary::ClosedScalarType::Integer(count)
-                if SaturatingCarrier::from_integer(count.as_checking()).is_some())
+            fixed_integer_word(right_type).is_some()
         }
         _ => right_type == scalar_type,
     }

@@ -54,8 +54,15 @@ pub(crate) fn scalar_shape(scalar: ScalarType) -> Option<ValueShape> {
     ValueShape::for_scalar(scalar)
 }
 
-pub(crate) fn saturating_carrier(integer: IntegerType) -> Option<SaturatingCarrier> {
-    SaturatingCarrier::from_integer(integer)
+pub(crate) fn physical_trapping_carrier(integer: IntegerType) -> Option<SaturatingCarrier> {
+    let closed = target_vocabulary::arithmetic::fixed_integer_word(ScalarType::Integer(integer))?;
+    Some(SaturatingCarrier::from_integer(integer).unwrap_or(
+        if closed.sign() == semantic_vocabulary::IntegerSign::Signed {
+            SaturatingCarrier::I64
+        } else {
+            SaturatingCarrier::U64
+        },
+    ))
 }
 
 pub(crate) fn trapping_form(
@@ -64,10 +71,12 @@ pub(crate) fn trapping_form(
     primitive: terminal_psi::TrappingIntegerPrimitive,
 ) -> Option<TrappingForm> {
     use terminal_psi::TrappingIntegerPrimitive as P;
-    let carrier = saturating_carrier(scalar_type)?;
-    let source = saturating_carrier(operand_type)?;
+    let carrier = physical_trapping_carrier(scalar_type)?;
+    let source = physical_trapping_carrier(operand_type)?;
     let operation = match primitive {
-        P::Add | P::Subtract | P::Multiply | P::Divide | P::Remainder if source != carrier => {
+        P::Add | P::Subtract | P::Multiply | P::Divide | P::Remainder
+            if operand_type != scalar_type =>
+        {
             return None;
         }
         P::Add => TrappingOperation::Add,

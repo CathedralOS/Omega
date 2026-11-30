@@ -985,10 +985,11 @@ fn scalar(
                 if *primitive == terminal_psi::TrappingIntegerPrimitive::Convert {
                     Kind::TrappingConvert {
                         form,
-                        source: crate::preparation::legalization::scalar_graph::saturating_carrier(
-                            *operand_type,
-                        )
-                        .ok_or_else(Error::custody)?,
+                        source:
+                            crate::preparation::legalization::scalar_graph::physical_trapping_carrier(
+                                *operand_type,
+                            )
+                            .ok_or_else(Error::custody)?,
                         operand: integer_operand(left)?,
                     }
                 } else {
