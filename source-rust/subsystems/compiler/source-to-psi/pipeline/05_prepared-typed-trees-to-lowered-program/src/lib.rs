@@ -791,6 +791,28 @@ fn prepare_generic_forms<'source>(
             continue;
         }
         if let Some(domain) = typed.domain_definition(*template) {
+            let probe = read::Program::with_captures(typed, true, purpose, captures.clone());
+            if let Some(families) = probe.admitted_domain_carrier_families(domain) {
+                for family in families {
+                    let mut program =
+                        read::Program::with_captures(typed, true, purpose, captures.clone());
+                    program.publication = publication;
+                    let (entry, body) =
+                        program.form_domain_predicate_for_carrier(domain, family)?;
+                    let mut bodies = IdTable::default();
+                    bodies.push(body);
+                    forms.push(finish_reading(
+                        program,
+                        Some(entry),
+                        bodies,
+                        None,
+                        None,
+                        None,
+                        parallel_machines,
+                    )?);
+                }
+                continue;
+            }
             let mut program = read::Program::with_captures(typed, true, purpose, captures.clone());
             program.publication = publication;
             program.form_domain_predicate(domain)?;

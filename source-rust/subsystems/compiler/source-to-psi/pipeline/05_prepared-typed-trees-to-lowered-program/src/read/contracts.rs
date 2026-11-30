@@ -809,8 +809,8 @@ impl Program<'_> {
         // the clause, and a disjunct decided false contributes nothing and
         // is not read (`guarded_false`). What is left must still be a clause
         // this reader serves; a clause decided false outright is refused.
-        if scope.subject.is_none() && operator == BinaryOperator::And {
-            if self.guarded_false(expression) {
+        if operator == BinaryOperator::And {
+            if scope.subject.is_none() && self.guarded_false(expression) {
                 return unserved("conjunction that type equations decide false");
             }
             let owner = self.contract_operator_owner(id, scope)?;
@@ -874,12 +874,25 @@ impl Program<'_> {
         }
         // Reading each operand as a clause keeps the same short-circuit
         // guards and case tests it has as a standalone predicate.
+        // A static Boolean operand (such as `carrier::<u8>().integer && carrier::<u8>().signed`)
+        // evaluates directly to its truth value instead of being refused as a false guard.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
-            let left = self.clause(id, scope, binary.left)?;
-            let right = self.clause(id, scope, binary.right)?;
+            let owner = self.contract_operator_owner(id, scope)?;
+            let read_side = |program: &mut Self, side| -> Checked<Proposition> {
+                match program.read_static_truth(id, owner, side, super::types::Reading::Clause)? {
+                    Some(TypeTruth::Known(truth)) => Ok(if truth {
+                        Proposition::Truth
+                    } else {
+                        Proposition::Falsehood
+                    }),
+                    _ => program.clause(id, scope, side),
+                }
+            };
+            let left = read_side(self, binary.left)?;
+            let right = read_side(self, binary.right)?;
             return compare_conditions(id, left, right, operator);
         }
         let comparison = match operator {
@@ -2729,7 +2742,13 @@ impl Program<'_> {
             Some(alternatives) => Ok(alternatives
                 .into_iter()
                 .map(|arguments| super::TypeAlternative {
-                    arguments,
+                    arguments: arguments
+                        .into_iter()
+                        .map(|argument| match argument {
+                            Some(reference) => super::AlternativeArgument::Closed(reference),
+                            None => super::AlternativeArgument::Rigid,
+                        })
+                        .collect(),
                     remainder: None,
                 })
                 .collect()),
@@ -2939,13 +2958,19 @@ impl Program<'_> {
                     }
                 }
                 let Some(position) = selected else {
+                    if let Some(carrier_alternatives) =
+                        self.carrier_family_alternatives(id, machine, parameters)?
+                    {
+                        return Ok(carrier_alternatives);
+                    }
                     return unserved("type parameter that has no complete static partition");
                 };
                 let mut alternatives = listed
                     .iter()
                     .map(|reference| {
-                        let mut arguments = vec![None; parameters.len()];
-                        arguments[position] = Some(*reference);
+                        let mut arguments =
+                            vec![super::AlternativeArgument::Rigid; parameters.len()];
+                        arguments[position] = super::AlternativeArgument::Closed(*reference);
                         super::TypeAlternative {
                             arguments,
                             remainder: None,
@@ -2953,12 +2978,80 @@ impl Program<'_> {
                     })
                     .collect::<Vec<_>>();
                 alternatives.push(super::TypeAlternative {
-                    arguments: vec![None; parameters.len()],
+                    arguments: vec![super::AlternativeArgument::Rigid; parameters.len()],
                     remainder: Some((position, listed)),
                 });
                 Ok(alternatives)
             }
         }
+    }
+
+    /// Partition a generic machine across the five disjoint integer carrier
+    /// families (`i<N>`, `u<N>`, `i`, `u`, non-integer) when its contract or
+    /// body classifies a type parameter through `integer::carrier::<T>()`.
+    fn carrier_family_alternatives(
+        &self,
+        id: MachineId,
+        machine: &crate::source_state::machine::Machine,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> Checked<Option<Vec<super::TypeAlternative>>> {
+        let mut requires_exprs = Vec::new();
+        let mut all_exprs = Vec::new();
+        let contracts = super::span(
+            |span| self.typed.signature_contracts.span(span),
+            machine.contracts,
+            id,
+            "contract span",
+        )?;
+        for contract in contracts {
+            for fact in super::span(
+                |span| self.typed.proof_facts.span(span),
+                contract.facts,
+                id,
+                "fact span",
+            )? {
+                if let ProofFact::Expression(expression) = fact {
+                    all_exprs.push(*expression);
+                    if contract.kind
+                        == crate::source_state::signature::SignatureContractKind::Requires
+                    {
+                        requires_exprs.push(*expression);
+                    }
+                }
+            }
+        }
+        for state in self.typed.machine_states(machine) {
+            for statement in self.typed.statement_table.statements(state.statement_nodes) {
+                self.collect_statement_expressions(statement, &mut all_exprs);
+            }
+        }
+        let classified = parameters.iter().enumerate().find(|(_, parameter)| {
+            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                && self.expressions_read_carrier(parameter.symbol, &all_exprs)
+        });
+        let Some((position, parameter)) = classified else {
+            return Ok(None);
+        };
+        let admitted = self.admitted_carrier_families(parameter.symbol, &requires_exprs);
+        if admitted.is_empty() {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("integer carrier premises that contradict each other"),
+            ));
+        }
+        Ok(Some(
+            admitted
+                .into_iter()
+                .map(|family| {
+                    let mut arguments = vec![super::AlternativeArgument::Rigid; parameters.len()];
+                    arguments[position] = super::AlternativeArgument::CarrierFamily(family);
+                    super::TypeAlternative {
+                        arguments,
+                        remainder: None,
+                    }
+                })
+                .collect(),
+        ))
     }
 }
 

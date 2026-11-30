@@ -1371,6 +1371,7 @@ impl Lowering<'_> {
             ScalarType::Boolean,
             qualification,
             &[self.decision(formal, true)?],
+            &[],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
             source,
         )?;
@@ -1579,6 +1580,7 @@ impl Lowering<'_> {
         scalar_type: ScalarType,
         qualification: crate::body::Qualification,
         clauses: &[Proposition],
+        const_values: &[ValueId],
         stated: Option<&terminal_check_tables::program::EstablishedCondition>,
         source: SourceOrigin,
     ) -> Checked<ValueId> {
@@ -1601,11 +1603,14 @@ impl Lowering<'_> {
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
             && (qualification.policy.is_none() || qualification.policy == original.policy);
+        let mut actuals = Vec::with_capacity(1 + const_values.len());
+        actuals.push(result);
+        actuals.extend_from_slice(const_values);
         let mut predicate = Vec::with_capacity(clauses.len());
         for clause in clauses {
             predicate.push(canonical::substitute(
                 clause,
-                &[result],
+                &actuals,
                 &self.tables.values,
                 id,
             )?);

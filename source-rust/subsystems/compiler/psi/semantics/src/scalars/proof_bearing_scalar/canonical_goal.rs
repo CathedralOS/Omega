@@ -610,12 +610,13 @@ fn exact_cast_to_parameter_width(
             actual: operand.scalar_type(),
         });
     }
-    let ScalarTerm::Value { id, .. } = operand else {
-        return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand);
-    };
-    let value = IntegerMathTerm::MathValue {
-        source_type,
-        value: *id,
+    let value = match operand {
+        ScalarTerm::Value { id, .. } => IntegerMathTerm::MathValue {
+            source_type,
+            value: *id,
+        },
+        ScalarTerm::Integer { value, .. } => IntegerMathTerm::literal(*value),
+        _ => return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand),
     };
     let mut bounds = Vec::with_capacity(2);
     // An unsigned value is at least zero, which is at least every

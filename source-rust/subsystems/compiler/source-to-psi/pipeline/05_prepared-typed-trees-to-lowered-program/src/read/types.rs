@@ -669,7 +669,7 @@ impl Program<'_> {
                         .flatten()
                     }),
                 Bound::Written(Written::Reference(reference)) => record(reference),
-                Bound::Value(_) | Bound::Written(_) => None,
+                Bound::Value(_) | Bound::Written(_) | Bound::Facts(_) => None,
             }
         };
         // The identity only names a refusal, which is discarded here.
@@ -1596,6 +1596,7 @@ impl Program<'_> {
             )
         })?;
         self.domain_type_bounds(id, declaration, carrier, at)?;
+        self.check_domain_carrier_eligibility(id, domain, definition, at)?;
         if definition.alias.is_some() {
             return unserved("constrained by a domain alias");
         }
@@ -1849,6 +1850,78 @@ impl Program<'_> {
                         declaration.name.as_str(),
                     ),
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check every static carrier-eligibility conjunct of an applied domain
+    /// before admitting the application or reading its value predicates.
+    /// `generics.md`, "Integer carrier constraints": failure rejects the
+    /// application as invalid, never as an empty domain; conjunct position
+    /// does not matter.
+    fn check_domain_carrier_eligibility(
+        &mut self,
+        id: MachineId,
+        domain: crate::body::DomainInstance,
+        definition: &crate::source_state::domain::DomainDefinition,
+        at: crate::SourceOrigin,
+    ) -> Checked<()> {
+        use crate::source_state::domain::ProofFact;
+        use crate::source_state::expression::BinaryOperator;
+
+        let table = &self.typed.expression_table;
+        let facts = self.typed.proof_facts.span_or_empty(definition.facts);
+        let mut conjuncts = Vec::new();
+        for fact in facts {
+            let ProofFact::Expression(expression) = fact else {
+                continue;
+            };
+            let mut pending = vec![*expression];
+            while let Some(current) = pending.pop() {
+                if !current.is_valid() {
+                    continue;
+                }
+                if let ExpressionNode::Binary(binary) = table.expression(current)
+                    && binary.operator == BinaryOperator::And
+                    && self.clause_truth(current).is_none()
+                {
+                    pending.push(binary.right);
+                    pending.push(binary.left);
+                } else {
+                    conjuncts.push(current);
+                }
+            }
+        }
+        for conjunct in conjuncts {
+            match self.read_static_truth(id, definition.symbol, conjunct, Reading::Clause)? {
+                Some(TypeTruth::Known(true)) => {}
+                Some(TypeTruth::Known(false)) => {
+                    return Err(crate::reject(
+                        id,
+                        at,
+                        format!(
+                            "the carrier does not satisfy admission requirement `{}` of domain \
+                             {}: an ineligible carrier application is rejected, not an empty \
+                             domain",
+                            table.display_name(conjunct),
+                            self.domain_named(domain),
+                        ),
+                    ));
+                }
+                Some(TypeTruth::Open) if !self.reading_schema => {
+                    return Err(crate::reject(
+                        id,
+                        at,
+                        format!(
+                            "the generic body does not establish admission requirement `{}` of \
+                             domain {} for its type parameter",
+                            table.display_name(conjunct),
+                            self.domain_named(domain),
+                        ),
+                    ));
+                }
+                Some(TypeTruth::Open) | None => {}
             }
         }
         Ok(())

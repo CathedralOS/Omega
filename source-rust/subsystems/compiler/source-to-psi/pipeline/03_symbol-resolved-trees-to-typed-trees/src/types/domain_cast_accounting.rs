@@ -612,7 +612,7 @@ fn operand_type(
             &name,
             authored_span(program, *handle),
             SymbolHandle::invalid(),
-            |domain| !crate::source_state::domain::has_generic_carrier(program, domain),
+            |domain| !crate::source_state::domain::has_carrier_parameter(program, domain),
         );
         if let [domain] = candidates.as_slice() {
             return Ok(domain.target_type);

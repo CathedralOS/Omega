@@ -1710,6 +1710,9 @@ pub enum ExpressionKind {
     Establish {
         operand: Box<Expression>,
         clauses: Vec<Proposition>,
+        /// Extra machine-formal scalar values referenced as `ValueId(2..)`
+        /// in `clauses` (such as const width binders in a generic body's cast).
+        const_values: Vec<ValueId>,
         /// The condition the cast must establish, for a diagnostic.
         stated: terminal_check_tables::program::EstablishedCondition,
     },

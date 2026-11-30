@@ -1834,7 +1834,7 @@ fn cast_indices_can_be_copied(
     else {
         return false;
     };
-    let implicit = usize::from(domain::has_generic_carrier(program, definition));
+    let implicit = usize::from(domain::has_carrier_parameter(program, definition));
     let Some(carrier) = retained.get(..implicit) else {
         return false;
     };

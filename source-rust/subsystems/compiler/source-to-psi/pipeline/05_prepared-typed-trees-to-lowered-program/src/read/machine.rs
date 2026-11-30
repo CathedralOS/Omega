@@ -787,10 +787,17 @@ impl<'t> Program<'t> {
                                 == crate::source_state::data::TypeParameterKind::Type
                         })
                         .map(|(position, argument)| match argument {
-                            Some(argument) => self.value_type(id, argument),
-                            None => Ok(ValueType::Rigid(terminal_check_tables::values::RigidType(
-                                position as u32,
-                            ))),
+                            super::AlternativeArgument::Closed(argument) => {
+                                self.value_type(id, argument).map(AlternativeValue::Value)
+                            }
+                            super::AlternativeArgument::Rigid => {
+                                Ok(AlternativeValue::Value(ValueType::Rigid(
+                                    terminal_check_tables::values::RigidType(position as u32),
+                                )))
+                            }
+                            super::AlternativeArgument::CarrierFamily(family) => {
+                                Ok(AlternativeValue::CarrierFamily(family))
+                            }
                         })
                         .collect::<Checked<_>>()?,
                 )
@@ -989,13 +996,17 @@ impl<'t> Program<'t> {
                 .machine_type_parameters(machine)
                 .iter()
                 .zip(&alternative.arguments)
-                .filter_map(|(parameter, reference)| {
-                    reference.map(|reference| (parameter.symbol, reference))
+                .filter_map(|(parameter, argument)| match argument {
+                    super::AlternativeArgument::Closed(reference) => {
+                        Some((parameter.symbol, *reference))
+                    }
+                    _ => None,
                 })
                 .collect();
             self.source_scope = self.extended_source_scope(bindings);
         }
         let outer_widths = std::mem::take(&mut self.const_scope);
+        let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
         // An elided lifetime in the signature is a fresh parameter of this
         // machine, which each call instantiates (`regions::Elision`).
         let elision = std::mem::replace(&mut self.elision, super::regions::Elision::Inputs(symbol));
@@ -1006,18 +1017,20 @@ impl<'t> Program<'t> {
         let scope = std::mem::replace(&mut self.scope, outer);
         let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);
-        let (signature, names, value_parameters) = read.map_err(|refusal| {
-            let refusal = self.read_failure_at(refusal, symbol, "the signature");
-            if self.collected.is_some()
-                && !self
-                    .refused_signatures
-                    .iter()
-                    .any(|(declaration, _)| *declaration == symbol)
-            {
-                self.refused_signatures.push((symbol, refusal.clone()));
-            }
-            refusal
-        })?;
+        let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
+        let (signature, names, value_parameters, synthetic_width_binders) =
+            read.map_err(|refusal| {
+                let refusal = self.read_failure_at(refusal, symbol, "the signature");
+                if self.collected.is_some()
+                    && !self
+                        .refused_signatures
+                        .iter()
+                        .any(|(declaration, _)| *declaration == symbol)
+                {
+                    self.refused_signatures.push((symbol, refusal.clone()));
+                }
+                refusal
+            })?;
         self.admitted_declarations.include(symbol);
         if matches!(
             reading,
@@ -1060,6 +1073,8 @@ impl<'t> Program<'t> {
                 scope,
                 source_scope,
                 const_scope: widths,
+                rigid_carriers,
+                synthetic_width_binders,
             },
         })
     }
@@ -1440,6 +1455,7 @@ impl<'t> Program<'t> {
                 scope: self.scope.clone(),
                 source_scope: self.source_scope.clone(),
                 const_scope: Vec::new(),
+                ..Default::default()
             },
         })
     }
@@ -1715,6 +1731,7 @@ impl<'t> Program<'t> {
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
@@ -1984,7 +2001,34 @@ impl<'t> Program<'t> {
             }
             // Calls and finite alternatives bind the type slots only.
             // Const inputs and callable contracts retain their own positions.
-            Reading::Applied(arguments) | Reading::Alternative(arguments) => {
+            Reading::Applied(arguments) => {
+                if parameters
+                    .iter()
+                    .filter(|parameter| {
+                        parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                    })
+                    .count()
+                    != arguments.len() || parameters.iter().any(|parameter| {
+                    !matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Type
+                            | crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Proof { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                            | crate::source_state::data::TypeParameterKind::Machine {
+                                contract: crate::source_state::data::MachineParameterContract::Structural(
+                                    _
+                                )
+                                    | crate::source_state::data::MachineParameterContract::Nominal { .. }
+                            }
+                    )
+                }) {
+                    return unserved_parameters(
+                        "application differs from its complete type and const binder roster",
+                    );
+                }
+            }
+            Reading::Alternative(arguments) => {
                 if parameters
                     .iter()
                     .filter(|parameter| {
@@ -2049,6 +2093,7 @@ impl<'t> Program<'t> {
         id: MachineId,
         machine: &Machine,
         state: &State,
+        extra_scalar_binders: usize,
     ) -> Checked<PreparedFormalValues> {
         use crate::source_state::data::TypeParameterKind;
 
@@ -2099,7 +2144,13 @@ impl<'t> Program<'t> {
                 Unserved::Parameter("invalid or duplicate const binder"),
             ));
         }
-        let (prepared, inputs) = self.const_inputs(id, formals, state.return_type, &binders)?;
+        let (prepared, inputs) = self.const_inputs(
+            id,
+            formals,
+            state.return_type,
+            &binders,
+            extra_scalar_binders,
+        )?;
         self.const_scope = inputs;
         // These exact constants already have checking inputs. Retaining their
         // source binders lets nominal record headers keep symbolic extents;
@@ -2146,7 +2197,7 @@ impl<'t> Program<'t> {
             return Ok(Vec::new());
         }
         Ok(self
-            .const_inputs(id, formals, requirement.return_type, &binders)?
+            .const_inputs(id, formals, requirement.return_type, &binders, 0)?
             .1)
     }
 
@@ -2163,13 +2214,14 @@ impl<'t> Program<'t> {
             SymbolHandle,
             crate::source_state::types::TypeReferenceHandle,
         )],
+        extra_scalar_binders: usize,
     ) -> Checked<(PreparedFormalValues, Vec<super::ConstBinding>)> {
         use crate::body::FormalValueShape;
 
         let typed = self.typed;
         let mut scope = self.scope.clone();
         scope.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        let mut shapes = Vec::with_capacity(formals.len() + binders.len());
+        let mut shapes = Vec::with_capacity(formals.len() + binders.len() + extra_scalar_binders);
         for formal in formals {
             let (shape_type, borrowed) = match formal.type_reference.is_valid().then(|| {
                 typed
@@ -2200,6 +2252,13 @@ impl<'t> Program<'t> {
         for (_, type_reference) in binders {
             shapes.push(FormalValueShape {
                 declared: self.declared_value_shape(id, *type_reference, &scope)?,
+                erased: false,
+                borrowed: false,
+            });
+        }
+        for _ in 0..extra_scalar_binders {
+            shapes.push(FormalValueShape {
+                declared: true,
                 erased: false,
                 borrowed: false,
             });
@@ -2414,32 +2473,62 @@ impl<'t> Program<'t> {
         id: MachineId,
         symbol: SymbolHandle,
         reading: &Reading,
-    ) -> Checked<(Signature, MachineNames, usize)> {
+    ) -> Checked<(Signature, MachineNames, usize, usize)> {
         let (machine, state) = self.declaration(id, symbol)?;
         self.served(id, symbol)?;
         self.machine_shape(id, machine, reading)?;
+        let mut carrier_width_binders = Vec::new();
         // What each type parameter stands for while this machine is read.
         self.scope = match reading {
             Reading::Implementation if self.rigid => self.generic_scope(id, machine)?,
             Reading::Closed | Reading::Implementation | Reading::Provider => Vec::new(),
             Reading::GenericEntry => self.generic_scope(id, machine)?,
-            Reading::Applied(arguments) | Reading::Alternative(arguments) => {
-                let parameters = if matches!(reading, Reading::Applied(_)) {
-                    self.generic_parameters(id, machine)?
-                } else {
-                    self.typed
-                        .machine_type_parameters(machine)
-                        .into_iter()
-                        .collect()
-                };
-                parameters
-                    .into_iter()
-                    .filter(|parameter| {
+            Reading::Applied(arguments) => self
+                .generic_parameters(id, machine)?
+                .into_iter()
+                .filter(|parameter| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                })
+                .map(|parameter| parameter.symbol)
+                .zip(arguments.iter().copied())
+                .collect(),
+            Reading::Alternative(arguments) => {
+                let mut scope = Vec::new();
+                for ((position, parameter), argument) in self
+                    .typed
+                    .machine_type_parameters(machine)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parameter)| {
                         parameter.kind == crate::source_state::data::TypeParameterKind::Type
                     })
-                    .map(|parameter| parameter.symbol)
                     .zip(arguments.iter().copied())
-                    .collect()
+                {
+                    let value = match argument {
+                        AlternativeValue::Value(value) => value,
+                        AlternativeValue::CarrierFamily(
+                            super::carriers::CarrierFamily::Unbounded(sign),
+                        ) => ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::unbounded(sign),
+                        )),
+                        AlternativeValue::CarrierFamily(super::carriers::CarrierFamily::Fixed(
+                            sign,
+                        )) => {
+                            carrier_width_binders.push((parameter.symbol, sign));
+                            ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::unbounded(sign),
+                            ))
+                        }
+                        AlternativeValue::CarrierFamily(super::carriers::CarrierFamily::Other) => {
+                            let rigid = terminal_check_tables::values::RigidType(position as u32);
+                            self.rigid_carriers
+                                .push((rigid, super::carriers::CarrierFamily::Other.facts()));
+                            ValueType::Rigid(rigid)
+                        }
+                    };
+                    scope.push((parameter.symbol, value));
+                }
+                scope
             }
         };
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
@@ -2456,8 +2545,9 @@ impl<'t> Program<'t> {
         self.read_theorem_parameters(id, machine)?;
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
             // Definition arguments belong to this preceding scope. Keep their
-            // const binders here before adding any definition frame; actual
-            // scalar input identities are still allocated by const_inputs.
+            // const binders and carrier-family type binders here before adding
+            // any definition frame; actual scalar input identities are still
+            // allocated by const_inputs.
             let mut source = (*self.source_scope).clone();
             source.rigid_parameters.extend(
                 self.typed
@@ -2472,6 +2562,21 @@ impl<'t> Program<'t> {
                         .then_some(parameter.symbol)
                     }),
             );
+            if let Reading::Alternative(arguments) = reading {
+                source.rigid_parameters.extend(
+                    self.typed
+                        .machine_type_parameters(machine)
+                        .iter()
+                        .filter(|parameter| {
+                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        })
+                        .zip(arguments.iter())
+                        .filter_map(|(parameter, argument)| {
+                            matches!(argument, AlternativeValue::CarrierFamily(_))
+                                .then_some(parameter.symbol)
+                        }),
+                );
+            }
             self.source_scope = std::sync::Arc::new(source);
             self.assume_type_equations(id, machine)?;
         }
@@ -2512,15 +2617,57 @@ impl<'t> Program<'t> {
             Reading::GenericEntry | Reading::Alternative(_) | Reading::Applied(_)
         ) || (self.rigid && matches!(reading, Reading::Implementation))
         {
-            Some(self.prepare_const_scope(id, machine, state)?)
+            Some(self.prepare_const_scope(id, machine, state, carrier_width_binders.len())?)
         } else {
             None
         };
-        let binders = if prepared.is_some() {
+        let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
         } else {
             Vec::new()
         };
+        let mut synthetic_width_values = Vec::with_capacity(carrier_width_binders.len());
+        if !carrier_width_binders.is_empty()
+            && let Some(prepared) = &prepared
+        {
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::width_binder(),
+            );
+            let start = prepared.values.len() - carrier_width_binders.len();
+            for (index, ((param_symbol, sign), width_slot)) in carrier_width_binders
+                .iter()
+                .zip(&prepared.values[start..])
+                .enumerate()
+            {
+                let width_value = width_slot.ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Parameter("carrier family width without an input identity"),
+                    )
+                })?;
+                if let Some((_, bound)) = self
+                    .scope
+                    .iter_mut()
+                    .find(|(binder, _)| binder == param_symbol)
+                {
+                    *bound = ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::parameterized(
+                            *sign,
+                            semantic_vocabulary::WidthParameter {
+                                owner: id,
+                                value: width_value,
+                            },
+                        ),
+                    ));
+                }
+                binders.push(ValueBinder {
+                    symbol: SymbolHandle::invalid(),
+                    name: format!("__carrier_width_{index}"),
+                    value_type: ValueType::plain(width_scalar),
+                });
+                synthetic_width_values.push(width_value);
+            }
+        }
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
             // Equality does not establish the formation of either operand.
             // Read each definition through ordinary storage/type formation
@@ -2578,6 +2725,29 @@ impl<'t> Program<'t> {
         );
         self.reading_template = None;
         let (mut signature, mut names) = read?;
+        if !synthetic_width_values.is_empty() {
+            let width_integer = semantic_vocabulary::IntegerType::width_binder();
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);
+            // Prepend width positivity before formal domain predicates and
+            // authored `requires` so contract term formation can rely on
+            // `0 < width` when proving literal fit at parameterized widths.
+            let mut prefix = Vec::with_capacity(synthetic_width_values.len());
+            for width_value in &synthetic_width_values {
+                prefix.push(semantic_vocabulary::Proposition::LessThan(
+                    semantic_vocabulary::ScalarTerm::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                        scalar_type: width_integer,
+                    },
+                    semantic_vocabulary::ScalarTerm::value(*width_value, width_scalar),
+                ));
+            }
+            signature.requires.splice(0..0, prefix);
+            names.requires.splice(
+                0..0,
+                std::iter::repeat_with(crate::ClauseText::default)
+                    .take(synthetic_width_values.len()),
+            );
+        }
         if prepared
             .as_ref()
             .is_some_and(|prepared| !prepared.matches(&signature))
@@ -2693,7 +2863,12 @@ impl<'t> Program<'t> {
                 self.conformance_witnesses.push(witness);
             }
         }
-        Ok((signature, names, binders.len()))
+        Ok((
+            signature,
+            names,
+            binders.len(),
+            synthetic_width_values.len(),
+        ))
     }
 
     /// The one requirement that owns this body. A reference row owns no
@@ -3580,6 +3755,7 @@ impl<'t> Program<'t> {
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
@@ -5024,6 +5200,8 @@ impl<'t> Program<'t> {
         self.scope.clone_from(&row.context.scope);
         self.source_scope.clone_from(&row.context.source_scope);
         self.const_scope.clone_from(&row.context.const_scope);
+        self.rigid_carriers.clone_from(&row.context.rigid_carriers);
+        let synthetic_width_binders = row.context.synthetic_width_binders;
         self.lifetime_owner = symbol;
         let formals = span(
             |span| typed.state_parameters.span(span),
@@ -5033,11 +5211,23 @@ impl<'t> Program<'t> {
         )?;
         // A generic check form's value parameters are the formals after the
         // authored ones, as its signature was read.
-        let binders = if row.context.value_parameters == 0 {
+        let mut binders = if row.context.value_parameters == 0 {
             Vec::new()
         } else {
             self.value_binders(id, machine)?
         };
+        if synthetic_width_binders > 0 {
+            let width_scalar = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::width_binder(),
+            );
+            for index in 0..synthetic_width_binders {
+                binders.push(ValueBinder {
+                    symbol: SymbolHandle::invalid(),
+                    name: format!("__carrier_width_{index}"),
+                    value_type: ValueType::plain(width_scalar),
+                });
+            }
+        }
         if formals.len() + binders.len() != signature.parameters.len() {
             return Err(refuse_at(
                 id,
@@ -5687,12 +5877,24 @@ pub(crate) struct MachineContext {
     pub(super) scope: Vec<(SymbolHandle, ValueType)>,
     pub(super) source_scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
     pub(super) const_scope: Vec<super::ConstBinding>,
+    pub(super) rigid_carriers: Vec<(
+        terminal_check_tables::values::RigidType,
+        super::carriers::CarrierFacts,
+    )>,
+    pub(super) synthetic_width_binders: usize,
 }
 
 #[derive(Default)]
 pub(super) struct ReservedMachineRow {
     complete: bool,
     context: MachineContext,
+}
+
+/// One type parameter's binding in a `Reading::Alternative` check form.
+#[derive(Clone, Copy)]
+enum AlternativeValue {
+    Value(ValueType),
+    CarrierFamily(super::carriers::CarrierFamily),
 }
 
 /// How a machine's declaration is read.
@@ -5710,10 +5912,10 @@ enum Reading {
     /// A generic machine at the type arguments of one call in a generic
     /// check form's entry, in declaration order.
     Applied(Vec<ValueType>),
-    /// The entry of one alternative's check of a finite type family: the
-    /// generic machine with its body, each type parameter fixed to that
-    /// alternative's type (`elaborate_alternatives`).
-    Alternative(Vec<ValueType>),
+    /// The entry of one alternative's check of a finite or carrier-family type
+    /// partition: the generic machine with its body, each type parameter fixed
+    /// to that alternative's type or carrier family (`elaborate_alternatives`).
+    Alternative(Vec<AlternativeValue>),
 }
 
 /// Build the opaque per-invocation callback result-relation statement

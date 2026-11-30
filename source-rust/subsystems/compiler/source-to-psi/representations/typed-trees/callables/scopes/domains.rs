@@ -23,9 +23,9 @@ impl CallableApplication {
             return Ok(domain.semantic_id);
         }
         // A fixed carrier's entire telescope is already explicit in
-        // this packet. Only a carrier-generic family needs the retained
+        // this packet. Only a carrier-parameterized family needs the retained
         // implicit carrier coordinate from its source application.
-        if !domain::has_generic_carrier(program, domain) {
+        if !domain::has_carrier_parameter(program, domain) {
             return program
                 .retain_domain_arguments(declaration, arguments)
                 .map_err(|_| "copied domain indices have no canonical instance identity");
@@ -95,11 +95,10 @@ impl TypedTrees {
             ));
         }
         let mut complete = Vec::with_capacity(self.domain_type_parameters(definition).len());
-        if domain::has_generic_carrier(self, definition) {
-            complete.push(
-                self.type_reference_table
-                    .unconstrained_type_reference(carrier),
-            );
+        let definition_clone = definition.clone();
+        if let Some(implicit) = domain::extract_carrier_argument(self, &definition_clone, carrier)?
+        {
+            complete.push(implicit);
         }
         complete.extend_from_slice(arguments);
         self.retain_domain_arguments(declaration, &complete)

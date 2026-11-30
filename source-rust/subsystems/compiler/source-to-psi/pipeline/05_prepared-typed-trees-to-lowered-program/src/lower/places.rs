@@ -3550,6 +3550,7 @@ impl<'a> Lowering<'a> {
                 operand,
                 clauses,
                 stated,
+                ..
             } => self.requalify(operand, expression, clauses, Some(stated)),
             ExpressionKind::RequireValueIndices { operand, indices } => {
                 self.require_value_indices(operand, indices, expression)

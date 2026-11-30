@@ -118,13 +118,54 @@ pub(super) enum Written {
     Symbol(SymbolHandle),
 }
 
+/// One of the five disjoint carrier families that partition all Omega types
+/// for integer-carrier classification without enumerating widths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CarrierFamily {
+    Fixed(IntegerSign),
+    Unbounded(IntegerSign),
+    Other,
+}
+
+impl CarrierFamily {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Fixed(IntegerSign::Signed),
+        Self::Fixed(IntegerSign::Unsigned),
+        Self::Unbounded(IntegerSign::Signed),
+        Self::Unbounded(IntegerSign::Unsigned),
+        Self::Other,
+    ];
+
+    pub(crate) const fn facts(self) -> CarrierFacts {
+        match self {
+            Self::Fixed(sign) => CarrierFacts {
+                integer: Some(true),
+                signed: Some(matches!(sign, IntegerSign::Signed)),
+                fixed_width: Some(true),
+            },
+            Self::Unbounded(sign) => CarrierFacts {
+                integer: Some(true),
+                signed: Some(matches!(sign, IntegerSign::Signed)),
+                fixed_width: Some(false),
+            },
+            Self::Other => CarrierFacts::NOT_INTEGER,
+        }
+    }
+
+    pub(crate) const fn is_integer(self) -> bool {
+        !matches!(self, Self::Other)
+    }
+}
+
 /// What a type parameter stands for while a static type proposition is
-/// evaluated: a value type of the machine being read (`Program::scope`), or
-/// a type written at a call whose callee's contract is being evaluated.
+/// evaluated: a value type of the machine being read (`Program::scope`),
+/// a type written at a call whose callee's contract is being evaluated,
+/// or a closed carrier family being tested for admission.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Bound {
     Value(ValueType),
     Written(Written),
+    Facts(CarrierFacts),
 }
 
 /// The type parameters a static type proposition is evaluated under: the
@@ -209,6 +250,7 @@ impl Program<'_> {
     ) -> Option<CarrierFacts> {
         let symbol = match self.resolve_written(scope, written) {
             Bound::Value(value_type) => return Some(self.value_carrier(value_type)),
+            Bound::Facts(facts) => return Some(facts),
             Bound::Written(Written::Symbol(symbol)) => symbol,
             Bound::Written(Written::Reference(handle)) => {
                 let types = &self.typed.type_reference_table;
@@ -544,6 +586,222 @@ impl Program<'_> {
             }
         }
         Some((bindings, stated?))
+    }
+
+    /// Which of the five disjoint carrier families `clauses` admit for `parameter`.
+    /// Each clause's top-level `&&` conjuncts are evaluated independently so a
+    /// carrier requirement in any position excludes ineligible families.
+    pub(crate) fn admitted_carrier_families(
+        &self,
+        parameter: SymbolHandle,
+        clauses: &[ExpressionHandle],
+    ) -> Vec<CarrierFamily> {
+        use super::types::{Reading, TypeTruth};
+        use crate::source_state::expression::BinaryOperator;
+
+        let table = &self.typed.expression_table;
+        let mut conjuncts = Vec::new();
+        for &clause in clauses {
+            let mut pending = vec![clause];
+            while let Some(current) = pending.pop() {
+                if !current.is_valid() {
+                    continue;
+                }
+                if let ExpressionNode::Binary(binary) = table.expression(current)
+                    && binary.operator == BinaryOperator::And
+                {
+                    pending.push(binary.right);
+                    pending.push(binary.left);
+                } else {
+                    conjuncts.push(current);
+                }
+            }
+        }
+        CarrierFamily::ALL
+            .into_iter()
+            .filter(|family| {
+                let binding = [(parameter, Bound::Facts(family.facts()))];
+                let scope = Scope::Callee(&binding);
+                !conjuncts.iter().any(|conjunct| {
+                    self.type_truth(scope, *conjunct, Reading::Clause)
+                        == Some(TypeTruth::Known(false))
+                })
+            })
+            .collect()
+    }
+
+    /// Whether any expression in `roots` reads an integer carrier facet of
+    /// `parameter`, directly (`carrier::<T>().field`) or through a checked
+    /// classifier's contract (`is_integer::<T>()`, etc.).
+    pub(crate) fn expressions_read_carrier(
+        &self,
+        parameter: SymbolHandle,
+        roots: &[ExpressionHandle],
+    ) -> bool {
+        let table = &self.typed.expression_table;
+        let mut pending = roots.to_vec();
+        while let Some(expression) = pending.pop() {
+            if !expression.is_valid() {
+                continue;
+            }
+            if let Some((argument, _)) = self.carrier_read(expression)
+                && self.written_names_parameter(Scope::Own, argument, parameter)
+            {
+                return true;
+            }
+            match table.expression(expression) {
+                ExpressionNode::Call(call) => {
+                    if let Some((bindings, stated)) = self.contract_value(Scope::Own, call)
+                        && self.contract_reads_carrier(&bindings, stated, parameter)
+                    {
+                        return true;
+                    }
+                    if call.receiver.is_valid() {
+                        pending.push(call.receiver);
+                    }
+                    pending.extend_from_slice(table.expression_handles(call.arguments));
+                }
+                ExpressionNode::Binary(binary) => {
+                    pending.push(binary.left);
+                    pending.push(binary.right);
+                }
+                ExpressionNode::Unary(unary) => pending.push(unary.operand),
+                ExpressionNode::Member(member) => pending.push(member.receiver),
+                ExpressionNode::Block(block) => {
+                    for statement in self.typed.statement_table.statements(block.statements) {
+                        self.collect_statement_expressions(statement, &mut pending);
+                    }
+                    if block.tail.is_valid() {
+                        pending.push(block.tail);
+                    }
+                }
+                ExpressionNode::Match(matched) => {
+                    for &capture in table.match_captures(*matched) {
+                        if table.contains_value_capture(capture) {
+                            let subject = table.value_capture(capture);
+                            if subject.subject.is_valid() {
+                                pending.push(subject.subject);
+                            }
+                        }
+                    }
+                    for arm in table.match_arms(matched.arms) {
+                        if arm.guard.is_valid() {
+                            pending.push(arm.guard);
+                        }
+                        if arm.value.is_valid() {
+                            pending.push(arm.value);
+                        }
+                    }
+                }
+                ExpressionNode::Cast(cast) => pending.push(cast.value),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    pub(crate) fn collect_statement_expressions(
+        &self,
+        statement: &crate::source_state::statement::StatementNode,
+        pending: &mut Vec<ExpressionHandle>,
+    ) {
+        use crate::source_state::statement::{StatementNode, TransitionGuardNode};
+        match statement {
+            StatementNode::LocalData(local) => {
+                if local.initial_value.is_valid() {
+                    pending.push(local.initial_value);
+                }
+            }
+            StatementNode::Assignment(assign) => {
+                if assign.target.is_valid() {
+                    pending.push(assign.target);
+                }
+                if assign.value.is_valid() {
+                    pending.push(assign.value);
+                }
+            }
+            StatementNode::Expression(expr)
+            | StatementNode::Evaluate {
+                expression: expr, ..
+            } => {
+                if expr.is_valid() {
+                    pending.push(*expr);
+                }
+            }
+            StatementNode::Call(call) => {
+                pending.extend_from_slice(
+                    self.typed
+                        .expression_table
+                        .expression_handles(call.arguments),
+                );
+            }
+            StatementNode::Transition(transition) => {
+                if let TransitionGuardNode::When(guard) = transition.guard
+                    && guard.is_valid()
+                {
+                    pending.push(guard);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn contract_reads_carrier(
+        &self,
+        bindings: &[(SymbolHandle, Bound)],
+        expression: ExpressionHandle,
+        parameter: SymbolHandle,
+    ) -> bool {
+        let table = &self.typed.expression_table;
+        let scope = Scope::Callee(bindings);
+        let mut pending = vec![expression];
+        while let Some(current) = pending.pop() {
+            if !current.is_valid() {
+                continue;
+            }
+            if let Some((argument, _)) = self.carrier_read(current)
+                && self.written_names_parameter(scope, argument, parameter)
+            {
+                return true;
+            }
+            match table.expression(current) {
+                ExpressionNode::Binary(binary) => {
+                    pending.push(binary.left);
+                    pending.push(binary.right);
+                }
+                ExpressionNode::Unary(unary) => pending.push(unary.operand),
+                ExpressionNode::Call(call) => {
+                    if let Some((inner_bindings, inner_stated)) = self.contract_value(scope, call)
+                        && self.contract_reads_carrier(&inner_bindings, inner_stated, parameter)
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn written_names_parameter(
+        &self,
+        scope: Scope<'_>,
+        written: Written,
+        parameter: SymbolHandle,
+    ) -> bool {
+        match self.resolve_written(scope, written) {
+            Bound::Written(Written::Symbol(symbol)) => symbol == parameter,
+            Bound::Written(Written::Reference(handle)) => {
+                let types = &self.typed.type_reference_table;
+                handle.is_valid()
+                    && types.contains_type_reference(handle)
+                    && matches!(
+                        types.type_reference(types.unconstrained_type_reference(handle)),
+                        TypeReferenceNode::Named { symbol, .. } if *symbol == parameter
+                    )
+            }
+            _ => false,
+        }
     }
 }
 

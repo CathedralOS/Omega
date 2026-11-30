@@ -12,6 +12,7 @@ mod generic_parameter_ownership;
 mod generic_record_fields;
 mod indexed_casts;
 mod inherited_static_siblings;
+mod integer_carrier_families;
 mod mixed_static_arguments;
 mod nested_data_arguments;
 mod ranked_nested_slice;

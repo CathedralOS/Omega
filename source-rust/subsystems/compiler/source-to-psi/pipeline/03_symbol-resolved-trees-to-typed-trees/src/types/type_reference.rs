@@ -484,6 +484,20 @@ pub(crate) mod domain_constraints {
         {
             return false;
         }
+        if matches!(
+            crate::source_state::domain::carrier_binding(program, family),
+            Some(crate::source_state::domain::DomainCarrierBinding::IntegerWidth(_))
+        ) {
+            return program
+                .exact_owner_type_identity(ExactOwnerTypeIdentityRequest {
+                    type_reference: carrier,
+                    substitutions: &[],
+                    lifetime_scope: None,
+                    binders: &[],
+                    exact_toolchain_sources: &[],
+                })
+                .is_some();
+        }
         let substitutions = parameters
             .iter()
             .zip(arguments)
@@ -1003,11 +1017,18 @@ pub(crate) mod const_arguments {
                 })
                 .collect::<Vec<_>>();
             for (site, carrier, constraints) in constrained_sites {
-                for constraint in program.type_reference_table.constraints(constraints) {
-                    let crate::source_state::types::TypeConstraintNode::Domain(domain) = constraint
-                    else {
-                        continue;
-                    };
+                let domain_constraints: Vec<_> = program
+                    .type_reference_table
+                    .constraints(constraints)
+                    .iter()
+                    .filter_map(|constraint| match constraint {
+                        crate::source_state::types::TypeConstraintNode::Domain(domain) => {
+                            Some(domain.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for domain in domain_constraints {
                     if !domain.arguments.iter().any(|argument| {
                         match program.type_reference_table.type_reference(*argument) {
                             TypeReferenceNode::ConstExpression(_) => true,
@@ -1035,8 +1056,12 @@ pub(crate) mod const_arguments {
                         );
                     if let [selected] = candidates.as_slice() {
                         let mut arguments = Vec::new();
-                        if crate::source_state::domain::has_generic_carrier(program, selected) {
-                            arguments.push(carrier);
+                        if let Some(implicit) =
+                            crate::source_state::domain::extract_carrier_argument(
+                                program, selected, carrier,
+                            )?
+                        {
+                            arguments.push(implicit);
                         }
                         arguments.extend_from_slice(&domain.arguments);
                         applications.push((
@@ -1198,14 +1223,13 @@ pub(crate) mod const_arguments {
             if indices.iter().any(|index| needs_admission(program, *index)) {
                 let domain = program
                     .domain_definition(declaration)
-                    .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?;
+                    .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?
+                    .clone();
                 let mut complete = Vec::new();
-                if crate::source_state::domain::has_generic_carrier(program, domain) {
-                    complete.push(
-                        program
-                            .type_reference_table
-                            .unconstrained_type_reference(carrier),
-                    );
+                if let Some(implicit) = crate::source_state::domain::extract_carrier_argument(
+                    program, &domain, carrier,
+                )? {
+                    complete.push(implicit);
                 }
                 complete.extend_from_slice(&indices);
                 let values = replacements_in_cohort(
@@ -1402,18 +1426,19 @@ pub(crate) mod const_arguments {
             }
             let domain = program
                 .domain_definition(declaration)
-                .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?;
-            let implicit = crate::source_state::domain::has_generic_carrier(program, domain);
-            let parameters = program.domain_type_parameters(domain).to_vec();
+                .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?
+                .clone();
+            let implicit =
+                crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?;
+            let parameters = program.domain_type_parameters(&domain).to_vec();
             let arguments: Vec<_> = implicit
-                .then_some(carrier)
                 .into_iter()
                 .chain(indices.iter().copied())
                 .collect();
             if parameters.len() != arguments.len() {
                 return Ok(indices);
             }
-            let first = usize::from(implicit);
+            let first = usize::from(implicit.is_some());
             for (position, &index) in arguments[first..].iter().enumerate() {
                 if let ConstArgument::Canonical(spelling) = const_argument(
                     program,
@@ -2976,9 +3001,7 @@ pub(crate) mod direct {
             }
             // Naming a hidden slot does not turn a bare package into a public
             // application, including when its ordinary lifetimes were elided.
-            resolved::types::TypeReference::Generic(generic)
-                if generic.opens_bare_package() =>
-            {
+            resolved::types::TypeReference::Generic(generic) if generic.opens_bare_package() => {
                 super::lower_named_type_reference(
                     source_trees,
                     typed_trees,

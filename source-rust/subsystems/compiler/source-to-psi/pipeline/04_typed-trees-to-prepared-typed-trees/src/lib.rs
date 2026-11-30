@@ -80,6 +80,8 @@ pub fn prepare_typed_trees(
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let first_domain_type = program.type_reference_table.type_reference_count();
     let domain_schemas = passes::domain_applications::prepare(&mut program);
+    constant_arguments::settle_integer_families(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // Applying a domain substitutes its carrier and the types used by its predicates.
     // Retain the data members at those new occurrences while the typed trees are mutable.
     typed_trees::data_applications::prepare_from(&mut program, first_domain_type)

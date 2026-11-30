@@ -65,7 +65,8 @@ fn non_callable_source(
         && typed.machine_by_symbol(symbol).is_none()
         && (typed.trait_machine_signature(symbol).is_some()
             || typed.closed_requirement_application(symbol).is_some()
-            || typed.retained_static_machine_contract(symbol).is_some())
+            || typed.retained_static_machine_contract(symbol).is_some()
+            || typed.domain_definition(symbol).is_some())
         && elaboration
             .undeclared
             .iter()

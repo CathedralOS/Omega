@@ -3,7 +3,7 @@
 use super::domain_constraints::select_domain_candidates_where;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_state::domain::{
-    DomainDefinition, domain_accepts_underlying_carrier, has_generic_carrier, index_parameters,
+    DomainDefinition, domain_accepts_underlying_carrier, index_parameters,
     indexed_domain_instance_name_with_substitutions, refinement_parent,
 };
 use crate::source_state::type_identity::IndexIdentityArgument;
@@ -191,8 +191,15 @@ impl CarrierQualifications {
                         .type_reference_table
                         .type_reference_handles(parent.domain_arguments)
                         .to_vec();
-                    if has_generic_carrier(program, declaration) {
-                        indices.insert(0, carrier);
+                    let declaration_clone = declaration.clone();
+                    if let Ok(Some(implicit)) =
+                        crate::source_state::domain::extract_carrier_argument(
+                            program,
+                            &declaration_clone,
+                            carrier,
+                        )
+                    {
+                        indices.insert(0, implicit);
                     }
                     if !substitute_indices(program, symbol, &indices, &mut arguments) {
                         break;

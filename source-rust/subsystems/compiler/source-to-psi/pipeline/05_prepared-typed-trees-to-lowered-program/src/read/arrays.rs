@@ -355,6 +355,7 @@ impl Program<'_> {
                 ExpressionKind::Establish {
                     operand: Box::new(expression),
                     clauses,
+                    const_values: Vec::new(),
                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
                         stated,
                     ),

@@ -276,7 +276,7 @@ pub(crate) mod expression {
                 })?;
                 let carrier = carrier
                     .or_else(|| {
-                        (!typed::domain::has_generic_carrier(target, family))
+                        (!typed::domain::has_carrier_parameter(target, family))
                             .then_some(family.target_type)
                     })
                     .ok_or_else(|| {

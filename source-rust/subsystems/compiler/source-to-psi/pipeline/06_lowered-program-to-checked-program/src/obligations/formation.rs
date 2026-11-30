@@ -981,6 +981,34 @@ impl Scope<'_, '_> {
         }
         Ok(())
     }
+
+    fn remap_integer_type(
+        &mut self,
+        integer: semantic_vocabulary::IntegerType,
+    ) -> Result<semantic_vocabulary::IntegerType, BindingError> {
+        let Some(semantic_vocabulary::IntegerWidth::Parameter(mut parameter)) = integer.width()
+        else {
+            return Ok(integer);
+        };
+        let width_ty = ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder());
+        let ScalarTerm::Value { id, .. } = self.value(parameter.value, width_ty)? else {
+            return Err("contract width parameter is not a scalar input".into());
+        };
+        parameter.value = id;
+        Ok(semantic_vocabulary::IntegerType::parameterized(
+            integer.sign(),
+            parameter,
+        ))
+    }
+
+    fn remap_scalar_type(&mut self, ty: ScalarType) -> Result<ScalarType, BindingError> {
+        match ty {
+            ScalarType::Integer(integer) => {
+                Ok(ScalarType::Integer(self.remap_integer_type(integer)?))
+            }
+            other => Ok(other),
+        }
+    }
 }
 
 fn conjuncts<'a>(clause: &'a Proposition, out: &mut Vec<&'a Proposition>) {
@@ -1018,6 +1046,7 @@ impl ClauseBindings for Scope<'_, '_> {
         if candidates.next().is_some() || value.scalar_type != ty {
             return Err("contract value has ambiguous or inconsistent declaration".into());
         }
+        let ty = self.remap_scalar_type(ty)?;
         self.observe(Observation::Input(id), ty)
     }
 
@@ -1281,7 +1310,16 @@ impl ClauseBindings for Scope<'_, '_> {
         Err("partial contract under a case requires its exact case observation".into())
     }
 
-    fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
+    fn computed(&mut self, mut term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
+        if let ScalarTerm::IntegerExactCast {
+            source_type,
+            target_type,
+            ..
+        } = &mut term
+        {
+            *source_type = self.remap_integer_type(*source_type)?;
+            *target_type = self.remap_integer_type(*target_type)?;
+        }
         // The result's carrier range is unavailable while proving formation.
         // Only the already formed operands can justify the new computation.
         term.visit_terms(|subject: &ScalarTerm| {
