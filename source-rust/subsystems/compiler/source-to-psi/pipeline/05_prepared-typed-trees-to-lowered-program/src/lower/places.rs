@@ -61,7 +61,6 @@ this machine is lowered, and it ends with the machine. It is not part of
   version. Later writes do not change a captured snapshot.
 */
 
-#[path = "places_contents.rs"]
 pub(crate) mod contents;
 
 use crate::body::Qualification;
