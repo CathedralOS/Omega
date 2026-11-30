@@ -3,9 +3,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // A counter saturating at a bound. Showcases `[copy]` type
 // properties and saturating arithmetic over a dispatched self-write path
-// driven by scalar arguments. (Historical: case-payload commands threaded into
-// a self-writing sub-machine used to miscompile; FIXED 2026-06.
-// vending_machine is the case-payload showcase.)
+// driven by scalar arguments.
 // Expected exit: 70.
 
 
@@ -57,7 +55,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // add saturates at the bound; the self-write happens in a dispatched substate
-// reached via a scalar-argument call (probe-confirmed sound).
+// reached via a scalar-argument call.
 machine add(main: @mutable Main, amount: i32 in Saturating) {
     let next: i32 in Saturating = main.counter.value + amount;
     transition next > main.counter.bound {

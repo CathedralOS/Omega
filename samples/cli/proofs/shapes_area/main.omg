@@ -1,19 +1,14 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
-// Shape area computation. Combines case-payload dispatch, value-position
-// machine calls, scalar arithmetic, and multi-arm comparison.
+// Shape area computation. Combines value-position machine calls,
+// scalar arithmetic, and multi-arm comparison.
 //
 // Shapes and their integer areas:
 //   circle_area(3)   = 3*3*3 = 27
 //   rect_area(5, 8)  = 5*8   = 40
 //   tri_area(6, 1)   = 6*1/2 =  3
 //   Total: 27+40+3   = 70
-//
-// Historical workaround note: a native miscompile used to trigger when a
-// value-position call with an internal `let` was followed by a call with MORE
-// args. Probe-verified FIXED (native==interp) on 2026-07-01; the caller-side
-// multiplications below are retained but no longer load-bearing.
 //
 // Expected exit: 70.
 
@@ -25,15 +20,14 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("shapes_area: circle + rectangle + triangle areas via value-returning machines");
-    // Circle radius 3: r*r = 9, passed as scalar; callee returns 9*3 = 27.
-    let rr: i32 in Saturating = (3 * 3) as +Saturating;
-    let a1: i32 in Saturating = triple(rr);
+    // Circle radius 3: r*r*3 = 27.
+    let a1: i32 in Saturating = circle_area(3 as +Saturating);
 
-    // Rectangle 5x8: callee returns 5*8 = 40.
-    let a2: i32 in Saturating = product(5 as +Saturating, 8 as +Saturating);
+    // Rectangle 5x8: 5*8 = 40.
+    let a2: i32 in Saturating = rect_area(5 as +Saturating, 8 as +Saturating);
 
-    // Triangle base=6, height=1: callee returns 6*1/2 = 3.
-    let a3: i32 in Saturating = halve(6 as +Saturating, 1 as +Saturating);
+    // Triangle base=6, height=1: 6*1/2 = 3.
+    let a3: i32 in Saturating = tri_area(6 as +Saturating, 1 as +Saturating);
 
     main.total = a1 + a2 + a3;
 
@@ -57,22 +51,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 
-// Multiply by 3.
-machine triple(n: i32 in Saturating) -> i32 in Saturating {
+// Approximate circle area: r * r * 3.
+machine circle_area(r: i32 in Saturating) -> i32 in Saturating {
+    let rr: i32 in Saturating = r * r;
     transition {
-        _ -> (n * 3)
+        _ -> (rr * 3)
     }
 }
 
-// Multiply two integers.
-machine product(w: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
+// Rectangle area: w * h.
+machine rect_area(w: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
     transition {
         _ -> (w * h)
     }
 }
 
-// Divide two integers (integer division).
-machine halve(b: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
+// Triangle area: integer b * h / 2.
+machine tri_area(b: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
     transition {
         _ -> (b * h / 2)
     }

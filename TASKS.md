@@ -156,9 +156,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
-- **STALE-SAMPLE-WORKAROUNDS.** Simplify the indexed deposit in [bank ledger](samples/cli/systems/bank_ledger), the transfer tripwires in [account ledger](samples/cli/systems/account_ledger), the caller-side products in [shapes area](samples/cli/proofs/shapes_area) and the stale case-payload notes in [bounded counter](samples/cli/proofs/bounded_counter). Prove each original sample oracle with `mbx xtask sample-gate --filter <sample>`.
-  Acceptance: none of the four files describes a fixed bug or keeps code that works around one.
-
 - **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.
   - Build entries now return their selection through [BuildPlan.product](wiki/spec/build/declarations.md#project-role). The [returned dependency regression](source-rust/application/tests/staged_build_interpreter_providers.rs) reads its captured package through the installed `Filesystem::read_all`, including when the caller supplies different bytes at the same path. Follow the [public naming direction](wiki/drafts/designs/build_library_and_service_inputs.md#public-build-vocabulary).
   - Implement [initial Build directory mappings](wiki/spec/build/command_line.md#initial-build-directory-mappings) on both build and run. Check the default view, mixed access modes, Build/Product isolation, unchanged local imports and driver publication without a writable Build grant.
