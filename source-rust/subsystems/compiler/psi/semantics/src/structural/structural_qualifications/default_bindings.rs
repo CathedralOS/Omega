@@ -1,0 +1,542 @@
+use super::*;
+
+impl DefaultRequirement {
+    /// Resolve the declaration supplying this restoration goal. Only the
+    /// type and domain catalogs enter this lookup after the goal is formed.
+    pub fn clause(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        domains: &[StructuralDomainDeclaration],
+    ) -> Result<Proposition, &'static str> {
+        match self.origin {
+            DefaultClause::Type(position) => {
+                let owner = types
+                    .binary_search_by_key(&self.carrier, |row| row.id)
+                    .map_err(|_| "a default requirement names an absent carrier")?;
+                types[owner]
+                    .requires
+                    .get(position)
+                    .cloned()
+                    .ok_or("a default type clause is absent")
+            }
+            DefaultClause::Domain(id) => {
+                let row = domains
+                    .binary_search_by_key(&id, |row| row.id)
+                    .ok()
+                    .map(|position| &domains[position])
+                    .filter(|row| row.carrier == self.carrier)
+                    .ok_or("a default domain clause is absent")?;
+                default_domain_clause(types, row)
+            }
+        }
+    }
+}
+
+pub(crate) fn default_domain_clause(
+    types: &[StructuralTypeDeclaration],
+    domain: &StructuralDomainDeclaration,
+) -> Result<Proposition, &'static str> {
+    let self_place = PlaceId::new(1).expect("self has a nonzero coordinate");
+    let mut clauses = Vec::new();
+    if let Some(predicate) = &domain.predicate {
+        let mut bindings = DefaultBindings(Rerooted {
+            subject: predicate.subject,
+            root: self_place,
+            referent: false,
+        });
+        clauses.push(crate::substitution::clauses::substitute_clause(
+            &predicate.proposition,
+            &mut bindings,
+        )?);
+    }
+    if let Some(predicate) = domain.byte_predicate {
+        if !crate::byte_predicate_carrier(types.iter(), domain.carrier) {
+            return Err("a named byte default has a nonbyte carrier");
+        }
+        clauses.push(Proposition::Equal(
+            ScalarTerm::byte_sequence_predicate(predicate, self_place, Vec::new()),
+            ScalarTerm::Boolean(true),
+        ));
+    }
+    match clauses.len() {
+        0 => Err("a named default has no predicate clause"),
+        1 => Ok(clauses.pop().expect("one predicate")),
+        _ => Ok(Proposition::Conjunction(clauses)),
+    }
+}
+
+// Validate zero's old storage vocabulary independently of demand pruning:
+// an unsupported zero cannot become supported because it owes no clauses.
+pub(super) fn zero_defaults_supported(
+    types: &[StructuralTypeDeclaration],
+    carrier: StructuralTypeId,
+    active: &mut Vec<StructuralTypeId>,
+) -> bool {
+    if active.contains(&carrier) {
+        return false;
+    }
+    let Ok(position) = types.binary_search_by_key(&carrier, |row| row.id) else {
+        return false;
+    };
+    active.push(carrier);
+    let fields = match &types[position].shape {
+        StructuralTypeShape::PrimitiveScalar(_) => {
+            active.pop();
+            return true;
+        }
+        StructuralTypeShape::AtomicCell(cell) if cell.bounds().is_none() => {
+            active.pop();
+            return true;
+        }
+        shape
+            if shape.is_shared_readable_byte_view()
+                || matches!(
+                    shape,
+                    StructuralTypeShape::ElementView {
+                        access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        ..
+                    }
+                ) =>
+        {
+            active.pop();
+            return true;
+        }
+        StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        } => {
+            let supported = *length == 0 || zero_defaults_supported(types, *element, active);
+            active.pop();
+            return supported;
+        }
+        StructuralTypeShape::FixedArray {
+            element,
+            length:
+                terminal_psi::ArrayExtent::Parameter { .. } | terminal_psi::ArrayExtent::Application(_),
+        } => {
+            let supported = types
+                .binary_search_by_key(element, |row| row.id)
+                .ok()
+                .map(|position| &types[position])
+                .is_some_and(|element| {
+                    element.requires.is_empty()
+                        && element.scalar_restriction.is_none()
+                        && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(_))
+                });
+            active.pop();
+            return supported;
+        }
+        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+        StructuralTypeShape::Sum { cases } => {
+            let Some(first) = cases.first() else {
+                active.pop();
+                return false;
+            };
+            &first.fields
+        }
+        _ => {
+            active.pop();
+            return false;
+        }
+    };
+    let supported = fields.iter().all(|field| match &field.field_type {
+        terminal_psi::StructuralFieldType::Scalar(_)
+        | terminal_psi::StructuralFieldType::Atomic(_) => true,
+        terminal_psi::StructuralFieldType::Structural(nested) => {
+            zero_defaults_supported(types, *nested, active)
+        }
+        field => {
+            let predicates_hold = match field {
+                terminal_psi::StructuralFieldType::ByteSequence(_) => true,
+                terminal_psi::StructuralFieldType::PredicateByteSequence { predicates, .. } => {
+                    predicates.holds_for(&[])
+                }
+                _ => false,
+            };
+            predicates_hold
+                && matches!(
+                    field.byte_sequence_carrier(),
+                    Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    })
+                )
+        }
+    });
+    active.pop();
+    supported
+}
+
+pub(super) fn type_has_defaults(
+    types: &[StructuralTypeDeclaration],
+    position: usize,
+    computed: &mut [Option<bool>],
+    active: &mut [bool],
+) -> Result<bool, &'static str> {
+    if let Some(value) = computed[position] {
+        return Ok(value);
+    }
+    if std::mem::replace(&mut active[position], true) {
+        return Err("recursive inline storage has no finite default inventory");
+    }
+    let row = &types[position];
+    let mut found = !row.requires.is_empty();
+    let mut children = Vec::new();
+    if let StructuralTypeShape::FixedArray { element, .. } = row.shape {
+        children.push(element);
+    }
+    for (_, field) in row.shape.fields_with_case() {
+        if let terminal_psi::StructuralFieldType::Structural(nested) = field.field_type {
+            children.push(nested);
+        }
+    }
+    for child in children {
+        let child = types
+            .binary_search_by_key(&child, |row| row.id)
+            .map_err(|_| "an inline default inventory names an absent carrier")?;
+        found |= type_has_defaults(types, child, computed, active)?;
+    }
+    active[position] = false;
+    computed[position] = Some(found);
+    Ok(found)
+}
+
+pub(super) struct DefaultBindings(pub(super) Rerooted);
+
+impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
+    type Error = &'static str;
+    fn value(&mut self, id: ValueId, ty: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        self.0.value(id, ty)
+    }
+    fn field(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if version != ContentPlaceVersion::Current {
+            return Err("a default predicate observes invocation-entry contents");
+        }
+        self.0.field(version, root, path, ty)
+    }
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        ty: IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        self.0.extent(root, path, ty)
+    }
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        self.0.byte_predicate(predicate, root, path)
+    }
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        self.0.structural_read(root, path, ty)
+    }
+    fn case(
+        &mut self,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: StructuralCaseId,
+    ) -> Result<crate::substitution::clauses::CaseAnswer, Self::Error> {
+        Err("a default case predicate requires symbolic rebasing")
+    }
+    fn case_predicate(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<Proposition, Self::Error> {
+        Ok(Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(
+                self.0.root,
+                self.0.path(root, path)?,
+            ),
+            case,
+        })
+    }
+}
+
+pub(super) fn domain(
+    module: &TerminalModule,
+    id: StructuralDomainId,
+) -> Option<&StructuralDomainDeclaration> {
+    module
+        .types
+        .structural_domains
+        .binary_search_by_key(&id, |domain| domain.id)
+        .ok()
+        .map(|index| &module.types.structural_domains[index])
+}
+
+/// The path segment that names `field` beneath a value of `structural_type`,
+/// and beneath `case` for a payload field.
+pub(super) fn field_segments(
+    module: &TerminalModule,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    case: Option<semantic_vocabulary::StructuralCaseId>,
+    field: StructuralFieldId,
+) -> Option<Vec<StructuralPathSegment>> {
+    let declaration = module.structural_type(structural_type)?;
+    let (fields, prefix) = match (&declaration.shape, case) {
+        (StructuralTypeShape::Record { fields, .. }, None)
+        | (StructuralTypeShape::Mixed { fields, .. }, None) => (fields.as_slice(), Vec::new()),
+        (
+            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. },
+            Some(id),
+        ) => {
+            let case = cases.iter().find(|case| case.id == id)?;
+            (
+                case.fields.as_slice(),
+                vec![StructuralPathSegment::Case(id)],
+            )
+        }
+        _ => return None,
+    };
+    let declared = fields.iter().find(|candidate| candidate.id == field)?;
+    let mut path = prefix;
+    path.push(StructuralPathSegment::Field(declared.identity));
+    Some(path)
+}
+
+/// A byte or content domain, which its own judgment governs (`bytes`,
+/// `content_transformations`).
+pub(super) fn judged_elsewhere(module: &TerminalModule, id: StructuralDomainId) -> bool {
+    domain(module, id).is_some_and(|domain| {
+        domain.byte_predicate.is_some() || domain.content_projection.is_some()
+    })
+}
+
+/// A domain a field of zero-provisioned storage may hold: no issuer
+/// restriction and no prerequisite. Its predicates, if any, are clauses of the
+/// owning type, which the proof kernel owes at the provisioning operation
+/// exactly as for a scalar field.
+pub(super) fn zero_admits(module: &TerminalModule, row: &StructuralPathQualification) -> bool {
+    domain(module, row.domain).is_some_and(|domain| {
+        domain.byte_predicate.is_none()
+            && domain.content_projection.is_none()
+            && domain.establishment_routes.is_none()
+            && domain.has_no_required_memberships()
+            // An array has no record field to discharge a domain predicate
+            // for each element. The empty theory is explicitly retained as Truth.
+            && (row.path.last() != Some(&StructuralPathSegment::AllElements)
+                || (domain.complete_predicate_theory
+                    && domain.predicate.as_ref().is_some_and(|predicate| {
+                        predicate.proposition == Proposition::Truth
+                    })))
+    })
+}
+
+pub(super) fn require_exact(
+    places: &Declared<'_>,
+    actual: &Memberships,
+    expected: &Memberships,
+    detail: &'static str,
+) -> Judged<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        malformed(places.machine(), detail)
+    }
+}
+
+/// Every domain a declaration names exists and names the carrier at the place
+/// it qualifies.
+pub(super) fn validate_declared(module: &TerminalModule, places: &Declared<'_>) -> Judged<()> {
+    for (_, root, memberships) in &places.declared {
+        let root = *root;
+        let rows = memberships.whole.iter().map(|id| (&[][..], *id)).chain(
+            memberships
+                .projected
+                .iter()
+                .map(|row| (row.path.as_slice(), row.domain)),
+        );
+        for (path, id) in rows {
+            let Some(declared) = domain(module, id) else {
+                return malformed(
+                    places.machine(),
+                    "a structural place names an absent domain",
+                );
+            };
+            // Byte and content judgments check their predicates separately.
+            // Every qualification must still name a valid storage path.
+            let Some(carrier) =
+                crate::qualification_path_carrier(module.types.structural_types.iter(), root, path)
+            else {
+                return malformed(
+                    places.machine(),
+                    "a structural place's domain names an absent path",
+                );
+            };
+            if judged_elsewhere(module, id) {
+                continue;
+            }
+            if carrier != declared.carrier {
+                return malformed(
+                    places.machine(),
+                    "a structural place's domain has a different carrier",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The domains a place displays on its value, each with whether its `self`
+/// stands beneath the place's `Referent` step: its whole-value domains, and
+/// a reference's domains on its referent, the memberships beneath that one
+/// step (`wiki/spec/language/domains.md`, "Mutable views": "A cast applies
+/// to a reference by accounting for the domains displayed on its
+/// referent"). Beside them, every other projected membership, which a
+/// change passes unchanged.
+pub(super) fn displayed(
+    memberships: &Memberships,
+) -> (
+    Vec<(StructuralDomainId, bool)>,
+    Vec<&StructuralPathQualification>,
+) {
+    let mut shown: Vec<_> = memberships.whole.iter().map(|id| (*id, false)).collect();
+    let mut beneath = Vec::new();
+    for row in &memberships.projected {
+        if row.path == [StructuralPathSegment::Referent] {
+            shown.push((row.domain, true));
+        } else {
+            beneath.push(row);
+        }
+    }
+    (shown, beneath)
+}
+
+/// A structural domain's predicate, written over its subject's plain
+/// carrier, restated over the place `root` a cast establishes it on, and
+/// beneath that place's `Referent` step when `referent`.
+pub(super) struct Rerooted {
+    pub(super) subject: PlaceId,
+    pub(super) root: PlaceId,
+    pub(super) referent: bool,
+}
+
+impl Rerooted {
+    pub(super) fn path(
+        &self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<Vec<CanonicalStructuralPathSegment>, &'static str> {
+        if root != self.subject {
+            return Err("a domain predicate observes storage outside its subject");
+        }
+        let mut rerooted = Vec::with_capacity(path.len() + 1);
+        if self.referent {
+            rerooted.push(CanonicalStructuralPathSegment::Referent);
+        }
+        rerooted.extend_from_slice(path);
+        Ok(rerooted)
+    }
+}
+
+impl crate::substitution::clauses::ClauseBindings for Rerooted {
+    type Error = &'static str;
+
+    fn value(&mut self, _: ValueId, _: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        Err("a structural domain predicate names a value")
+    }
+
+    fn field(
+        &mut self,
+        version: ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let path = self.path(root, path)?;
+        let root = self.root;
+        Ok(match scalar_type {
+            ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                version,
+                root,
+                path,
+                scalar_type,
+            },
+            ScalarType::Boolean => ScalarTerm::BooleanField {
+                version,
+                root,
+                path,
+            },
+            ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path,
+                format,
+            },
+            ScalarType::Callable(_) => {
+                return Err("a structural domain predicate observes a callable field");
+            }
+        })
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        Ok(ScalarTerm::ViewExtent {
+            path: self.path(root, path)?,
+            root: self.root,
+            scalar_type,
+        })
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        Ok(ScalarTerm::byte_sequence_predicate(
+            predicate,
+            self.root,
+            self.path(root, path)?,
+        ))
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        if root != self.subject {
+            return Err("a domain predicate observes storage outside its subject");
+        }
+        let mut rerooted = Vec::with_capacity(path.len() + 1);
+        if self.referent {
+            rerooted.push(semantic_vocabulary::ScalarReadProjection::Referent);
+        }
+        rerooted.extend(path.iter().cloned());
+        Ok(ScalarTerm::StructuralRead {
+            root: self.root,
+            path: rerooted,
+            scalar_type: ty,
+        })
+    }
+
+    fn case(
+        &mut self,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: StructuralCaseId,
+    ) -> Result<crate::substitution::clauses::CaseAnswer, Self::Error> {
+        Err("a structural cast's predicate tests a case")
+    }
+}

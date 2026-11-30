@@ -1,0 +1,267 @@
+use super::*;
+
+/// The multiplicity supplied by a structural type and its access mode.
+/// A fresh permission-producing operation can require its own affine result.
+pub fn declared_multiplicity(
+    declaration: &StructuralTypeDeclaration,
+    access: StructuralAccess,
+) -> terminal_psi::StructuralMultiplicity {
+    use terminal_psi::StructuralMultiplicity;
+    if access != StructuralAccess::Owned {
+        StructuralMultiplicity::Unrestricted
+    } else {
+        declaration.multiplicity
+    }
+}
+
+/// The custody a block binding may carry from an actual fresh permission.
+/// This classifies the requested binding; every incoming carrier still needs
+/// `validate_carried_permissions` before that custody can justify a discard.
+pub(crate) fn required_parameter_multiplicity(
+    kind: semantic_vocabulary::StructuralPlaceKind,
+    access: StructuralAccess,
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    declaration: &StructuralTypeDeclaration,
+) -> Option<terminal_psi::StructuralMultiplicity> {
+    (matches!(
+        kind,
+        semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+    ) && access == StructuralAccess::Owned
+        && multiplicity == terminal_psi::StructuralMultiplicity::Affine
+        && declaration.is_copyable()
+        && matches!(
+            declaration.shape,
+            StructuralTypeShape::Reference {
+                access: StructuralAccess::SharedBorrow,
+                ..
+            }
+        ))
+    .then_some(terminal_psi::StructuralMultiplicity::Affine)
+}
+
+/// Every incoming edge transfers the exact owned affine carrier that its
+/// destination binding requests. A copyable source or a borrowed argument
+/// cannot manufacture that occurrence ownership.
+pub(crate) fn validate_carried_permissions(
+    machine: &TerminalMachine,
+    carried: &[PlaceId],
+    source_contract: impl Fn(
+        PlaceId,
+    ) -> Option<(
+        StructuralTypeId,
+        terminal_psi::StructuralMultiplicity,
+        StructuralAccess,
+    )>,
+) -> Result<(), &'static str> {
+    if carried.is_empty() {
+        return Ok(());
+    }
+    if carried.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("carried permission bindings are not strictly ordered");
+    }
+    for block in &machine.blocks {
+        let edges = block.terminator.successor_edges();
+        let arguments = block.terminator.successor_block_arguments();
+        if edges.len() != arguments.len() {
+            return Err("a structural successor has no complete argument roster");
+        }
+        for ((_, target), arguments) in edges.into_iter().zip(arguments) {
+            let target = machine
+                .blocks
+                .binary_search_by_key(&target, |block| block.id)
+                .ok()
+                .map(|index| &machine.blocks[index])
+                .ok_or("a structural successor names an absent block")?;
+            if arguments.len() != target.structural_parameters.len() {
+                return Err("a structural successor has no complete argument roster");
+            }
+            for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
+                if carried.binary_search(&parameter.place).is_err() {
+                    continue;
+                }
+                let affine = argument.path.is_empty()
+                    && argument.access == StructuralAccess::Owned
+                    && source_contract(argument.place).is_some_and(
+                        |(structural_type, multiplicity, access)| {
+                            structural_type == parameter.structural_type
+                                && multiplicity == terminal_psi::StructuralMultiplicity::Affine
+                                && access == StructuralAccess::Owned
+                        },
+                    );
+                if !affine {
+                    return Err("an affine permission parameter receives other than its carrier");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn required_result_multiplicity(
+    operation: &terminal_psi::Operation,
+) -> Option<terminal_psi::StructuralMultiplicity> {
+    crate::StructuralEffectSemanticRow::for_tag(crate::OperationSemanticTag::for_operation(
+        &operation.kind,
+    ))
+    .and_then(|row| row.schema().required_result_multiplicity())
+}
+
+pub(super) fn prepare_disposition(
+    types: &[StructuralTypeDeclaration],
+    module: Option<&terminal_psi::TerminalModule>,
+    ty: StructuralTypeId,
+    rows: &mut [Option<bool>],
+    visiting: &mut [bool],
+) -> Result<bool, Error> {
+    let raw = index(ty.get())?;
+    if let Some(answer) = rows.get(raw).copied().flatten() {
+        return Ok(answer);
+    }
+    if *visiting
+        .get(raw)
+        .ok_or(Error::malformed("disposition type is outside the catalog"))?
+    {
+        return Ok(false);
+    }
+    visiting[raw] = true;
+    let declaration = &types[raw];
+    // A consuming pattern may end this wrapper while leaving its children
+    // live. Prepare their dispositions even when this wrapper is linear.
+    for (_, field) in declaration.shape.fields_with_case() {
+        if !field.relevance.is_erased()
+            && let Some(child) = field.field_type.as_structural()
+        {
+            prepare_disposition(types, module, child, rows, visiting)?;
+        }
+    }
+    if let terminal_psi::StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
+        prepare_disposition(types, module, element, rows, visiting)?;
+    }
+    let supported = if declaration.is_copyable() && declaration.nominal_cleanup.is_some() {
+        false
+    } else if let Some(selection) = &declaration.nominal_cleanup {
+        let module = module.ok_or(Error::unsupported(
+            "nominal disposition requires its exact module",
+        ))?;
+        let cleanup = terminal_psi::OwnedCleanupInvocation {
+            subject: StructuralArgument::whole(
+                PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
+                StructuralAccess::Owned,
+            ),
+            structural_type: ty,
+            cleanup_machine: selection.cleanup_machine,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+        };
+        crate::nominal_cleanup::owned_target(types.iter(), module.machines.iter(), &cleanup)
+            .map_err(Error::unsupported)?;
+        true
+    } else if declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        || declaration.owns_linear_claim
+    {
+        false
+    } else if matches!(declaration.shape, StructuralTypeShape::TypeParameter) {
+        // A `[copy]` binder permits discarding every value of its type
+        // (ownership.md: "Copy and discard"). Each specialization still checks
+        // its concrete type, so this grants nothing the actual type lacks.
+        declaration.is_copyable()
+    } else if declaration.no_code_affine_cleanup && declaration.descriptor_cleanup {
+        true
+    } else if matches!(
+        declaration.shape,
+        StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+    ) {
+        let mut complete = true;
+        let mut nontrivial_child = false;
+        for (_, field) in declaration.shape.fields_with_case() {
+            if field.relevance.is_erased() {
+                complete = false;
+                break;
+            }
+            if let Some(child) = field.field_type.as_structural() {
+                let child_decl = types
+                    .get(index(child.get())?)
+                    .ok_or(Error::malformed("disposition child is outside the catalog"))?;
+                nontrivial_child |= child_decl.nominal_cleanup.is_some()
+                    || !child_decl.no_code_affine_cleanup
+                    || !child_decl.descriptor_cleanup;
+                complete &= prepare_disposition(types, module, child, rows, visiting)?;
+            }
+        }
+        complete && nontrivial_child
+    } else {
+        false
+    };
+    visiting[raw] = false;
+    rows[raw] = Some(supported);
+    Ok(supported)
+}
+
+pub(super) fn validate_type_permissions(types: &[StructuralTypeDeclaration]) -> Result<(), Error> {
+    // A parent's permission cannot erase the custody of its represented
+    // children. Check direct dependencies once; no recursive rescanning is
+    // needed because every declaration in the dense catalog is visited.
+    for (slot, declaration) in types.iter().enumerate() {
+        if index(declaration.id.get())? != slot {
+            return Err(Error::malformed("types are not in dense identity order"));
+        }
+        let field_children = declaration
+            .shape
+            .direct_fields()
+            .unwrap_or(&[])
+            .iter()
+            .chain(
+                declaration
+                    .shape
+                    .sum_cases()
+                    .unwrap_or(&[])
+                    .iter()
+                    .flat_map(|case| &case.fields),
+            )
+            .filter_map(|field| match field.field_type {
+                terminal_psi::StructuralFieldType::Structural(child) => Some(child),
+                _ => None,
+            });
+        let element_child = match declaration.shape {
+            terminal_psi::StructuralTypeShape::FixedArray { element, .. } => Some(element),
+            _ => None,
+        };
+        for child in field_children.chain(element_child) {
+            let child = types
+                .get(index(child.get())?)
+                .ok_or(Error::malformed("nested type is outside the catalog"))?;
+            if declaration.is_copyable() && !child.is_copyable()
+                || declaration.no_code_affine_cleanup
+                    && (!child.no_code_affine_cleanup
+                        || child.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
+                || declaration.descriptor_cleanup && !child.descriptor_cleanup
+            {
+                return Err(Error::malformed(
+                    "parent type permissions erase a nested ownership obligation",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn analyze(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    bound_output: bool,
+    walks: Option<&MachineAffine<'_>>,
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    claim_mode: Option<claims::Mode>,
+) -> Result<Plan, Error> {
+    walk(
+        machine,
+        types,
+        bound_output,
+        walks,
+        reference_candidates,
+        claim_mode,
+    )
+    .map(|walked| walked.plan)
+}

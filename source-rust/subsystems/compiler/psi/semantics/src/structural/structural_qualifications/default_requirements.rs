@@ -1,0 +1,651 @@
+use super::*;
+
+pub(super) fn push_routed(
+    result: &mut Vec<RoutedOwner>,
+    root: PlaceId,
+    path: &[StructuralPathSegment],
+    domain: StructuralDomainId,
+) {
+    let owner = RoutedOwner {
+        root,
+        path: path.to_vec(),
+        domain,
+    };
+    if !result.contains(&owner) {
+        result.push(owner);
+    }
+}
+
+/// Routed domains that `operation`'s callee contract proves restored on its
+/// `argument_index`-th structural parameter at normal handback.
+pub(super) fn call_restored_domains(
+    module: &TerminalModule,
+    operation: &Operation,
+    argument_index: usize,
+) -> Vec<StructuralDomainId> {
+    let (parameters, ensures) = if let Some(call) = operation.declared_invocation() {
+        match call.callee {
+            terminal_psi::TargetMachineCallable::Machine(callee) => {
+                let Some(header) =
+                    module.invocation_machine_contract(callee, call.required_contract)
+                else {
+                    return Vec::new();
+                };
+                (
+                    header.structural_parameters.as_slice(),
+                    header.membership_ensures.as_slice(),
+                )
+            }
+            terminal_psi::TargetMachineCallable::Boundary(callee) => {
+                let Some(boundary) = module.boundary_machine(callee) else {
+                    return Vec::new();
+                };
+                (
+                    boundary.structural_parameters.as_slice(),
+                    boundary.membership_ensures.as_slice(),
+                )
+            }
+        }
+    } else if let Some(call) = operation.kind.callable_invocation() {
+        let Some(contract) = module.execution.callables.contract(call.contract) else {
+            return Vec::new();
+        };
+        (
+            contract.proof.structural_parameters.as_slice(),
+            contract.proof.membership_ensures.as_slice(),
+        )
+    } else {
+        return Vec::new();
+    };
+    let Some(formal) = parameters.get(argument_index) else {
+        return Vec::new();
+    };
+    if !matches!(
+        formal.access,
+        terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow
+    ) {
+        return Vec::new();
+    }
+    ensures
+        .iter()
+        .filter_map(|row| match row {
+            terminal_psi::RuntimeDomainMembership::Structural {
+                root,
+                path,
+                version: semantic_vocabulary::ContentPlaceVersion::Current,
+                domain,
+            } if *root == formal.place && path.is_empty() => Some(*domain),
+            _ => None,
+        })
+        .collect()
+}
+
+impl<'a> DefaultRequirements<'a> {
+    pub fn new(
+        types: &'a [StructuralTypeDeclaration],
+        domains: &'a [StructuralDomainDeclaration],
+        machine: &'a TerminalMachine,
+    ) -> Judged<Self> {
+        let mut computed = vec![None; types.len()];
+        let mut active = vec![false; types.len()];
+        for position in 0..types.len() {
+            type_has_defaults(types, position, &mut computed, &mut active).map_err(|detail| {
+                StructuralQualificationError {
+                    violation: None,
+                    machine: Some(machine.id),
+                    detail,
+                }
+            })?;
+        }
+        Ok(Self {
+            types,
+            domains,
+            machine,
+            declared: Declared::new(machine)?,
+            routed: domains
+                .iter()
+                .any(|domain| domain.establishment_routes.is_some()),
+            type_defaults: computed
+                .into_iter()
+                .map(|value| value.expect("prepared type"))
+                .collect(),
+        })
+    }
+
+    pub(super) fn error(&self, detail: &'static str) -> StructuralQualificationError {
+        StructuralQualificationError {
+            violation: None,
+            machine: Some(self.machine.id),
+            detail,
+        }
+    }
+
+    pub(super) fn carrier(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<StructuralTypeId> {
+        let ty = self
+            .declared
+            .row(root)
+            .map(|row| row.1)
+            .ok_or_else(|| self.error("a default requirement has no actual storage root"))?;
+        crate::runtime_structural_path_tip(self.types.iter(), ty, path)
+            .map(|row| row.id)
+            .ok_or_else(|| self.error("a default requirement has no structural carrier"))
+    }
+
+    pub(super) fn declaration(
+        &self,
+        id: StructuralTypeId,
+    ) -> Judged<&'a StructuralTypeDeclaration> {
+        self.types
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|position| &self.types[position])
+            .ok_or_else(|| self.error("a default requirement names an absent carrier"))
+    }
+
+    pub(super) fn at(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        carrier: StructuralTypeId,
+        demand: DefaultDemand<'_>,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        self.at_except(root, path, carrier, demand, &[])
+    }
+
+    /// The default clauses at one place, leaving out the named domains in
+    /// `delivered`: a whole stored value carries those memberships itself,
+    /// so they owe no clause and need no storage predicate theory.
+    pub(super) fn at_except(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        carrier: StructuralTypeId,
+        demand: DefaultDemand<'_>,
+        delivered: &[StructuralDomainId],
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let mut result = Vec::new();
+        for position in 0..self.declaration(carrier)?.requires.len() {
+            result.push(DefaultRequirement {
+                root,
+                path: path.to_vec(),
+                carrier,
+                origin: DefaultClause::Type(position),
+            });
+        }
+        let mut named = Vec::new();
+        for id in self.declared.at(root, path).whole {
+            named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
+        }
+        named.sort_unstable();
+        named.dedup();
+        result.extend(named.into_iter().map(|id| DefaultRequirement {
+            root,
+            path: path.to_vec(),
+            carrier,
+            origin: DefaultClause::Domain(id),
+        }));
+        Ok(result)
+    }
+
+    /// Predicate clauses owed by storage with a declared domain at this path.
+    pub(super) fn domain_clauses(
+        &self,
+        id: StructuralDomainId,
+        carrier: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        demand: DefaultDemand<'_>,
+        delivered: &[StructuralDomainId],
+    ) -> Judged<Vec<StructuralDomainId>> {
+        let mut named = Vec::new();
+        let row = self
+            .domains
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|position| &self.domains[position])
+            .ok_or_else(|| self.error("a default requirement names an absent domain"))?;
+        if row.carrier != carrier {
+            return Err(self.error("a named default requirement has a different carrier"));
+        }
+        let closure = row
+            .required_domain_closure(self.domains)
+            .ok_or_else(|| self.error("a named default has incomplete membership requirements"))?;
+        for domain in closure {
+            if delivered.contains(&domain.id) {
+                continue;
+            }
+            // Snapshot demand names predicate operands. Restoring storage additionally
+            // owes the value's content, which predicate clauses cannot establish.
+            if !domain.complete_predicate_theory
+                || matches!(demand, DefaultDemand::Restoration)
+                    && domain.content_projection.is_some()
+            {
+                return Err(self.error("a named default has no complete storage predicate theory"));
+            }
+            if domain.predicate.is_some() || domain.byte_predicate.is_some() {
+                if path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::Referent))
+                {
+                    // A marker domain has no storage predicate to restore.
+                    // Its issuer still controls partial writes through the loan.
+                    if domain.byte_predicate.is_none()
+                        && domain
+                            .predicate
+                            .as_ref()
+                            .is_some_and(|p| p.proposition == Proposition::Truth)
+                    {
+                        continue;
+                    }
+                    return Err(
+                        self.error("a reference display is not a lender's declared default")
+                    );
+                }
+                named.push(domain.id);
+            }
+        }
+        Ok(named)
+    }
+
+    /// The complete declared defaults at one actual storage occurrence.
+    /// These select obligations; callers must still check that the occurrence
+    /// is initialized and outside every outstanding restoration window.
+    pub fn storage(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<Vec<DefaultRequirement>> {
+        self.at(
+            root,
+            path,
+            self.carrier(root, path)?,
+            DefaultDemand::Restoration,
+        )
+    }
+
+    /// The default clauses at one exact storage place for snapshot naming.
+    /// Returns both type `requires` and declared domain predicates at `(root, path)`.
+    pub fn snapshot_at(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        carrier: StructuralTypeId,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        self.at(
+            root,
+            path,
+            carrier,
+            DefaultDemand::Snapshot(&|_, _, _| None),
+        )
+    }
+
+    /// Declared roots and concrete projected qualification paths that carry
+    /// default clauses directly, validating every declared inline qualification's
+    /// predicate theory without expanding fixed arrays.
+    pub fn declared_snapshot_seeds(
+        &self,
+    ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>, StructuralTypeId)>> {
+        let demand = DefaultDemand::Snapshot(&|_, _, _| None);
+        let mut seeds = Vec::new();
+        for (place, ty, memberships) in &self.declared.declared {
+            if self
+                .machine
+                .result
+                .structural()
+                .is_some_and(|r| r.place == *place)
+            {
+                continue;
+            }
+            if !self.declaration(*ty)?.requires.is_empty() || !memberships.whole.is_empty() {
+                seeds.push((*place, Vec::new(), *ty));
+            }
+            for qualified in &memberships.projected {
+                // Reference displays are independent storage, not inline lender defaults.
+                if qualified
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::Referent))
+                {
+                    continue;
+                }
+                let leaf =
+                    crate::qualification_path_carrier(self.types.iter(), *ty, &qualified.path)
+                        .ok_or_else(|| {
+                            self.error("a default inventory names an absent element path")
+                        })?;
+                let _ =
+                    self.domain_clauses(qualified.domain, leaf, &qualified.path, demand, &[])?;
+                if !qualified
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::AllElements))
+                {
+                    seeds.push((*place, qualified.path.clone(), leaf));
+                }
+            }
+        }
+        Ok(seeds)
+    }
+
+    /// Name the held storage visible to the machine. At each fixed array the
+    /// caller can select the observed indices, or request the full extent.
+    /// Explicit projected qualifications and restoration have independent demands.
+    pub fn declared(
+        &self,
+        observed_indices: impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        let mut result = Vec::new();
+        for (place, ty, _) in &self.declared.declared {
+            if self
+                .machine
+                .result
+                .structural()
+                .is_some_and(|r| r.place == *place)
+            {
+                continue;
+            }
+            self.walk(
+                *place,
+                &mut Vec::new(),
+                *ty,
+                DefaultDemand::Snapshot(&observed_indices),
+                &mut Vec::new(),
+                &mut result,
+            )?;
+        }
+        Ok(result)
+    }
+
+    pub(super) fn type_has_defaults(&self, carrier: StructuralTypeId) -> Judged<bool> {
+        self.types
+            .binary_search_by_key(&carrier, |row| row.id)
+            .ok()
+            .map(|position| self.type_defaults[position])
+            .ok_or_else(|| self.error("a default inventory names an absent carrier"))
+    }
+
+    pub(super) fn projected_beneath(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
+        self.declared.row(root).is_some_and(|row| {
+            row.2.projected.iter().any(|qualified| {
+                StructuralPathQualification::selected_suffix(&qualified.path, path).is_some()
+            })
+        })
+    }
+
+    pub(super) fn walk(
+        &self,
+        root: PlaceId,
+        path: &mut Vec<StructuralPathSegment>,
+        carrier: StructuralTypeId,
+        demand: DefaultDemand<'_>,
+        active: &mut Vec<StructuralTypeId>,
+        result: &mut Vec<DefaultRequirement>,
+    ) -> Judged<()> {
+        if active.contains(&carrier) {
+            return Err(self.error("recursive inline storage has no finite default inventory"));
+        }
+        active.push(carrier);
+        let zero = matches!(demand, DefaultDemand::Restoration);
+        result.extend(self.at(root, path, carrier, demand)?);
+        match &self.declaration(carrier)?.shape {
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => {
+                let element_has_defaults = self.type_has_defaults(*element)?;
+                let mut selected = Vec::new();
+                let mut all = element_has_defaults;
+                if let Some(row) = self.declared.row(root) {
+                    for qualified in &row.2.projected {
+                        let Some(suffix) =
+                            StructuralPathQualification::selected_suffix(&qualified.path, path)
+                        else {
+                            continue;
+                        };
+                        match suffix.first() {
+                            Some(StructuralPathSegment::FixedIndex(index)) if *index < *length => {
+                                selected.push(*index);
+                            }
+                            Some(StructuralPathSegment::AllElements) => {
+                                // A marker adds no storage predicate, regardless of array length.
+                                let leaf = crate::qualification_path_carrier(
+                                    self.types.iter(),
+                                    *element,
+                                    &suffix[1..],
+                                )
+                                .ok_or_else(|| {
+                                    self.error("a default inventory names an absent element path")
+                                })?;
+                                all |= !self
+                                    .domain_clauses(
+                                        qualified.domain,
+                                        leaf,
+                                        &qualified.path,
+                                        demand,
+                                        &[],
+                                    )?
+                                    .is_empty();
+                            }
+                            None => {}
+                            _ => {
+                                return Err(self.error(
+                                    "a default inventory has no concrete array qualification path",
+                                ));
+                            }
+                        }
+                    }
+                }
+                // A wildcard applies its predicate to every element. Only observed
+                // coordinates need snapshot identities. Explicit index qualifications
+                // above and the independent restoration obligations remain exact.
+                if all
+                    && let DefaultDemand::Snapshot(observed) = demand
+                    && let Some(indices) = observed(root, path, *length)
+                {
+                    selected.extend(indices.into_iter().filter(|index| index < length));
+                    all = false;
+                }
+                selected.sort_unstable();
+                selected.dedup();
+                let mut visit = |index| {
+                    path.push(StructuralPathSegment::FixedIndex(index));
+                    let before = result.len();
+                    let walked = self.walk(root, path, *element, demand, active, result);
+                    path.pop();
+                    walked.map(|()| result.len() != before)
+                };
+                if all && zero {
+                    // An indexed qualification may distinguish its element. Every
+                    // other element starts with the same type, zero case, and
+                    // wildcard qualifications. If its active fields owe no clauses,
+                    // walking the rest cannot add an obligation.
+                    let prefix = selected
+                        .iter()
+                        .enumerate()
+                        .take_while(|(i, index)| **index == *i as u64)
+                        .count();
+                    let representative = prefix as u64;
+                    for &index in &selected[..prefix] {
+                        visit(index)?;
+                    }
+                    if representative < *length {
+                        if visit(representative)? {
+                            for index in representative + 1..*length {
+                                visit(index)?;
+                            }
+                        } else {
+                            for &index in &selected[prefix..] {
+                                visit(index)?;
+                            }
+                        }
+                    }
+                } else if all {
+                    for index in 0..*length {
+                        visit(index)?;
+                    }
+                } else {
+                    for index in selected {
+                        visit(index)?;
+                    }
+                }
+            }
+            // A symbolic zero has no individual element coordinates. The
+            // zero vocabulary check permits only ungated primitive elements,
+            // so there is no nested default clause to inventory here.
+            StructuralTypeShape::FixedArray {
+                length:
+                    terminal_psi::ArrayExtent::Parameter { .. }
+                    | terminal_psi::ArrayExtent::Application(_),
+                ..
+            } if zero => {}
+            StructuralTypeShape::Record { fields, .. } => {
+                self.fields(root, path, fields, demand, active, result)?;
+            }
+            StructuralTypeShape::Sum { cases } => {
+                if zero && cases.is_empty() {
+                    return Err(self.error("a zero sum declares no case"));
+                }
+                for case in cases.iter().take(if zero { 1 } else { cases.len() }) {
+                    path.push(StructuralPathSegment::Case(case.id));
+                    self.fields(root, path, &case.fields, demand, active, result)?;
+                    path.pop();
+                }
+            }
+            // References are independent storage, not inline descendants.
+            // Their display never contributes the lender's default clauses.
+            StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::ElementView { .. } => {}
+            _ if !zero => {}
+            _ => return Err(self.error("zero storage has no supported default inventory")),
+        }
+        active.pop();
+        Ok(())
+    }
+
+    pub(super) fn fields(
+        &self,
+        root: PlaceId,
+        path: &mut Vec<StructuralPathSegment>,
+        fields: &[terminal_psi::StructuralFieldDeclaration],
+        demand: DefaultDemand<'_>,
+        active: &mut Vec<StructuralTypeId>,
+        result: &mut Vec<DefaultRequirement>,
+    ) -> Judged<()> {
+        for field in fields {
+            if let terminal_psi::StructuralFieldType::Structural(nested) = field.field_type {
+                path.push(StructuralPathSegment::Field(field.identity));
+                if self.type_has_defaults(nested)? || self.projected_beneath(root, path) {
+                    self.walk(root, path, nested, demand, active, result)?;
+                }
+                path.pop();
+            }
+        }
+        Ok(())
+    }
+
+    /// Plain storage needs no descriptor graph. Prepare one only when this
+    /// machine can write through borrowed storage or a borrowed successor.
+    pub fn needs_borrowed_storage(&self) -> bool {
+        let writes = self
+            .machine
+            .operations()
+            .any(|operation| operation_writes_default_storage(&operation.kind));
+        writes
+            && (self.machine.blocks.iter().any(|block| {
+                block
+                    .structural_parameters
+                    .iter()
+                    .any(|parameter| parameter.access != terminal_psi::StructuralAccess::Owned)
+            }) || self
+                .declared
+                .declared
+                .iter()
+                .any(|(_, ty, _)| self.type_has_borrowed_storage(*ty)))
+    }
+
+    /// True when this machine calls an operation whose structural result can
+    /// carry a reference back into caller storage.
+    pub fn has_borrowed_call_result(&self) -> bool {
+        self.machine.operations().any(|operation| {
+            (operation.kind.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some())
+                && operation
+                    .result
+                    .structural()
+                    .is_some_and(|result| self.type_has_borrowed_storage(result.structural_type))
+        })
+    }
+
+    pub(super) fn type_has_borrowed_storage(&self, ty: StructuralTypeId) -> bool {
+        terminal_psi::structural_type_has_borrowed_storage_by(
+            |id| {
+                self.types
+                    .binary_search_by_key(&id, |row| row.id)
+                    .ok()
+                    .map(|position| &self.types[position])
+            },
+            ty,
+        )
+    }
+
+    /// Resolve concrete guest backing locations for a read path that crosses a
+    /// reference descriptor. Returns empty when no concrete guest path applies
+    /// (such as a provider referent, window, or native address).
+    pub fn resolved_read_backings(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Vec<(PlaceId, Vec<StructuralPathSegment>)> {
+        use crate::descriptor_results::DescriptorCallOrigin;
+        let Some(last_ref) = path
+            .iter()
+            .rposition(|step| *step == StructuralPathSegment::Referent)
+        else {
+            return Vec::new();
+        };
+        let Some((_, ty, _)) = self.declared.row(root) else {
+            return Vec::new();
+        };
+        let (prefix, suffix) = path.split_at(last_ref + 1);
+        if prefix.iter().any(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::FixedRange { .. }
+            )
+        }) {
+            return Vec::new();
+        }
+        let Some(location) =
+            crate::descriptor_lifetimes::descriptor_location(self.types, root, *ty, prefix, None)
+        else {
+            return Vec::new();
+        };
+        let Ok(Some(captured)) =
+            references.observed_storage_family(self.machine, before, &location)
+        else {
+            return Vec::new();
+        };
+        let mut backings = Vec::new();
+        for origin in captured {
+            let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                continue;
+            };
+            let Some(mut selected) = projection.captured_storage_path() else {
+                continue;
+            };
+            selected.extend_from_slice(suffix);
+            backings.push((source, selected));
+        }
+        backings
+    }
+}

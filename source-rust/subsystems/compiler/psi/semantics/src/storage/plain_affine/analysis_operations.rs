@@ -1,0 +1,1182 @@
+use super::*;
+
+impl<'a> Analysis<'a> {
+    pub(super) fn operation(
+        &mut self,
+        state: &mut State,
+        operation: &terminal_psi::Operation,
+        settled: bool,
+    ) -> Result<(), Error> {
+        use terminal_psi::OperationKind as Op;
+        let site = Site::Operation(operation.id);
+        if let Op::DecomposeStructuralValue { subject } = &operation.kind {
+            if operation.result != terminal_psi::OperationResult::Unit {
+                return Err(Error::malformed(
+                    "nominal decomposition has a non-Unit result",
+                ));
+            }
+            let module = self.module.ok_or(Error::unsupported(
+                "nominal decomposition requires its exact module",
+            ))?;
+            let current = self
+                .body
+                .ok_or(Error::malformed("decomposition has no machine"))?
+                .id;
+            crate::nominal_cleanup::decomposition(module, current, subject)
+                .map_err(Error::unsupported)?;
+            let root = self.root(subject.place)?.ok_or(Error::unsupported(
+                "decomposition requires tracked owned storage",
+            ))?;
+            if !root.owned || !root.affine {
+                return Err(Error::unsupported(
+                    "decomposition requires owned affine custody",
+                ));
+            }
+            let path = self.canonical(subject.place, &subject.path)?;
+            let affine = static_path(&path);
+            if root.decomposition.requires_conservation_at(&path) {
+                let machine = self
+                    .body
+                    .ok_or(Error::malformed("decomposition has no machine"))?;
+                crate::content_transformations::partition::require_decomposition_laws(
+                    module, machine, subject,
+                )
+                .map_err(Error::unsupported)?;
+                if self.claim_flow.is_some() && !state.claims.original_content_at(machine, subject)
+                {
+                    return Err(Error::unsupported(
+                        "qualified decomposition lost its original content claim",
+                    ));
+                }
+            }
+            // Independent claims and qualifications are not a wrapper's disposition.
+            // The bounded record operation serves no implicit claim settlement.
+            if !self.nominal_ancestors_partitioned(state, subject.place, &affine)? {
+                return Err(Error::unsupported(
+                    "decomposition crosses an intact nominal wrapper",
+                ));
+            }
+            let region = state.regions[index(subject.place.get())?]
+                .as_mut()
+                .ok_or(Error::malformed("decomposition source home has ended"))?;
+            if !region.available(&path) {
+                return Err(Error::unsupported(
+                    "decomposition source is not a complete live value",
+                ));
+            }
+            region.partition(&affine);
+        }
+        if let Some(flow) = &mut self.claim_flow {
+            flow.operation(
+                &mut state.claims,
+                operation,
+                self.types,
+                &self.roots,
+                settled,
+            )?;
+        }
+        if matches!(operation.kind, Op::DecomposeStructuralValue { .. }) {
+            return Ok(());
+        }
+        for argument in terminal_psi::call_structural_arguments(&operation.kind) {
+            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+        }
+        if let Op::StructuralLeafCopy { source, path } = &operation.kind
+            && let Some(root) = self.root(*source)?
+            && crate::canonical_static_projection(self.types.iter(), root.structural_type, path)
+                .is_some_and(|(_, declaration)| !declaration.is_copyable())
+        {
+            return Err(Error::malformed("a leaf copy duplicates an affine region"));
+        }
+        match &operation.kind {
+            Op::MoveStructuralField {
+                source,
+                path,
+                field,
+            } => {
+                if path.contains(&StructuralPathSegment::Referent) {
+                    let declared = self
+                        .body
+                        .and_then(|body| body.structural_place_type(*source))
+                        .ok_or(Error::unsupported(
+                            "a borrowed extraction has no reference carrier type",
+                        ))?;
+                    for (position, segment) in path.iter().enumerate() {
+                        if *segment == StructuralPathSegment::Referent
+                            && !crate::runtime_structural_path_tip(
+                                self.types.iter(),
+                                declared,
+                                &path[..position],
+                            )
+                            .is_some_and(|row| {
+                                matches!(
+                                    row.shape,
+                                    terminal_psi::StructuralTypeShape::Reference {
+                                        access: StructuralAccess::MutableBorrow,
+                                        ..
+                                    }
+                                )
+                            })
+                        {
+                            return Err(Error::malformed(
+                                "a borrowed extraction crosses a nonexclusive reference",
+                            ));
+                        }
+                    }
+                }
+                // The extracted value transfers its own custody. Its original
+                // exclusive loan retains the same storage for handback, so an
+                // empty path is a vacancy, not an ended owned home.
+                let (source, path) = self.backing(state, *source, path, site)?;
+                let root = self.root(source)?.ok_or(Error::unsupported(
+                    "a borrowed move requires tracked storage contents",
+                ))?;
+                if !root.owned && !root.exclusive {
+                    return Err(Error::unsupported(
+                        "a borrowed move requires its incoming mutable loan",
+                    ));
+                }
+                if root.owned {
+                    let terminal_psi::OperationKind::MoveStructuralField {
+                        path: carrier_path,
+                        field,
+                        ..
+                    } = &operation.kind
+                    else {
+                        unreachable!()
+                    };
+                    if !carrier_path.contains(&StructuralPathSegment::Referent) {
+                        return Err(Error::unsupported(
+                            "an owned storage window requires an exclusive reference crossing",
+                        ));
+                    }
+                    if !crate::structural_window_selects_child(carrier_path, *field)
+                        && !root.whole_restoration
+                    {
+                        return Err(Error::unsupported(
+                            "whole-referent restoration requires unqualified nonlinear owned storage without claims",
+                        ));
+                    }
+                }
+                let declared = root.structural_type;
+                let mut selected = self.affine_path(source, &path)?;
+                if let Some(field) = field {
+                    selected.push(AffineSegment::Static(Segment::Field(*field)));
+                }
+                let selected_type = affine_path_tip(self.types, declared, &selected)
+                    .ok_or(Error::malformed("a borrowed move has no selected type"))?;
+                if operation
+                    .result
+                    .as_structural()
+                    .map(|result| result.structural_type)
+                    != Some(selected_type.id)
+                {
+                    return Err(Error::malformed(
+                        "a borrowed move changes its selected type",
+                    ));
+                }
+                if !self.nominal_ancestors_partitioned(state, source, &selected)? {
+                    return Err(Error::unsupported(
+                        "projected owned transfer crosses an intact nominal wrapper",
+                    ));
+                }
+                self.read(state, source, &selected, site)?;
+                // The value leaves, but the authenticated reference still
+                // owns access to this allocated home until repair and release.
+                self.vacate_contents(state, source, &selected)?;
+            }
+            Op::ScalarStructuralField {
+                source,
+                path,
+                field,
+                ..
+            }
+            | Op::BooleanStructuralField {
+                source,
+                path,
+                field,
+            } => {
+                let mut path = static_path(path);
+                path.push(AffineSegment::Static(Segment::Field(*field)));
+                self.read(state, *source, &path, site)?;
+            }
+            Op::StructuralByteSequenceFieldRead {
+                source,
+                path,
+                field,
+                ..
+            }
+            | Op::StructuralByteSequenceFieldLength {
+                source,
+                path,
+                field,
+            }
+            | Op::StructuralByteSequenceFieldByteStore {
+                destination: source,
+                path,
+                field,
+                ..
+            } => {
+                if let Some(root) = self.root(*source)? {
+                    let selected = crate::projected_field_declaration(
+                        self.types.iter(),
+                        root.structural_type,
+                        path,
+                        *field,
+                    )
+                    .ok_or(Error::malformed("byte access has no declared field"))?;
+                    let mut path = path.clone();
+                    path.push(StructuralPathSegment::Field(selected.identity));
+                    let (path, _) = self.observed(*source, &path)?;
+                    self.read(state, *source, &path, site)?;
+                }
+            }
+            // A store requires a live receiving home, not a value in its hole.
+            Op::StructuralScalarFieldStore {
+                destination,
+                path,
+                field,
+                ..
+            } => {
+                if self.root(*destination)?.is_some() {
+                    // A scalar written into an element chosen at run time
+                    // needs that element's home live.
+                    let (mut path, exact) = self.observed(*destination, path)?;
+                    if exact {
+                        path.push(AffineSegment::Static(Segment::Field(*field)));
+                    }
+                    if state.regions[index(destination.get())?].is_none() {
+                        self.read(state, *destination, &path, site)?;
+                    } else {
+                        let block = self.position.map(|(block, _)| block);
+                        let mut rel =
+                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        if !state.regions[index(destination.get())?]
+                            .as_ref()
+                            .is_some_and(|region| region.available_with(&path, &mut rel))
+                        {
+                            return Err(Error::unsupported(
+                                "scalar reconstruction of a moved affine carrier",
+                            ));
+                        }
+                    }
+                }
+            }
+            Op::WriteOnlyPrimitiveStore {
+                destination, path, ..
+            } => {
+                if self.root(*destination)?.is_some() {
+                    let (home, exact) = self.observed(*destination, path)?;
+                    // Writing an uninitialized primitive needs no old value.
+                    // An indirect destination still needs its descriptor live;
+                    // that requirement does not read or establish its backing.
+                    if !exact {
+                        self.read(state, *destination, &home, site)?;
+                    }
+                }
+            }
+            Op::StoreStructuralField { value, .. } => self.argument(state, value, site, false)?,
+            Op::StructuralByteViewFieldStore { source, .. } => {
+                self.read(state, *source, &[], site)?;
+            }
+            kind => {
+                for (used, _) in kind.storage_uses() {
+                    self.storage_use(state, used, site)?;
+                }
+            }
+        }
+        match &operation.kind {
+            Op::EstablishByteSequenceLiteral { destination, .. } => {
+                self.establish(state, *destination, true)?;
+            }
+            Op::MoveStructuralValue { source } => {
+                if self.root(source.place)?.is_some_and(|root| !root.owned) {
+                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                }
+                self.argument(state, source, site, true)?;
+            }
+            Op::ReleaseReference { source, path } => {
+                if !self.root(*source)?.is_some_and(|root| root.owned) {
+                    return Err(Error::unsupported("owned extraction from borrowed storage"));
+                }
+                let region = static_path(&self.canonical(*source, path)?);
+                self.read(state, *source, &region, site)?;
+                if !self.nominal_ancestors_partitioned(state, *source, &region)? {
+                    return Err(Error::unsupported(
+                        "reference release crosses an intact nominal wrapper",
+                    ));
+                }
+                self.restore_reference_leaves(state, *source, path, site)?;
+                self.vacate(state, *source, &region)?;
+            }
+            kind if kind.constructor_arguments().next().is_some() => {
+                for argument in kind.constructor_arguments() {
+                    self.stored_argument(state, argument, site)?;
+                }
+            }
+            Op::StoreStructuralField {
+                destination,
+                path,
+                field,
+                ..
+            }
+            | Op::StructuralByteViewFieldStore {
+                destination,
+                path,
+                field,
+                ..
+            } => {
+                let declared_disposition =
+                    if let Op::StoreStructuralField {
+                        disposition, value, ..
+                    } = &operation.kind
+                    {
+                        self.stored_argument(state, value, site)?;
+                        Some(*disposition)
+                    } else {
+                        // Storing a shared byte view copies its descriptor.
+                        None
+                    };
+                let backings = if self.references.is_some() {
+                    self.backings(state, *destination, path, site, None)?
+                } else {
+                    WindowBacking::Exact((*destination, path.clone()))
+                };
+                // Replacing one of several occupied fields leaves the same
+                // availability frontier whichever field was chosen. Filling
+                // a vacancy requires knowing which field to establish.
+                let unique = matches!(backings, WindowBacking::Exact(_));
+                let mut required_disposition =
+                    (!unique).then_some(StructuralStoreDisposition::ReplaceDiscardable);
+                for (destination, path) in backings.targets() {
+                    let Some(root) = self.root(*destination)? else {
+                        continue;
+                    };
+                    // The incoming value transfers from its exact source
+                    // above. The receiving region may be an indexed element
+                    // only when the entire reached array is already intact:
+                    // replacing one discardable value then preserves that
+                    // availability without identifying or filling a hole.
+                    let (mut receiving, exact) = self.observed(*destination, path)?;
+                    // A store through a reference lands in that reference's
+                    // backing, which is not this root's affine storage
+                    // (structural_access.md: "the explicit `Referent` path
+                    // segment crosses the borrowed boundary. Owned transfer,
+                    // claims, and referent cleanup cannot cross that
+                    // segment"). What this root owes is its descriptor, live
+                    // at the store. The backing is established for as long
+                    // as a reference to it exists (ownership.md: `@write T`
+                    // "requires an existing valid `T`, not vacant construction
+                    // storage"), so the store displaces a discardable value
+                    // and no region of this root changes.
+                    if !exact
+                        && path
+                            .iter()
+                            .any(|segment| matches!(segment, StructuralPathSegment::Referent))
+                    {
+                        self.read(state, *destination, &receiving, site)?;
+                        required_disposition = Some(StructuralStoreDisposition::ReplaceDiscardable);
+                        continue;
+                    }
+                    // An inline array owns its elements, not the external
+                    // storage reached through one of their views/references.
+                    if !exact
+                        && !crate::projection_stays_in_inline_storage(
+                            self.types.iter(),
+                            root.structural_type,
+                            path,
+                        )
+                    {
+                        return Err(Error::unsupported(
+                            "indexed replacement crosses outside its intact array storage",
+                        ));
+                    }
+                    let path = &mut receiving;
+                    if exact && let Some(field) = field {
+                        path.push(AffineSegment::Static(Segment::Field(*field)));
+                    }
+                    // A whole move ends an owned root's home (`vacate`). A
+                    // later whole assignment stores into that same home, so
+                    // it re-establishes it vacant and fills it, exactly as a
+                    // local's `EstablishStructuralLocal` and vacant store do
+                    // (structural_access.md: "Root, field, and indexed
+                    // destinations do not change construction semantics").
+                    if unique
+                        && exact
+                        && path.is_empty()
+                        && root.owned
+                        && state.regions[index(destination.get())?].is_none()
+                    {
+                        self.establish(state, *destination, false)?;
+                    }
+                    if state.regions[index(destination.get())?].is_none() {
+                        self.read(state, *destination, path, site)?;
+                    } else {
+                        let root_type = root.structural_type;
+                        let block = self.position.map(|(block, _)| block);
+                        let mut rel =
+                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        if let Some(region) = &mut state.regions[index(destination.get())?] {
+                            if region.contains_partition_with(path, &mut rel) {
+                                return Err(Error::unsupported(
+                                    "store cannot reconstruct a decomposed nominal wrapper",
+                                ));
+                            }
+                            if (!exact || !unique) && !region.available_with(path, &mut rel) {
+                                return Err(Error::unsupported(if unique {
+                                    "runtime-indexed replacement in an incomplete affine array"
+                                } else {
+                                    "replacement through a choice requires every receiving field occupied"
+                                }));
+                            }
+                            if !region.base && !path.is_empty() {
+                                return Err(Error::unsupported(
+                                    "projected reestablishment of an ended owner",
+                                ));
+                            }
+                            let target =
+                                classify_store(self.types, root_type, region, path, &mut rel)?;
+                            match target {
+                                StoreTarget::Occupied => {
+                                    if settled {
+                                        required_disposition =
+                                            Some(StructuralStoreDisposition::ReplaceDiscardable);
+                                    }
+                                }
+                                StoreTarget::Vacant => {
+                                    if settled {
+                                        required_disposition =
+                                            Some(StructuralStoreDisposition::Vacant);
+                                    }
+                                    if unique && exact {
+                                        region.set_with(path, true, &mut rel);
+                                    }
+                                }
+                                StoreTarget::AmbiguousIndex => {
+                                    if settled {
+                                        self.unavailable.push(Unavailable {
+                                            site,
+                                            place: *destination,
+                                            reason: UnavailableReason::AmbiguousIndexStore,
+                                        });
+                                        required_disposition = None;
+                                    }
+                                }
+                                StoreTarget::Partial => {
+                                    if settled {
+                                        return Err(Error::unsupported(
+                                            "replacement of a partially moved region",
+                                        ));
+                                    }
+                                    if unique && exact {
+                                        region.set_with(path, true, &mut rel);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if settled
+                    && let (Some(disposition), Some(required)) =
+                        (declared_disposition, required_disposition)
+                {
+                    if self.verify_stores && disposition != required {
+                        return Err(Error::malformed(match required {
+                            StructuralStoreDisposition::Vacant => {
+                                "an occupied replacement store targets vacated affine contents"
+                            }
+                            StructuralStoreDisposition::ReplaceDiscardable => {
+                                "a vacant store displaces established affine contents"
+                            }
+                        }));
+                    }
+                    self.stores.push((operation.id, required));
+                }
+            }
+            kind => {
+                for argument in terminal_psi::call_structural_arguments(kind) {
+                    self.argument(state, argument, site, true)?;
+                }
+            }
+        }
+        if let Some(result) = operation.result.as_structural() {
+            self.establish(
+                state,
+                result.place,
+                !matches!(operation.kind, Op::EstablishStructuralLocal {}),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn vacant_region(
+        &self,
+        place: PlaceId,
+        region: &Region,
+        path: &[Segment],
+    ) -> Result<bool, Error> {
+        let root = self
+            .root(place)?
+            .ok_or(Error::malformed("vacancy has no affine owner"))?;
+        let path = static_path(path);
+        vacant_region_with(
+            self.types,
+            root.structural_type,
+            region,
+            &path,
+            &mut static_index_relation,
+        )
+    }
+
+    pub(super) fn dispose_components(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        region: &Region,
+        path: Vec<StructuralPathSegment>,
+        max_residuals: usize,
+        actions: &mut Vec<TerminalAffineCleanupAction>,
+    ) -> Result<(), Error> {
+        if !region.base && region.children.is_empty() {
+            return Ok(());
+        }
+        if region.has_rebuilt_hole() {
+            return Err(Error::unsupported(
+                "component cleanup of a partially rebuilt home",
+            ));
+        }
+        let declaration = self
+            .types
+            .get(index(structural_type.get())?)
+            .ok_or(Error::malformed(
+                "component disposition type is outside the catalog",
+            ))?;
+        if region.whole {
+            if let Some(selection) = &declaration.nominal_cleanup {
+                let module = self.module.ok_or(Error::unsupported(
+                    "owned cleanup requires its exact module",
+                ))?;
+                let cleanup = terminal_psi::OwnedCleanupInvocation {
+                    subject: StructuralArgument {
+                        place,
+                        path,
+                        access: StructuralAccess::Owned,
+                    },
+                    structural_type,
+                    cleanup_machine: selection.cleanup_machine,
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                };
+                crate::nominal_cleanup::owned_target(
+                    self.types.iter(),
+                    module.machines.iter(),
+                    &cleanup,
+                )
+                .map_err(Error::unsupported)?;
+                if actions.len() >= max_residuals {
+                    return Err(Error::malformed(
+                        "component cleanup exceeds its supplied action bound",
+                    ));
+                }
+                actions.push(TerminalAffineCleanupAction::InvokeOwned(cleanup));
+                return Ok(());
+            }
+            if declaration.no_code_affine_cleanup && declaration.descriptor_cleanup {
+                if actions.len() >= max_residuals {
+                    return Err(Error::malformed(
+                        "component cleanup exceeds its supplied action bound",
+                    ));
+                }
+                actions.push(if path.is_empty() {
+                    TerminalAffineCleanupAction::DiscardRoot(place)
+                } else {
+                    TerminalAffineCleanupAction::DiscardResidual(
+                        terminal_psi::StructuralAffineDiscard {
+                            place,
+                            path,
+                            structural_type,
+                        },
+                    )
+                });
+                return Ok(());
+            }
+        }
+        if region.mode != Mode::Components
+            && (declaration.nominal_cleanup.is_some()
+                || declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
+        {
+            return Err(Error::unsupported(
+                "partial nominal cleanup requires its authorized component partition",
+            ));
+        }
+        let components =
+            self.components(place, structural_type, &path)?
+                .ok_or(Error::unsupported(
+                    "component disposition has no exact structural components",
+                ))?;
+        // Exactly the declared relevant components, in the same reverse order
+        // as the ordinary residual family. The event never invents a new home.
+        for (case, field) in components.fields().rev() {
+            if field.relevance.is_erased() {
+                return Err(Error::unsupported(
+                    "erased component disposition is not served",
+                ));
+            }
+            if let Some(child) = field.field_type.as_structural() {
+                let mut child_path = path.clone();
+                if let Some(case) = case {
+                    child_path.push(StructuralPathSegment::Case(case));
+                }
+                child_path.push(StructuralPathSegment::Field(field.identity));
+                let child_region = match case {
+                    Some(case) => region.view(&[Segment::Case(case), Segment::Field(field.id)]),
+                    None => region.view(&[Segment::Field(field.id)]),
+                };
+                self.dispose_components(
+                    place,
+                    child,
+                    &child_region,
+                    child_path,
+                    max_residuals,
+                    actions,
+                )?;
+            } else if field
+                .field_type
+                .byte_sequence_carrier()
+                .is_some_and(|carrier| carrier.is_borrowed())
+            {
+                return Err(Error::unsupported(
+                    "inline descriptor component disposition requires its exact carrier type",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Unread storage still owes its value unless ordinary cleanup is allowed
+    /// or every component has moved out of an unclaimed home. Retiring that
+    /// empty home grants no disposition of a surviving value or root claim.
+    pub(super) fn needs_explicit_disposition(
+        &mut self,
+        place: PlaceId,
+        region: &Region,
+    ) -> Result<bool, Error> {
+        let info = self
+            .root(place)?
+            .cloned()
+            .ok_or(Error::malformed("missing affine owner"))?;
+        let declaration = &self.types[index(info.structural_type.get())?];
+        if (info.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+            || (region.whole
+                && declaration.nominal_cleanup.is_some()
+                && declaration.multiplicity == info.multiplicity))
+            && self.can_dispose(info.structural_type)?
+        {
+            return Ok(false);
+        }
+        if info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+            && region.whole
+            && !region.contains_partition(&[])
+        {
+            return Ok(true);
+        }
+        if region.contains_partition(&[])
+            || region.whole
+            || info.can_dispose_remaining_fields(declaration)
+        {
+            return self.components_need_disposition(
+                place,
+                info.structural_type,
+                region,
+                &mut Vec::new(),
+            );
+        }
+        Ok(declaration.owns_linear_claim || !self.vacant_region(place, region, &[])?)
+    }
+
+    /// Whether the part of a `ty` value that `region` still holds contains a
+    /// linear obligation no declared cleanup ends: an intact linear value or
+    /// linear claim. A sum's payloads are searched in every case, which only
+    /// matters for a partly moved sum; an answer of `false` leaves the caller
+    /// with its refusal as a limit of the check.
+    pub(super) fn holds_live_linear(
+        &self,
+        ty: StructuralTypeId,
+        region: &Region,
+    ) -> Result<bool, Error> {
+        let declaration = &self.types[index(ty.get())?];
+        if !region.base && region.children.is_empty() {
+            return Ok(false);
+        }
+        if declaration.nominal_cleanup.is_some() {
+            return Ok(false);
+        }
+        // A claim the value itself owns stays live until the whole value is
+        // consumed: moving its fields out does not end it.
+        if declaration.owns_linear_claim
+            || region.whole
+                && declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        {
+            return Ok(true);
+        }
+        for (case, field) in declaration.shape.fields_with_case() {
+            if field.relevance.is_erased() {
+                continue;
+            }
+            let Some(child) = field.field_type.as_structural() else {
+                continue;
+            };
+            let held = match case {
+                Some(case) => region.view(&[Segment::Case(case.id), Segment::Field(field.id)]),
+                None => region.view(&[Segment::Field(field.id)]),
+            };
+            if self.holds_live_linear(child, &held)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether an arrival holding `held` keeps a linear obligation in a part
+    /// the join's `joined` region has vacant.
+    pub(super) fn loses_live_linear(
+        &self,
+        ty: StructuralTypeId,
+        held: &Region,
+        joined: &Region,
+    ) -> Result<bool, Error> {
+        let mut vacant = Vec::new();
+        joined.vacancies(&mut Vec::new(), &mut vacant);
+        for path in vacant {
+            let tip = if path.is_empty() {
+                Some(ty)
+            } else {
+                affine_path_tip(self.types, ty, &path).map(|declaration| declaration.id)
+            };
+            if let Some(tip) = tip
+                && self.holds_live_linear(tip, &held.view_affine(&path))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Ending a wrapper does not end any intact linear component inside it.
+    pub(super) fn components_need_disposition(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        region: &Region,
+        path: &mut Vec<StructuralPathSegment>,
+    ) -> Result<bool, Error> {
+        if !region.base && region.children.is_empty() {
+            return Ok(false);
+        }
+        let types = self.types;
+        let declaration = &types[index(structural_type.get())?];
+        if !region.contains_partition(&[]) && self.can_dispose(structural_type)? {
+            return Ok(false);
+        }
+        if region.whole
+            && !region.contains_partition(&[])
+            && matches!(declaration.shape, StructuralTypeShape::Record { .. })
+        {
+            // An intact record still needs its declared disposal or an
+            // explicit decomposition. Its field geometry grants neither.
+            return Ok(true);
+        }
+        if region.mode != Mode::Components
+            && (declaration.owns_linear_claim
+                || declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                || declaration.nominal_cleanup.is_some())
+        {
+            return Ok(true);
+        }
+        let Some(components) = self.components(place, structural_type, path)? else {
+            return Ok(true);
+        };
+        for (case, field) in components.fields() {
+            if field.relevance.is_erased() {
+                return Err(Error::unsupported(
+                    "erased component disposition is not served",
+                ));
+            }
+            if let Some(child) = field.field_type.as_structural() {
+                let child_region = match case {
+                    Some(case) => region.view(&[Segment::Case(case), Segment::Field(field.id)]),
+                    None => region.view(&[Segment::Field(field.id)]),
+                };
+                if let Some(case) = case {
+                    path.push(StructuralPathSegment::Case(case));
+                }
+                path.push(StructuralPathSegment::Field(field.identity));
+                let needed = self.components_need_disposition(place, child, &child_region, path)?;
+                path.pop();
+                if case.is_some() {
+                    path.pop();
+                }
+                if needed {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Case membership selects the live components; it supplies neither a
+    /// disposition for a child nor permission to end an intrinsic root claim.
+    pub(super) fn components(
+        &mut self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Result<Option<Components<'a>>, Error> {
+        let types = self.types;
+        let declaration = &types[index(structural_type.get())?];
+        let (common, cases) = match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                return Ok(Some(Components {
+                    common: fields,
+                    case: None,
+                }));
+            }
+            StructuralTypeShape::Sum { cases } => (&[][..], cases),
+            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            _ => return Ok(None),
+        };
+        let root = self
+            .root(place)?
+            .ok_or(Error::malformed("component cleanup has no root"))?
+            .structural_type;
+        let subject =
+            crate::descriptor_lifetimes::descriptor_location(types, place, root, path, None)
+                .ok_or(Error::malformed(
+                    "component cleanup has no exact case subject",
+                ))?;
+        let machine = self
+            .body
+            .ok_or(Error::unsupported(
+                "case component cleanup requires its exact body",
+            ))?
+            .id;
+        let at = self
+            .position
+            .ok_or(Error::malformed("case component cleanup has no position"))?;
+        let selected = self
+            .references
+            .as_mut()
+            .and_then(|references| {
+                references.established_case(machine, at, self.successor, &subject)
+            })
+            .ok_or_else(|| Error::MissingActiveCase {
+                place,
+                path: path.to_vec(),
+                structural_type,
+                site: None,
+            })?;
+        let case = terminal_psi::find_structural_case(cases, selected).ok_or(Error::malformed(
+            "component disposition selects an undeclared case",
+        ))?;
+        Ok(Some(Components {
+            common,
+            case: Some(case),
+        }))
+    }
+
+    pub(super) fn dispose(
+        &mut self,
+        place: PlaceId,
+        region: &Region,
+        max_residuals: usize,
+    ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
+        use std::collections::BTreeSet;
+        let info = self
+            .root(place)?
+            .cloned()
+            .ok_or(Error::malformed("missing affine owner"))?;
+        let declaration = &self.types[index(info.structural_type.get())?];
+        if self.needs_explicit_disposition(place, region)? {
+            if self.holds_live_linear(info.structural_type, region)? {
+                return Err(Error::Unconsumed {
+                    place,
+                    at_join: false,
+                    site: None,
+                });
+            }
+            return Err(Error::unsupported(
+                "normal edge cannot implicitly dispose storage without an authorized disposition",
+            ));
+        }
+        if !region.contains_partition(&[])
+            && !region.whole
+            && !info.can_dispose_remaining_fields(declaration)
+            && (info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                || !self.can_dispose(info.structural_type)?)
+        {
+            return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
+        }
+        let copyable_parameter = matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+            && info.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
+        if !copyable_parameter
+            && (region.contains_partition(&[])
+                || declaration.nominal_cleanup.is_some()
+                || !declaration.no_code_affine_cleanup
+                || !declaration.descriptor_cleanup)
+        {
+            let mut actions = Vec::new();
+            // Components mode can only be reached by the checked consuming
+            // operation on this exact root. Its content obligations survive
+            // retirement of the storage that held the opened wrapper.
+            match &info.decomposition {
+                Decomposition::QualifiedRoot if region.mode != Mode::Components => {
+                    return Err(Error::unsupported(
+                        "component cleanup cannot settle qualifications or independent content custody",
+                    ));
+                }
+                Decomposition::QualifiedFields(fields) => {
+                    for field in fields.iter() {
+                        let survives = region.qualification_survives(field, |prefix| {
+                            let mut path = Vec::with_capacity(prefix.len());
+                            let sum = crate::structural::static_path::canonical_projection_type(
+                                self.types.iter(),
+                                info.structural_type,
+                                prefix,
+                                Some(&mut path),
+                            )
+                            .ok_or(Error::malformed(
+                                "qualification has no typed sum projection",
+                            ))?;
+                            self.components(place, sum, &path)?
+                                .and_then(|components| components.case)
+                                .map(|case| case.id)
+                                .ok_or(Error::malformed("qualification names a case outside a sum"))
+                        })?;
+                        if survives {
+                            return Err(Error::unsupported(
+                                "component cleanup cannot settle a surviving qualified field",
+                            ));
+                        }
+                    }
+                    if region.mode != Mode::Components && self.vacant_region(place, region, &[])? {
+                        return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
+                    }
+                }
+                _ => {}
+            }
+            self.dispose_components(
+                place,
+                info.structural_type,
+                region,
+                Vec::new(),
+                max_residuals,
+                &mut actions,
+            )?;
+            if !matches!(actions.as_slice(), [TerminalAffineCleanupAction::InvokeOwned(cleanup)] if cleanup.subject.path.is_empty())
+            {
+                actions.push(TerminalAffineCleanupAction::RetireHome(place));
+            }
+            return Ok(actions);
+        }
+        // Retire the unrestricted home after its last use. Each surviving
+        // reference copy retains its own link to the checked backing.
+        if info.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted {
+            return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
+        }
+        if region.whole {
+            return Ok(vec![TerminalAffineCleanupAction::DiscardRoot(place)]);
+        }
+        let mut paths = Vec::new();
+        region.vacancies(&mut Vec::new(), &mut paths);
+        if paths.iter().any(Vec::is_empty) {
+            return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
+        }
+        let mut static_paths = Vec::with_capacity(paths.len());
+        for path in paths {
+            let Some(path) = to_static_path(&path) else {
+                return Err(Error::unsupported(
+                    "runtime-indexed partial disposal has no static residual schedule",
+                ));
+            };
+            static_paths.push(path);
+        }
+        let moved = static_paths
+            .into_iter()
+            .map(|path| {
+                crate::canonical_structural_storage_path(
+                    self.types.iter(),
+                    info.structural_type,
+                    &path,
+                )
+            })
+            .collect::<Option<BTreeSet<_>>>()
+            .ok_or(Error::malformed("moved region has no typed storage path"))?;
+        let residuals = crate::partial_affine_residuals(
+            self.types,
+            info.structural_type,
+            &moved,
+            max_residuals,
+        )
+        .ok_or(Error::malformed(
+            "affine residual partition exceeds its output or has no typed complement",
+        ))?;
+        let mut actions = residuals
+            .into_iter()
+            .map(|(path, structural_type)| {
+                TerminalAffineCleanupAction::DiscardResidual(
+                    terminal_psi::StructuralAffineDiscard {
+                        place,
+                        path,
+                        structural_type,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        actions.push(TerminalAffineCleanupAction::RetireHome(place));
+        Ok(actions)
+    }
+
+    /// Discards the live complement this arrival holds inside the join's
+    /// vacancies, keeping the allocated home. The shared typed partition
+    /// retains reverse declaration/index order across all receiving regions,
+    /// including a region this arrival has already moved out of in part.
+    pub(super) fn equalize(
+        &mut self,
+        place: PlaceId,
+        held: &Region,
+        joined: &Region,
+        max_residuals: usize,
+    ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
+        use std::collections::BTreeSet;
+        let info = self
+            .root(place)?
+            .cloned()
+            .ok_or(Error::malformed("missing affine owner"))?;
+        // A missing ancestor with individually rebuilt children cannot be
+        // flattened to an absent ancestor: that would hide its live children.
+        // Receiving stores do not serve that partial-construction state yet.
+        if held.has_rebuilt_hole() || joined.has_rebuilt_hole() {
+            return Err(Error::unsupported(
+                "a partially rebuilt home at a reconvergence",
+            ));
+        }
+        if held == joined {
+            return Ok(Vec::new());
+        }
+        if info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+            || !self.can_dispose(info.structural_type)?
+        {
+            if self.loses_live_linear(info.structural_type, held, joined)? {
+                return Err(Error::Unconsumed {
+                    place,
+                    at_join: true,
+                    site: None,
+                });
+            }
+            return Err(Error::unsupported(
+                "reconvergence cannot implicitly dispose storage without an authorized disposition",
+            ));
+        }
+        let missing = |region: &Region| {
+            let mut paths = Vec::new();
+            region.vacancies(&mut Vec::new(), &mut paths);
+            let mut static_paths = Vec::with_capacity(paths.len());
+            for path in paths {
+                let Some(path) = to_static_path(&path) else {
+                    return Err(Error::unsupported(
+                        "runtime-indexed partial reconvergence has no static residual schedule",
+                    ));
+                };
+                static_paths.push(path);
+            }
+            static_paths
+                .into_iter()
+                .map(|path| {
+                    crate::canonical_structural_storage_path(
+                        self.types.iter(),
+                        info.structural_type,
+                        &path,
+                    )
+                })
+                .collect::<Option<BTreeSet<_>>>()
+                .ok_or(Error::malformed("moved region has no typed storage path"))
+        };
+        let declaration = &self.types[index(info.structural_type.get())?];
+        if held.contains_partition(&[])
+            || declaration.nominal_cleanup.is_some()
+            || !declaration.no_code_affine_cleanup
+            || !declaration.descriptor_cleanup
+        {
+            if !held.same_partitions(joined) {
+                return Err(Error::unsupported(
+                    "affine reconvergence changes a nominal component partition",
+                ));
+            }
+            let mut scopes = Vec::new();
+            joined.vacancies(&mut Vec::new(), &mut scopes);
+            let mut actions = Vec::new();
+            for scope in scopes {
+                let Some(static_scope) = to_static_path(&scope) else {
+                    return Err(Error::unsupported(
+                        "runtime-indexed partial reconvergence has no static residual schedule",
+                    ));
+                };
+                let selected = crate::canonical_structural_path_tip(
+                    self.types.iter(),
+                    info.structural_type,
+                    &static_scope,
+                )
+                .ok_or(Error::malformed(
+                    "component reconvergence has no selected type",
+                ))?;
+                let path = crate::canonical_structural_storage_path(
+                    self.types.iter(),
+                    info.structural_type,
+                    &static_scope,
+                )
+                .ok_or(Error::malformed(
+                    "component reconvergence has no exact storage path",
+                ))?;
+                self.dispose_components(
+                    place,
+                    selected.id,
+                    &held.view_affine(&scope),
+                    path,
+                    max_residuals,
+                    &mut actions,
+                )?;
+            }
+            return Ok(actions);
+        }
+        let residuals = crate::partial_affine_residuals_in_regions(
+            self.types,
+            info.structural_type,
+            &missing(held)?,
+            &missing(joined)?,
+            max_residuals,
+        )
+        .ok_or(Error::malformed(
+            "affine reconvergence partition exceeds its output or has no typed complement",
+        ))?;
+        Ok(residuals
+            .into_iter()
+            .map(|(path, structural_type)| {
+                TerminalAffineCleanupAction::DiscardResidual(
+                    terminal_psi::StructuralAffineDiscard {
+                        place,
+                        path,
+                        structural_type,
+                    },
+                )
+            })
+            .collect())
+    }
+
+    pub(super) fn can_dispose(&self, ty: StructuralTypeId) -> Result<bool, Error> {
+        self.dispositions
+            .get(index(ty.get())?)
+            .copied()
+            .flatten()
+            .ok_or(Error::malformed("disposition type was not prepared"))
+    }
+}
