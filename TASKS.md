@@ -125,11 +125,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
 
-- **APPLIED-BOUNDARY-SERVICE-REACH.** Implement [boundary services with parameters](wiki/spec/language/effects.md#boundary-services-with-parameters): name a boundary trait with parameters in `reaches` and `invokes` rows by its application, and carry that application end to end.
-  - Carry applications such as `Sensor<17u64>` and `Sensor<Id>` through resolution, specialization, comparison, publication and separate consumption. Diagnose a missing application at its use.
-  - Close boundary parents by substituting the child's arguments into its declared boundary parents, then closing transitively; ordinary trait parents add nothing. `invokes` shares the application resolution but not reach semantics or parent closure.
-  - Use the `build_target_provider` family to check the actual reached service and preserve its provider's exact static arguments through package review.
-
 - **TYPED-STATIC-PARAMETERS.** Implement and migrate to [typed static parameters](wiki/drafts/designs/typed_static_parameters.md).
 
 - **ACTIVATION-STORAGE-PLANS.** Implement [storage plans](wiki/drafts/designs/activation_storage_plans.md).

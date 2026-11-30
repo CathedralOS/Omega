@@ -300,18 +300,53 @@ impl CheckedPackageDeclarations {
     pub fn accepted(&self) -> Result<&publication::AcceptedTerminalSource, Vec<Diagnostic>> {
         self.publication.accepted()
     }
+}
 
+/// A checked provider supply from the accepted roster, preserving exact static
+/// applications for both explicit Build selections and dependency defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuppliedProviderDeclaration {
+    pub slot: symbols::SymbolHandle,
+    pub slot_application: Option<String>,
+    pub provider: symbols::SymbolHandle,
+    pub provider_application: Option<String>,
+    pub provider_application_handle:
+        Option<arena::Handle<source_state::product_operand::ProductOperandApplication>>,
+}
+
+impl CheckedPackageDeclarations {
     pub fn supplied_declarations(
         &self,
         target: &str,
-    ) -> Result<Vec<(symbols::SymbolHandle, symbols::SymbolHandle)>, Vec<Diagnostic>> {
+    ) -> Result<Vec<SuppliedProviderDeclaration>, Vec<Diagnostic>> {
         let roster = self.publication.roster()?;
         let source = self.accepted()?.source();
-        let mut declarations: Vec<_> = roster
-            .supplies
-            .iter()
-            .map(|supply| (supply.slot, supply.provider))
-            .collect();
+        let mut declarations = Vec::new();
+        for supply in &roster.supplies {
+            let slot_parameterized =
+                source
+                    .trait_definition_by_symbol(supply.slot)
+                    .is_some_and(|definition| {
+                        !definition.type_parameters.is_empty()
+                            || !definition.lifetime_parameters.is_empty()
+                    });
+            let provider_parameterized =
+                source
+                    .conformance_by_symbol(supply.provider)
+                    .is_some_and(|definition| {
+                        !definition.type_parameters.is_empty()
+                            || !definition.lifetime_parameters.is_empty()
+                    });
+            if !slot_parameterized && !provider_parameterized {
+                declarations.push(SuppliedProviderDeclaration {
+                    slot: supply.slot,
+                    slot_application: None,
+                    provider: supply.provider,
+                    provider_application: None,
+                    provider_application_handle: None,
+                });
+            }
+        }
         // A provider already realized during normalization needs no additional
         // body judgment during settlement. Both belong to this accepted roster.
         for choice in &roster.normalization.providers {
@@ -322,7 +357,37 @@ impl CheckedPackageDeclarations {
                         "checked provider selection lost its source schema",
                     )]
                 })?;
-                declarations.push((schema.declaration.symbol, choice.provider));
+                let slot_application = if !schema.declaration.type_parameters.is_empty()
+                    || !schema.declaration.lifetime_parameters.is_empty()
+                {
+                    let identity = schema
+                        .portable_application_identity(source)
+                        .and_then(|identity| source.type_identity_text(identity))
+                        .ok_or_else(|| {
+                            vec![Diagnostic::error(
+                                "checked provider selection lost its service application identity",
+                            )]
+                        })?;
+                    Some(identity)
+                } else {
+                    None
+                };
+                let provider_application = choice
+                    .provider_application
+                    .map(|handle| {
+                        source
+                            .product_operand_application_identity(handle)
+                            .map_err(|reason| vec![Diagnostic::error(reason)])
+                    })
+                    .transpose()?
+                    .flatten();
+                declarations.push(SuppliedProviderDeclaration {
+                    slot: schema.declaration.symbol,
+                    slot_application,
+                    provider: choice.provider,
+                    provider_application,
+                    provider_application_handle: choice.provider_application,
+                });
             }
         }
         Ok(declarations)

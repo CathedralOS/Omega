@@ -53,6 +53,8 @@ pub(in crate::encoding) fn policy(
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.applied_services =
         value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_SERVICES;
+    encoder.applied_providers =
+        value.schema_version >= crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS;
     encoder.package_identity_field("package", value.package)?;
     encoder.string_field("target", value.target.identity().as_str())?;
     encoder.field("public_api", |encoder| {

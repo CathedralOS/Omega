@@ -2658,6 +2658,10 @@ pub fn visit_static_argument_package_owners(
     reader.finish()
 }
 
+pub fn validate_static_argument(identity: &str) -> Result<(), TypeIdentityVisitError> {
+    visit_static_argument_package_owners(identity, &mut DeclarationIdentitySyntax::default())
+}
+
 pub fn malformed_identity_offset(identity: &str) -> Option<usize> {
     struct Unbudgeted;
     impl TypeIdentityPackageOwnerVisitor for Unbudgeted {
@@ -2783,7 +2787,7 @@ mod signature_region_tests {
     fn word_policy_identity_checks_operand_carriers_and_operation() {
         fn accepts(identity: &str) -> bool {
             let mut reader = framing::Reader::new(identity);
-            index::expression(&mut reader, &mut DeclarationIdentitySyntax { depth: 0 }).is_ok()
+            index::expression(&mut reader, &mut DeclarationIdentitySyntax::default()).is_ok()
                 && reader.finish().is_ok()
         }
         let addition = "add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))";

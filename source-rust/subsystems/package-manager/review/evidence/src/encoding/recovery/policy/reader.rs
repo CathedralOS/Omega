@@ -5,6 +5,7 @@ use super::{Error, PackagePolicyRecoveryLimits, PackagePolicyRecoveryUsage};
 
 pub(in crate::encoding::recovery) struct Reader<'a> {
     pub(super) applied_services: bool,
+    pub(super) applied_providers: bool,
     remaining: &'a [u8],
     limits: PackagePolicyRecoveryLimits,
     remaining_elements: usize,
@@ -23,6 +24,7 @@ impl<'a> Reader<'a> {
         }
         Ok(Self {
             applied_services: true,
+            applied_providers: true,
             remaining: bytes,
             remaining_elements: limits.maximum_sequence_elements,
             remaining_owned_bytes: limits.maximum_owned_bytes,

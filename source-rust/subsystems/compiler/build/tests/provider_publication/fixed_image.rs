@@ -265,7 +265,10 @@ fn uefi_nominates_only_the_two_qualified_entry_occurrences() {
     let reopened = published_firmware_application();
     let module = reopened.semantic_module();
     let profile = TargetProfile::UefiX64;
-    let entry = module.program_entry_contract(profile.target_name()).unwrap().entry;
+    let entry = module
+        .program_entry_contract(profile.target_name())
+        .unwrap()
+        .entry;
     let nominate = |module: &terminal_psi::TerminalModule| {
         SelectedCompilerProgramEntry::from_terminal(module, entry, profile.program_entry_slot())
     };
@@ -280,38 +283,74 @@ fn uefi_nominates_only_the_two_qualified_entry_occurrences() {
     }
 
     let mut missing = module.clone();
-    missing.machines.iter_mut().find(|row| row.id == entry).unwrap()
-        .structural_parameters[1].qualifications.clear();
-    assert!(nominate(&missing).unwrap_err()[0].message.contains("whole Extent grant"));
+    missing
+        .machines
+        .iter_mut()
+        .find(|row| row.id == entry)
+        .unwrap()
+        .structural_parameters[1]
+        .qualifications
+        .clear();
+    assert!(
+        nominate(&missing).unwrap_err()[0]
+            .message
+            .contains("whole Extent grant")
+    );
 
     let mut shared = module.clone();
-    let entry_body = shared.machines.iter_mut().find(|row| row.id == entry).unwrap();
+    let entry_body = shared
+        .machines
+        .iter_mut()
+        .find(|row| row.id == entry)
+        .unwrap();
     entry_body.entry_claims[1].claim = entry_body.entry_claims[0].claim;
     let errors = nominate(&shared).expect_err("each entry argument needs its own claim");
     assert!(
-        errors[0].message.contains("a distinct whole claim for each argument"),
+        errors[0]
+            .message
+            .contains("a distinct whole claim for each argument"),
         "{errors:?}"
     );
 
     let mut changed_type = module.clone();
-    let checked = changed_type.machines.iter_mut().find(|row| row.id == entry)
-        .unwrap().contract.declaration.as_mut().unwrap();
+    let checked = changed_type
+        .machines
+        .iter_mut()
+        .find(|row| row.id == entry)
+        .unwrap()
+        .contract
+        .declaration
+        .as_mut()
+        .unwrap();
     checked.parameter_types[0] = checked.result_type;
-    assert!(nominate(&changed_type).unwrap_err()[0].message.contains("declared types differ"));
+    assert!(
+        nominate(&changed_type).unwrap_err()[0]
+            .message
+            .contains("declared types differ")
+    );
 }
 
 #[test]
 fn saved_psi_retains_private_grants_only_across_a_closed_observation() {
-    for (footprint, should_preserve) in [("none", true), ("ExternalState invokes ExternalState", false)] {
+    for (footprint, should_preserve) in [
+        ("none", true),
+        ("ExternalState invokes ExternalState", false),
+    ] {
         let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "firmware-observation-footprint", false,
-        ).unwrap();
+            "firmware-observation-footprint",
+            false,
+        )
+        .unwrap();
         let path = temporary.path().join("build.omg");
-        std::fs::write(&path, r#"use main.omg as app;
+        std::fs::write(
+            &path,
+            r#"use main.omg as app;
 machine build(b: @mutable BuildPlan) {
             b.product = BuildProduct::Application { name: "firmware" };
             Build::bind(b, uefi_x86_64::ProgramEntry, |app|::entry);
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         let source = r"use {omega}/language/core/extent.omg;
 public boundary trait ExternalState { machine step() reaches none crashes none; }
 public boundary trait Probe { machine sense() -> address reaches FOOTPRINT crashes none; }
@@ -323,17 +362,30 @@ reaches Probe + ExternalState invokes Probe invokes ExternalState crashes none {
         transition { _ -> retain(image, storage) }
     }
 }";
-        std::fs::write(temporary.path().join("main.omg"), source.replace("FOOTPRINT", footprint)).unwrap();
+        std::fs::write(
+            temporary.path().join("main.omg"),
+            source.replace("FOOTPRINT", footprint),
+        )
+        .unwrap();
         let target = TargetProfile::UefiX64;
         let project = super::open_project(&path, &[target]);
         let stage = project.product_stage(&[target]).unwrap();
-        let issued = source_compiler::compile_for_target(stage.source(), target.target_name(), None).unwrap().into_parts().0;
+        let issued =
+            source_compiler::compile_for_target(stage.source(), target.target_name(), None)
+                .unwrap()
+                .into_parts()
+                .0;
         let reopened = CanonicalTerminalArtifact::from_bytes(&issued.to_bytes());
         if should_preserve {
             assert!(reopened.is_ok(), "{reopened:?}");
         } else {
             let error = reopened.unwrap_err();
-            assert!(error.to_string().contains("unsupplied routed prerequisites"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("unsupplied routed prerequisites"),
+                "{error}"
+            );
         }
     }
 }
@@ -428,7 +480,9 @@ reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry cras
             .find(|row| row.id == boundary.id)
             .unwrap();
         match substitute {
-            0 => { required.requires.pop(); }
+            0 => {
+                required.requires.pop();
+            }
             1 => required.requires[1].argument_index = 0,
             _ => required.scalar_requires[1] = required.scalar_requires[0].clone(),
         }

@@ -15,6 +15,7 @@ pub(super) struct CandidateRow {
 pub(super) struct ProviderChoice {
     pub package: Option<PackageKeyIdentity>,
     pub provider: String,
+    pub provider_application: Option<String>,
     pub target: String,
     pub schema: ServiceSchema,
     pub rows: Vec<CandidateRow>,
@@ -85,6 +86,7 @@ pub(super) fn from_review(
         choices.push(ProviderChoice {
             package: plan.provider_type_package_identity,
             provider: plan.provider_type.clone(),
+            provider_application: plan.application_identity().map(str::to_owned),
             target: plan.target.clone(),
             schema: plan.schema.clone(),
             rows,
