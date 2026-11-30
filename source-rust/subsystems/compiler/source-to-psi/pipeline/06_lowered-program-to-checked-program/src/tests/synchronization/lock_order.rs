@@ -1954,3 +1954,336 @@ machine build_entry() {
         &v20,
     );
 }
+
+#[test]
+fn redteam_round5_signal_reset_and_callback_deadlocks() {
+    let assert_sync_rejected = |name: &str, verdict: &RouteVerdict| match verdict {
+        RouteVerdict::Rejected {
+            violations,
+            unproved,
+            ..
+        } if !violations.is_empty() || !unproved.is_empty() => {}
+        other => panic!("{name} must be rejected as a deadlock or unproved wait: {other:?}"),
+    };
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // Attack 21: Signal flicker/reset (notifier publishes 1 then immediately resets to 0;
+    // if notifier runs before waiter checks, waiter deadlocks forever).
+    let attack_21 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data SigRef<'s> { sig: @'s Signal; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine reset_signal(sig: @Signal) { sig.ready.store(0, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
+machine flicker<'s>(r: SigRef<'s>) -> u8 {
+    publish_signal(r.sig);
+    reset_signal(r.sig);
+    2
+}
+
+machine run_pair<'s>(sig: @'s Signal, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: SigRef<'s> = SigRef { sig: sig };
+    let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: SigRef<'s> = SigRef { sig: sig };
+    let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, flicker, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SigRef<'s>, u8, flicker>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable sig: Signal;
+    sig.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@sig, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    // Attack 22: Reset of a pre-initialized signal (signal starts at 1, but W2 resets it to 0).
+    let attack_22 = attack_21
+        .replace(
+            "let mutable sig: Signal;\n    sig.ready.store(0, Publish);",
+            "let mutable sig: Signal;\n    sig.ready.store(1, Publish);",
+        )
+        .replace(
+            "publish_signal(r.sig);\n    reset_signal(r.sig);",
+            "reset_signal(r.sig);",
+        );
+
+    // Attack 23: Owned Guard<'s> held across WaitSignal (mixed Guard + Signal deadlock).
+    let attack_23 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Signal { ready: AtomicU32; }
+data SharedRef<'s> { lock: @'s Lock; done: @'s Signal; }
+data Guard<'s> dropped by unlock { lock: @'s Lock; }
+
+machine acquire(lock: @Lock) {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine release(lock: @Lock) { lock.word.store(0, Publish); }
+machine unlock<'s>(guard: Guard<'s>) {
+    let { lock } = move guard;
+    lock.word.store(0, Publish);
+}
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> {
+    acquire(lock);
+    Guard { lock: lock }
+}
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine guard_waiter<'s>(r: SharedRef<'s>) -> u8 {
+    let { lock, done } = move r;
+    let g: Guard<'s> = lock_guard(lock);
+    await_signal(done);
+    unlock(move g);
+    1
+}
+machine notifier<'s>(r: SharedRef<'s>) -> u8 {
+    let { lock, done } = move r;
+    acquire(lock);
+    publish_signal(done);
+    release(lock);
+    2
+}
+
+machine run_pair<'s>(lock: @'s Lock, done: @'s Signal, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: SharedRef<'s> = SharedRef { lock: lock, done: done };
+    let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, guard_waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, guard_waiter>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: SharedRef<'s> = SharedRef { lock: lock, done: done };
+    let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable lock: Lock;
+    let mutable done: Signal;
+    lock.word.store(0, Publish);
+    done.ready.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@lock, @done, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    // Attack 24: Runtime callback (`callable`) hiding an AB-BA lock cycle while no lock is
+    // held at the call site.
+    let attack_24 = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Lock { word: AtomicU32; }
+data Pair { first: Lock; second: Lock; }
+data PairRef<'s> { pair: @'s Pair; }
+data PairOp = machine(pair: @Pair) -> u8 reaches none crashes none;
+
+machine acquire(lock: @Lock) reaches none crashes none {
+    let prev: u32 = lock.word.swap(1, ReceivePublish);
+    transition prev == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none crashes none {}
+}
+machine release(lock: @Lock) reaches none crashes none { lock.word.store(0, Publish); }
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine do_ba(pair: @Pair) -> u8 reaches none crashes none {
+    acquire(@pair.second);
+    acquire(@pair.first);
+    release(@pair.first);
+    release(@pair.second);
+    2
+}
+machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+    acquire(@r.pair.first);
+    acquire(@r.pair.second);
+    release(@r.pair.second);
+    release(@r.pair.first);
+    1
+}
+machine worker_ba_via_cb<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+    let cb: PairOp = do_ba;
+    cb(r.pair)
+}
+
+machine run_pair<'s>(pair: @'s Pair, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let i1: PairRef<'s> = PairRef { pair: pair };
+    let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let i2: PairRef<'s> = PairRef { pair: pair };
+    let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ba_via_cb, |task|::ActivationStorage::Fixed>(move i2, s2) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ba_via_cb>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    r1 +% r2
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    pair.first.word.store(0, Publish);
+    pair.second.word.store(0, Publish);
+    let mutable s1: [u8; 65536];
+    let mutable s2: [u8; 65536];
+    let _: u8 = block run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+}
+"#;
+
+    let v21 = judge_build_published(
+        attack_21,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 21: Signal flicker/reset", &v21);
+
+    let v21_pos = judge_build_published(
+        &attack_21.replace(
+            "publish_signal(r.sig);\n    reset_signal(r.sig);",
+            "publish_signal(r.sig);",
+        ),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(v21_pos, RouteVerdict::Accepted(_)),
+        "Attack 21 positive twin (publish without reset) must pass: {v21_pos:?}"
+    );
+
+    let v22 = judge_build_published(
+        &attack_22,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 22: Reset of pre-initialized signal", &v22);
+
+    let v23 = judge_build_published(
+        attack_23,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 23: Owned Guard held across WaitSignal", &v23);
+
+    let v24 = judge_build_published(
+        attack_24,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert_sync_rejected("Attack 24: Runtime callback hiding AB-BA cycle", &v24);
+
+    let v24_pos = judge_build_published(
+        &attack_24.replace(
+            "acquire(@pair.second);\n    acquire(@pair.first);\n    release(@pair.first);\n    release(@pair.second);",
+            "acquire(@pair.first);\n    acquire(@pair.second);\n    release(@pair.second);\n    release(@pair.first);",
+        ),
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(v24_pos, RouteVerdict::Accepted(_)),
+        "Attack 24 positive twin (consistent-order callback) must pass: {v24_pos:?}"
+    );
+}
