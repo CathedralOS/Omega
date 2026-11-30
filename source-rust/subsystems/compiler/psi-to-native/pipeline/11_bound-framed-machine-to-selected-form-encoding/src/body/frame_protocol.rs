@@ -20,11 +20,13 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
     {
         return Err(TargetFrameProtocolEncodingError::RootMismatch);
     }
-    let mut bytes = Vec::new();
-    let mut steps = Vec::new();
-    let mut functions = Vec::with_capacity(prepared.functions().len());
-    for function in prepared.functions() {
-        let encoded = match function.recipe() {
+    let recipes: Vec<_> = prepared
+        .functions()
+        .iter()
+        .map(|function| (function.machine(), function.recipe()))
+        .collect();
+    let encode_one = |(machine, recipe): (_, &FrameRecipe)| {
+        let encoded = match recipe {
             FrameRecipe::X86(recipe) => isa_x86_64::encode_planned_system_v_amd64_frame_protocol(
                 environment.physical(),
                 recipe,
@@ -35,8 +37,26 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
                     .map_err(TargetFrameProtocolEncodingError::Aarch64)?
             }
         };
+        Ok::<_, TargetFrameProtocolEncodingError>((machine, encoded))
+    };
+    let encoded_functions = if worker_budget::current_workers() > 1 && recipes.len() >= 2 {
+        use rayon::prelude::*;
+        recipes
+            .into_par_iter()
+            .map(encode_one)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        recipes
+            .into_iter()
+            .map(encode_one)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let mut bytes = Vec::new();
+    let mut steps = Vec::new();
+    let mut functions = Vec::with_capacity(encoded_functions.len());
+    for (machine, encoded) in encoded_functions {
         functions.push(FunctionTargetFrameProtocolEncoding {
-            machine: function.machine(),
+            machine,
             prologue: append(&mut bytes, &encoded.prologue)?,
             epilogue: append(&mut bytes, &encoded.epilogue)?,
             prologue_steps: append_steps(&mut steps, &encoded.prologue_steps)?,
