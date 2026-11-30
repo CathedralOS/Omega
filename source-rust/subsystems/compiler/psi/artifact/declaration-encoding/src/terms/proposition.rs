@@ -366,6 +366,16 @@ fn write_proposition_row(writer: &mut Writer, proposition: &Proposition) -> Resu
             writer.id(*carrier);
             writer.id(*binder);
         }
+        Proposition::PortWritten { port, byte } => {
+            writer.u8(28);
+            encode_scalar_term(writer, port)?;
+            encode_scalar_term(writer, byte)?;
+        }
+        Proposition::ModelSpecificWritten { index, value } => {
+            writer.u8(29);
+            encode_scalar_term(writer, index)?;
+            encode_scalar_term(writer, value)?;
+        }
     }
     Ok(())
 }
@@ -474,6 +484,14 @@ fn read_proposition_row(
                 None => return Err(CodecError::NonCanonicalTermTable("proposition")),
             }
         }
+        28 => Proposition::PortWritten {
+            port: decode_scalar_term(reader)?,
+            byte: decode_scalar_term(reader)?,
+        },
+        29 => Proposition::ModelSpecificWritten {
+            index: decode_scalar_term(reader)?,
+            value: decode_scalar_term(reader)?,
+        },
         tag => return Err(CodecError::InvalidTag("Proposition", tag)),
     })
 }

@@ -736,6 +736,15 @@ impl<'a> Analysis<'a> {
                     explicit_retirements.insert(*place);
                 }
             }
+            let block_index = index(block_id.get())?;
+            let can_assembly_dispose = target.is_none()
+                && matches!(block.terminator, Terminator::ReturnUnit { .. })
+                && self
+                    .must_effect_out
+                    .get(block_index)
+                    .copied()
+                    .unwrap_or(false);
+            let mut assembly_disposed = Vec::new();
             let mut actions = Vec::new();
             let mut retained = Vec::new();
             for place in std::mem::take(&mut outgoing.active).into_iter().rev() {
@@ -797,6 +806,13 @@ impl<'a> Analysis<'a> {
                             outgoing.regions[raw] = Some(there.clone());
                         }
                         retained.push(place);
+                    } else if can_assembly_dispose
+                        && region.whole
+                        && self.assembly_disposed_parameters.contains(place)
+                    {
+                        actions.push(TerminalAffineCleanupAction::RetireHome(place));
+                        outgoing.regions[raw] = None;
+                        assembly_disposed.push(place);
                     } else {
                         let disposal = self
                             .dispose(place, region, residual_budget)
@@ -843,6 +859,9 @@ impl<'a> Analysis<'a> {
             if let Some(flow) = &mut self.claim_flow {
                 flow.cleanup(&mut outgoing.claims, edge, supplied, pass.settled())
                     .map_err(|error| error.at(Site::Edge(edge)))?;
+                for place in assembly_disposed {
+                    outgoing.claims.retire_assembly_disposed(place);
+                }
                 if target.is_none() {
                     outgoing
                         .claims

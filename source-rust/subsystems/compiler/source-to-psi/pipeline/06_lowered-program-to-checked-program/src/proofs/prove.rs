@@ -179,7 +179,9 @@ fn covered(
         Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::FloatIntegerConversion(_)
         | Proposition::IeeeFloatIntegerExact { .. }
-        | Proposition::IntegerIeeeFloatExact { .. } => true,
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => true,
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             parts.iter().all(|part| covered(part, fixed, width))
         }

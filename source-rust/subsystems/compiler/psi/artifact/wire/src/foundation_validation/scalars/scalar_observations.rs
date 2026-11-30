@@ -329,7 +329,9 @@ pub(in crate::foundation_validation) fn validate(
             | Proposition::LessOrEqual(a, b)
             | Proposition::ScalarIeeeFloatComparison {
                 left: a, right: b, ..
-            } => {
+            }
+            | Proposition::PortWritten { port: a, byte: b }
+            | Proposition::ModelSpecificWritten { index: a, value: b } => {
                 scalars.push((a, false));
                 scalars.push((b, false));
             }

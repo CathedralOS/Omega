@@ -1513,7 +1513,19 @@ impl<'a> Lowering<'a> {
             let Some(terminator) = &draft.terminator else {
                 continue;
             };
-            for (edge, target) in terminator.successors_with_runtime_arguments() {
+            let is_dispatch = matches!(terminator, terminal_psi::Terminator::StructuralCase { .. });
+            for (edge, target) in terminator.successor_edges() {
+                let has_runtime_args = terminator
+                    .successors_with_runtime_arguments()
+                    .any(|(arg_edge, _)| arg_edge == edge);
+                let has_invariant = !is_dispatch
+                    && self
+                        .invariants
+                        .iter()
+                        .any(|invariant| invariant.header == target);
+                if !has_runtime_args && !has_invariant {
+                    continue;
+                }
                 let source = *self
                     .sources
                     .edges

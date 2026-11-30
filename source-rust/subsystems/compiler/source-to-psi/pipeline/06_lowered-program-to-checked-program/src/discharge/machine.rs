@@ -895,6 +895,86 @@ pub(super) fn form_body_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
+            match operation.kind {
+                terminal_psi::OperationKind::PortWrite { port, value, .. } => {
+                    let u16_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        16,
+                    )
+                    .expect("u16 is a valid integer carrier");
+                    let u8_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is a valid integer carrier");
+                    push_knowledge(
+                        tables,
+                        Proposition::PortWritten {
+                            port: ScalarTerm::integer(
+                                u16_ty,
+                                semantic_vocabulary::IntegerValue::Unsigned(u128::from(port)),
+                            )
+                            .expect("u16 port literal fits"),
+                            byte: ScalarTerm::integer(
+                                u8_ty,
+                                semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+                            )
+                            .expect("u8 byte literal fits"),
+                        },
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+                terminal_psi::OperationKind::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+                    ..
+                } => {
+                    let u16_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        16,
+                    )
+                    .expect("u16 is a valid integer carrier");
+                    let u8_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is a valid integer carrier");
+                    push_knowledge(
+                        tables,
+                        Proposition::PortWritten {
+                            port: ScalarTerm::value(port, ScalarType::Integer(u16_ty)),
+                            byte: ScalarTerm::value(value, ScalarType::Integer(u8_ty)),
+                        },
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+                terminal_psi::OperationKind::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::ModelSpecificWrite { index, value },
+                    ..
+                } => {
+                    let u32_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        32,
+                    )
+                    .expect("u32 is a valid integer carrier");
+                    let u64_ty = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is a valid integer carrier");
+                    push_knowledge(
+                        tables,
+                        Proposition::ModelSpecificWritten {
+                            index: ScalarTerm::value(index, ScalarType::Integer(u32_ty)),
+                            value: ScalarTerm::value(value, ScalarType::Integer(u64_ty)),
+                        },
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
+                _ => {}
+            }
             if let terminal_psi::OperationKind::ReadScalarApplication { application } =
                 operation.kind
                 && let Some(result) = operation.result.scalar_ref()

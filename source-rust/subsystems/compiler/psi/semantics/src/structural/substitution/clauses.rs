@@ -666,6 +666,14 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                 computation_names,
             )?),
         },
+        Proposition::PortWritten { port, byte } => Proposition::PortWritten {
+            port: bound_term(port, bindings, computation_names)?,
+            byte: bound_term(byte, bindings, computation_names)?,
+        },
+        Proposition::ModelSpecificWritten { index, value } => Proposition::ModelSpecificWritten {
+            index: bound_term(index, bindings, computation_names)?,
+            value: bound_term(value, bindings, computation_names)?,
+        },
         Proposition::FloatIntegerConversion(clause) => {
             clause
                 .validate()

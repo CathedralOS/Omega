@@ -45,10 +45,11 @@ use terminal_psi::{
 
 use super::super::wire::{Reader, Writer, decode_bytes, strictly_increasing};
 use super::super::wire_fields::{
-    Field, Ids, List, MachineDeclaration, Optional, Referent, StructuralType, U32,
+    Field, Id, Ids, List, MachineDeclaration, Optional, Referent, StructuralType, U32,
     delegated_fields, wire_record,
 };
 use super::super::{CodecError, FORMAT_MARKER, MAGIC};
+use terminal_psi::AssemblyLinearDisposal;
 
 delegated_fields! {
     ScalarQualifications: terminal_psi::ScalarQualificationCatalog
@@ -171,6 +172,7 @@ module_wire_record! {
             scalar_block_invariants,
             operation_crash_contracts,
             closed_conformance_applications,
+            assembly_linear_disposals,
         },
         layouts: terminal_psi::LayoutDeclarations {
             target_layout_applications,
@@ -240,6 +242,14 @@ module_wire_record! {
     boundary_application_candidates: List<BoundaryCandidate>,
     task_activation_demands: List<task_activation_wire::Demand>,
     packages: crate::package_wire::Catalog,
+    assembly_linear_disposals: List<AssemblyLinearDisposalRow>,
+}
+
+wire_record! {
+    AssemblyLinearDisposalRow: AssemblyLinearDisposal {
+        machine: Id,
+        parameter: Id,
+    }
 }
 
 wire_record! {

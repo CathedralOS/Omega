@@ -131,6 +131,14 @@ pub fn substitute_proposition_values_with<'input>(
             binder: *binder,
             body: Box::new(substitute_proposition_values_with(body, substitutions)),
         },
+        Proposition::PortWritten { port, byte } => Proposition::PortWritten {
+            port: substitute_scalar_term_values_with(port, substitutions),
+            byte: substitute_scalar_term_values_with(byte, substitutions),
+        },
+        Proposition::ModelSpecificWritten { index, value } => Proposition::ModelSpecificWritten {
+            index: substitute_scalar_term_values_with(index, substitutions),
+            value: substitute_scalar_term_values_with(value, substitutions),
+        },
         Proposition::StructuralCaseMembership { subject, case } => {
             Proposition::StructuralCaseMembership {
                 subject: subject.clone(),
@@ -377,6 +385,14 @@ fn substitute_structural_places<'input>(
                 substitutions,
                 content_prefix,
             )?),
+        },
+        Proposition::PortWritten { port, byte } => Proposition::PortWritten {
+            port: substitute_scalar_term_places(port, substitutions),
+            byte: substitute_scalar_term_places(byte, substitutions),
+        },
+        Proposition::ModelSpecificWritten { index, value } => Proposition::ModelSpecificWritten {
+            index: substitute_scalar_term_places(index, substitutions),
+            value: substitute_scalar_term_places(value, substitutions),
         },
         Proposition::Conjunction(conjuncts) => Proposition::Conjunction(
             conjuncts
