@@ -1,0 +1,103 @@
+//! Closed entry, installation, and emission-facts records carried after
+//! executable source and target graphs are dropped.
+
+use std::sync::Arc;
+
+use provider_cohorts::{AdmittedInstalledInterruptCohort, AdmittedNativeCallbackCohort};
+
+use super::{EmissionProgramFacts, NativeEntryFacts, OptimizedProgramProjection};
+
+/// Closed entry, installation and execution-scope facts. This record contains
+/// neither an artifact nor a source lookup capability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmissionAdmission {
+    entry: NativeEntryFacts,
+    native_callbacks: AdmittedNativeCallbackCohort,
+    installed_interrupts: AdmittedInstalledInterruptCohort,
+}
+
+impl EmissionAdmission {
+    pub fn from_parts(
+        entry: NativeEntryFacts,
+        native_callbacks: AdmittedNativeCallbackCohort,
+        installed_interrupts: AdmittedInstalledInterruptCohort,
+    ) -> Self {
+        Self {
+            entry,
+            native_callbacks,
+            installed_interrupts,
+        }
+    }
+
+    pub fn entry_facts(&self) -> &NativeEntryFacts {
+        &self.entry
+    }
+
+    pub fn native_callbacks(&self) -> &AdmittedNativeCallbackCohort {
+        &self.native_callbacks
+    }
+
+    pub fn installed_interrupts(&self) -> &AdmittedInstalledInterruptCohort {
+        &self.installed_interrupts
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SemanticEmissionFacts {
+    pub admission: EmissionAdmission,
+    pub program: EmissionProgramFacts,
+    pub projection: OptimizedProgramProjection,
+    target_audit: Option<Arc<()>>,
+}
+
+impl SemanticEmissionFacts {
+    pub fn new(
+        admission: EmissionAdmission,
+        program: EmissionProgramFacts,
+        projection: OptimizedProgramProjection,
+    ) -> Self {
+        Self {
+            admission,
+            program,
+            projection,
+            target_audit: None,
+        }
+    }
+
+    pub const fn retains_stage_inputs(&self) -> bool {
+        self.target_audit.is_some()
+    }
+
+    pub fn release_target_audit(&mut self) {
+        self.target_audit = None;
+    }
+
+    /// Mint the per-compilation target replay token. Checked by `check-boundary`
+    /// so only `verified-optimization-input`'s target replay record calls it.
+    pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {
+        if self.target_audit.is_some() {
+            return Err("semantic emission facts already issued a target audit token");
+        }
+        self.target_audit = Some(Arc::new(()));
+        Ok(())
+    }
+
+    pub fn same_target_audit(&self, other: &Self) -> bool {
+        self.target_audit
+            .as_ref()
+            .zip(other.target_audit.as_ref())
+            .is_some_and(|(expected, offered)| Arc::ptr_eq(expected, offered))
+    }
+}
+
+// Explicit replay custody is a per-compilation capability. Semantic equality
+// still compares the same three portable facts across independent compiles.
+impl PartialEq for SemanticEmissionFacts {
+    fn eq(&self, other: &Self) -> bool {
+        self.admission == other.admission
+            && self.program == other.program
+            && self.projection == other.projection
+    }
+}
+
+impl Eq for SemanticEmissionFacts {}

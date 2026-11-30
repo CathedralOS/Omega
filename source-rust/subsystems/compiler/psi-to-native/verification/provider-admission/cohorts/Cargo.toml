@@ -1,0 +1,15 @@
+[package]
+name = "provider-cohorts"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+bound-installations = { path = "../../installation-admission/bound-installations" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+function-identity = { path = "../../../representations/function-identity" }
+language-core = { path = "../../../../foundation/language-core" }
+provider-cohorts-issuer = { path = "issuer" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+target = { path = "../../../targets/target" }
+terminal-psi = { path = "../../../../psi" }

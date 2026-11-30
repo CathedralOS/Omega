@@ -2,7 +2,7 @@
 //! private functions they reference together for instruction selection.
 #![forbid(unsafe_code)]
 
-use verified_optimization_input::publication::SemanticEmissionFacts;
+use target_vocabulary::publication::SemanticEmissionFacts;
 
 /// Only target lowering issues the instructions and obligations for a body together.
 ///

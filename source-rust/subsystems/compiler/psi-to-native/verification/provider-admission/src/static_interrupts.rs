@@ -73,7 +73,7 @@ fn require_helper_associations(
     };
     let covered: BTreeSet<_> = uses
         .iter()
-        .map(|row| (row.machine, row.operation))
+        .map(|row| (row.machine(), row.operation()))
         .collect();
     for (machine, operation) in input
         .module()
@@ -303,6 +303,7 @@ pub(super) fn admit(
             ));
         }
         admitted.push(AdmittedInstalledInterruptEntry::admit(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
             proposal.clone(),
             admitted_entry,
         ));
@@ -333,12 +334,13 @@ pub(super) fn admit(
         reached,
     )
     .map_err(fail)?;
-    Ok(AdmittedInstalledInterruptCohort {
-        psi: input.plan().psi,
-        entries: admitted.into(),
-        scopes: scopes.into(),
-        helpers: helpers.into(),
-    })
+    Ok(AdmittedInstalledInterruptCohort::issue(
+        provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+        input.plan().psi,
+        admitted.into(),
+        scopes.into(),
+        helpers.into(),
+    ))
 }
 
 pub(super) fn settle<'execution>(
@@ -372,7 +374,7 @@ pub(super) fn settle<'execution>(
     let mut helpers = cohort
         .helpers()
         .iter()
-        .map(|helper| ((helper.machine, helper.operation()), helper.kind()))
+        .map(|helper| ((helper.machine(), helper.operation()), helper.kind()))
         .collect::<Vec<_>>();
     helpers.sort_unstable();
     if helpers

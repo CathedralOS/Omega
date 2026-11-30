@@ -1,7 +1,7 @@
 //! Check the physical guard roster against the admitted callback and interrupt entries.
 use bound_installations::{BoundInstallations, BoundInstalledEntry};
 use installation_conditions::InstalledInterruptStackRequirement;
-use provider_admission::{
+use provider_cohorts::{
     AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort, AdmittedNativeCallbackCohort,
 };
 use std::sync::Arc;
@@ -237,7 +237,7 @@ fn project_installations(
         psi: cohort.psi(),
         installations,
         entries,
-        helpers: provider_admission::installed_interrupt_helpers::checked_helpers(cohort),
+        helpers: provider_cohorts::helpers::checked_helpers(cohort),
         installed_entry: entry_execution.map(|execution| {
             let callback = execution.entry().entry();
             bound::BoundInstalledEntry {

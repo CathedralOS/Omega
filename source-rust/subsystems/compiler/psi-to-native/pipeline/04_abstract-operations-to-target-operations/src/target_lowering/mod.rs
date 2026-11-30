@@ -377,17 +377,17 @@ pub(crate) mod optimized {
         let mut facts = crate::emission_facts::project(&optimized, &lowering_facts);
         let replay = if retain_original {
             Some(
-                facts
-                    .retain_target_operations(
-                        optimized,
-                        lowering_facts,
-                        Arc::new(program),
-                        prepared,
-                    )
-                    .map_err(|reason| LoweringError::Publication {
-                        machine: facts.program.entry,
-                        reason: reason.into(),
-                    })?,
+                verified_optimization_input::publication::target_replay::retain_target_operations(
+                    &mut facts,
+                    optimized,
+                    lowering_facts,
+                    Arc::new(program),
+                    prepared,
+                )
+                .map_err(|reason| LoweringError::Publication {
+                    machine: facts.program.entry,
+                    reason: reason.into(),
+                })?,
             )
         } else {
             None

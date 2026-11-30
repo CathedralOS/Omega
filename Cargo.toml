@@ -168,6 +168,8 @@ members = [
     "source-rust/subsystems/compiler/psi-to-native/verification/numeric-intrinsics",
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission",
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/authority",
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts",
+    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts/issuer",
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/same-stack",
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence",
     "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/direct-boundaries",

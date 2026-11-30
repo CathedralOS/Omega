@@ -1060,7 +1060,7 @@ dependencies = [
  "language-core",
  "machine-code",
  "post-allocation-machine",
- "provider-admission",
+ "provider-cohorts",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -1489,7 +1489,7 @@ dependencies = [
  "legalized-operations",
  "native-body-plan-issuer",
  "optimization-core",
- "verified-optimization-input",
+ "target-vocabulary",
 ]
 
 [[package]]
@@ -2044,7 +2044,7 @@ dependencies = [
  "installation-admission",
  "machine-code",
  "selected-instructions",
- "verified-optimization-input",
+ "target-vocabulary",
 ]
 
 [[package]]
@@ -2346,6 +2346,8 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "operation-evidence",
+ "provider-cohorts",
+ "provider-cohorts-issuer",
  "provider-correspondence",
  "provider-stack-contribution",
  "psi-entry-memory",
@@ -2379,6 +2381,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "provider-cohorts"
+version = "0.1.0"
+dependencies = [
+ "bound-installations",
+ "calling-conventions",
+ "function-identity",
+ "language-core",
+ "provider-cohorts-issuer",
+ "semantic-vocabulary",
+ "target",
+ "terminal-psi",
+]
+
+[[package]]
+name = "provider-cohorts-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "provider-correspondence"
 version = "0.1.0"
 dependencies = [
@@ -2392,6 +2412,7 @@ dependencies = [
  "language-core",
  "native-intrinsics",
  "numerics",
+ "provider-cohorts",
  "semantic-vocabulary",
  "symbols",
  "target",
@@ -3626,7 +3647,7 @@ dependencies = [
  "optimization-unit",
  "optimization-unit-semantics",
  "physical-program",
- "provider-admission",
+ "provider-cohorts",
  "register-environment",
  "register-model",
  "runtime-abi",
@@ -3671,6 +3692,7 @@ dependencies = [
  "operation-evidence",
  "operation-operands",
  "optimization-core",
+ "provider-cohorts",
  "provider-stack-contribution",
  "psi-callable-encoding",
  "psi-declaration-encoding",

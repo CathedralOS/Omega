@@ -181,13 +181,11 @@ pub(crate) fn emit_realization_object(
             entry_planning::physical_entry::plan_physical_entry(
                 entry_planning::physical_entry::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
-                    selection: physical
-                        .stage
-                        .facts()
-                        .semantic
-                        .admission
-                        .physical_entry(entry)
-                        .map_err(|reason| realization_error("physical image entry", reason))?,
+                    selection: verified_optimization_input::admit_physical_entry(
+                        &physical.stage.facts().semantic.admission,
+                        entry,
+                    )
+                    .map_err(|reason| realization_error("physical image entry", reason))?,
                     installations: physical.stage.installations().for_entry_planning(),
                     private_entries: &private_entries,
                     physical: calling.plan(),

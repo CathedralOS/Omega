@@ -3,7 +3,7 @@
 //! Each row states a particular publication or verification obligation. There
 //! are no blocks, executable operation sequences, source artifacts or callbacks.
 
-use verified_optimization_input::publication::SemanticEmissionFacts;
+use target_vocabulary::publication::SemanticEmissionFacts;
 
 /// Target lowering closes private references and semantic obligations. Selection
 /// joins the installations for that body. All physical stages retain this record.

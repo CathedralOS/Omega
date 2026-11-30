@@ -111,7 +111,7 @@ impl AdmittedNativeProviders<'_> {
     }
 
     pub fn take_native_callbacks(&mut self) -> crate::AdmittedNativeCallbackCohort {
-        let psi = self.native_callbacks.psi;
+        let psi = self.native_callbacks.psi();
         std::mem::replace(
             &mut self.native_callbacks,
             crate::AdmittedNativeCallbackCohort::empty(psi),
@@ -380,12 +380,13 @@ pub fn admit_native_providers<'request>(
         native_calling,
         installed_interrupts,
         settlements,
-        native_callbacks: crate::AdmittedNativeCallbackCohort {
-            psi: input.plan().psi,
-            callbacks: callback_entries::admit_entries(input, request, &entry_custody)
+        native_callbacks: crate::AdmittedNativeCallbackCohort::issue(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            input.plan().psi,
+            callback_entries::admit_entries(input, request, &entry_custody)
                 .map_err(|reason| realization_error("callback entry admission", reason))?
                 .into(),
-        },
+        ),
         executions,
         terminal_authority_policy_identity: terminal_authority_closure_review.physical_policy(),
         terminal_authority_permission_policy_identity: request
