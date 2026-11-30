@@ -1,0 +1,111 @@
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::obligation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::scaled_element_index;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::{
+    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    SelectedMemoryAccessRole, memory,
+};
+use terminal_psi::StructuralTypeShape;
+
+pub(crate) fn write(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<(), SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ElementViewWrite {
+        ref path,
+        ref destination,
+        ref indices,
+        index,
+        value,
+        length,
+        obligation,
+        accepted_fact,
+    } = row.kind
+    else {
+        return Err(invalid());
+    };
+    let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
+    let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
+    if row.result.is_some()
+        || index_type
+            != semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| invalid())?,
+            )
+        || crate::instruction_selection::structural_inputs::structural_reference_input::scalar_shape(value_type)
+            .is_none()
+    {
+        return Err(invalid());
+    }
+    let stride = crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::element_stride(function, destination)
+        .ok_or_else(|| invalid())?;
+    let Some(_) = function.structural.as_ref() else {
+        return Err(invalid());
+    };
+    let Some((_, StructuralTypeShape::ElementView { element, .. })) =
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, destination)
+    else {
+        return Err(invalid());
+    };
+    let (byte_offset, byte_count) =
+        crate::instruction_selection::structural_inputs::structural_reference_input::element_leaf_geometry(
+            element,
+            path,
+            value_type.as_checking(),
+            function.geometry(),
+        )
+        .ok_or_else(|| invalid())?;
+    let pointer = if destination.path.is_empty() {
+        crate::instruction_selection::selection::construction::scalar_graph::structural::element_views::element_backing_pointer(builder, row, destination.place)?
+    } else {
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
+            function,
+            builder,
+            row,
+            destination,
+            indices,
+        )?
+    };
+    let physical_index = scaled_element_index(
+        builder,
+        destination.place,
+        stride,
+        index_register,
+        index,
+        length,
+        obligation,
+        accepted_fact,
+        row,
+    )?;
+    memory(
+        builder,
+        row,
+        destination.place,
+        byte_offset,
+        byte_count,
+        SelectedMemoryAccessRole::WriteElementView {
+            index,
+            length,
+            obligation,
+            accepted_fact,
+        },
+    )?;
+    let address = transport_register(builder, destination.place, 0)?;
+    builder.emit_byte_view_address(
+        pointer,
+        physical_index,
+        address,
+        obligation_provenance(row, &[index, length], &[obligation]),
+    )?;
+    builder.emit_store(
+        byte_offset,
+        u8::try_from(byte_count).map_err(|_| invalid())?,
+        address,
+        value_register,
+        operation_provenance(row, vec![index, value, length]),
+    )
+}

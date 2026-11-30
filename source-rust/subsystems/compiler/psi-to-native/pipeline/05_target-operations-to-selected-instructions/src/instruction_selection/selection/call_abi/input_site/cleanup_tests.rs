@@ -1,0 +1,153 @@
+use super::*;
+use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+use legalized_operations::{
+    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarReturn,
+    LegalizedScalarReturnValue,
+};
+use semantic_vocabulary::{EdgeId, MachineId, ObligationId};
+use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+
+#[test]
+fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let call = |requirement| LegalizedScalarCall {
+        suspension_crossing: None,
+        source: NativeCallOrigin::Authored,
+        target: NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        call_plan: call_plan.clone(),
+        arguments: Vec::new(),
+        result_placement: None,
+        structural_result: None,
+        descriptor_origins: Vec::new(),
+        access_bindings: Vec::new(),
+        claim_transfers: Vec::new(),
+        requirement_obligations: vec![ObligationId::new(requirement).unwrap()],
+        crash_continuations: Vec::new(),
+    };
+    let mut function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan: call_plan.clone(),
+        parameters: Vec::new(),
+        structural: None,
+        entry_block: BlockId::new(1).unwrap(),
+        blocks: [1, 2]
+            .map(|index| {
+                let edge = EdgeId::new(index).unwrap();
+                LegalizedScalarBlock {
+                    id: BlockId::new(index).unwrap(),
+                    parameters: Vec::new(),
+                    structural_parameters: std::sync::Arc::from([]),
+                    instructions: Vec::new(),
+                    terminator: LegalizedScalarTerminator::ReturnCleanup {
+                        returned: LegalizedScalarReturn {
+                            edge,
+                            value: LegalizedScalarReturnValue::Unit,
+                            work: Vec::new(),
+                            effect: operation_evidence::provenance::EffectLink {
+                                input: 0,
+                                output: 1,
+                            },
+                            ownership: Vec::new(),
+                        },
+                        calls: vec![
+                            (
+                                CallSiteOwner::CleanupAction {
+                                    edge,
+                                    action_ordinal: 0,
+                                },
+                                call(index * 2),
+                            ),
+                            (
+                                CallSiteOwner::CleanupAction {
+                                    edge,
+                                    action_ordinal: 1,
+                                },
+                                call(index * 2 + 1),
+                            ),
+                        ],
+                    },
+                }
+            })
+            .into_iter()
+            .collect(),
+    };
+    let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
+        &[],
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    {
+        let source =
+            crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+        for index in [1, 2] {
+            for action_ordinal in [0, 1] {
+                let site = InvocationSite::Cleanup {
+                    edge: EdgeId::new(index).unwrap(),
+                    action_ordinal,
+                };
+                let actual = cleanup_call(&source, site).unwrap();
+                assert_eq!(
+                    actual.requirement_obligations,
+                    [ObligationId::new(index * 2 + u64::from(action_ordinal)).unwrap()]
+                );
+                assert_eq!(
+                    use_cut(&source, site),
+                    Some((BlockId::new(index).unwrap(), 0))
+                );
+                let mut changed = actual.clone();
+                changed.requirement_obligations[0] = ObligationId::new(99).unwrap();
+                assert_ne!(cleanup_call(&source, site), Some(&changed));
+            }
+        }
+        assert!(
+            cleanup_call(
+                &source,
+                InvocationSite::Cleanup {
+                    edge: EdgeId::new(1).unwrap(),
+                    action_ordinal: 2
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            use_cut(
+                &source,
+                InvocationSite::Operation(OperationId::new(1).unwrap())
+            )
+            .is_none()
+        );
+        assert!(
+            use_cut(
+                &source,
+                InvocationSite::InvokeNoNormal(EdgeId::new(1).unwrap())
+            )
+            .is_none()
+        );
+    }
+    let LegalizedScalarTerminator::ReturnCleanup { calls, .. } = &mut function.blocks[0].terminator
+    else {
+        unreachable!()
+    };
+    calls.push(calls[0].clone());
+    let source =
+        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+    assert!(
+        cleanup_call(
+            &source,
+            InvocationSite::Cleanup {
+                edge: EdgeId::new(1).unwrap(),
+                action_ordinal: 0
+            }
+        )
+        .is_none()
+    );
+}

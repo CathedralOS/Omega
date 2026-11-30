@@ -1,0 +1,742 @@
+/*
+We evaluate scalar, borrowed-argument, owned-argument, and normalized-foreign
+call ABI placements and carrier normalizations for instruction selection.
+*/
+
+use crate::instruction_selection::selection::aggregate_result_input::indirect_result;
+use crate::instruction_selection::selection::model::SelectedInstructionError;
+use crate::instruction_selection::structural_inputs::structural_reference_input::owned_storage_shape;
+use crate::instruction_selection::structural_inputs::structural_unit_input::{
+    accepts_graph, parameter_views,
+};
+use calling_conventions::{IndirectPointerLocation, ValueLocation};
+use register_model::{RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess};
+use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
+use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
+use terminal_psi::StructuralAccess;
+pub(crate) mod borrowed_argument;
+pub(crate) mod input_site;
+pub(crate) mod normalized_foreign;
+pub(crate) mod owned_argument;
+use borrowed_argument::validate_borrowed_argument;
+use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+
+use legalized_operations::{LegalizedScalarArgument, LegalizedScalarCall};
+use register_environment::ValidatedTargetRegisterEnvironment;
+
+use crate::instruction_selection::structural_inputs::structural_reference_input::stack_pointer_offset;
+
+pub(crate) fn owned_value_shape(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+) -> Option<ValueShape> {
+    let types = source.geometry();
+    owned_storage_shape(structural_type, types)
+}
+
+pub(crate) fn accepts_stack_parameter_entry(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+) -> bool {
+    source.call_plan.result.is_none()
+        || (source.structural.is_none()
+            && source.parameters.len() == source.call_plan.parameters.len()
+            && source
+                .parameters
+                .iter()
+                .zip(&source.call_plan.parameters)
+                .all(|(parameter, placement)| {
+                    parameter.placement == *placement
+                        && ValueShape::for_internal_scalar(parameter.scalar_type)
+                            == Some(placement.shape)
+                }))
+        || source.structural.as_ref().is_some_and(|signature| {
+            let parameters = parameter_views(signature);
+            accepts_graph(&source.call_plan, &parameters, source.geometry())
+        })
+}
+
+pub(crate) fn scalar_stack_placement(
+    placement: &calling_conventions::ValuePlacement,
+) -> Option<(u32, u16, u16)> {
+    match placement.locations.as_slice() {
+        [
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset: 0,
+                byte_size,
+                alignment,
+            },
+        ] if matches!(
+            placement.shape.class,
+            calling_conventions::ValueClass::Float
+                | calling_conventions::ValueClass::Integer
+                | calling_conventions::ValueClass::IntegerAggregate
+        ) && (matches!(*byte_size, 4 | 8)
+            || placement.shape.class.is_integer() && matches!(*byte_size, 1 | 2))
+            && *byte_size == placement.shape.byte_size
+            && *alignment >= placement.shape.alignment
+            && alignment.is_power_of_two()
+            && stack_byte_offset.is_multiple_of(u32::from(*alignment)) =>
+        {
+            Some((*stack_byte_offset, *byte_size as u16, *alignment))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn register_argument_count(call: &LegalizedScalarCall) -> usize {
+    call.arguments
+        .iter()
+        .map(|argument| placement_register_count(argument.placement()))
+        .sum()
+}
+
+pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> {
+    let mut order = call
+        .arguments
+        .iter()
+        .enumerate()
+        .filter(|(_, argument)| placement_register_count(argument.placement()) != 0)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    order.sort_by_key(|index| {
+        call.arguments[*index].placement().shape.class == calling_conventions::ValueClass::Float
+    });
+    order
+}
+
+fn is_register_location(location: &&ValueLocation) -> bool {
+    matches!(
+        location,
+        ValueLocation::Register { .. }
+            | ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(_),
+                ..
+            }
+    )
+}
+
+fn placement_register_count(placement: &calling_conventions::ValuePlacement) -> usize {
+    placement
+        .locations
+        .iter()
+        .filter(is_register_location)
+        .count()
+}
+
+fn placement_register(
+    placement: &calling_conventions::ValuePlacement,
+) -> Option<target_vocabulary::MachineRegister> {
+    match placement.locations.as_slice() {
+        [
+            ValueLocation::Register {
+                register,
+                value_byte_offset: 0,
+                ..
+            },
+        ]
+        | [
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(register),
+                copy_stack_byte_offset: None,
+                ..
+            },
+        ] => Some(*register),
+        _ => None,
+    }
+}
+
+pub(crate) fn unit_key(
+    call: &LegalizedScalarCall,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    invocation_key(call, None, environment)
+}
+
+pub(crate) fn no_normal_key(
+    call: &LegalizedScalarCall,
+    declared_result: &operation_operands::values::AbstractFunctionResult,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    invocation_key(
+        call,
+        Some(matches!(
+            declared_result,
+            operation_operands::values::AbstractFunctionResult::Structural(_)
+        )),
+        environment,
+    )
+}
+
+pub(crate) fn work_no_normal_key(
+    call: &LegalizedScalarCall,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    invocation_key(
+        call,
+        Some(
+            call.result_placement
+                .as_ref()
+                .is_some_and(empty_aggregate_placement),
+        ),
+        environment,
+    )
+}
+
+fn invocation_key(
+    call: &LegalizedScalarCall,
+    declared_no_normal_structural: Option<bool>,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<RegisterConstraintKey> {
+    let order = register_argument_order(call);
+    let mut views = Vec::new();
+    for index in &order {
+        let placement = call.arguments[*index].placement();
+        if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
+        {
+            for location in &placement.locations {
+                let Some(register) = location.direct_register() else {
+                    continue;
+                };
+                views.push(environment.fixed_register_view(register)?);
+            }
+        } else {
+            views.push(environment.fixed_register_view(placement_register(placement)?)?);
+        }
+    }
+    let mut inputs = views.len();
+    let hidden = call.result_placement.as_ref().and_then(indirect_result);
+    if let Some(hidden) = hidden {
+        views.push(environment.fixed_register_view(hidden)?);
+        inputs += 1;
+    } else if let Some(result) = &call.result_placement {
+        for location in &result.locations {
+            let ValueLocation::Register { register, .. } = location else {
+                return None;
+            };
+            views.push(environment.fixed_register_view(*register)?);
+        }
+    }
+    let keys = environment.selected_keys();
+    let structural_result =
+        declared_no_normal_structural.unwrap_or(call.structural_result.is_some());
+    let empty_result = structural_result
+        && call
+            .result_placement
+            .as_ref()
+            .is_some_and(empty_aggregate_placement)
+        && call.result_placement == call.call_plan.result;
+    let candidate_keys = if structural_result && !empty_result {
+        keys.call_aggregate.iter().collect::<Vec<_>>()
+    } else if call.result_placement.is_some() && !empty_result {
+        keys.call_scalar.iter().collect::<Vec<_>>()
+    } else {
+        keys.call_unit.iter().chain(&keys.call_unit_mixed).collect()
+    };
+    let mut matches =
+        candidate_keys.into_iter().filter(|key| {
+            environment.constraint(**key).is_some_and(|row| {
+                row.operands.len() == views.len()
+                    && row.operands.iter().zip(&views).enumerate().all(
+                        |(position, (operand, view))| {
+                            operand.access
+                                == if position < inputs {
+                                    RegisterOperandAccess::Use
+                                } else {
+                                    RegisterOperandAccess::Def
+                                }
+                                && operand.fixed_view == Some(*view)
+                        },
+                    )
+            })
+        });
+    let result = *matches.next()?;
+    (matches.next().is_none()
+        && (declared_no_normal_structural.is_none() || keys.invoke_no_normal.contains(&result)))
+    .then_some(result)
+}
+
+pub(crate) fn empty_aggregate_placement(placement: &calling_conventions::ValuePlacement) -> bool {
+    placement.shape == calling_conventions::ValueShape::integer(0, 1)
+        && placement.locations.is_empty()
+}
+
+pub(crate) fn validate(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    call: &LegalizedScalarCall,
+    owner: target_vocabulary::CallSiteOwner,
+    key: RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let installation_role = if let target_vocabulary::CallSiteOwner::Installation {
+        operation,
+        role,
+    } = owner
+    {
+        if input_site::installation_call(source, operation, role) != Some(call) {
+            return Err(SelectedInstructionError::custody_because(
+                "installation call differs from its exact source operation and helper role",
+            ));
+        }
+        let result_matches = match role {
+            target_vocabulary::InstallationCallRole::Validate => {
+                call.result_placement
+                    .as_ref()
+                    .map(|placement| placement.shape)
+                    == scalar_shape(ScalarType::Boolean)
+            }
+            target_vocabulary::InstallationCallRole::Work => call
+                .result_placement
+                .as_ref()
+                .is_none_or(empty_aggregate_placement),
+        };
+        if !result_matches
+            || call.structural_result.is_some()
+            || !call.descriptor_origins.is_empty()
+        {
+            return Err(SelectedInstructionError::custody_because(
+                "installation validator must return Boolean and work must have no receiving result",
+            ));
+        }
+        Some(role)
+    } else {
+        None
+    };
+    let no_normal = matches!(owner, target_vocabulary::CallSiteOwner::InvokeNoNormal(_))
+        || installation_role == Some(target_vocabulary::InstallationCallRole::Work);
+    if no_normal {
+        call.validate_no_normal_shape()
+    } else {
+        call.validate_shape()
+    }
+    .map_err(|_| invalid())?;
+    // Legalization already stored this call's calling-convention plan. Selection
+    // checks the roles and arguments it is about to encode; it does not compute
+    // the plan again.
+    if call
+        .arguments
+        .iter()
+        .any(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. }))
+    {
+        let operation = match owner {
+            target_vocabulary::CallSiteOwner::Operation(operation)
+            | target_vocabulary::CallSiteOwner::Installation { operation, .. } => {
+                semantic_vocabulary::InvocationSite::Operation(operation)
+            }
+            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+            }
+            target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
+                semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+            }
+            target_vocabulary::CallSiteOwner::CleanupAction {
+                edge,
+                action_ordinal,
+            } => {
+                let site = semantic_vocabulary::InvocationSite::Cleanup {
+                    edge,
+                    action_ordinal,
+                };
+                if input_site::cleanup_call(source, site) != Some(call) {
+                    return Err(invalid());
+                }
+                site
+            }
+        };
+        if source.call_plan.policy != CallingPolicy::native_for_target(environment.target()) {
+            return Err(invalid());
+        }
+        if call.arguments.iter().any(|argument| matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)) {
+            owned_argument::validate_owned_arguments(source, call, operation).ok_or_else(invalid)?;
+        }
+        for (argument_index, argument) in call.arguments.iter().enumerate() {
+            if let LegalizedScalarArgument::Structural {
+                semantic, target, ..
+            } = argument
+                && target.opened_referent.is_some()
+                && (!matches!(owner, target_vocabulary::CallSiteOwner::Operation(_))
+                    || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
+                    || !matches!(
+                        call.target,
+                        target_vocabulary::NativeCallTarget::Callable { .. }
+                    )
+                    || semantic.access == StructuralAccess::Owned
+                    || semantic.path.last() != Some(&terminal_psi::StructuralPathSegment::Referent))
+            {
+                return Err(SelectedInstructionError::custody_because(
+                    "an opened reference belongs to an authored indirect call argument",
+                ));
+            }
+            if matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access != StructuralAccess::Owned)
+            {
+                validate_borrowed_argument(source, call, operation, argument_index)
+                    .ok_or_else(|| {
+                        SelectedInstructionError::custody_because(
+                            "borrowed call argument does not match its retained source geometry and ABI",
+                        )
+                    })?;
+            }
+        }
+    }
+    if no_normal {
+        let expected = match owner {
+            target_vocabulary::CallSiteOwner::Installation {
+                role: target_vocabulary::InstallationCallRole::Work,
+                ..
+            } => work_no_normal_key(call, environment),
+            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                let declared_result = input_site::no_normal_result(
+                    source,
+                    semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
+                    call,
+                )
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "no-normal call has no exact retained edge and declared result",
+                    )
+                })?;
+                no_normal_key(call, declared_result, environment)
+            }
+            _ => return Err(invalid()),
+        }
+        .ok_or_else(|| {
+            SelectedInstructionError::custody_because(
+                "no-normal declared ABI has no unique canonical constraint in its result family",
+            )
+        })?;
+        if expected != key
+            || row.key != key
+            || environment.constraint(key) != Some(row)
+            || call.structural_result.is_some()
+            || !call.descriptor_origins.is_empty()
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    if call
+        .result_placement
+        .as_ref()
+        .and_then(indirect_result)
+        .is_some()
+    {
+        crate::instruction_selection::selection::aggregate_result_input::call_result(source, call)
+            .ok_or_else(invalid)?;
+        if unit_key(call, environment) != Some(key)
+            || environment.constraint(key) != Some(row)
+            || row.key != key
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    let count = call.arguments.len();
+    let register_count = register_argument_count(call);
+    let result = call.call_plan.result.as_ref();
+    let aggregate = if call.structural_result.is_some() {
+        Some(
+            crate::instruction_selection::selection::aggregate_result_input::call_result(
+                source, call,
+            )
+            .ok_or_else(|| {
+                SelectedInstructionError::custody_because(
+                    "structural call result does not match its declared result home and ABI",
+                )
+            })?
+            .1,
+        )
+    } else {
+        None
+    };
+    if unit_key(call, environment) != Some(key)
+        || environment.constraint(key) != Some(row)
+        || row.key != key
+        || call.call_plan.parameters.len() != count
+        || row.operands.len()
+            != register_count + result.map_or(0, |placement| placement.locations.len())
+    {
+        return Err(invalid());
+    }
+    if result != call.result_placement.as_ref() {
+        return Err(invalid());
+    }
+    let order = register_argument_order(call);
+    for (index, placement) in call.call_plan.parameters.iter().chain(result).enumerate() {
+        if index == count && placement.locations.is_empty() {
+            continue;
+        }
+        if matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Structural { semantic, .. }) if semantic.access == StructuralAccess::Owned)
+        {
+            let start = order
+                .iter()
+                .take_while(|argument| **argument != index)
+                .map(|argument| placement_register_count(call.arguments[*argument].placement()))
+                .sum::<usize>();
+            if call.arguments[index].placement() != placement {
+                return Err(invalid());
+            }
+            for (fragment, location) in placement
+                .locations
+                .iter()
+                .filter(is_register_location)
+                .enumerate()
+            {
+                let register = location.direct_register().ok_or_else(invalid)?;
+                let operand = row.operands.get(start + fragment).ok_or_else(invalid)?;
+                if operand.access != RegisterOperandAccess::Use
+                    || operand.fixed_view.is_none()
+                    || operand.fixed_view != environment.fixed_register_view(register)
+                {
+                    return Err(invalid());
+                }
+            }
+            continue;
+        }
+        if index == count && aggregate.is_some() {
+            for (fragment, location) in placement.locations.iter().enumerate() {
+                let ValueLocation::Register { register, .. } = location else {
+                    return Err(invalid());
+                };
+                let operand = row
+                    .operands
+                    .get(register_count + fragment)
+                    .ok_or_else(invalid)?;
+                if operand.access != RegisterOperandAccess::Def
+                    || operand.fixed_view.is_none()
+                    || operand.fixed_view != environment.fixed_register_view(*register)
+                {
+                    return Err(invalid());
+                }
+            }
+            continue;
+        }
+        if scalar_stack_placement(placement).is_some() {
+            if !matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Scalar { source: value, placement: actual })
+                if actual == placement && scalar_argument_shape(source, *value) == Some(placement.shape))
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if stack_pointer_offset(placement).is_some() {
+            if !matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Structural { target, .. }) if target.destination == *placement)
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
+        let operand_index = if index == count {
+            register_count
+        } else {
+            if !order.contains(&index) {
+                return Err(invalid());
+            }
+            order
+                .iter()
+                .take_while(|argument| **argument != index)
+                .map(|argument| placement_register_count(call.arguments[*argument].placement()))
+                .sum()
+        };
+        let operand = row.operands.get(operand_index).ok_or_else(invalid)?;
+        let register = match placement.locations.as_slice() {
+            [
+                ValueLocation::Register {
+                    register,
+                    value_byte_offset: 0,
+                    byte_size: 8,
+                },
+            ] if matches!(
+                placement.shape.class,
+                calling_conventions::ValueClass::BorrowedReference
+                    | calling_conventions::ValueClass::BorrowedScalarReference
+            ) && matches!(
+                call.arguments.get(index),
+                Some(LegalizedScalarArgument::Structural { .. })
+            ) =>
+            {
+                register
+            }
+            [
+                ValueLocation::Register {
+                    register,
+                    value_byte_offset: 0,
+                    byte_size,
+                },
+            ] if *byte_size == placement.shape.byte_size && matches!(*byte_size, 1 | 2 | 4 | 8) => {
+                register
+            }
+            [
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Register(register),
+                    copy_stack_byte_offset: None,
+                    byte_size,
+                    alignment,
+                },
+            ] if matches!(
+                placement.shape.class,
+                calling_conventions::ValueClass::BorrowedReference
+                    | calling_conventions::ValueClass::BorrowedScalarReference
+            ) && *byte_size == placement.shape.byte_size
+                && *alignment == placement.shape.alignment
+                && matches!(
+                    call.arguments.get(index),
+                    Some(LegalizedScalarArgument::Structural { .. })
+                ) =>
+            {
+                register
+            }
+            _ => return Err(invalid()),
+        };
+        if operand.fixed_view.is_none()
+            || operand.fixed_view != environment.fixed_register_view(*register)
+            || operand.access
+                != if index == count {
+                    RegisterOperandAccess::Def
+                } else {
+                    RegisterOperandAccess::Use
+                }
+        {
+            return Err(invalid());
+        }
+        if let Some(argument) = call.arguments.get(index) {
+            if argument.placement() != placement {
+                return Err(invalid());
+            }
+            if let LegalizedScalarArgument::Scalar { source: value, .. } = argument
+                && scalar_argument_shape(source, *value) != Some(placement.shape)
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn scalar_shape(scalar_type: impl Into<ScalarType>) -> Option<ValueShape> {
+    ValueShape::for_scalar(scalar_type.into())
+}
+
+pub(crate) fn integer_carrier_normalization(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+) -> SelectedInstructionKind {
+    match scalar_type {
+        semantic_vocabulary::ClosedScalarType::Boolean => SelectedInstructionKind::ZeroExtendU8,
+        semantic_vocabulary::ClosedScalarType::Integer(integer) => {
+            match (integer.sign(), integer.bits()) {
+                (IntegerSign::Unsigned, 8) => SelectedInstructionKind::ZeroExtendU8,
+                (IntegerSign::Unsigned, 16) => SelectedInstructionKind::ZeroExtendU16,
+                (IntegerSign::Unsigned, 32) => SelectedInstructionKind::ZeroExtendU32,
+                (IntegerSign::Signed, 8) => SelectedInstructionKind::SignExtendI8,
+                (IntegerSign::Signed, 16) => SelectedInstructionKind::SignExtendI16,
+                (IntegerSign::Signed, 32) => SelectedInstructionKind::SignExtendI32,
+                _ => selected_instructions::IntegerWordExtension::for_integer(integer).map_or(
+                    SelectedInstructionKind::CopyI64,
+                    SelectedInstructionKind::ExtendIntegerWord,
+                ),
+            }
+        }
+        _ => SelectedInstructionKind::CopyI64,
+    }
+}
+
+pub(crate) fn normalization_constraint(
+    kind: SelectedInstructionKind,
+    keys: &SelectedConstraintKeys,
+) -> RegisterConstraintKey {
+    match kind {
+        SelectedInstructionKind::ExtendIntegerWord(_) => keys.extend_integer_word,
+        _ => keys.copy_i64,
+    }
+}
+
+pub(crate) fn integer_carrier_transfer(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    keys: &SelectedConstraintKeys,
+) -> (SelectedInstructionKind, RegisterConstraintKey) {
+    let kind = integer_carrier_normalization(scalar_type);
+    (kind, normalization_constraint(kind, keys))
+}
+
+pub(crate) fn incoming_float_transfer(
+    scalar_type: ScalarType,
+    keys: &SelectedConstraintKeys,
+) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
+    match scalar_type {
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some((
+            SelectedInstructionKind::Float32ToBits,
+            keys.float32_to_bits?,
+        )),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some((
+            SelectedInstructionKind::Float64ToBits,
+            keys.float64_to_bits?,
+        )),
+        _ => None,
+    }
+}
+
+pub(crate) fn outgoing_float_transfer(
+    scalar_type: ScalarType,
+    keys: &SelectedConstraintKeys,
+) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
+    match scalar_type {
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some((
+            SelectedInstructionKind::BitsToFloat32,
+            keys.bits_to_float32?,
+        )),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some((
+            SelectedInstructionKind::BitsToFloat64,
+            keys.bits_to_float64?,
+        )),
+        _ => None,
+    }
+}
+
+pub(crate) fn load_transfer(
+    keys: &SelectedConstraintKeys,
+    byte_size: u32,
+    byte_offset: u32,
+) -> Option<(SelectedInstructionKind, Option<RegisterConstraintKey>)> {
+    Some(match byte_size {
+        1 => (SelectedInstructionKind::Load8 { byte_offset }, keys.load8),
+        2 => (SelectedInstructionKind::Load16 { byte_offset }, keys.load16),
+        4 => (SelectedInstructionKind::Load32 { byte_offset }, keys.load32),
+        8 => (SelectedInstructionKind::Load64 { byte_offset }, keys.load64),
+        _ => return None,
+    })
+}
+
+fn scalar_argument_shape(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    argument: operation_operands::values::AbstractResult,
+) -> Option<ValueShape> {
+    let declared = scalar_value_type(source, argument.value)?;
+    (declared.as_checking() == argument.scalar_type).then_some(())?;
+    ValueShape::for_internal_scalar(declared)
+}
+
+fn scalar_value_type(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    value: ValueId,
+) -> Option<semantic_vocabulary::ClosedScalarType> {
+    source
+        .parameters
+        .iter()
+        .find(|parameter| parameter.value == value)
+        .map(|parameter| parameter.scalar_type)
+        .or_else(|| {
+            source
+                .block_parameters()
+                .find(|parameter| parameter.value == value)
+                .map(|parameter| parameter.scalar_type)
+        })
+        .or_else(|| {
+            source
+                .instructions()
+                .filter_map(|instruction| instruction.result)
+                .find(|result| result.value == value)
+                .map(|result| result.scalar_type)
+        })
+}

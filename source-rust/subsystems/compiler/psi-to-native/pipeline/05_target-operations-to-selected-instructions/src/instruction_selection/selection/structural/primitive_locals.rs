@@ -1,0 +1,460 @@
+use super::runtime_address::{
+    cross_references, footprint, projection_origin, scalar_reference, scale,
+};
+use super::{
+    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    SelectedMemoryAccessRole, VirtualRegisterId, memory,
+};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::primitive_local_input::{
+    read_geometry, read_storage_codec, read_storage_fragments,
+};
+use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
+use selected_instructions::{LocalStorageSlotId, SelectedInstructionKind};
+
+pub(crate) fn write(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(), SelectedInstructionError> {
+    let (place, value, establishing) = match &row.kind {
+        LegalizedScalarInstructionKind::EstablishPrimitiveLocal { result, value, .. } => {
+            (result.place, *value, true)
+        }
+        LegalizedScalarInstructionKind::PrimitiveLocalStore { destination, value } => {
+            (*destination, *value, false)
+        }
+        _ => return Err(invalid()),
+    };
+    let (producer, _, scalar, shape) =
+        crate::instruction_selection::selection::primitive_local_input::local(source, place)
+            .ok_or_else(|| invalid())?;
+    if row.result.is_some() || scalar != value.scalar_type {
+        return Err(invalid());
+    }
+    let pointer = if establishing {
+        if producer != row.operation
+            || builder
+                .transport
+                .pointers
+                .iter()
+                .any(|(stored, _)| *stored == place)
+        {
+            return Err(invalid());
+        }
+        let slot = LocalStorageSlotId::Structural {
+            operation: producer,
+            place,
+        };
+        builder.transport.push_structural_local_slot(
+            producer,
+            place,
+            shape.byte_size,
+            shape.alignment,
+        );
+        let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size, false)?;
+        builder.transport.pointers.push((place, pointer));
+        pointer
+    } else {
+        builder
+            .transport
+            .pointers
+            .iter()
+            .find(|(stored, _)| *stored == place)
+            .map(|(_, pointer)| *pointer)
+            .ok_or_else(|| invalid())?
+    };
+    let (_, value_register, _, actual) = builder.resolve(value.value).ok_or_else(|| invalid())?;
+    if actual.as_checking() != scalar {
+        return Err(invalid());
+    }
+    let width = u8::try_from(shape.byte_size).map_err(|_| invalid())?;
+    super::store_scalar_to_place(
+        builder,
+        row,
+        place,
+        pointer,
+        0,
+        width,
+        value.value,
+        value_register,
+    )
+}
+pub(crate) fn read(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let (place, byte_offset, pointer_slots) =
+        read_geometry(source, row).ok_or_else(|| invalid())?;
+    let definition = row.result.ok_or_else(|| invalid())?;
+    let observes_descriptor_home = matches!(&row.kind,
+        LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+        | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+        if source.path.is_empty());
+    let (pointer, pointer_slots) = if observes_descriptor_home {
+        (
+            Some(super::place_pointer(builder, row, place, 0)?),
+            pointer_slots.as_slice(),
+        )
+    } else {
+        projection_origin(source, builder, row, place, byte_offset, &pointer_slots)?
+    };
+    let pointer = pointer.ok_or_else(invalid)?;
+    let pointer = if matches!(&row.kind,
+        LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
+        if matches!(source.path.first(), Some(terminal_psi::StructuralPathSegment::Referent)))
+    {
+        super::reference::load(builder, row, place, pointer)?
+    } else {
+        pointer
+    };
+    let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match &row.kind {
+        LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
+        | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { indices, .. }
+        | LegalizedScalarInstructionKind::ElementViewLength { indices, .. }
+        | LegalizedScalarInstructionKind::ByteSequenceLength { indices, .. } => indices,
+        _ => &[],
+    };
+    if let Some((address, codec)) =
+        scalar_reference(source, builder, row, place, pointer, indices, pointer_slots)?
+    {
+        if byte_offset != 0 {
+            return Err(invalid());
+        }
+        return super::encoded_scalar::read(builder, row, place, address, codec);
+    }
+    let (pointer, leaf_index) =
+        cross_references(builder, row, place, pointer, indices, pointer_slots)?;
+    let indices = &indices[leaf_index..];
+    if let Some(fragments) = read_storage_fragments(source, row) {
+        let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
+        return super::fragmented_scalar::read(
+            builder,
+            row,
+            place,
+            pointer,
+            byte_offset,
+            fragments,
+            indices,
+        );
+    }
+    let codec = read_storage_codec(source, row).ok_or_else(|| invalid())?;
+    let canonical =
+        runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
+            .ok_or_else(|| invalid())?;
+    if codec != canonical || matches!(codec.byte_size(), 3 | 5 | 6 | 7) {
+        let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
+        let address =
+            super::encoded_scalar::backing_address(builder, row, place, pointer, byte_offset)?;
+        let codec = super::encoded_scalar::constant_codec(builder, row, place, codec)?;
+        return super::encoded_scalar::read(builder, row, place, address, codec);
+    }
+    let shape =
+        calling_conventions::terminal_layout::register_storage_shape(definition.scalar_type)
+            .ok_or_else(|| invalid())?;
+    if builder.scaled_loads
+        && let Some((last, outer)) = indices.split_last()
+        && last.stride == shape.byte_size
+        && let Some(kind) = match shape.byte_size {
+            1 => Some(SelectedInstructionKind::Load8Indexed),
+            2 => Some(SelectedInstructionKind::Load16Indexed),
+            4 => Some(SelectedInstructionKind::Load32Indexed),
+            8 => Some(SelectedInstructionKind::Load64Indexed),
+            _ => None,
+        }
+    {
+        let base = scale(builder, row, place, byte_offset, pointer, outer)?;
+        let base = super::encoded_scalar::backing_address(builder, row, place, base, byte_offset)?;
+        let mut provenance = operation_provenance(
+            row,
+            indices
+                .iter()
+                .map(|index| index.operand.value)
+                .chain([definition.value])
+                .collect(),
+        );
+        provenance.obligations.push(last.obligation);
+        let index =
+            super::runtime_address::index_register(builder, place, byte_offset, last, &provenance)?;
+        let output = builder.register(
+            definition.value,
+            definition.definition_site,
+            definition.scalar_type,
+        )?;
+        footprint(
+            builder,
+            row,
+            place,
+            byte_offset,
+            shape.byte_size,
+            indices,
+            super::runtime_address::Written::None,
+        )?;
+        let key = if shape.byte_size == 1 {
+            builder.constraints.keys.load8_indexed
+        } else {
+            builder.constraints.keys.scaled_indexed_load
+        };
+        builder.emit(
+            kind,
+            key.ok_or_else(invalid)?,
+            &[base, index, output],
+            provenance,
+        )?;
+        return normalize_storage_load(builder, definition, output);
+    }
+    let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
+    let (pointer, displacement) =
+        super::memory_pointer(builder, row, place, pointer, byte_offset, shape.byte_size)?;
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let (instruction, constraint) =
+        load_transfer(&builder.constraints.keys, shape.byte_size, displacement)
+            .ok_or_else(invalid)?;
+    footprint(
+        builder,
+        row,
+        place,
+        byte_offset,
+        shape.byte_size,
+        indices,
+        super::runtime_address::Written::None,
+    )?;
+    builder.emit(
+        instruction,
+        constraint.ok_or_else(|| invalid())?,
+        &[pointer, output],
+        operation_provenance(
+            row,
+            indices
+                .iter()
+                .map(|index| index.operand.value)
+                .chain([definition.value])
+                .collect(),
+        ),
+    )?;
+    normalize_storage_load(builder, definition, output)
+}
+
+pub(crate) fn normalize_storage_load(
+    builder: &mut Builder<'_>,
+    definition: legalized_operations::LegalizedValueDefinition,
+    output: VirtualRegisterId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let scalar = definition.scalar_type;
+    if !matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
+        if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || !integer.bits().is_multiple_of(8)))
+    {
+        return Ok(output);
+    }
+    let normalized = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let (kind, key) =
+        crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+            scalar,
+            &builder.constraints.keys,
+        );
+    builder.emit(
+        kind,
+        key,
+        &[output, normalized],
+        crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
+            definition.value,
+        ),
+    )?;
+    Ok(normalized)
+}
+
+pub(crate) fn address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::ObserveStorageLocation {
+        query,
+        source: place,
+        path,
+        ..
+    } = &row.kind
+    else {
+        return Err(invalid());
+    };
+    let address = projected_address(source, builder, row)?;
+    let result = row.result.ok_or_else(invalid)?;
+    let observed = match query {
+        terminal_psi::StorageLocationQuery::Address => address,
+        terminal_psi::StorageLocationQuery::Alignment => {
+            // Setting the limit bit caps the least-set-bit result at the
+            // declared region alignment, independent of incidental placement.
+            // A less aligned projected address keeps its true smaller result.
+            let root =
+                crate::instruction_selection::selection::reference_input::root_type(source, *place)
+                    .ok_or_else(invalid)?;
+            let limit = source
+                .geometry()
+                .location_alignment_limit(root, path)
+                .ok_or_else(invalid)?;
+            let top = super::fragmented_scalar::constant(builder, row, *place, limit)?;
+            let address = super::fragmented_scalar::binary(
+                builder,
+                row,
+                *place,
+                SelectedInstructionKind::BitwiseOrI64,
+                address,
+                top,
+            )?;
+            let zero = super::fragmented_scalar::constant(builder, row, *place, 0)?;
+            let negative = super::fragmented_scalar::binary(
+                builder,
+                row,
+                *place,
+                SelectedInstructionKind::WrappingSubtractI64,
+                zero,
+                address,
+            )?;
+            super::fragmented_scalar::binary(
+                builder,
+                row,
+                *place,
+                SelectedInstructionKind::BitwiseAndI64,
+                address,
+                negative,
+            )?
+        }
+    };
+    let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
+    builder.emit_copy_i64(observed, output, super::provenance(row))?;
+    Ok(output)
+}
+
+fn projected_address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let (place, byte_offset, slots) = read_geometry(source, row).ok_or_else(|| {
+        SelectedInstructionError::custody_because(
+            "storage address lost its checked referent geometry",
+        )
+    })?;
+    let indices = match &row.kind {
+        LegalizedScalarInstructionKind::ObserveStorageLocation { indices, .. }
+        | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. } => indices,
+        _ => return Err(invalid()),
+    };
+    resolve_projected_address(source, builder, row, place, byte_offset, indices, &slots)
+}
+
+pub(crate) fn borrowed_storage_address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    argument: &terminal_psi::StructuralArgument,
+    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
+    source.structural.as_ref().ok_or_else(invalid)?;
+    let root =
+        crate::instruction_selection::selection::reference_input::root_type(source, argument.place)
+            .ok_or_else(invalid)?;
+    let geometry =
+        crate::instruction_selection::structural_inputs::structural_reference_input::storage_address_geometry(
+            root,
+            &argument.path,
+            source.geometry(),
+        )
+        .ok_or_else(invalid)?;
+    if !crate::instruction_selection::structural_inputs::runtime_indices_match(
+        indices,
+        &geometry.elements,
+    ) {
+        return Err(invalid());
+    }
+    let address = resolve_projected_address(
+        source,
+        builder,
+        row,
+        argument.place,
+        geometry.byte_offset,
+        indices,
+        &geometry.pointer_slots,
+    )?;
+    Ok((address, geometry.byte_offset))
+}
+
+fn resolve_projected_address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: semantic_vocabulary::PlaceId,
+    byte_offset: u32,
+    indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+    slots: &[crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot],
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let (pointer, slots) = projection_origin(source, builder, row, place, byte_offset, slots)?;
+    let pointer = match pointer {
+        Some(pointer) => pointer,
+        None => super::place_pointer(builder, row, place, 0)?,
+    };
+    let address = if let Some((address, _)) =
+        scalar_reference(source, builder, row, place, pointer, indices, slots)?
+    {
+        if byte_offset != 0 {
+            return Err(invalid());
+        }
+        address
+    } else {
+        let (pointer, leaf) = cross_references(builder, row, place, pointer, indices, slots)?;
+        let pointer = scale(builder, row, place, byte_offset, pointer, &indices[leaf..])?;
+        super::encoded_scalar::backing_address(builder, row, place, pointer, byte_offset)?
+    };
+    Ok(address)
+}
+
+pub(crate) fn global_descriptor_table(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<bool, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::GlobalDescriptorTable {
+        operation,
+        source: place,
+        ..
+    } = row.kind
+    else {
+        return Ok(false);
+    };
+    if row.result.is_some() {
+        return Err(invalid());
+    }
+    let key = builder
+        .constraints
+        .keys
+        .global_descriptor_table
+        .ok_or_else(invalid)?;
+    let address = projected_address(source, builder, row)?;
+    let (_, offset, _) = read_geometry(source, row).ok_or_else(invalid)?;
+    let role = match operation {
+        terminal_psi::GlobalDescriptorTableOperation::Store => SelectedMemoryAccessRole::WritePlace,
+        terminal_psi::GlobalDescriptorTableOperation::Load => SelectedMemoryAccessRole::ReadPlace,
+    };
+    memory(builder, row, place, offset, 10, role)?;
+    builder.emit(
+        selected_instructions::SelectedInstructionKind::RegisterAccess {
+            operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(operation),
+        },
+        key,
+        &[address],
+        super::provenance(row),
+    )?;
+    Ok(true)
+}
