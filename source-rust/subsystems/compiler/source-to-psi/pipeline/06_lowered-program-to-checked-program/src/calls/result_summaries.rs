@@ -495,6 +495,25 @@ struct Returned<'a> {
 
 impl Bindings for Returned<'_> {
     type Error = Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Unbound> {
+        match source {
+            ScalarTerm::IeeeFloatLiteral(_) => Ok(()),
+            ScalarTerm::Value { id, scalar_type }
+                if matches!(scalar_type, ScalarType::IeeeFloat(_))
+                    && (self
+                        .lowered
+                        .parameters
+                        .iter()
+                        .any(|formal| formal.id == *id && formal.scalar_type == *scalar_type)
+                        || self.returned.is_some_and(|(_, result)| result == source)) =>
+            {
+                Ok(())
+            }
+            _ => Err(Unbound::Unproved(
+                "float meaning source is neither a formal, result, nor literal",
+            )),
+        }
+    }
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Unbound> {
         if self
             .lowered
@@ -533,8 +552,58 @@ impl Bindings for Returned<'_> {
     }
 }
 
-/// Keep comparisons of immutable formals and comparisons of the scalar
-/// result as a whole operand. Bindings have already excluded local values.
+fn is_ieee_float_guard(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::ScalarIeeeFloatComparison { .. } => true,
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            **conclusion == Proposition::Falsehood
+                && matches!(**premise, Proposition::ScalarIeeeFloatComparison { .. })
+        }
+        _ => false,
+    }
+}
+
+fn is_float_meaning_branch(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::DeclarationIdentity(clause) => clause.is_float_meaning(),
+        Proposition::Conjunction(parts) => {
+            let mut has_meaning = false;
+            for part in parts {
+                match part {
+                    Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
+                        has_meaning = true;
+                    }
+                    other if is_ieee_float_guard(other) => {}
+                    _ => return false,
+                }
+            }
+            has_meaning
+        }
+        _ => false,
+    }
+}
+
+fn is_float_meaning_summary(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::DeclarationIdentity(clause) => {
+            clause.is_float_meaning() && proposition.any_value_id(|_| true)
+        }
+        Proposition::Disjunction(branches) => {
+            !branches.is_empty()
+                && branches.iter().all(is_float_meaning_branch)
+                && proposition.any_value_id(|_| true)
+        }
+        _ => false,
+    }
+}
+
+/// Keep comparisons of immutable formals, comparisons of the scalar result as
+/// a whole operand, and float-meaning identities (including piecewise float
+/// branches guarded by IEEE comparisons). Bindings have already excluded local
+/// values.
 fn normal_facts(description: Proposition, result: Option<ValueId>) -> Vec<Proposition> {
     let whole = |term: &ScalarTerm| {
         matches!(term, ScalarTerm::Value { .. })
@@ -552,9 +621,349 @@ fn normal_facts(description: Proposition, result: Option<ValueId>) -> Vec<Propos
             | Proposition::LessOrEqual(left, right) => {
                 whole(left) && whole(right) && part.any_value_id(|_| true)
             }
+            other if is_float_meaning_summary(other) => true,
             _ => false,
         })
         .collect()
+}
+
+/// Compose live local `FloatMeaning` equations at a normal return edge back to
+/// formal parameters and float/integer literals, stating `Identity(meaning(result), expr)`.
+/// Every proposed equation is independently certified on every normal exit below.
+fn float_meaning_return_identity(
+    lowered: &TerminalMachine,
+    known: &crate::known::Known<'_>,
+    context: &semantic_vocabulary::PropositionContext,
+    returned_value: ValueId,
+    result_term: &ScalarTerm,
+) -> Option<Proposition> {
+    use semantic_vocabulary::{
+        ClauseIdentity, FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot,
+    };
+    use std::collections::BTreeMap;
+
+    const MAX_ROWS: usize = 64;
+    let ScalarType::IeeeFloat(_) = result_term.scalar_type() else {
+        return None;
+    };
+    let is_formal = |id: ValueId, scalar_type: ScalarType| {
+        lowered
+            .parameters
+            .iter()
+            .any(|formal| formal.id == id && formal.scalar_type == scalar_type)
+    };
+    let projection_row = |source: ScalarTerm| -> Option<FloatMeaningClauseValue> {
+        let format = source.scalar_type().as_ieee_float()?;
+        let roundtrip = ClauseIdentity::float_conversion_roundtrip(source, format).ok()?;
+        roundtrip.float_meaning_row(0).cloned()
+    };
+
+    let mut defs: Vec<(ValueId, (&ClauseIdentity, u32))> = Vec::new();
+    for fact in known.facts.iter().filter(|fact| fact.axiom.is_none()) {
+        let Proposition::DeclarationIdentity(clause) = fact.proposition() else {
+            continue;
+        };
+        if !clause.is_float_meaning() {
+            continue;
+        }
+        for (side, other) in [(clause.left, clause.right), (clause.right, clause.left)] {
+            if let Some(FloatMeaningClauseValue::Projection {
+                source: ScalarTerm::Value { id, scalar_type },
+                ..
+            }) = clause.float_meaning_row(side)
+                && !is_formal(*id, *scalar_type)
+                && !defs.iter().any(|(existing, _)| existing == id)
+            {
+                defs.push((*id, (clause, other)));
+            }
+        }
+    }
+
+    struct Builder<'a> {
+        lowered: &'a TerminalMachine,
+        known: &'a crate::known::Known<'a>,
+        context: &'a semantic_vocabulary::PropositionContext,
+        defs: Vec<(ValueId, (&'a ClauseIdentity, u32))>,
+        transport: crate::known::TransportInputs,
+        values: Vec<FloatMeaningClauseValue>,
+        interned: BTreeMap<FloatMeaningClauseValue, FloatMeaningSlot>,
+        visiting: Vec<ValueId>,
+    }
+
+    impl Builder<'_> {
+        fn is_formal(&self, id: ValueId, scalar_type: ScalarType) -> bool {
+            self.lowered
+                .parameters
+                .iter()
+                .any(|formal| formal.id == id && formal.scalar_type == scalar_type)
+        }
+
+        fn intern(&mut self, value: FloatMeaningClauseValue) -> Option<FloatMeaningSlot> {
+            if let Some(&slot) = self.interned.get(&value) {
+                return Some(slot);
+            }
+            if self.values.len() >= MAX_ROWS {
+                return None;
+            }
+            let slot = FloatMeaningSlot(u32::try_from(self.values.len()).ok()?);
+            self.values.push(value.clone());
+            self.interned.insert(value, slot);
+            Some(slot)
+        }
+
+        fn intern_projection(&mut self, source: ScalarTerm) -> Option<FloatMeaningSlot> {
+            let format = source.scalar_type().as_ieee_float()?;
+            let roundtrip = ClauseIdentity::float_conversion_roundtrip(source, format).ok()?;
+            let row = roundtrip.float_meaning_row(0)?.clone();
+            self.intern(row)
+        }
+
+        fn expand_scalar(&mut self, source: &ScalarTerm) -> Option<FloatMeaningSlot> {
+            match source {
+                ScalarTerm::IeeeFloatLiteral(_) => self.intern_projection(source.clone()),
+                ScalarTerm::Value { id, scalar_type } => {
+                    if self.is_formal(*id, *scalar_type) {
+                        return self.intern_projection(source.clone());
+                    }
+                    if self.visiting.contains(id) {
+                        return None;
+                    }
+                    if let Some(&(_, (clause, target))) =
+                        self.defs.iter().find(|(existing, _)| existing == id)
+                    {
+                        self.visiting.push(*id);
+                        let built = self.expand_slot(clause, target);
+                        self.visiting.pop();
+                        return built;
+                    }
+                    let expanded = self.known.expand_value(
+                        self.context,
+                        *id,
+                        *scalar_type,
+                        &mut self.transport,
+                    );
+                    if &expanded != source {
+                        self.visiting.push(*id);
+                        let built = self.expand_scalar(&expanded);
+                        self.visiting.pop();
+                        return built;
+                    }
+                    None
+                }
+                _ => None,
+            }
+        }
+
+        fn expand_slot(&mut self, clause: &ClauseIdentity, slot: u32) -> Option<FloatMeaningSlot> {
+            match clause.float_meaning_row(slot)? {
+                FloatMeaningClauseValue::Projection { source, .. } => self.expand_scalar(source),
+                FloatMeaningClauseValue::Application {
+                    contract,
+                    format,
+                    operands,
+                } => {
+                    let mut built = Vec::with_capacity(operands.len());
+                    for operand in operands {
+                        built.push(match operand {
+                            FloatMeaningClauseOperand::Format(f) => {
+                                FloatMeaningClauseOperand::Format(*f)
+                            }
+                            FloatMeaningClauseOperand::Meaning(inner) => {
+                                FloatMeaningClauseOperand::Meaning(
+                                    self.expand_slot(clause, inner.0)?,
+                                )
+                            }
+                            FloatMeaningClauseOperand::Integer(term) => {
+                                let expanded = match term {
+                                    ScalarTerm::Value { id, scalar_type } => {
+                                        self.known.expand_value(
+                                            self.context,
+                                            *id,
+                                            *scalar_type,
+                                            &mut self.transport,
+                                        )
+                                    }
+                                    other => other.clone(),
+                                };
+                                let mut bindings = Returned {
+                                    lowered: self.lowered,
+                                    returned: None,
+                                };
+                                let bound = crate::bound(&expanded, &mut bindings).ok()?;
+                                FloatMeaningClauseOperand::Integer(bound)
+                            }
+                        });
+                    }
+                    self.intern(FloatMeaningClauseValue::Application {
+                        contract: *contract,
+                        format: *format,
+                        operands: built,
+                    })
+                }
+            }
+        }
+    }
+
+    let mut builder = Builder {
+        lowered,
+        known,
+        context,
+        defs,
+        transport: crate::known::TransportInputs::new(known.equations.len()),
+        values: Vec::new(),
+        interned: BTreeMap::new(),
+        visiting: Vec::new(),
+    };
+    let lhs = builder.intern(projection_row(result_term.clone())?)?;
+    let returned_term = ScalarTerm::value(returned_value, result_term.scalar_type());
+    let rhs = builder.expand_scalar(&returned_term)?;
+    if lhs == rhs {
+        return None;
+    }
+    let raw = ClauseIdentity::float_meaning(builder.values, lhs.0, rhs.0);
+    let canonical = raw
+        .map_float_sources::<&'static str>(|source| Ok(source.clone()))
+        .ok()?;
+    canonical.validate_float_meaning().ok()?;
+    Some(Proposition::DeclarationIdentity(canonical))
+}
+
+/// Formal-only IEEE comparison guards active at one normal return edge.
+/// Resolves both direct comparison facts and IEEE comparison call contracts
+/// whose Boolean result is fixed on this branch (such as `value == 0.0` and
+/// `value < 0.0` in a `transition`).
+fn formal_ieee_guards(
+    lowered: &TerminalMachine,
+    known: &crate::known::Known<'_>,
+    context: &semantic_vocabulary::PropositionContext,
+) -> Vec<Proposition> {
+    let mut transport = crate::known::TransportInputs::new(known.equations.len());
+    let boolean_eq = |proposition: &Proposition| -> Option<(ValueId, bool)> {
+        let Proposition::Equal(left, right) = proposition else {
+            return None;
+        };
+        match (left, right) {
+            (ScalarTerm::Value { id, scalar_type }, ScalarTerm::Boolean(value))
+            | (ScalarTerm::Boolean(value), ScalarTerm::Value { id, scalar_type })
+                if *scalar_type == ScalarType::Boolean =>
+            {
+                Some((*id, *value))
+            }
+            _ => None,
+        }
+    };
+
+    let mut known_bools: Vec<(ValueId, bool)> = Vec::new();
+    let mut record_bool = |id: ValueId, value: bool| {
+        if !known_bools.iter().any(|(existing, _)| *existing == id) {
+            known_bools.push((id, value));
+        }
+    };
+    for fact in &known.facts {
+        if let Some((id, value)) = boolean_eq(fact.proposition()) {
+            record_bool(id, value);
+            if let ScalarTerm::Value { id: expanded, .. } =
+                known.expand_value(context, id, ScalarType::Boolean, &mut transport)
+            {
+                record_bool(expanded, value);
+            }
+        }
+    }
+    let known_bool = |id: ValueId| {
+        known_bools
+            .iter()
+            .find_map(|&(existing, value)| (existing == id).then_some(value))
+    };
+
+    let is_formal = |id: ValueId, scalar_type: ScalarType| {
+        lowered
+            .parameters
+            .iter()
+            .any(|formal| formal.id == id && formal.scalar_type == scalar_type)
+    };
+    let mut bindings = Returned {
+        lowered,
+        returned: None,
+    };
+    let mut bind_comparison = |proposition: &Proposition| -> Option<Proposition> {
+        let Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        } = proposition
+        else {
+            return None;
+        };
+        let expand = |term: &ScalarTerm, transport: &mut crate::known::TransportInputs| match term {
+            ScalarTerm::Value { id, scalar_type } if !is_formal(*id, *scalar_type) => {
+                known.expand_value(context, *id, *scalar_type, transport)
+            }
+            other => other.clone(),
+        };
+        let left_expanded = expand(left, &mut transport);
+        let right_expanded = expand(right, &mut transport);
+        let mut left_bound = crate::bound(&left_expanded, &mut bindings).ok()?;
+        let mut right_bound = crate::bound(&right_expanded, &mut bindings).ok()?;
+        if left_bound.scalar_type() != ScalarType::IeeeFloat(*format)
+            || right_bound.scalar_type() != ScalarType::IeeeFloat(*format)
+        {
+            return None;
+        }
+        if kind.is_symmetric() && left_bound > right_bound {
+            std::mem::swap(&mut left_bound, &mut right_bound);
+        }
+        Some(Proposition::ScalarIeeeFloatComparison {
+            kind: *kind,
+            format: *format,
+            left: left_bound,
+            right: right_bound,
+        })
+    };
+
+    let mut guards = Vec::new();
+    let mut push_guard = |guard: Proposition| {
+        if !guards.contains(&guard) {
+            guards.push(guard);
+        }
+    };
+    for fact in known.facts.iter().filter(|fact| fact.axiom.is_none()) {
+        match fact.proposition() {
+            proposition @ Proposition::ScalarIeeeFloatComparison { .. } => {
+                if let Some(bound) = bind_comparison(proposition) {
+                    push_guard(bound);
+                }
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                if **conclusion == Proposition::Falsehood {
+                    if let Some(bound) = bind_comparison(premise) {
+                        push_guard(Proposition::Implication {
+                            premise: Box::new(bound),
+                            conclusion: Box::new(Proposition::Falsehood),
+                        });
+                    }
+                } else if let Some((id, expected)) = boolean_eq(premise)
+                    && known_bool(id) == Some(expected)
+                    && let Some(bound) = bind_comparison(conclusion)
+                {
+                    push_guard(bound);
+                } else if let Some((id, expected)) = boolean_eq(conclusion)
+                    && known_bool(id) == Some(!expected)
+                    && let Some(bound) = bind_comparison(premise)
+                {
+                    push_guard(Proposition::Implication {
+                        premise: Box::new(bound),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    guards
 }
 
 /// A return can choose among several exact scalar values even if no single
@@ -702,6 +1111,7 @@ fn summarize<'module>(
     // holds, and the widest of the returns' literal bounds.
     let mut common: Option<Vec<Proposition>> = None;
     let mut choices = Some(Vec::new());
+    let mut float_branches = Some(Vec::new());
     let mut lowest = Some(None);
     let mut highest = Some(None);
     let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
@@ -723,7 +1133,7 @@ fn summarize<'module>(
         )?;
         let crossing =
             returned.map(|(id, term)| (term.clone(), ScalarTerm::value(id, term.scalar_type())));
-        let parts = normal_facts(
+        let mut parts = normal_facts(
             entry_inputs::describe(
                 &known,
                 &prepared.context,
@@ -733,6 +1143,24 @@ fn summarize<'module>(
             result.as_ref().map(|(id, _)| *id),
         );
         if let Some((value, result)) = returned {
+            if result.scalar_type().as_ieee_float().is_some() {
+                if let Some(meaning) =
+                    float_meaning_return_identity(lowered, &known, &prepared.context, value, result)
+                {
+                    if !parts.contains(&meaning) {
+                        parts.push(meaning.clone());
+                    }
+                    if let Some(branches) = &mut float_branches {
+                        let mut branch = formal_ieee_guards(lowered, &known, &prepared.context);
+                        branch.push(meaning);
+                        branches.push(joins::connective(branch, true));
+                    }
+                } else {
+                    float_branches = None;
+                }
+            } else {
+                float_branches = None;
+            }
             // What the returned value is bounded by, where the prover can say:
             // a cast, a sum or a shift of bounded formals has no fact of its own
             // to project, only the bounds its definition gives it.
@@ -801,9 +1229,15 @@ fn summarize<'module>(
         if !parts
             .iter()
             .any(|part| part.any_value_id(|value| value == *id))
-            && let Some(values) = choices
         {
-            parts.push(joins::connective(values, false));
+            if exits.len() > 1
+                && let Some(branches) = float_branches
+                && !branches.is_empty()
+            {
+                parts.push(joins::connective(branches, false));
+            } else if let Some(values) = choices {
+                parts.push(joins::connective(values, false));
+            }
         }
     }
     let Ok(summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {

@@ -18,6 +18,7 @@ struct Order<'a> {
     left: &'a ScalarTerm,
     right: &'a ScalarTerm,
     strict: bool,
+    symmetric: bool,
 }
 
 fn order(proposition: &Proposition) -> Option<Order<'_>> {
@@ -30,9 +31,10 @@ fn order(proposition: &Proposition) -> Option<Order<'_>> {
     else {
         return None;
     };
-    let strict = match kind {
-        IeeeFloatComparisonKind::LessThan => true,
-        IeeeFloatComparisonKind::LessOrEqual => false,
+    let (strict, symmetric) = match kind {
+        IeeeFloatComparisonKind::LessThan => (true, false),
+        IeeeFloatComparisonKind::LessOrEqual => (false, false),
+        IeeeFloatComparisonKind::Equal => (false, true),
         _ => return None,
     };
     let operand = ScalarType::IeeeFloat(*format);
@@ -41,35 +43,48 @@ fn order(proposition: &Proposition) -> Option<Order<'_>> {
         left,
         right,
         strict,
+        symmetric,
     })
 }
 
 /// Every premise is independently checked by the certificate traversal first.
 /// Positive IEEE order is transitive, including infinities and equal signed
-/// zeros. A strict conclusion needs a strict edge; an empty chain establishes
+/// zeros; IEEE equality supplies a non-strict edge in either direction because
+/// `a == b` implies both `a <= b` and `b <= a` for every IEEE value (false for
+/// NaN). A strict conclusion needs a strict edge; an empty chain establishes
 /// nothing, in particular no reflexive fact about a possibly-NaN value.
 pub(crate) fn check_chain<'a>(
     conclusion: &Proposition,
     premises: impl IntoIterator<Item = &'a Proposition>,
 ) -> Result<(), ProofError> {
     let invalid = ProofError::IeeeFloatOrderMismatch;
-    let goal = order(conclusion).ok_or_else(|| invalid("conclusion is not positive IEEE order"))?;
+    let goal = order(conclusion)
+        .filter(|goal| !goal.symmetric)
+        .ok_or_else(|| invalid("conclusion is not positive IEEE order"))?;
     let mut premises = premises.into_iter();
+    let step_from = |current: &ScalarTerm, edge: &Order<'a>| -> Option<&'a ScalarTerm> {
+        if edge.format != goal.format {
+            return None;
+        }
+        if edge.left == current {
+            Some(edge.right)
+        } else if edge.symmetric && edge.right == current {
+            Some(edge.left)
+        } else {
+            None
+        }
+    };
     let first = premises
         .next()
         .and_then(order)
         .ok_or_else(|| invalid("chain has no positive ordered premise"))?;
-    if first.format != goal.format || first.left != goal.left {
-        return Err(invalid("first premise changes the format or subject"));
-    }
-    let mut last = first.right;
+    let mut last = step_from(goal.left, &first)
+        .ok_or_else(|| invalid("first premise changes the format or subject"))?;
     let mut strict = first.strict;
     for premise in premises {
         let next = order(premise).ok_or_else(|| invalid("premise is not positive IEEE order"))?;
-        if next.format != goal.format || next.left != last {
-            return Err(invalid("middle subject or format does not rejoin"));
-        }
-        last = next.right;
+        last = step_from(last, &next)
+            .ok_or_else(|| invalid("middle subject or format does not rejoin"))?;
         strict |= next.strict;
     }
     if last != goal.right {

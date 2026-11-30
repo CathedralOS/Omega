@@ -1,9 +1,9 @@
 use super::*;
-use semantic_vocabulary::IeeeFloatValue;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,
     accept_certificate, decide_primitive,
 };
+use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{
     ContentPlaceVersion, PlaceId, PropositionContext, StructuralPlaceKind, ValueId,
 };
@@ -412,4 +412,109 @@ fn unordered_formats_and_storage_versions_cannot_supply_order_edges() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn ieee_equality_supplies_bidirectional_nonstrict_edges_on_all_small_model_triples() {
+    let model = model::Model::new();
+    for embedding in [model::Format::F32, model::Format::F64] {
+        let declared = format(embedding);
+        for (a_idx, a_val) in model.values.iter().enumerate() {
+            let a = literal(*a_val, embedding);
+            for (b_idx, b_val) in model.values.iter().enumerate() {
+                let b = literal(*b_val, embedding);
+                let ab = model.pairs[a_idx][b_idx];
+                for (c_idx, c_val) in model.values.iter().enumerate() {
+                    let c = literal(*c_val, embedding);
+                    let bc = model.pairs[b_idx][c_idx];
+                    let ac = model.pairs[a_idx][c_idx];
+                    // `a == b && b < c => a < c` and `a == b && b <= c => a <= c`
+                    if ab.equal {
+                        if bc.less {
+                            assert!(ac.less);
+                            let premises = [
+                                relation(
+                                    IeeeFloatComparisonKind::Equal,
+                                    declared,
+                                    a.clone(),
+                                    b.clone(),
+                                ),
+                                relation(
+                                    IeeeFloatComparisonKind::LessThan,
+                                    declared,
+                                    b.clone(),
+                                    c.clone(),
+                                ),
+                            ];
+                            let goal = relation(
+                                IeeeFloatComparisonKind::LessThan,
+                                declared,
+                                a.clone(),
+                                c.clone(),
+                            );
+                            check_chain(&goal, &premises).unwrap();
+                        }
+                        if bc.less_or_equal {
+                            assert!(ac.less_or_equal);
+                            let premises = [
+                                relation(
+                                    IeeeFloatComparisonKind::Equal,
+                                    declared,
+                                    b.clone(),
+                                    a.clone(),
+                                ),
+                                relation(
+                                    IeeeFloatComparisonKind::LessOrEqual,
+                                    declared,
+                                    b.clone(),
+                                    c.clone(),
+                                ),
+                            ];
+                            let goal = relation(
+                                IeeeFloatComparisonKind::LessOrEqual,
+                                declared,
+                                a.clone(),
+                                c.clone(),
+                            );
+                            check_chain(&goal, &premises).unwrap();
+                        }
+                    }
+                    // `a < b && b == c => a < c`
+                    if ab.less && bc.equal {
+                        assert!(ac.less);
+                        let premises = [
+                            relation(
+                                IeeeFloatComparisonKind::LessThan,
+                                declared,
+                                a.clone(),
+                                b.clone(),
+                            ),
+                            relation(
+                                IeeeFloatComparisonKind::Equal,
+                                declared,
+                                c.clone(),
+                                b.clone(),
+                            ),
+                        ];
+                        let goal = relation(
+                            IeeeFloatComparisonKind::LessThan,
+                            declared,
+                            a.clone(),
+                            c.clone(),
+                        );
+                        check_chain(&goal, &premises).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    // Negative controls: `Equal` alone never justifies strict `<` or `Equal` conclusion.
+    let f = IeeeFloatFormat::Binary64;
+    let scalar = ScalarType::IeeeFloat(f);
+    let a = ScalarTerm::value(ValueId::new(1).unwrap(), scalar);
+    let b = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
+    let eq = relation(IeeeFloatComparisonKind::Equal, f, a.clone(), b.clone());
+    let lt = relation(IeeeFloatComparisonKind::LessThan, f, a.clone(), b.clone());
+    assert!(check_chain(&lt, [&eq]).is_err());
+    assert!(check_chain(&eq, [&eq]).is_err());
 }
