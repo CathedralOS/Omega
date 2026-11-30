@@ -62,6 +62,15 @@ pub enum LocalStorageSlotId {
         call_site: u32,
         slot_index: u32,
     },
+    /// Stack home for a multiword fixed-width integer (`65..=4096` bits) SSA value.
+    WideScalar {
+        value: semantic_vocabulary::ValueId,
+    },
+    /// Operation-local scratch storage used by multiword integer lowering.
+    WideScratch {
+        operation: OperationId,
+        slot: u32,
+    },
 }
 
 impl LocalStorageSlotId {
@@ -70,14 +79,16 @@ impl LocalStorageSlotId {
             Self::Structural { operation, .. }
             | Self::StructuralCallArgument { operation, .. }
             | Self::Boundary { operation }
-            | Self::BoundaryResult { operation } => Some(operation),
+            | Self::BoundaryResult { operation }
+            | Self::WideScratch { operation, .. } => Some(operation),
             Self::InvocationResult { .. }
             | Self::InvocationArgument { .. }
             | Self::Spill { .. }
             | Self::EdgeSnapshot { .. }
             | Self::StructuralBlockParameter { .. }
             | Self::StructuralParameter { .. }
-            | Self::Inlined { .. } => None,
+            | Self::Inlined { .. }
+            | Self::WideScalar { .. } => None,
         }
     }
 
@@ -93,7 +104,9 @@ impl LocalStorageSlotId {
             | Self::Spill { .. }
             | Self::StructuralCallArgument { .. }
             | Self::EdgeSnapshot { .. }
-            | Self::Inlined { .. } => None,
+            | Self::Inlined { .. }
+            | Self::WideScalar { .. }
+            | Self::WideScratch { .. } => None,
         }
     }
 
@@ -160,6 +173,15 @@ impl LocalStorageSlotId {
                 bytes.push(10);
                 crate::codec_bytes::push_encoded(bytes, call_site.to_le_bytes());
                 crate::codec_bytes::push_encoded(bytes, slot_index.to_le_bytes());
+            }
+            Self::WideScalar { value } => {
+                bytes.push(11);
+                crate::codec_bytes::push_encoded(bytes, value.get().to_le_bytes());
+            }
+            Self::WideScratch { operation, slot } => {
+                bytes.push(12);
+                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
+                crate::codec_bytes::push_encoded(bytes, slot.to_le_bytes());
             }
         }
     }

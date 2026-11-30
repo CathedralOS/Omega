@@ -223,7 +223,10 @@ pub fn primitive_geometry(
     {
         return None;
     }
-    let bytes = scalar_shape(scalar)?.byte_size;
+    let bytes = scalar_shape(scalar).map(|s| s.byte_size).or_else(|| {
+        target_vocabulary::arithmetic::wide_fixed_integer(scalar)
+            .map(|int| u32::from(int.bits().div_ceil(8)))
+    })?;
     scalar_access_within_storage(root, offset, bytes, &elements, declarations)
         .then_some((offset, bytes, elements))
 }

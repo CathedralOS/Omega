@@ -558,14 +558,28 @@ fn published_scalar_contract(
         result: result.value,
     };
     let result_placement = call_plan.result.clone().ok_or_else(placement_unsupported)?;
-    if !matches!(
-        result_placement.locations.as_slice(),
-        [ValueLocation::Register {
-            value_byte_offset: 0,
-            byte_size,
-            ..
-        }] if *byte_size == result_shape.byte_size
-    ) {
+    let wide_result = result_shape.byte_size > 8 && result_shape.byte_size.is_multiple_of(8);
+    let supported = if wide_result {
+        result_placement.shape == result_shape
+            && (matches!(
+                result_placement.locations.as_slice(),
+                [ValueLocation::Indirect { byte_size, .. }] if *byte_size == result_shape.byte_size
+            ) || (!result_placement.locations.is_empty()
+                && result_placement
+                    .locations
+                    .iter()
+                    .all(|loc| matches!(loc, ValueLocation::Register { .. }))))
+    } else {
+        matches!(
+            result_placement.locations.as_slice(),
+            [ValueLocation::Register {
+                value_byte_offset: 0,
+                byte_size,
+                ..
+            }] if *byte_size == result_shape.byte_size
+        )
+    };
+    if !supported {
         return Err(placement_unsupported());
     }
     let expected_abi = ScalarFunctionAbi {

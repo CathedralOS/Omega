@@ -108,6 +108,19 @@ pub(crate) fn build(
                 }
                 LegalizedScalarReturnValue::Unit => None,
                 LegalizedScalarReturnValue::Value { value, scalar_type } => {
+                    if let Some(integer) = super::super::wide_integer::is_wide_integer(scalar_type)
+                    {
+                        return super::super::wide_integer::abi::emit_wide_return(
+                            function,
+                            source,
+                            returned,
+                            value,
+                            integer,
+                            calls,
+                            builder,
+                            environment,
+                        );
+                    }
                     Some((value, scalar_type))
                 }
             };
@@ -455,20 +468,30 @@ pub(crate) fn successor(
             .iter()
             .map(|semantic| {
                 let transport = if builder.required_values.contains(&semantic.parameter) {
-                    let (_, argument, _, argument_type) = builder
-                        .resolve(semantic.argument)
-                        .ok_or(SelectedInstructionError::custody())?;
-                    let (_, parameter, _, parameter_type) = builder
-                        .resolve(semantic.parameter)
-                        .ok_or(SelectedInstructionError::custody())?;
-                    if argument_type.as_checking() != semantic.scalar_type
-                        || parameter_type.as_checking() != semantic.scalar_type
-                    {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                    SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
+                    if builder.resolve_wide(semantic.parameter).is_some() {
+                        super::super::wide_integer::abi::emit_edge_copy(
+                            next.edge,
+                            semantic.argument,
+                            semantic.parameter,
+                            builder,
+                        )?;
+                        SelectedValueTransport::Unused
+                    } else {
+                        let (_, argument, _, argument_type) = builder
+                            .resolve(semantic.argument)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        let (_, parameter, _, parameter_type) = builder
+                            .resolve(semantic.parameter)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if argument_type.as_checking() != semantic.scalar_type
+                            || parameter_type.as_checking() != semantic.scalar_type
+                        {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        }
                     }
                 } else {
                     SelectedValueTransport::Unused
@@ -608,7 +631,11 @@ pub(crate) fn branch_suffix_start(
                 operand_type,
                 right_operand_type,
                 ..
-            } if operand_type == right_operand_type => None,
+            } if operand_type == right_operand_type
+                && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(i) if i.bits() > 64) =>
+            {
+                None
+            }
             LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
                 == semantic_vocabulary::ClosedScalarType::Boolean)
                 .then_some(operand),

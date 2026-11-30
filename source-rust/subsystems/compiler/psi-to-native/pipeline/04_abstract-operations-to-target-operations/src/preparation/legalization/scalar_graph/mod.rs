@@ -55,7 +55,8 @@ pub(crate) fn scalar_shape(scalar: ScalarType) -> Option<ValueShape> {
 }
 
 pub(crate) fn physical_trapping_carrier(integer: IntegerType) -> Option<SaturatingCarrier> {
-    let closed = target_vocabulary::arithmetic::fixed_integer_word(ScalarType::Integer(integer))?;
+    let closed =
+        target_vocabulary::arithmetic::fixed_integer_carrier(ScalarType::Integer(integer))?;
     Some(SaturatingCarrier::from_integer(integer).unwrap_or(
         if closed.sign() == semantic_vocabulary::IntegerSign::Signed {
             SaturatingCarrier::I64

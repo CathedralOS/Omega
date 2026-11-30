@@ -131,6 +131,7 @@ pub(crate) mod arithmetic;
 pub(crate) mod calls;
 pub(crate) mod control_flow;
 pub(crate) mod memory;
+pub(crate) mod wide_integer;
 
 pub(crate) use crate::instruction_selection::selection::structural;
 pub(crate) use aggregates::{aggregate_argument, aggregate_memory, aggregate_return, scalar_stack};
@@ -250,6 +251,7 @@ pub(crate) fn select_function(
         block_body_end: None,
         edge_work: Vec::new(),
         definitions: Vec::new(),
+        wide_definitions: Vec::new(),
         transport: structural::Transport::default(),
     };
     structural::indirect_results::entry(source, environment, &mut builder)?;
@@ -262,6 +264,9 @@ pub(crate) fn select_function(
     }
     structural::entry(function, source, environment, &mut builder)?;
     for (index, parameter) in source.parameters.iter().enumerate() {
+        if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
+            continue;
+        }
         if scalar_stack_placement(&parameter.placement).is_some() {
             continue;
         }
@@ -347,11 +352,22 @@ pub(crate) fn select_function(
         builder.definitions[index].1 = output;
     }
     scalar_stack::entry(source, &mut builder)?;
+    wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
         for (parameter_index, parameter) in block.parameters.iter().enumerate() {
             if !builder.required_values.contains(&parameter.value) {
+                continue;
+            }
+            if let Some(integer) = wide_integer::is_wide_integer(parameter.scalar_type) {
+                let slot = wide_integer::ensure_wide_slot(&mut builder, parameter.value, integer);
+                builder.wide_definitions.push((
+                    parameter.value,
+                    slot,
+                    parameter.definition_site,
+                    integer,
+                ));
                 continue;
             }
             let id =
@@ -460,6 +476,9 @@ pub(crate) fn select_function(
                 continue;
             }
             if atomic_access::emit(function, source, operation, &mut builder)? {
+                continue;
+            }
+            if wide_integer::try_emit(function, source, operation, environment, &mut builder)? {
                 continue;
             }
             if structural::operation(
@@ -870,6 +889,12 @@ pub(crate) struct Builder<'a> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
+    pub(crate) wide_definitions: Vec<(
+        ValueId,
+        LocalStorageSlotId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedIntegerType,
+    )>,
 }
 
 impl Builder<'_> {
@@ -947,6 +972,16 @@ impl Builder<'_> {
             .iter()
             .find(|(source, ..)| *source == value)
             .copied()
+    }
+
+    pub(crate) fn resolve_wide(
+        &self,
+        value: ValueId,
+    ) -> Option<(LocalStorageSlotId, semantic_vocabulary::ClosedIntegerType)> {
+        self.wide_definitions
+            .iter()
+            .find(|(source, ..)| *source == value)
+            .map(|(_, slot, _, integer)| (*slot, *integer))
     }
 
     pub(crate) fn register(

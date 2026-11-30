@@ -119,6 +119,17 @@ pub(crate) fn write_fields(
                 value,
                 range_obligation,
             } => {
+                if let Some((src_slot, integer)) = builder.resolve_wide(*value) {
+                    if Some(semantic_vocabulary::ClosedScalarType::Integer(integer).as_checking())
+                        != expected_scalar
+                    {
+                        return Err(invalid());
+                    }
+                    crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
+                        builder, row, src_slot, integer, pointer, offset,
+                    )?;
+                    continue;
+                }
                 let (_, register, _, scalar) = builder.resolve(*value).ok_or_else(|| invalid())?;
                 if Some(scalar.as_checking()) != expected_scalar {
                     return Err(invalid());

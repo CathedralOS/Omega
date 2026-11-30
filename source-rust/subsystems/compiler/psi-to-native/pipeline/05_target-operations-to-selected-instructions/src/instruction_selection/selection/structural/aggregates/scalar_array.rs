@@ -18,6 +18,18 @@ pub(crate) fn establish(
     );
     let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
     for (ordinal, &element) in elements.iter().enumerate() {
+        if let Some((src_slot, integer)) = builder.resolve_wide(element) {
+            if semantic_vocabulary::ClosedScalarType::Integer(integer) != storage.element() {
+                return Err(SelectedInstructionError::custody());
+            }
+            let offset = storage
+                .element_byte_offset(ordinal)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
+                builder, row, src_slot, integer, pointer, offset,
+            )?;
+            continue;
+        }
         let (offset, width) = storage
             .element_offset(ordinal)
             .ok_or_else(SelectedInstructionError::custody)?;
