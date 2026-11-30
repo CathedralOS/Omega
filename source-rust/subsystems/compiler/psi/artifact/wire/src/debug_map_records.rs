@@ -1,9 +1,8 @@
-use terminal_psi::TerminalPsiIdentity;
 use semantic_vocabulary::{
-    BlockId, ClaimId, ContractId, EdgeId, MachineId, ObligationId, OperationId, PlaceId,
-    ValueId,
+    BlockId, ClaimId, ContractId, EdgeId, MachineId, ObligationId, OperationId, PlaceId, ValueId,
 };
 use std::num::NonZeroU32;
+use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DebugFileId(NonZeroU32);

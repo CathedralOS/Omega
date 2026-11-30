@@ -1,0 +1,784 @@
+use super::*;
+use semantic_vocabulary::{
+    ContractId, EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId,
+};
+use terminal_psi::{
+    Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
+    ValueDeclaration,
+};
+
+fn machine_id(value: u64) -> MachineId {
+    MachineId::new(value).unwrap()
+}
+
+fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
+    let mut module = TerminalModule::for_entry(machine_id(1));
+    let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let mut seals = Vec::new();
+    for number in 1..=2 {
+        let machine = machine_id(number);
+        let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+        body.declaration = None;
+        body.contract.id = ContractId::new(number).unwrap();
+        let value = |offset| ValueDeclaration {
+            id: ValueId::new(number * 10 + offset).unwrap(),
+            scalar_type,
+            qualifications: Default::default(),
+        };
+        let operation = |offset| OperationId::new(number * 10 + offset).unwrap();
+        body.blocks[0].operations = vec![
+            Operation::unsuspended(
+                operation(1),
+                OperationResult::Scalar(value(1)),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(1),
+                },
+            ),
+            Operation::unsuspended(
+                operation(2),
+                OperationResult::Scalar(value(2)),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(2),
+                },
+            ),
+            Operation::unsuspended(
+                operation(3),
+                OperationResult::Scalar(value(3)),
+                OperationKind::ExactIntegerAdd {
+                    left: value(1).id,
+                    right: value(2).id,
+                    obligation: ObligationId::new(number).unwrap(),
+                },
+            ),
+        ];
+        let empty_applications = terminal_psi::ScalarApplications::default();
+        let goals = MachineEvidenceGoals::new(&body, &[], &empty_applications, &mut None);
+        let obligation = ObligationId::new(number).unwrap();
+        let goal = goals
+            .obligation(obligation)
+            .unwrap()
+            .proposition
+            .clone()
+            .unwrap();
+        // Correspondence tests borrow the exact goal as an assumption.
+        // No proof search or kernel replay belongs to this API.
+        seals.push(
+            ObligationEvidenceSeal::seal(
+                machine,
+                obligation,
+                goal.clone(),
+                vec![goal.clone()],
+                Vec::new(),
+                CertificateEnvelope {
+                    identity: EvidenceIdentity::new(number).unwrap(),
+                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+            )
+            .unwrap(),
+        );
+        module.machines.push(body);
+    }
+    let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
+    (module, evidence)
+}
+
+#[test]
+fn saved_operation_evidence_round_trip_keeps_all_parts_and_order() {
+    let (module, mut evidence) = module_and_seals();
+    for seal in &mut evidence.seals {
+        seal.assumptions
+            .extend([Proposition::Truth, Proposition::Falsehood]);
+        seal.axioms = vec![Proposition::Falsehood, Proposition::Truth];
+        seal.fingerprint = seal.recompute().unwrap();
+    }
+    evidence.seals.reverse();
+    let bytes = encode_operation_evidence(&evidence).unwrap();
+    assert_eq!(encode_operation_evidence(&evidence).unwrap(), bytes);
+    let decoded = decode_operation_evidence(&bytes).unwrap();
+    assert_eq!(decoded, evidence);
+    assert_eq!(encode_operation_evidence(&decoded).unwrap(), bytes);
+    EvidenceSealValidator::new(&module, &decoded.seals)
+        .validate_all()
+        .unwrap();
+    let empty = EvidenceSeals {
+        module: evidence.module,
+        seals: Vec::new(),
+    };
+    assert_eq!(
+        decode_operation_evidence(&encode_operation_evidence(&empty).unwrap()).unwrap(),
+        empty
+    );
+}
+
+/// A saved artifact carries each operation seal's whole certificate, so a
+/// certificate citing the float and parameter-width rules must read back
+/// from the saved bytes. Kernel validity is not this record's question.
+#[test]
+fn saved_operation_evidence_reopens_float_and_width_certificate_rules() {
+    use terminal_psi::PrimitiveJudgment;
+    let (module, mut evidence) = module_and_seals();
+    for seal in &mut evidence.seals {
+        let goal = seal.goal.clone();
+        let leaf = |rule: ProofRule| ProofNode {
+            conclusion: goal.clone(),
+            rule,
+        };
+        let assumption = || leaf(ProofRule::Assumption { index: 0 });
+        seal.certificate.proof = leaf(ProofRule::FloatMeaningNormalization(vec![
+            leaf(ProofRule::IeeeFloatOrderChain(vec![
+                assumption(),
+                leaf(ProofRule::Primitive(
+                    PrimitiveJudgment::ClosedIeeeFloatRelation,
+                )),
+            ])),
+            leaf(ProofRule::FloatIntegerConversion {
+                premise: Box::new(leaf(ProofRule::IntegerPowerOfTwoOrder {
+                    order: Box::new(assumption()),
+                })),
+                computed: Some(Box::new(leaf(ProofRule::Primitive(
+                    PrimitiveJudgment::ClosedFloatIntegerRelation,
+                )))),
+            }),
+            leaf(ProofRule::IntegerFloatExact),
+            leaf(ProofRule::StructuralCaseExhaustion),
+        ]));
+        seal.fingerprint = seal.recompute().unwrap();
+    }
+    let bytes = encode_operation_evidence(&evidence).unwrap();
+    let decoded = decode_operation_evidence(&bytes).unwrap();
+    assert_eq!(decoded, evidence);
+    assert_eq!(encode_operation_evidence(&decoded).unwrap(), bytes);
+    EvidenceSealValidator::new(&module, &decoded.seals)
+        .validate_all()
+        .unwrap();
+}
+
+#[test]
+fn saved_operation_evidence_refuses_truncation_headers_counts_and_corrupt_fingerprints() {
+    let (_, evidence) = module_and_seals();
+    let bytes = encode_operation_evidence(&evidence).unwrap();
+    for end in 0..bytes.len() {
+        assert!(
+            decode_operation_evidence(&bytes[..end]).is_err(),
+            "accepted {end} bytes"
+        );
+    }
+    let mut changed = bytes.clone();
+    changed[0] ^= 1;
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::InvalidMagic)
+    );
+    let mut changed = bytes.clone();
+    changed[8..10].copy_from_slice(&0_u16.to_le_bytes());
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::UnsupportedFormatMarker(0))
+    );
+    let mut changed = bytes.clone();
+    changed[10..12].copy_from_slice(&0_u16.to_le_bytes());
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::UnsupportedVocabularyMarker(0))
+    );
+    let mut changed = bytes.clone();
+    changed[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::UnexpectedEnd)
+    );
+    let mut changed = bytes.clone();
+    changed[48..56].fill(0);
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::ZeroIdentity("operation evidence machine"))
+    );
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::MalformedMathematicalCertificate(
+            "operation evidence seal fingerprint mismatch"
+        ))
+    );
+    let mut changed = evidence;
+    changed.seals[0].fingerprint[0] ^= 1;
+    assert!(encode_operation_evidence(&changed).is_err());
+    let mut changed = bytes;
+    changed.push(0);
+    assert_eq!(
+        decode_operation_evidence(&changed),
+        Err(CodecError::TrailingBytes(1))
+    );
+}
+
+#[test]
+fn saved_operation_evidence_refuses_noncanonical_certificate_children() {
+    let (_, mut evidence) = module_and_seals();
+    evidence.seals.truncate(1);
+    let seal = &mut evidence.seals[0];
+    let child = seal.certificate.proof.clone();
+    seal.certificate.proof = ProofNode {
+        conclusion: seal.goal.clone(),
+        rule: ProofRule::ConjunctionIntroduction(vec![child.clone(), child]),
+    };
+    seal.fingerprint = seal.recompute().unwrap();
+    let mut bytes = encode_operation_evidence(&evidence).unwrap();
+    // The final body field is the certificate's second child reference;
+    // the record ends with the seal's 32-byte fingerprint.
+    let child_offset = bytes.len() - 32 - 4;
+    bytes[child_offset..child_offset + 4].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(matches!(
+        decode_operation_evidence(&bytes),
+        Err(CodecError::NonCanonicalTermTable(_))
+    ));
+}
+
+#[test]
+fn saved_operation_evidence_does_not_supply_module_or_goal_authority() {
+    let (module, mut evidence) = module_and_seals();
+    evidence.seals[0].goal = Proposition::Truth;
+    evidence.seals[0].fingerprint = evidence.seals[0].recompute().unwrap();
+    let decoded =
+        decode_operation_evidence(&encode_operation_evidence(&evidence).unwrap()).unwrap();
+    assert!(matches!(
+        EvidenceSealValidator::new(&module, &decoded.seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+    let (_, mut evidence) = module_and_seals();
+    evidence.module.program_fingerprint = crate::SemanticFingerprint::from_bytes([9; 32]);
+    let decoded =
+        decode_operation_evidence(&encode_operation_evidence(&evidence).unwrap()).unwrap();
+    assert_eq!(decoded, evidence);
+    assert_eq!(
+        decoded.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+    );
+}
+
+#[test]
+fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use terminal_psi::{
+        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+    };
+    let mut module = TerminalModule::for_entry(machine_id(1));
+    let mut body = crate::semantic_module::entry_tests::unit_machine(machine_id(1));
+    let count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let value = |raw| ValueId::new(raw).unwrap();
+    let operation = |raw| OperationId::new(raw).unwrap();
+    body.parameters = (1..=3)
+        .map(|raw| ValueDeclaration {
+            id: value(raw),
+            scalar_type: count,
+            qualifications: Default::default(),
+        })
+        .collect();
+    body.blocks[0].operations = vec![
+        Operation::unsuspended(
+            operation(1),
+            OperationResult::Scalar(ValueDeclaration {
+                id: value(4),
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                ),
+                qualifications: Default::default(),
+            }),
+            OperationKind::ByteSequenceRead {
+                source: PlaceId::new(1).unwrap(),
+                index: value(1),
+                length: value(3),
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        ),
+        Operation::unsuspended(
+            operation(2),
+            OperationResult::Structural(StructuralOperationResult {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+                qualification_establishments: vec![],
+                claims: vec![],
+            }),
+            OperationKind::ByteSequenceSubslice {
+                source: StructuralArgument {
+                    place: PlaceId::new(1).unwrap(),
+                    path: vec![],
+                    access: StructuralAccess::SharedBorrow,
+                },
+                start: value(1),
+                end: value(2),
+                length: value(3),
+                obligation: ObligationId::new(2).unwrap(),
+            },
+        ),
+    ];
+    // This API checks goal correspondence. Descriptor formation and
+    // backing custody are the independent checker's separate obligations.
+    let empty_applications = terminal_psi::ScalarApplications::default();
+    let goals = MachineEvidenceGoals::new(&body, &[], &empty_applications, &mut None);
+    let seals = (1..=2)
+        .map(|raw| {
+            let obligation = ObligationId::new(raw).unwrap();
+            let goal = goals
+                .obligation(obligation)
+                .unwrap()
+                .proposition
+                .clone()
+                .unwrap();
+            ObligationEvidenceSeal::seal(
+                machine_id(1),
+                obligation,
+                goal.clone(),
+                vec![goal.clone()],
+                vec![],
+                CertificateEnvelope {
+                    identity: EvidenceIdentity::new(raw).unwrap(),
+                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    module.machines.push(body);
+    assert!(
+        EvidenceSealValidator::new(&module, &seals)
+            .validate_all()
+            .is_ok()
+    );
+    let OperationKind::ByteSequenceSubslice { end, .. } =
+        &mut module.machines[0].blocks[0].operations[1].kind
+    else {
+        unreachable!()
+    };
+    *end = value(3);
+    assert!(matches!(
+        EvidenceSealValidator::new(&module, &seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+}
+
+#[test]
+fn operations_and_terminators_own_each_nested_array_bound() {
+    use semantic_vocabulary::{PlaceId, ScalarTerm, StructuralPlaceKind, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralPathSegment, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let machine = machine_id(1);
+    let mut module = TerminalModule::for_entry(machine);
+    let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let ty = |raw| StructuralTypeId::new(raw).unwrap();
+    let value = |raw| ValueId::new(raw).unwrap();
+    let obligation = |raw| ObligationId::new(raw).unwrap();
+    let root = PlaceId::new(1).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    let scalar = |id, integer| ValueDeclaration {
+        id: value(id),
+        scalar_type: ScalarType::Integer(integer),
+        qualifications: Default::default(),
+    };
+    body.parameters = vec![scalar(1, unsigned), scalar(2, signed)];
+    module.types.structural_types = [
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(unsigned)),
+        StructuralTypeShape::FixedArray {
+            element: ty(1),
+            length: ArrayExtent::Literal(5),
+        },
+        StructuralTypeShape::FixedArray {
+            element: ty(2),
+            length: ArrayExtent::Literal(2),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(position, shape)| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id: ty(position as u64 + 1),
+        identity: TerminalIdentityIndex::ABSENT,
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        requires: vec![],
+        shape,
+    })
+    .collect();
+    body.structural_places.push(StructuralPlaceDeclaration {
+        id: root,
+        kind: StructuralPlaceKind::BlockParameter {
+            block: body.blocks[0].id,
+            position: 0,
+        },
+    });
+    body.blocks[0]
+        .structural_parameters
+        .push(StructuralParameterDeclaration {
+            place: root,
+            position: 0,
+            structural_type: ty(3),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+        });
+    body.blocks[0].operations.push(Operation::unsuspended(
+        operation,
+        OperationResult::Scalar(scalar(3, unsigned)),
+        OperationKind::PrimitiveScalarRead {
+            source: root,
+            path: [1, 2]
+                .into_iter()
+                .map(|index| StructuralPathSegment::RuntimeIndex {
+                    index: value(index),
+                    obligation: obligation(index),
+                })
+                .collect(),
+        },
+    ));
+    module.machines.push(body);
+
+    let outer_index = ScalarTerm::value(value(1), ScalarType::Integer(unsigned));
+    let inner_index = ScalarTerm::value(value(2), ScalarType::Integer(signed));
+    let seals = [
+        Proposition::LessThan(
+            outer_index,
+            ScalarTerm::integer(unsigned, IntegerValue::Unsigned(2)).unwrap(),
+        ),
+        Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(
+                ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap(),
+                inner_index.clone(),
+            ),
+            Proposition::LessThan(
+                inner_index,
+                ScalarTerm::integer(signed, IntegerValue::Signed(5)).unwrap(),
+            ),
+        ]),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|(goal, id)| {
+        ObligationEvidenceSeal::seal(
+            machine,
+            obligation(id),
+            goal.clone(),
+            vec![goal.clone()],
+            vec![],
+            CertificateEnvelope {
+                identity: EvidenceIdentity::new(id).unwrap(),
+                proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                proof: ProofNode {
+                    conclusion: goal,
+                    rule: ProofRule::Assumption { index: 0 },
+                },
+            },
+        )
+        .unwrap()
+    })
+    .collect::<Vec<_>>();
+    let validator = EvidenceSealValidator::new(&module, &seals);
+    assert!(validator.validate_all().is_ok());
+    for (position, seal) in seals.iter().enumerate() {
+        assert_eq!(
+            validator
+                .fingerprint(machine, operation, seal.obligation)
+                .unwrap(),
+            Some((position, seal.fingerprint))
+        );
+    }
+
+    // The same indexed path can be the shared discriminator read. It
+    // executes after the block's operations, before either case edge.
+    let mut dispatch = module.clone();
+    let OperationKind::PrimitiveScalarRead { path, .. } =
+        &module.machines[0].blocks[0].operations[0].kind
+    else {
+        unreachable!()
+    };
+    let source_block = dispatch.machines[0].blocks[0].id;
+    let cases = [1, 2].map(|raw| semantic_vocabulary::StructuralCaseId::new(raw).unwrap());
+    dispatch.types.structural_types[0].shape = StructuralTypeShape::Sum {
+        cases: cases
+            .iter()
+            .map(|case| terminal_psi::StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: *case,
+                identity: TerminalIdentityIndex::ABSENT,
+                fields: vec![],
+            })
+            .collect(),
+    };
+    dispatch.machines[0].blocks[0].operations.clear();
+    dispatch.machines[0].blocks[0].terminator = terminal_psi::Terminator::StructuralCase {
+        source: root,
+        path: path.clone(),
+        cases: cases
+            .iter()
+            .enumerate()
+            .map(
+                |(position, case)| terminal_psi::StructuralCaseSuccessorEdge {
+                    edge: semantic_vocabulary::EdgeId::new(position as u64 + 1).unwrap(),
+                    target: semantic_vocabulary::BlockId::new(position as u64 + 2).unwrap(),
+                    case: *case,
+                    payload_fields: vec![],
+                    structural_arguments: vec![],
+                    cleanup_actions: vec![],
+                },
+            )
+            .collect(),
+    };
+    for raw in [2, 3] {
+        let mut arm = crate::semantic_module::entry_tests::unit_machine(machine)
+            .blocks
+            .remove(0);
+        arm.id = semantic_vocabulary::BlockId::new(raw).unwrap();
+        arm.terminator = terminal_psi::Terminator::ReturnUnit {
+            edge: semantic_vocabulary::EdgeId::new(raw + 1).unwrap(),
+            cleanup_actions: vec![],
+        };
+        dispatch.machines[0].blocks.push(arm);
+    }
+    let validator = EvidenceSealValidator::new(&dispatch, &seals);
+    validator.validate_all().unwrap();
+    for (position, seal) in seals.iter().enumerate() {
+        assert_eq!(
+            validator
+                .fingerprint(machine, ExecutionSite::Block(source_block), seal.obligation)
+                .unwrap(),
+            Some((position, seal.fingerprint))
+        );
+        // Operation 1 and block 1 have the same number but distinct sites.
+        assert!(matches!(
+            validator.fingerprint(machine, operation, seal.obligation),
+            Err(EvidenceSealValidationError::SealMismatch { .. })
+        ));
+    }
+    let mut duplicate_owner = dispatch.clone();
+    duplicate_owner.machines[0].blocks[0].operations =
+        module.machines[0].blocks[0].operations.clone();
+    assert!(matches!(
+        EvidenceSealValidator::new(&duplicate_owner, &seals).validate_all(),
+        Err(EvidenceSealValidationError::UnownedSeal { .. })
+    ));
+    let mut changed_extent = dispatch.clone();
+    let StructuralTypeShape::FixedArray { length, .. } =
+        &mut changed_extent.types.structural_types[1].shape
+    else {
+        unreachable!()
+    };
+    *length = ArrayExtent::Literal(4);
+    assert!(matches!(
+        EvidenceSealValidator::new(&changed_extent, &seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+    let mut changed_selector = dispatch.clone();
+    let terminal_psi::Terminator::StructuralCase { path, .. } =
+        &mut changed_selector.machines[0].blocks[0].terminator
+    else {
+        unreachable!()
+    };
+    path[1] = StructuralPathSegment::RuntimeIndex {
+        index: value(1),
+        obligation: obligation(2),
+    };
+    assert!(matches!(
+        EvidenceSealValidator::new(&changed_selector, &seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+
+    let mut narrower = module.clone();
+    let StructuralTypeShape::FixedArray { length, .. } =
+        &mut narrower.types.structural_types[1].shape
+    else {
+        unreachable!()
+    };
+    *length = ArrayExtent::Literal(4);
+    assert!(matches!(
+        EvidenceSealValidator::new(&narrower, &seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { obligation: bound, .. })
+            if bound == obligation(2)
+    ));
+
+    let mut ambiguous = module.clone();
+    let places = &mut ambiguous.machines[0].structural_places;
+    places.push(places[0]);
+    assert!(matches!(
+        EvidenceSealValidator::new(&ambiguous, &seals).validate_all(),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+
+    for selector in [value(2), value(99)] {
+        let OperationKind::PrimitiveScalarRead { path, .. } =
+            &mut module.machines[0].blocks[0].operations[0].kind
+        else {
+            unreachable!()
+        };
+        path[1] = StructuralPathSegment::RuntimeIndex {
+            index: selector,
+            obligation: obligation(1),
+        };
+        assert!(matches!(
+            EvidenceSealValidator::new(&module, &seals[..1]).validate_all(),
+            Err(EvidenceSealValidationError::UnownedSeal { obligation: bound, .. })
+                if bound == obligation(1)
+        ));
+    }
+}
+
+#[test]
+fn projection_preserves_original_identity_coordinates_and_fingerprints() {
+    let (module, evidence) = module_and_seals();
+    let projected = evidence
+        .project_for_machines(&module, &[machine_id(2)])
+        .unwrap();
+    assert_eq!(projected.module, evidence.module);
+    assert_eq!(projected.seals, vec![evidence.seals[1].clone()]);
+    let validator = EvidenceSealValidator::new(&module, &projected.seals);
+    assert_eq!(
+        validator
+            .fingerprint(
+                machine_id(2),
+                OperationId::new(23).unwrap(),
+                ObligationId::new(2).unwrap()
+            )
+            .unwrap(),
+        Some((0, evidence.seals[1].fingerprint)),
+    );
+    assert_eq!(
+        validator
+            .fingerprint(
+                machine_id(1),
+                OperationId::new(13).unwrap(),
+                ObligationId::new(1).unwrap()
+            )
+            .unwrap(),
+        None,
+    );
+}
+
+#[test]
+fn invalid_dormant_fingerprint_and_intact_wrong_goal_are_refused() {
+    let (module, evidence) = module_and_seals();
+    let mut damaged = evidence.clone();
+    damaged.seals[1].fingerprint[0] ^= 1;
+    assert!(
+        matches!(damaged.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::SealMismatch { machine, .. }) if machine == machine_id(2))
+    );
+    let mut wrong_goal = evidence;
+    let seal = &mut wrong_goal.seals[1];
+    seal.goal = Proposition::Truth;
+    seal.fingerprint = seal.recompute().unwrap();
+    assert!(seal.intact().unwrap());
+    assert!(
+        matches!(wrong_goal.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::SealMismatch { machine, .. }) if machine == machine_id(2))
+    );
+}
+
+#[test]
+fn duplicate_and_unowned_dormant_seals_are_refused() {
+    let (module, evidence) = module_and_seals();
+    let mut duplicate = evidence.clone();
+    duplicate.seals.push(duplicate.seals[1].clone());
+    assert!(
+        matches!(duplicate.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::DuplicateSeal { machine, .. }) if machine == machine_id(2))
+    );
+    let mut unowned = evidence;
+    unowned.seals[1].obligation = ObligationId::new(99).unwrap();
+    unowned.seals[1].fingerprint = unowned.seals[1].recompute().unwrap();
+    assert!(
+        matches!(unowned.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::UnownedSeal { machine, .. }) if machine == machine_id(2))
+    );
+}
+
+#[test]
+fn unknown_selected_machine_is_refused_even_without_seals() {
+    let (module, mut evidence) = module_and_seals();
+    for empty in [false, true] {
+        if empty {
+            evidence.seals.clear();
+        }
+        assert_eq!(
+            evidence.project_for_machines(&module, &[machine_id(99)]),
+            Err(EvidenceSealValidationError::UnknownSelectedMachine(
+                machine_id(99)
+            )),
+        );
+    }
+}
+
+#[test]
+fn same_machine_ids_cannot_rebind_a_bundle_to_another_module() {
+    let (module, evidence) = module_and_seals();
+    let mut another = module.clone();
+    another.machines[0].blocks[0].operations[0].kind = OperationKind::IntegerConstant {
+        value: IntegerValue::Unsigned(7),
+    };
+    let another_bundle = EvidenceSeals::for_module(&another, evidence.seals.clone()).unwrap();
+    assert_ne!(evidence.module, another_bundle.module);
+    assert_eq!(
+        evidence.project_for_machines(&another, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+    );
+    assert_eq!(
+        another_bundle.project_for_machines(&module, &[machine_id(1)]),
+        Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+    );
+}
+
+#[test]
+fn receiving_a_seal_requires_one_unique_operation_owner() {
+    let (mut module, evidence) = module_and_seals();
+    let mut duplicate = module.machines[0].blocks[0].operations[2].clone();
+    duplicate.id = OperationId::new(14).unwrap();
+    if let OperationResult::Scalar(result) = &mut duplicate.result {
+        result.id = ValueId::new(14).unwrap();
+    }
+    module.machines[0].blocks[0].operations.push(duplicate);
+    let validator = EvidenceSealValidator::new(&module, &evidence.seals);
+    assert!(matches!(
+        validator.fingerprint(
+            machine_id(1),
+            OperationId::new(13).unwrap(),
+            ObligationId::new(1).unwrap()
+        ),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+}
+
+#[test]
+fn receiving_a_seal_for_a_different_actual_operation_is_refused() {
+    let (module, evidence) = module_and_seals();
+    let validator = EvidenceSealValidator::new(&module, &evidence.seals);
+    assert!(matches!(
+        validator.fingerprint(
+            machine_id(1),
+            OperationId::new(11).unwrap(),
+            ObligationId::new(1).unwrap()
+        ),
+        Err(EvidenceSealValidationError::SealMismatch { .. })
+    ));
+}

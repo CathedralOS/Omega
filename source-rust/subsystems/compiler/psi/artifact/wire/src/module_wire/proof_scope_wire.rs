@@ -1,0 +1,565 @@
+use super::super::CodecError;
+use super::super::wire::{Reader, Writer, bounded_count, decode_counted};
+use super::super::wire_fields::{
+    Custody, Field, Flag, Index, List, MachineDeclaration, Optional, ProviderPackage, ResultField,
+    Strings, Text, U32, wire_record,
+};
+use super::boundary_application_wire::{decode_requirement, encode_requirement};
+use crate::term_table::{decode_rows, encode_rows};
+use arena::{Arena, HandleSpan};
+use proof_applications::{
+    ProofApplicationCall, ProofApplicationMachine, ProofApplicationTargetMember, ProofCallGraph,
+    ProofCallMachine, ProofDeclarationDependencies, ProofStaticBinding,
+};
+use semantic_vocabulary::compiler_evaluation::{
+    CompilerEvaluationDeclaration, CompilerEvaluationEffects, DeclarationAuthorityRequest,
+};
+use terminal_psi::{
+    DeclaredSynchronousBoundaryTarget, ProofApplicationScope, ProofCallableAssociation,
+    ProofCallableHeader, ProofCheckedRecursiveCall, ProofCheckedRecursiveComponent,
+    ProofDeclarationId, ProofScopeDeclaration,
+};
+
+struct DeclId;
+impl Field<ProofDeclarationId> for DeclId {
+    fn write(writer: &mut Writer, value: &ProofDeclarationId) -> Result<(), CodecError> {
+        writer.u32(value.0);
+        Ok(())
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<ProofDeclarationId, CodecError> {
+        Ok(ProofDeclarationId(reader.u32()?))
+    }
+}
+
+struct UsizeCount;
+impl Field<usize> for UsizeCount {
+    fn write(writer: &mut Writer, value: &usize) -> Result<(), CodecError> {
+        writer.len("callable type parameters", *value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<usize, CodecError> {
+        Ok(reader.count()? as usize)
+    }
+}
+
+struct AuthorityRequest;
+impl Field<DeclarationAuthorityRequest> for AuthorityRequest {
+    fn write(writer: &mut Writer, value: &DeclarationAuthorityRequest) -> Result<(), CodecError> {
+        ProviderPackage::write(writer, &Some(value.requester))?;
+        ProviderPackage::write(writer, &Some(value.owner))
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<DeclarationAuthorityRequest, CodecError> {
+        Ok(DeclarationAuthorityRequest {
+            requester: ProviderPackage::read(reader)?.ok_or(
+                CodecError::MalformedStructuralFoundation(
+                    "compiler-evaluation requester is absent",
+                ),
+            )?,
+            owner: ProviderPackage::read(reader)?.ok_or(
+                CodecError::MalformedStructuralFoundation("compiler-evaluation owner is absent"),
+            )?,
+        })
+    }
+}
+
+#[cfg(test)]
+use terminal_psi::TerminalIdentityIndex;
+
+type ScopeTargetMember = ProofApplicationTargetMember<ProofDeclarationId>;
+
+wire_record! {
+    EvalEffects: CompilerEvaluationEffects {
+        services: Strings,
+        may_suspend: Flag,
+        may_block: Flag,
+    }
+    EvalDecl: CompilerEvaluationDeclaration {
+        name: Text,
+        custody: Custody,
+        effects: EvalEffects,
+        local_terminates: Flag,
+        entry_requires: Flag,
+        linear_carrier: Optional<Text>,
+        invocation_refusal: Optional<Text>,
+        selections: ResultField<List<AuthorityRequest>, Text>,
+    }
+    SyncTarget: DeclaredSynchronousBoundaryTarget {
+        declaration: Index,
+        package: ProviderPackage,
+        application: Optional<Index>,
+    }
+    CallableHeader: ProofCallableHeader {
+        declaration: DeclId,
+        callable: ResultField<Index, Text>,
+        package: ProviderPackage,
+        source_target: Optional<Text>,
+        product_eligible: Flag,
+        supplies_checked_body: Flag,
+        type_parameter_count: UsizeCount,
+        compiler_evaluation: ResultField<EvalDecl, Text>,
+        synchronous_invocations: ResultField<List<SyncTarget>, Text>,
+    }
+    TargetMember: ScopeTargetMember { target: Text, machine: DeclId }
+    RecursiveCall: ProofCheckedRecursiveCall {
+        caller: DeclId,
+        call_ordinal: U32,
+        callee: DeclId,
+    }
+}
+
+fn references(
+    writer: &mut Writer,
+    rows: &Arena<ProofDeclarationId>,
+    span: HandleSpan<ProofDeclarationId>,
+) -> Result<(), CodecError> {
+    let entries = rows
+        .span(span)
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "proof scope lost its reference span",
+        ))?;
+    writer.counted("proof scope references", entries, DeclId::write)
+}
+
+fn read_references(
+    reader: &mut Reader<'_>,
+    rows: &mut Arena<ProofDeclarationId>,
+) -> Result<HandleSpan<ProofDeclarationId>, CodecError> {
+    Ok(rows.insert_many(List::<DeclId>::read(reader)?))
+}
+
+pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Result<(), CodecError> {
+    writer.len("proof scope declarations", scope.declarations.len())?;
+    for (_, declaration) in scope.declarations.iter() {
+        match declaration {
+            ProofScopeDeclaration::Missing => {
+                return Err(CodecError::MalformedStructuralFoundation(
+                    "proof scope declaration is absent",
+                ));
+            }
+            ProofScopeDeclaration::Nominal(identity) => {
+                writer.u8(1);
+                Index::write(writer, identity)?;
+            }
+            ProofScopeDeclaration::Callable(declaration) => {
+                writer.u8(2);
+                MachineDeclaration::write(writer, declaration)?;
+            }
+            ProofScopeDeclaration::Unavailable(reason) => {
+                writer.u8(3);
+                writer.string("unavailable proof declaration", reason)?;
+            }
+            ProofScopeDeclaration::Operator(requirement) => {
+                writer.u8(4);
+                encode_requirement(writer, requirement)?;
+            }
+        }
+    }
+    writer.len("proof scope callable headers", scope.callable_headers.len())?;
+    for (_, header) in scope.callable_headers.iter() {
+        CallableHeader::write(writer, header)?;
+    }
+    writer.len("proof scope callables", scope.callables.len())?;
+    for (_, row) in scope.callables.iter() {
+        let ProofCallableAssociation::Callable {
+            declaration,
+            callable,
+        } = row
+        else {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "proof scope callable association is absent",
+            ));
+        };
+        DeclId::write(writer, declaration)?;
+        super::callable_wire::encode_callable(writer, *callable);
+    }
+    let plan = &scope.plan;
+    writer.boolean(plan.has_obligations);
+    writer.boolean(plan.unscoped_recipe);
+    writer.len("proof scope machines", plan.machines.len())?;
+    for (_, row) in plan.machines.iter() {
+        DeclId::write(writer, &row.machine)?;
+        references(writer, &plan.symbols, row.states)?;
+        references(writer, &plan.symbols, row.binders)?;
+        references(writer, &plan.symbols, row.dynamic_realizations)?;
+        Optional::<Text>::write(writer, &row.authored_target)?;
+        Optional::<Text>::write(writer, &row.source_target)?;
+        writer.boolean(row.family_interface);
+        writer.boolean(row.product_selected);
+        let members = plan.target_members.span(row.family_members).ok_or(
+            CodecError::MalformedStructuralFoundation("proof scope lost its family member span"),
+        )?;
+        writer.counted("proof scope target members", members, TargetMember::write)?;
+    }
+    writer.len(
+        "proof scope declaration dependencies",
+        plan.declaration_dependencies.len(),
+    )?;
+    for (_, row) in plan.declaration_dependencies.iter() {
+        DeclId::write(writer, &row.declaration)?;
+        references(writer, &plan.symbols, row.dependencies)?;
+        references(writer, &plan.symbols, row.signatures)?;
+    }
+    references(writer, &plan.symbols, plan.declarations)?;
+    references(writer, &plan.symbols, plan.obligation_owners)?;
+    writer.len(
+        "proof scope candidate providers",
+        plan.provider_candidates.len(),
+    )?;
+    for (_, (requirement, realization)) in plan.provider_candidates.iter() {
+        DeclId::write(writer, requirement)?;
+        DeclId::write(writer, realization)?;
+    }
+    let graph = &scope.calls;
+    writer.len("proof scope call summaries", graph.machines().len())?;
+    for (_, row) in graph.machines().iter() {
+        DeclId::write(writer, &row.machine)?;
+        let calls =
+            graph
+                .calls
+                .span(row.calls)
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "proof scope lost its call span",
+                ))?;
+        writer.len("proof scope calls", calls.len())?;
+        for call in calls {
+            DeclId::write(writer, &call.binder)?;
+            DeclId::write(writer, &call.callee)?;
+            DeclId::write(writer, &call.state)?;
+            DeclId::write(writer, &call.operator)?;
+            bindings(writer, graph, call.arguments)?;
+        }
+        references(writer, &graph.cleanup, row.cleanup)?;
+    }
+    writer.len(
+        "checked recursive components",
+        scope.recursive_components.len(),
+    )?;
+    writer.len(
+        "pending compiler-evaluation conditions",
+        scope.pending_evaluation_conditions.len(),
+    )?;
+    for (_, owner) in scope.pending_evaluation_conditions.iter() {
+        DeclId::write(writer, owner)?;
+    }
+    for (_, component) in scope.recursive_components.iter() {
+        references(writer, &scope.recursive_members, component.members)?;
+        let calls = scope.recursive_calls.span(component.calls).ok_or(
+            CodecError::MalformedStructuralFoundation(
+                "checked recursive component lost its call span",
+            ),
+        )?;
+        writer.counted("checked recursive calls", calls, RecursiveCall::write)?;
+    }
+    Ok(())
+}
+
+/// A call's static bindings form one postorder table (`crate::term_table`):
+/// each row is the parameter, the selected declaration and its argument
+/// count, then one handle per argument binding; the call's own bindings are
+/// the table's roots.
+fn bindings(
+    writer: &mut Writer,
+    graph: &ProofCallGraph<ProofDeclarationId>,
+    span: HandleSpan<ProofStaticBinding<ProofDeclarationId>>,
+) -> Result<(), CodecError> {
+    let span_entries = |span| {
+        graph
+            .bindings
+            .span(span)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its binding span",
+            ))
+    };
+    encode_rows(
+        writer,
+        "proof scope static binding",
+        span_entries(span)?,
+        |entry: &ProofStaticBinding<ProofDeclarationId>, children| {
+            children.extend(span_entries(entry.arguments)?);
+            Ok(())
+        },
+        |entry, writer| {
+            DeclId::write(writer, &entry.parameter)?;
+            DeclId::write(writer, &entry.selected)?;
+            writer.len(
+                "proof scope static bindings",
+                span_entries(entry.arguments)?.len(),
+            )
+        },
+    )
+}
+
+fn read_bindings(
+    reader: &mut Reader<'_>,
+    graph: &mut ProofCallGraph<ProofDeclarationId>,
+) -> Result<HandleSpan<ProofStaticBinding<ProofDeclarationId>>, CodecError> {
+    let roots = decode_rows(
+        reader,
+        "proof scope static binding",
+        12,
+        |reader, children| {
+            let parameter = DeclId::read(reader)?;
+            let selected = DeclId::read(reader)?;
+            let count = bounded_count(reader, 4)?;
+            let arguments = children.take(reader, count)?;
+            Ok(ProofStaticBinding {
+                parameter,
+                selected,
+                arguments: graph.bindings.insert_many(arguments),
+            })
+        },
+    )?;
+    Ok(graph.bindings.insert_many(roots))
+}
+
+pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, CodecError> {
+    let mut result = ProofApplicationScope::default();
+    for _ in 0..reader.count()? {
+        let declaration = match reader.u8()? {
+            1 => ProofScopeDeclaration::Nominal(Index::read(reader)?),
+            2 => ProofScopeDeclaration::Callable(MachineDeclaration::read(reader)?),
+            3 => {
+                ProofScopeDeclaration::Unavailable(reader.string("unavailable proof declaration")?)
+            }
+            4 => ProofScopeDeclaration::Operator(decode_requirement(reader)?),
+            tag => return Err(CodecError::InvalidTag("ProofScopeDeclaration", tag)),
+        };
+        result.declarations.insert(declaration);
+    }
+    for _ in 0..reader.count()? {
+        result
+            .callable_headers
+            .insert(CallableHeader::read(reader)?);
+    }
+    for _ in 0..reader.count()? {
+        result.callables.insert(ProofCallableAssociation::Callable {
+            declaration: DeclId::read(reader)?,
+            callable: super::callable_wire::decode_callable(reader)?,
+        });
+    }
+    let plan = &mut result.plan;
+    plan.has_obligations = reader.boolean()?;
+    plan.unscoped_recipe = reader.boolean()?;
+    for _ in 0..reader.count()? {
+        let machine = DeclId::read(reader)?;
+        let states = read_references(reader, &mut plan.symbols)?;
+        let binders = read_references(reader, &mut plan.symbols)?;
+        let dynamic_realizations = read_references(reader, &mut plan.symbols)?;
+        let authored_target = Optional::<Text>::read(reader)?;
+        let source_target = Optional::<Text>::read(reader)?;
+        let family_interface = reader.boolean()?;
+        let product_selected = reader.boolean()?;
+        let family_members = plan
+            .target_members
+            .insert_many(List::<TargetMember>::read(reader)?);
+        plan.machines.insert(ProofApplicationMachine {
+            machine,
+            states,
+            binders,
+            dynamic_realizations,
+            authored_target,
+            source_target,
+            family_interface,
+            product_selected,
+            family_members,
+        });
+    }
+    for _ in 0..reader.count()? {
+        let declaration = DeclId::read(reader)?;
+        let dependencies = read_references(reader, &mut plan.symbols)?;
+        let signatures = read_references(reader, &mut plan.symbols)?;
+        plan.declaration_dependencies
+            .insert(ProofDeclarationDependencies {
+                declaration,
+                dependencies,
+                signatures,
+            });
+    }
+    plan.declarations = read_references(reader, &mut plan.symbols)?;
+    plan.obligation_owners = read_references(reader, &mut plan.symbols)?;
+    for _ in 0..reader.count()? {
+        plan.provider_candidates
+            .insert((DeclId::read(reader)?, DeclId::read(reader)?));
+    }
+    let graph = &mut result.calls;
+    for _ in 0..reader.count()? {
+        let machine = DeclId::read(reader)?;
+        let calls = decode_counted(reader, |reader| {
+            Ok(ProofApplicationCall {
+                binder: DeclId::read(reader)?,
+                callee: DeclId::read(reader)?,
+                state: DeclId::read(reader)?,
+                operator: DeclId::read(reader)?,
+                arguments: read_bindings(reader, graph)?,
+            })
+        })?;
+        let calls = graph.calls.insert_many(calls);
+        let cleanup = read_references(reader, &mut graph.cleanup)?;
+        graph.insert_machine(ProofCallMachine {
+            machine,
+            calls,
+            cleanup,
+        });
+    }
+    graph.index_machines();
+    let component_count = reader.count()?;
+    for _ in 0..reader.count()? {
+        result
+            .pending_evaluation_conditions
+            .insert(DeclId::read(reader)?);
+    }
+    for _ in 0..component_count {
+        let members = read_references(reader, &mut result.recursive_members)?;
+        let calls = result
+            .recursive_calls
+            .insert_many(List::<RecursiveCall>::read(reader)?);
+        result
+            .recursive_components
+            .insert(ProofCheckedRecursiveComponent { members, calls });
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
+
+    use super::*;
+
+    fn scope() -> ProofApplicationScope {
+        let mut scope = ProofApplicationScope::default();
+        for _ in 0..8 {
+            scope
+                .declarations
+                .insert(ProofScopeDeclaration::Nominal(TerminalIdentityIndex(1)));
+        }
+        scope
+            .declarations
+            .insert(ProofScopeDeclaration::Unavailable(
+                "symbolic declaration".into(),
+            ));
+        for ordinal in [1, 2, 3, 4, 7, 8] {
+            scope.plan.machines.insert(ProofApplicationMachine {
+                machine: ProofDeclarationId(ordinal),
+                authored_target: (ordinal == 1 || ordinal == 8).then(|| "macos_arm64".into()),
+                source_target: (ordinal == 1 || ordinal == 8).then(|| "macos_arm64".into()),
+                product_selected: ordinal != 8,
+                ..Default::default()
+            });
+        }
+        let dependency = scope.plan.symbols.insert_many([ProofDeclarationId(9)]);
+        scope
+            .plan
+            .declaration_dependencies
+            .insert(ProofDeclarationDependencies {
+                declaration: ProofDeclarationId(4),
+                dependencies: dependency,
+                ..Default::default()
+            });
+        scope.plan.has_obligations = true;
+        scope.plan.obligation_owners = scope.plan.symbols.insert_many([ProofDeclarationId(4)]);
+        let nested = scope.calls.bindings.insert_many([ProofStaticBinding {
+            parameter: ProofDeclarationId(6),
+            selected: ProofDeclarationId(4),
+            ..Default::default()
+        }]);
+        let bindings = scope.calls.bindings.insert_many([ProofStaticBinding {
+            parameter: ProofDeclarationId(5),
+            selected: ProofDeclarationId(3),
+            arguments: nested,
+        }]);
+        for (owner, callee, binder, arguments) in [
+            (1, 2, 0, bindings),
+            (2, 0, 5, HandleSpan::default()),
+            (3, 0, 6, HandleSpan::default()),
+        ] {
+            let calls = scope.calls.calls.insert_many([ProofApplicationCall {
+                callee: ProofDeclarationId(callee),
+                binder: ProofDeclarationId(binder),
+                arguments,
+                ..Default::default()
+            }]);
+            let cleanup = if owner == 1 {
+                scope.calls.cleanup.insert_many([ProofDeclarationId(7)])
+            } else {
+                HandleSpan::default()
+            };
+            scope.calls.insert_machine(ProofCallMachine {
+                machine: ProofDeclarationId(owner),
+                calls,
+                cleanup,
+            });
+        }
+        scope
+    }
+
+    #[test]
+    fn proof_scope_round_trip_preserves_distinct_declarations_and_nested_bindings() {
+        let mut scope = scope();
+        for (declaration, callable) in [
+            (
+                1,
+                terminal_psi::TargetMachineCallable::Machine(MachineId::new(41).unwrap()),
+            ),
+            (
+                2,
+                terminal_psi::TargetMachineCallable::Machine(MachineId::new(42).unwrap()),
+            ),
+            (
+                9,
+                terminal_psi::TargetMachineCallable::Boundary(BoundaryMachineId::new(41).unwrap()),
+            ),
+        ] {
+            scope
+                .callables
+                .insert(terminal_psi::ProofCallableAssociation::Callable {
+                    declaration: ProofDeclarationId(declaration),
+                    callable,
+                });
+        }
+        scope.declarations.insert(ProofScopeDeclaration::Operator(
+            terminal_psi::BoundaryOperatorRequirement::new(
+                terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
+                "operator::compare(u64,u64)->bool".into(),
+                PackageKeyIdentity::from_digest([7; 32]),
+            )
+            .unwrap(),
+        ));
+        let mut writer = Writer::default();
+        encode(&mut writer, &scope).unwrap();
+        let bytes = writer.finish();
+        let mut reader = Reader::new(&bytes);
+        let decoded = decode(&mut reader).unwrap();
+        assert_eq!(decoded.declarations, scope.declarations);
+        assert_eq!(decoded.callables, scope.callables);
+        assert_eq!(reader.remaining(), 0);
+        let before = scope
+            .applications()
+            .membership("macos_arm64", false, &[], None);
+        let after = decoded
+            .applications()
+            .membership("macos_arm64", false, &[], None);
+        assert_eq!(before, after);
+        let mut machines = after.0;
+        machines.sort_unstable();
+        assert_eq!(machines, [1, 2, 3, 4, 7].map(ProofDeclarationId));
+        assert_eq!(after.1, [ProofDeclarationId(9)]);
+        assert!(!machines.contains(&ProofDeclarationId(8)));
+        let mut writer = Writer::default();
+        encode(&mut writer, &decoded).unwrap();
+        assert_eq!(writer.finish(), bytes);
+        assert!(decode(&mut Reader::new(&bytes[..bytes.len() - 1])).is_err());
+    }
+
+    #[test]
+    fn proof_scope_refuses_lost_spans_instead_of_erasing_edges() {
+        let mut scope = scope();
+        scope.plan.obligation_owners =
+            HandleSpan::from_parts(arena::Handle::from_parts(u32::MAX, 1), 1);
+        assert!(matches!(
+            encode(&mut Writer::default(), &scope),
+            Err(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its reference span"
+            ))
+        ));
+    }
+}
