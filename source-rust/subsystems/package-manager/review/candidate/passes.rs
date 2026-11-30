@@ -4,7 +4,6 @@
 
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use package_compilation::build_execution::BuildSnapshotRequest;
-#[path = "passes_occurrences.rs"]
 mod occurrences;
 
 use super::semantic_bindings::{candidate_semantic_binding_inputs, semantic_bindings_by_consumer};

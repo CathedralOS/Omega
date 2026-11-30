@@ -54,5 +54,4 @@ pub(crate) fn recover_cached_external_local_source(
 }
 
 #[cfg(test)]
-#[path = "recovery_tests.rs"]
 mod tests;

@@ -1,6 +1,5 @@
 // Generate target-neutral `source-diff.txt` diagnostics comparing candidate package sources against recovered baseline sources, kept strictly separate from editable capability review documents.
 
-#[path = "source_review_old_sources.rs"]
 mod old_sources;
 
 use super::state;

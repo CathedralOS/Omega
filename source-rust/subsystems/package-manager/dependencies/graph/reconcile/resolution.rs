@@ -27,7 +27,6 @@ use crate::resolution::source::PackageSourceNavigation;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
-#[path = "resolution_tests.rs"]
 mod tests;
 
 #[derive(Debug, Clone)]

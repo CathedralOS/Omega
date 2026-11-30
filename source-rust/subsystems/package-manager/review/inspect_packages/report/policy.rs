@@ -8,11 +8,8 @@ use review_evidence::record::{
 };
 use std::fmt::{self, Write};
 
-#[path = "policy_callables.rs"]
 mod callables;
-#[path = "policy_domains.rs"]
 mod domains;
-#[path = "policy_native.rs"]
 mod native;
 
 pub(super) fn render(

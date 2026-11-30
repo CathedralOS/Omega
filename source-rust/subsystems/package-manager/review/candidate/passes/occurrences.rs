@@ -25,7 +25,6 @@ use std::sync::Arc;
 
 use super::PackageSourceBindings;
 
-#[path = "fresh_occurrence.rs"]
 mod fresh;
 
 pub(super) const MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES: usize = 64 * 1024 * 1024;
