@@ -9,23 +9,23 @@ machine join(branch: bool) reaches MachineControl crashes Trap {
     let mutable left: u64 = 0;
     let mutable right: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
-        entry:
-            mov eax, 1;
-            sub eax, 1;
-            pushfq left;
+        mov eax, 1;
+        sub eax, 1;
+        pushfq left;
     }
     asm clobbers rax, rflags, r10, r15 {
-        entry:
-            mov eax, 1;
-            sub eax, 1;
-            pushfq right;
+        mov eax, 1;
+        sub eax, 1;
+        pushfq right;
     }
     let saved: u64 = match branch { true -> left, false -> right };
     asm clobbers r10, r15 {
-        entry:
-            popfq 0;
-        observed requires (saved & 64u64) == 64u64:
+        popfq 0;
+        transition -> observed;
+
+        asm machine observed requires (saved & 64u64) == 64u64 {
             nop
+        }
     }
     transition (saved & 64u64) == 64u64 {
         true -> done(),

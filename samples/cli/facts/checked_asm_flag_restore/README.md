@@ -1,6 +1,9 @@
 # Checked asm flag restore
 
-Structured popfq restores a saved u64 flags place, and the following label reads that place. `sub` establishes ZF, `pushfq` stores bit 6, `popfq` restores it, and `observed requires saved & 64 == 64`.
+Structured popfq restores a saved u64 flags place, and the explicit adjacent
+`asm machine observed` block reads that place (`wiki/spec/language/assembly.md#explicit-control-flow`).
+`sub` establishes ZF, `pushfq` stores bit 6, `popfq` restores it, and
+`asm machine observed requires (saved & 64u64) == 64u64`.
 
 Owning item: **CHECKED-ASM-LABEL-CONTRACTS**. The nine places bind
 `linux_x86_64`, `windows_x86_64`, and `macos_x86_64`. On Windows x86_64 both

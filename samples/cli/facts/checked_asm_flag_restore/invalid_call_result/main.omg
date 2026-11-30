@@ -3,10 +3,9 @@
 machine capture() -> u64 ensures (result & 64u64) == 64u64 {
     let mutable saved: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
-        entry:
-            mov eax, 1;
-            sub eax, 1;
-            pushfq saved;
+        mov eax, 1;
+        sub eax, 1;
+        pushfq saved;
     }
     saved
 }
@@ -14,10 +13,12 @@ machine capture() -> u64 ensures (result & 64u64) == 64u64 {
 machine main() reaches MachineControl crashes Trap {
     let saved: u64 = capture();
     asm clobbers r10, r15 {
-        entry:
-            popfq 0;
-        observed requires (saved & 64u64) == 64u64:
+        popfq 0;
+        transition -> observed;
+
+        asm machine observed requires (saved & 64u64) == 64u64 {
             nop
+        }
     }
     transition (saved & 64u64) == 64u64 {
         true -> done(),

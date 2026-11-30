@@ -4,10 +4,9 @@
 machine main() reaches MachineControl crashes Trap {
     let mutable saved: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
-        entry:
-            mov eax, 1;
-            sub eax, 1;
-            pushfq saved;
+        mov eax, 1;
+        sub eax, 1;
+        pushfq saved;
     }
     restore(saved);
     transition (saved & 64u64) == 64u64 {
@@ -21,9 +20,11 @@ machine main() reaches MachineControl crashes Trap {
 machine restore(saved: u64) reaches MachineControl crashes Trap
 requires (saved & 64u64) == 64u64 {
     asm clobbers r10, r15 {
-        entry:
-            popfq saved;
-        observed requires (saved & 64u64) == 64u64:
+        popfq saved;
+        transition -> observed;
+
+        asm machine observed requires (saved & 64u64) == 64u64 {
             nop
+        }
     }
 }

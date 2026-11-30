@@ -581,6 +581,24 @@ pub(super) fn prepare_instruction(
         }
         AsmInstructionShape::FlagsRestore => {
             let source = next_operand()?;
+            let is_place = matches!(
+                syntax_trees.expressions.expression(source),
+                ExpressionNode::Name {
+                    application: None,
+                    ..
+                } | ExpressionNode::Member(_)
+                    | ExpressionNode::Indexed(_)
+            ) || matches!(
+                syntax_trees.expressions.expression(source),
+                ExpressionNode::Unary(unary)
+                    if unary.operator == syntax_trees::expression::UnaryOperator::Dereference
+            );
+            if !is_place {
+                return Err(error(
+                    mnemonic_site,
+                    "asm instruction `popfq` requires a saved-flags `u64` place, not a literal or computed value",
+                ));
+            }
             let arguments = syntax_trees
                 .expressions
                 .insert_expression_handles(vec![source]);

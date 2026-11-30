@@ -237,7 +237,10 @@ fn expand(
             }
         }
         if let Some(target) = &authored.adjacent {
-            if !matches!(block.exit, AssemblyExit::Fallthrough) {
+            if !matches!(
+                block.exit,
+                AssemblyExit::Fallthrough | AssemblyExit::ZeroFlag(..)
+            ) {
                 return Err(error(
                     span,
                     "assembly transition after a terminating instruction is not yet supported",
@@ -258,7 +261,9 @@ fn expand(
                     ),
                 ));
             }
-            block.exit = AssemblyExit::Adjacent;
+            if matches!(block.exit, AssemblyExit::Fallthrough) {
+                block.exit = AssemblyExit::Adjacent;
+            }
         }
         if contract.is_machine_body
             && matches!(

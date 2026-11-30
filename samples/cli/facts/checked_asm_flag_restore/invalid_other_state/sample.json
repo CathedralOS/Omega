@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "asm instruction `popfq` requires a saved-flags `u64` place"
+  ]
+}
