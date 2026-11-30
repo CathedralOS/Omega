@@ -171,7 +171,7 @@ pub(in crate::encoding::recovery) fn trait_requirement(
     })
 }
 
-pub(in crate::encoding::recovery::policy::public_api) fn returned_borrow_origin(
+pub(in crate::encoding::recovery::policy::components::public_api) fn returned_borrow_origin(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewReturnedBorrowOrigin, Error> {
     Ok(PackageReviewReturnedBorrowOrigin {
@@ -182,7 +182,7 @@ pub(in crate::encoding::recovery::policy::public_api) fn returned_borrow_origin(
     })
 }
 
-pub(in crate::encoding::recovery::policy::public_api) fn parameter_qualification(
+pub(in crate::encoding::recovery::policy::components::public_api) fn parameter_qualification(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewParameterQualification, Error> {
     Ok(PackageReviewParameterQualification {

@@ -194,7 +194,7 @@ pub(in crate::encoding) fn binary(
     Ok((reader.output, reader.reserved))
 }
 
-pub(in crate::encoding::recovery::policy::text) struct Reader<'text> {
+pub(in crate::encoding::recovery::policy::framing::text) struct Reader<'text> {
     tokens: Tokens<'text>,
     output: Vec<u8>,
     reserved: usize,

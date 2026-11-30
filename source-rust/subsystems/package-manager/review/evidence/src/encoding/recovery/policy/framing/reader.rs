@@ -4,8 +4,8 @@
 use super::{Error, PackagePolicyRecoveryLimits, PackagePolicyRecoveryUsage};
 
 pub(in crate::encoding::recovery) struct Reader<'a> {
-    pub(super) applied_services: bool,
-    pub(super) applied_providers: bool,
+    pub(in crate::encoding::recovery::policy) applied_services: bool,
+    pub(in crate::encoding::recovery::policy) applied_providers: bool,
     remaining: &'a [u8],
     limits: PackagePolicyRecoveryLimits,
     remaining_elements: usize,

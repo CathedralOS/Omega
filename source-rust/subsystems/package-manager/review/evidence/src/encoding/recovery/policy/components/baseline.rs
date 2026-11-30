@@ -257,7 +257,7 @@ pub(in crate::encoding::recovery) fn semantic_dependency(
     })
 }
 
-pub(in crate::encoding::recovery::policy::baseline) fn exposure(
+pub(in crate::encoding::recovery::policy::components::baseline) fn exposure(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewSemanticDependencyExposure, Error> {
     Ok(super::tag!(reader => {
@@ -286,10 +286,11 @@ pub(in crate::encoding::recovery) fn authority_class(
 // Restricted build-host request recovery under the shared reader budget.
 // Minimum-encoded-byte constants bound sequence reservation before element decoding: `REQUEST_MINIMUM_BYTES` (operation tag + two grant sequence counts + bounds + two profile option tags), `GRANT_MINIMUM_BYTES` (root tag + narrowed flag + captured flag), and `REQUIRED_OUTPUT_MINIMUM_BYTES` (length-prefixed byte string length).
 
-pub(in crate::encoding::recovery::policy::baseline) const REQUEST_MINIMUM_BYTES: usize =
+pub(in crate::encoding::recovery::policy::components::baseline) const REQUEST_MINIMUM_BYTES: usize =
     1 + 8 + 8 + 11 + 1 + 1;
-pub(in crate::encoding::recovery::policy::baseline) const GRANT_MINIMUM_BYTES: usize = 3;
-pub(in crate::encoding::recovery::policy::baseline) const REQUIRED_OUTPUT_MINIMUM_BYTES: usize = 8;
+pub(in crate::encoding::recovery::policy::components::baseline) const GRANT_MINIMUM_BYTES: usize =
+    3;
+pub(in crate::encoding::recovery::policy::components::baseline) const REQUIRED_OUTPUT_MINIMUM_BYTES: usize = 8;
 
 fn datagram_peer(
     reader: &mut Reader<'_>,
