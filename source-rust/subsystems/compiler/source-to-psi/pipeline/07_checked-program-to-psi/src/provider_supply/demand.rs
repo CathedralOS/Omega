@@ -89,7 +89,13 @@ impl SourcePublication {
     ) -> Result<SourceProviderFacts<SourceProviderDemand>, Vec<Diagnostic>> {
         let accepted = self.accepted_owner()?;
         let module = accepted.module();
-        let provider_reach = psi_provider_selections::logical_reach::ProviderReach::new(module);
+        let provider_reach = match self.require_published() {
+            Ok(published) => psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                module,
+                published.view().identity(),
+            ),
+            Err(_) => psi_provider_selections::logical_reach::ProviderReach::new(module),
+        };
         let unsafe_services = accepted.unsafe_services()?;
         let imported_calls = if reach_policy.edges.is_empty() {
             Default::default()

@@ -149,6 +149,7 @@ impl ClosedLogicalProviderReach {
 /// immutable module. Binding overlays remain specific to each selected set.
 pub struct ProviderReach<'m> {
     module: &'m TerminalModule,
+    identity: Option<terminal_psi::TerminalPsiIdentity>,
     analyses: OnceCell<Result<ModuleAnalyses<'m>, String>>,
 }
 
@@ -156,6 +157,21 @@ impl<'m> ProviderReach<'m> {
     pub fn new(module: &'m TerminalModule) -> Self {
         Self {
             module,
+            identity: None,
+            analyses: OnceCell::new(),
+        }
+    }
+
+    /// Reuse the sealed identity already computed for `module` (e.g. from a
+    /// `ClosedTerminalModule` or `CanonicalTerminalArtifact`) so provider
+    /// closure does not re-encode and re-hash the module.
+    pub fn with_identity(
+        module: &'m TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+    ) -> Self {
+        Self {
+            module,
+            identity: Some(identity),
             analyses: OnceCell::new(),
         }
     }
@@ -213,11 +229,14 @@ impl ProviderReach<'_> {
         numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
         let module = self.module;
-        let program = terminal_codec::terminal_psi_identity(module).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "provider closure lost its canonical identity: {error:?}"
-            ))]
-        })?;
+        let program = match self.identity {
+            Some(identity) => identity,
+            None => terminal_codec::terminal_psi_identity(module).map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "provider closure lost its canonical identity: {error:?}"
+                ))]
+            })?,
+        };
         // A module that repeats a machine is refused only when a question needs
         // the call graph, as before.
         let analyses = self.analyses();
