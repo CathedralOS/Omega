@@ -109,3 +109,10 @@ The boot base case keeps the same boundary: trusted build validates and signs an
 admitted identity; secure boot authenticates and gates entry; measured boot
 records the entered identity; the boot-admitted installer admits later artifacts.
 Measurement alone never establishes admission.
+
+Cryptographic envelopes that carry artifact or boot signatures are
+algorithm-tagged, variable-length, and hybrid-capable rather than fixed to a
+single algorithm family or small key/signature widths. Keeping envelopes
+crypto-agile lets consumers adopt hash-based signatures, unstructured-lattice
+schemes, or multi-family hybrids without changing the container or admission
+contract.
