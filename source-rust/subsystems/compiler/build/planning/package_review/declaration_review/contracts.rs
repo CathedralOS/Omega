@@ -1,5 +1,5 @@
 //! Accepted contract facts and expressions used by public declarations, callable clauses, and providers.
-use super::{declarations::unavailable, input::PolicySource};
+use super::super::{declarations::unavailable, input::PolicySource};
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewNominalOwner;
 use review_evidence::record::{
@@ -21,7 +21,7 @@ use symbols::SymbolHandle;
 /// Names in a reviewed clause come from its retained declaration, never from
 /// their spelling. Domain predicates and callable clauses share this projection.
 #[derive(Clone, Copy)]
-pub(super) struct ContractScope<'a> {
+pub(in crate::planning::package_review) struct ContractScope<'a> {
     pub owner: SymbolHandle,
     pub subject: Option<(SymbolHandle, TypeReferenceHandle)>,
     pub statics:
@@ -34,7 +34,7 @@ pub(super) struct ContractScope<'a> {
 }
 
 impl PolicySource<'_> {
-    pub(super) fn review_fact(
+    pub(in crate::planning::package_review) fn review_fact(
         &self,
         fact: &source_compiler::representations::source_state::domain::ProofFact,
         scope: ContractScope<'_>,
@@ -336,7 +336,7 @@ impl PolicySource<'_> {
             .ok_or_else(|| unavailable("an indexed contract collection's element type"))
     }
 
-    pub(super) fn scoped_expression(
+    pub(in crate::planning::package_review) fn scoped_expression(
         &self,
         expression: ExpressionHandle,
         scope: ContractScope<'_>,

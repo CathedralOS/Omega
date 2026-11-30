@@ -1,12 +1,9 @@
 //! Prepare the complete Build from its captured source and open its Product after settlement.
 
-use super::{PlanningServices, refusal};
+use super::super::{PlanningServices, refusal};
 
-#[path = "build_recheck.rs"]
 mod build_recheck;
-#[path = "product_queries.rs"]
 mod product_queries;
-#[path = "successor_providers.rs"]
 mod successor_providers;
 use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
 use build_execution::{
@@ -37,7 +34,7 @@ pub enum PlanningSources<'a> {
         source: &'a CapturedLocalSource,
         libraries: Vec<SuppliedBuildLibrary>,
     },
-    Successor(super::PreparedSuccessor),
+    Successor(super::super::PreparedSuccessor),
     Package(&'a PackageCompilationInputs),
 }
 
@@ -50,21 +47,21 @@ pub struct PlanningRequest<'a> {
 
 /// The Build entry and the unopened Product belong to the same source checkpoint.
 pub struct PreparedPlanningStage {
-    pub(super) preparations: super::BuildPreparations,
-    pub(super) evaluation: PreparedBuildEvaluation,
-    pub(super) source: PlanningSource,
+    pub(crate) preparations: super::super::BuildPreparations,
+    pub(crate) evaluation: PreparedBuildEvaluation,
+    pub(crate) source: PlanningSource,
 }
 
 #[derive(Clone)]
-pub(super) struct PlanningSource {
-    pub(super) file_imports: source_compiler::FileImportAdvisories,
-    pub(super) declaration_usage: source_compiler::DeclarationUsageAdvisories,
+pub(crate) struct PlanningSource {
+    pub(crate) file_imports: source_compiler::FileImportAdvisories,
+    pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
     query_authors: Option<Arc<SourceMap>>,
     query_declarations: Option<(ProductQueryInputs, ProductDeclarations)>,
-    pub(super) deferred: DeferredProductSources,
-    pub(super) preparation: SourcePreparation,
-    pub(super) timings: CompileTimings,
-    pub(super) supplied_libraries: Arc<[SuppliedBuildLibrary]>,
+    pub(crate) deferred: DeferredProductSources,
+    pub(crate) preparation: SourcePreparation,
+    pub(crate) timings: CompileTimings,
+    pub(crate) supplied_libraries: Arc<[SuppliedBuildLibrary]>,
     original: Option<PackageCompilationInputs>,
     profile: TargetProfile,
 }
@@ -73,13 +70,13 @@ pub(super) struct PlanningSource {
 pub struct PlannedProduct {
     file_imports: source_compiler::FileImportAdvisories,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
-    pub(super) supplied_build_libraries: Arc<[SuppliedBuildLibrary]>,
+    pub(crate) supplied_build_libraries: Arc<[SuppliedBuildLibrary]>,
     pub(crate) evaluated: EvaluatedBuild,
     pub(crate) build_profile: TargetProfile,
-    pub(super) runtime_consents: Option<Vec<TerminalPermissionAcceptance>>,
+    pub(crate) runtime_consents: Option<Vec<TerminalPermissionAcceptance>>,
     pub(crate) source: AssembledSyntax,
     pub(crate) package_inputs: Option<PackageCompilationInputs>,
-    pub(super) suppliers:
+    pub(crate) suppliers:
         std::collections::BTreeMap<semantic_vocabulary::PackageKeyIdentity, PlannedProduct>,
     pub(crate) preparation: SourcePreparation,
     pub(crate) timings: CompileTimings,
@@ -243,7 +240,7 @@ pub fn prepare(
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     use package_compilation::source_assembly::CapturedBuildEntry;
     let mut entry = CapturedBuildEntry::Initial(request.root);
-    let mut preparations = super::BuildPreparations::default();
+    let mut preparations = super::super::BuildPreparations::default();
     let successor_source;
     let successor_owner;
     let mut execution = request.execution;
@@ -550,7 +547,7 @@ fn deferred(assembled: AssembledSyntax) -> Result<DeferredProductSources, Compil
 }
 
 impl PlanningSource {
-    pub(super) fn retain_build_files(&self, root: &Path, previous: &mut Vec<std::path::PathBuf>) {
+    pub(crate) fn retain_build_files(&self, root: &Path, previous: &mut Vec<std::path::PathBuf>) {
         if let Some(authors) = &self.query_authors {
             for file in authors.selected_files().filter(|file| {
                 file.package_root == root
@@ -563,7 +560,7 @@ impl PlanningSource {
         }
     }
 
-    pub(super) fn provide(
+    pub(crate) fn provide(
         &self,
         owner: semantic_vocabulary::PackageKeyIdentity,
         declaration: &str,
@@ -635,7 +632,7 @@ impl PlanningSource {
 
     /// Open the Product and check its returned Build again on the Product's
     /// sources before returning it.
-    pub(super) fn open_product(
+    pub(crate) fn open_product(
         self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
@@ -653,7 +650,7 @@ impl PlanningSource {
     /// Open the Product and start checking its returned Build again on the
     /// Product's sources on an idle worker. The Product is released only by
     /// [`PendingProduct::settle`], after that check passes.
-    pub(super) fn open_pending(
+    pub(crate) fn open_pending(
         self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
@@ -664,7 +661,7 @@ impl PlanningSource {
     /// Open only the entry, operand, and imported files needed to form a
     /// dependency Build handoff without seeding every unimported module of the
     /// dependency package.
-    pub(super) fn open_pending_for_handoff(
+    pub(crate) fn open_pending_for_handoff(
         self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,

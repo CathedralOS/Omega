@@ -1,18 +1,18 @@
 //! Join stage 01’s admitted provider candidate rows to their exact plan requirements.
 
-use super::declarations::unavailable;
+use super::super::declarations::unavailable;
 use build_providers::plans::{ProviderBinding, ServiceSchema};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct CandidateRow {
+pub(in crate::planning::package_review) struct CandidateRow {
     pub requirement: String,
     pub candidates: Vec<(BoundaryMachineId, MachineId)>,
 }
 
 #[derive(Clone)]
-pub(super) struct ProviderChoice {
+pub(in crate::planning::package_review) struct ProviderChoice {
     pub package: Option<PackageKeyIdentity>,
     pub provider: String,
     pub provider_application: Option<String>,
@@ -23,7 +23,7 @@ pub(super) struct ProviderChoice {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct ChoiceKey<'a> {
+pub(in crate::planning::package_review) struct ChoiceKey<'a> {
     pub provider_package: Option<PackageKeyIdentity>,
     pub provider_identity: &'a str,
     pub service_package: Option<PackageKeyIdentity>,
@@ -51,7 +51,7 @@ impl ProviderChoice {
     }
 }
 
-pub(super) fn from_review(
+pub(in crate::planning::package_review) fn from_review(
     checked: &compiler::SelectedProviderResult,
 ) -> Result<Vec<ProviderChoice>, Vec<Diagnostic>> {
     let plans = checked.plans().plans();

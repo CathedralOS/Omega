@@ -5,7 +5,7 @@ mod plan;
 mod psi;
 mod result;
 
-use super::ProductStage;
+use super::super::ProductStage;
 use compiler::{Artifact, CompileRequest, Program};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;

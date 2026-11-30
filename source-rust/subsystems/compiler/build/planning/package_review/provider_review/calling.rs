@@ -3,7 +3,7 @@
 
 mod physical;
 
-use super::declarations::unavailable;
+use super::super::declarations::unavailable;
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryNativeParameterOrigin, BoundaryNativeParameterShape,
 };
@@ -15,7 +15,7 @@ use review_evidence::record::{
 };
 use target::TargetProfile;
 
-pub(super) fn project(
+pub(in crate::planning::package_review) fn project(
     application: &BoundaryCallingApplication,
     method: &PackagePolicyServiceMethod,
     target: TargetProfile,
@@ -115,7 +115,7 @@ pub(super) fn project(
         requirement_lifetime_arguments: method.signature.requirement_lifetime_arguments.clone(),
         requirement_lifetime_parameter_count: method.signature.requirement_lifetime_parameter_count,
         static_parameters: method.signature.static_parameters.clone(),
-        target: super::policy::representation_target(target)?,
+        target: super::super::policy::representation_target(target)?,
         shape_graph: PackageReviewBoundaryShapeGraph {
             shapes: signature
                 .shapes

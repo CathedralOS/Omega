@@ -1,5 +1,5 @@
 //! Generic declaration identities use the same ordered binders as checked signatures.
-use super::{declarations::unavailable, input::PolicySource};
+use super::super::{declarations::unavailable, input::PolicySource};
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewTypeIdentity;
 use review_evidence::record::{
@@ -23,7 +23,7 @@ use symbols::SymbolHandle;
 /// Declaration binders keep their two lexical namespaces when a boundary
 /// requirement is reviewed as part of its service.
 #[derive(Default, Clone)]
-pub(super) struct SignatureScope {
+pub(in crate::planning::package_review) struct SignatureScope {
     binders: Vec<(SymbolHandle, String)>,
     lifetimes: Vec<(LifetimeParameterIdentity, usize)>,
 }
@@ -69,7 +69,7 @@ impl SignatureScope {
     }
 
     /// Public type identities number the enclosing trait's binders before its method's.
-    pub(super) fn declaration(
+    pub(in crate::planning::package_review) fn declaration(
         input: &PolicySource<'_>,
         owners: &[SymbolHandle],
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -81,7 +81,7 @@ impl SignatureScope {
         Ok(scope)
     }
 
-    pub(super) fn service(
+    pub(in crate::planning::package_review) fn service(
         input: &PolicySource<'_>,
         symbol: SymbolHandle,
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -90,7 +90,7 @@ impl SignatureScope {
         Ok(scope)
     }
 
-    pub(super) fn method(
+    pub(in crate::planning::package_review) fn method(
         &self,
         input: &PolicySource<'_>,
         symbol: SymbolHandle,
@@ -102,7 +102,7 @@ impl SignatureScope {
 }
 
 impl PolicySource<'_> {
-    pub(super) fn type_parameters(
+    pub(in crate::planning::package_review) fn type_parameters(
         &self,
         owner: SymbolHandle,
     ) -> Result<Vec<PackagePolicyTypeParameter>, Vec<Diagnostic>> {
@@ -110,7 +110,7 @@ impl PolicySource<'_> {
         self.scoped_parameters(owner, &scope)
     }
 
-    pub(super) fn scoped_parameters(
+    pub(in crate::planning::package_review) fn scoped_parameters(
         &self,
         owner: SymbolHandle,
         scope: &SignatureScope,
@@ -161,7 +161,7 @@ impl PolicySource<'_> {
             .collect()
     }
 
-    pub(super) fn conformance_bounds(
+    pub(in crate::planning::package_review) fn conformance_bounds(
         &self,
         owner: SymbolHandle,
         lifetimes: &[Identifier],
@@ -201,7 +201,7 @@ impl PolicySource<'_> {
         Ok(rows)
     }
 
-    pub(super) fn declared_type(
+    pub(in crate::planning::package_review) fn declared_type(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
@@ -210,7 +210,7 @@ impl PolicySource<'_> {
         self.scoped_type(owner, reference, &scope)
     }
 
-    pub(super) fn scoped_type(
+    pub(in crate::planning::package_review) fn scoped_type(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
@@ -219,7 +219,7 @@ impl PolicySource<'_> {
         self.applied_scoped_type(owner, reference, scope, &[])
     }
 
-    pub(super) fn applied_scoped_type(
+    pub(in crate::planning::package_review) fn applied_scoped_type(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,

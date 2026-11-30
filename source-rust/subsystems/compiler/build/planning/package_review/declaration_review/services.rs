@@ -1,6 +1,6 @@
 //! Join each accepted service ID to its receiver application and checked source declaration.
-use super::declarations::{nominal_identity, unavailable};
-use super::input::PolicySource;
+use super::super::declarations::{nominal_identity, unavailable};
+use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
 use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
 use semantic_vocabulary::ServiceId;
@@ -8,7 +8,7 @@ use source_compiler::representations::source_state::trait_definition::TraitDefin
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
-pub(super) struct ReviewedService {
+pub(in crate::planning::package_review) struct ReviewedService {
     pub id: ServiceId,
     pub owner: symbols::SymbolHandle,
     pub identity: PackageReviewServiceIdentity,
@@ -16,7 +16,7 @@ pub(super) struct ReviewedService {
 
 /// Every published service carries its receiver application and the exact owning
 /// declaration in the Terminal module. Join the latter to the checked source.
-pub(super) fn identities(
+pub(in crate::planning::package_review) fn identities(
     source: &source_compiler::representations::source_state::TypedTrees,
     module: &TerminalModule,
     exact_sources: &[(source_text::SourceId, [u8; 32])],
@@ -95,7 +95,7 @@ pub(super) fn identities(
         .collect()
 }
 
-pub(super) fn reviewed_services(
+pub(in crate::planning::package_review) fn reviewed_services(
     identities: &[ReviewedService],
     row: &[ServiceId],
 ) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
@@ -108,7 +108,7 @@ pub(super) fn reviewed_services(
     Ok(projected)
 }
 
-pub(super) fn reviewed_service(
+pub(in crate::planning::package_review) fn reviewed_service(
     identities: &[ReviewedService],
     service: ServiceId,
 ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
@@ -120,7 +120,7 @@ pub(super) fn reviewed_service(
 
 impl<'a> PolicySource<'a> {
     /// A bare service reference carries no authority over other applications.
-    pub(super) fn unapplied_service(
+    pub(in crate::planning::package_review) fn unapplied_service(
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
@@ -137,7 +137,7 @@ impl<'a> PolicySource<'a> {
             })?;
         Ok(self.nominal(slot.symbol)?.into())
     }
-    pub(super) fn reviewed_requirement_service(
+    pub(in crate::planning::package_review) fn reviewed_requirement_service(
         &self,
         service: &source_compiler::publication::RequirementService,
     ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
@@ -151,7 +151,7 @@ impl<'a> PolicySource<'a> {
                 }),
         })
     }
-    pub(super) fn effect_identity(
+    pub(in crate::planning::package_review) fn effect_identity(
         &self,
         scope: &source_compiler::representations::source_state::trait_definition::AppliedTraitScope<
             '_,
@@ -172,7 +172,7 @@ impl<'a> PolicySource<'a> {
             application: Some(PackageReviewTypeIdentity { canonical }),
         })
     }
-    pub(super) fn schema_effect_scope(
+    pub(in crate::planning::package_review) fn schema_effect_scope(
         &self,
         symbol: symbols::SymbolHandle,
         schema: &build_providers::plans::ServiceSchema,

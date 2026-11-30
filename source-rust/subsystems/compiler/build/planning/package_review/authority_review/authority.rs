@@ -1,5 +1,5 @@
 //! Highlight the critical services of the selected Product, including capability-only traits.
-use super::{input::PolicySource, semantic_bindings::checked_service};
+use super::super::{input::PolicySource, semantic_bindings::checked_service};
 use build_providers::acceptance::AcceptedSemanticBindingRole as Role;
 use diagnostics::Diagnostic;
 use language_core::core_vocabulary::CoreVocabulary;
@@ -24,7 +24,7 @@ fn critical_class(vocabulary: CoreVocabulary) -> Option<Class> {
     }
 }
 
-pub(super) fn critical_services(
+pub(in crate::planning::package_review) fn critical_services(
     input: &PolicySource<'_>,
     selected: &compiler::SelectedProviderResult,
     policy: &review_evidence::record::PackagePolicyBaseline,

@@ -1,8 +1,8 @@
 //! A carried type depends on its supplier's checked Product. The review binds
 //! the exact nominal to that occurrence's source commitment. Public exposure
 //! subsumes package-private use in this coarse compatibility dependency.
-use super::declarations::unavailable;
-use super::input::PolicySource;
+use super::super::declarations::unavailable;
+use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicySemanticDependency, PackageReviewNominalIdentity, PackageReviewNominalOwner,
@@ -13,7 +13,7 @@ use source_provenance::PackageSourceConsumptionCommitment;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
-pub(super) struct CarriedTypes {
+pub(in crate::planning::package_review) struct CarriedTypes {
     suppliers: BTreeMap<PackageKeyIdentity, PackageSourceConsumptionCommitment>,
     // Only the emitted review reads this inventory. Checking and name resolution
     // use the accepted source's own declaration scope.
@@ -23,7 +23,7 @@ pub(super) struct CarriedTypes {
 }
 
 impl CarriedTypes {
-    pub(super) fn new(
+    pub(in crate::planning::package_review) fn new(
         inputs: &package_compilation::PackageCompilationInputs,
         target: target::TargetProfile,
     ) -> Result<Self, Vec<Diagnostic>> {
@@ -48,7 +48,7 @@ impl CarriedTypes {
         })
     }
 
-    pub(super) fn retain(
+    pub(in crate::planning::package_review) fn retain(
         &self,
         dependency: PackageReviewNominalIdentity,
         exposure: Exposure,
@@ -69,7 +69,7 @@ impl CarriedTypes {
 }
 
 impl PolicySource<'_> {
-    pub(super) fn carried_dependencies(
+    pub(in crate::planning::package_review) fn carried_dependencies(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicySemanticDependency>, Vec<Diagnostic>> {

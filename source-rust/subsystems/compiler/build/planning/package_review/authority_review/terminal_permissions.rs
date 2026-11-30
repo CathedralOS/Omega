@@ -1,7 +1,7 @@
 //! A receiving policy names exact requirements; review keeps their complete
 //! service declaration, including methods to which the receiver grants nothing.
-use super::telescope::SignatureScope;
-use super::{
+use super::super::telescope::SignatureScope;
+use super::super::{
     calling, declarations::unavailable, input::PolicySource, providers::service_method_policy,
     semantic_bindings,
 };
@@ -19,7 +19,7 @@ use source_compiler::representations::source_state::signature::StateSignature;
 use std::collections::BTreeMap;
 use target::TargetProfile;
 
-pub(super) fn project(
+pub(in crate::planning::package_review) fn project(
     input: &PolicySource<'_>,
     selected: &SelectedProviderResult,
     target: TargetProfile,

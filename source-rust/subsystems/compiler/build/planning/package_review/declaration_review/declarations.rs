@@ -3,8 +3,8 @@
 //! separately from the retained module, and an unhandled declaration form makes
 //! the review incomplete instead of vanishing from its inventory.
 
-use super::contracts::ContractScope;
-use super::input::PolicySource;
+use super::super::contracts::ContractScope;
+use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyDataShape, PackageReviewConstMeaning, PackageReviewDataField,
@@ -18,7 +18,9 @@ use source_compiler::representations::source_state::data::{DataField, DataMember
 use source_compiler::representations::source_state::types::TypeReferenceHandle;
 use symbols::SymbolHandle;
 
-pub(super) fn unavailable(what: impl std::fmt::Display) -> Vec<Diagnostic> {
+pub(in crate::planning::package_review) fn unavailable(
+    what: impl std::fmt::Display,
+) -> Vec<Diagnostic> {
     vec![Diagnostic::error(format!(
         "package review cannot retain {what} from the accepted declaration"
     ))]
@@ -27,7 +29,7 @@ pub(super) fn unavailable(what: impl std::fmt::Display) -> Vec<Diagnostic> {
 /// Both accepted source owners prepare their exact toolchain roster once.
 /// Nominal projection keeps that owner with the declaration; a later source
 /// context may not substitute its source numbers or diagnostic spelling.
-pub(super) fn nominal_identity(
+pub(in crate::planning::package_review) fn nominal_identity(
     typed: &TypedTrees,
     toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     symbol: SymbolHandle,
@@ -41,7 +43,7 @@ pub(super) fn nominal_identity(
 }
 
 impl<'a> PolicySource<'a> {
-    pub(super) fn owns(
+    pub(in crate::planning::package_review) fn owns(
         &self,
         symbol: SymbolHandle,
         package: PackageKeyIdentity,
@@ -55,7 +57,7 @@ impl<'a> PolicySource<'a> {
         .map_err(unavailable)
     }
 
-    pub(super) fn nominal(
+    pub(in crate::planning::package_review) fn nominal(
         &self,
         symbol: SymbolHandle,
     ) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
@@ -66,7 +68,7 @@ impl<'a> PolicySource<'a> {
         )
     }
 
-    pub(super) fn type_identity(
+    pub(in crate::planning::package_review) fn type_identity(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
@@ -82,7 +84,7 @@ impl<'a> PolicySource<'a> {
         self.exact_signature_type_identity(reference)
     }
 
-    pub(super) fn type_identity_for_private_contract(
+    pub(in crate::planning::package_review) fn type_identity_for_private_contract(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
@@ -130,14 +132,14 @@ impl<'a> PolicySource<'a> {
         use source_compiler::representations::source_state::visibility::declaration_visibility;
         let source = self.typed();
         if let Some(machine) = source.machine_by_symbol(declaration) {
-            return Ok(super::callables::exposes_machine_interface(machine));
+            return Ok(super::super::callables::exposes_machine_interface(machine));
         }
         declaration_visibility(source, declaration)
             .map(|visibility| visibility.is_public())
             .ok_or_else(|| unavailable("the visibility of a reviewed contract's declaration"))
     }
 
-    pub(super) fn require_type_dependencies(
+    pub(in crate::planning::package_review) fn require_type_dependencies(
         &self,
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
@@ -205,7 +207,7 @@ impl<'a> PolicySource<'a> {
         Ok(())
     }
 
-    pub(super) fn contract_domain(
+    pub(in crate::planning::package_review) fn contract_domain(
         &self,
         owner: SymbolHandle,
         symbol: SymbolHandle,
@@ -247,7 +249,7 @@ impl<'a> PolicySource<'a> {
         })
     }
 
-    pub(super) fn public_type_aliases(
+    pub(in crate::planning::package_review) fn public_type_aliases(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<review_evidence::record::PackagePolicyTypeAlias>, Vec<Diagnostic>> {
@@ -287,7 +289,7 @@ impl<'a> PolicySource<'a> {
         Ok(aliases)
     }
 
-    pub(super) fn public_data(
+    pub(in crate::planning::package_review) fn public_data(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<PackagePolicyDataShape>, Vec<Diagnostic>> {
@@ -403,7 +405,7 @@ impl<'a> PolicySource<'a> {
         Ok(rows)
     }
 
-    pub(super) fn public_consts(
+    pub(in crate::planning::package_review) fn public_consts(
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<review_evidence::record::PackageReviewConstShape>, Vec<Diagnostic>> {
@@ -434,7 +436,7 @@ impl<'a> PolicySource<'a> {
         Ok(rows)
     }
 
-    pub(super) fn const_meaning(
+    pub(in crate::planning::package_review) fn const_meaning(
         &self,
         declaration: &source_compiler::representations::source_state::constant::ConstDeclaration,
         depth: usize,

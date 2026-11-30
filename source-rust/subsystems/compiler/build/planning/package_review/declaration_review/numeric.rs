@@ -2,8 +2,8 @@
 //! selections. The intrinsic execution retains their complete catalog meaning;
 //! source custody and the full checked contract must agree before projection.
 
-use super::declarations::unavailable;
-use super::input::PolicySource;
+use super::super::declarations::unavailable;
+use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryRealization,
@@ -19,12 +19,12 @@ use source_compiler::representations::source_state::declarations::intrinsic_requ
 };
 use target::TargetProfile;
 
-pub(super) struct Projection {
+pub(in crate::planning::package_review) struct Projection {
     pub dependency: review_evidence::record::PackagePolicySemanticDependency,
     pub realization: Option<(PackagePolicyProviderPlan, Application)>,
 }
 
-pub(super) struct Application {
+pub(in crate::planning::package_review) struct Application {
     plan_name: String,
     target: TargetProfile,
     coordinate: PackageReviewOperatorCoordinate,
@@ -34,7 +34,7 @@ pub(super) struct Application {
 }
 
 impl Application {
-    pub(super) fn finish(
+    pub(in crate::planning::package_review) fn finish(
         self,
         plans: &[PackagePolicyProviderPlan],
     ) -> Result<PackagePolicyBoundaryApplicationRealization, Vec<Diagnostic>> {
@@ -62,7 +62,7 @@ impl Application {
 }
 
 /// Source declarations and source-owned signatures needed by the reached numeric methods.
-pub(super) struct PreparedNumeric {
+pub(in crate::planning::package_review) struct PreparedNumeric {
     target: TargetProfile,
     declarations: Vec<NumericDeclaration>,
     demanded: usize,
@@ -80,7 +80,7 @@ struct NumericMethod {
     signature: PackagePolicyServiceSignature,
 }
 
-pub(super) fn prepare(
+pub(in crate::planning::package_review) fn prepare(
     input: &PolicySource<'_>,
     target: TargetProfile,
     provider_bodies: impl IntoIterator<Item = MachineId>,
@@ -241,11 +241,13 @@ pub(super) fn prepare(
 }
 
 impl PreparedNumeric {
-    pub(super) fn boundaries(&self) -> impl Iterator<Item = BoundaryMachineId> + '_ {
+    pub(in crate::planning::package_review) fn boundaries(
+        &self,
+    ) -> impl Iterator<Item = BoundaryMachineId> + '_ {
         self.declarations.iter().map(|row| row.boundary)
     }
 
-    pub(super) fn finish(
+    pub(in crate::planning::package_review) fn finish(
         &self,
         checked: &compiler::SelectedProviderResult,
         target: TargetProfile,
@@ -392,7 +394,7 @@ impl NumericMethod {
             provider_type_declaration: provider_type_declaration.clone(),
             provider_application: None,
             target: target.target_name().to_owned(),
-            methods: vec![super::providers::service_method_policy(
+            methods: vec![super::super::providers::service_method_policy(
                 method,
                 &leaf.plan.schema,
                 requirement_identity.clone(),
