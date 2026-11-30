@@ -1,0 +1,536 @@
+//! Project accepted boundary declarations and prepared provider choices into
+//! reviewed package policy records.
+
+use super::crash_and_callables::{BoundaryCallable, boundary_callable};
+use super::{AcceptedDeclarations, ReviewedProviders, symbol_key};
+use crate::planning::package_review::declarations::unavailable;
+use crate::planning::package_review::input::PolicySource;
+use crate::planning::package_review::numeric;
+use crate::planning::package_review::provider_rows::ProviderChoice;
+use crate::planning::package_review::services::{ReviewedService, reviewed_services};
+use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
+use diagnostics::Diagnostic;
+use review_evidence::record::{
+    PackagePolicyCallable, PackagePolicyProviderBinding, PackagePolicyProviderPlan,
+    PackagePolicyProviderRow, PackagePolicyServiceMethod, PackageReviewNominalIdentity,
+    PackageReviewSelectedInstallationReach, PackageReviewServiceIdentity,
+};
+use semantic_vocabulary::{PackageKeyIdentity, ServiceId};
+use target::TargetProfile;
+
+struct PreparedProviders<'a> {
+    review: ReviewedProviders,
+    choices: Vec<PreparedProvider>,
+    numeric: Option<numeric::PreparedNumeric>,
+    services: &'a [ReviewedService],
+    service_ids: Vec<(String, ServiceId)>,
+}
+
+pub(super) struct PreparedProvider {
+    pub(super) schema: PackageReviewServiceIdentity,
+    pub(super) provider: PackageReviewNominalIdentity,
+    pub(super) provider_application: Option<review_evidence::record::PackageReviewTypeIdentity>,
+    pub(super) methods: Vec<PackagePolicyServiceMethod>,
+    pub(super) rows: Vec<PreparedRow>,
+}
+
+pub(super) struct PreparedRow {
+    pub(super) canonical: String,
+    pub(super) requirement: PackageReviewNominalIdentity,
+    pub(super) realization: PackageReviewNominalIdentity,
+    pub(super) installation_bound: bool,
+    pub(super) upper_bound: Vec<ServiceId>,
+}
+
+impl PreparedProviders<'_> {
+    fn finish(
+        self,
+        checked: &compiler::SelectedProviderResult,
+        target: TargetProfile,
+        authored_grants: &[symbols::root_grants::AuthoredRootGrant],
+    ) -> Result<ReviewedProviders, Vec<Diagnostic>> {
+        let selected = checked.plans();
+        let plans = selected.plans();
+        if plans.len() != self.choices.len() {
+            return Err(unavailable("the complete prepared provider roster"));
+        }
+        let mut review = self.review;
+        let grants =
+            crate::planning::package_review::provider_grants::by_plan(checked, authored_grants)?;
+        // Both rosters retain the order of the same checked target's plans.
+        for ((plan, captured), grants) in plans.iter().zip(self.choices).zip(grants) {
+            let mut rows = Vec::with_capacity(captured.rows.len());
+            let mut declarations: Vec<_> = captured.rows.iter().collect();
+            declarations.sort_unstable_by_key(|row| &row.canonical);
+            for row in &plan.rows {
+                let canonical = plan.identity_text(row.declared_requirement_identity);
+                let i = declarations
+                    .binary_search_by(|r| r.canonical.as_str().cmp(canonical))
+                    .map_err(|_| unavailable("one selected row for the exact service method"))?;
+                rows.push(declarations[i].finish(
+                    selected,
+                    plan,
+                    row,
+                    &self.service_ids,
+                    self.services,
+                )?);
+            }
+            rows.sort_by(|a, b| a.requirement.cmp(&b.requirement));
+            review.plans.push(PackagePolicyProviderPlan {
+                plan_name: plan.name.clone(),
+                realizing_package: plan.origin_package_identity,
+                schema_declaration: captured.schema.declaration,
+                schema_application: captured.schema.application,
+                provider_type: captured.provider.path().to_owned(),
+                provider_type_declaration: Some(captured.provider),
+                provider_application: captured.provider_application,
+                target: plan.target.clone(),
+                methods: captured.methods,
+                rows,
+                grants,
+            });
+        }
+        let mut applications = Vec::new();
+        if let Some(numeric) = &self.numeric {
+            for projected in numeric.finish(checked, target)? {
+                review.semantic_dependencies.push(projected.dependency);
+                if let Some((plan, application)) = projected.realization {
+                    review.plans.push(plan);
+                    applications.push(application);
+                }
+            }
+        }
+        review.semantic_dependencies.sort_unstable();
+        review.semantic_dependencies.dedup();
+        review
+            .plans
+            .sort_by(PackagePolicyProviderPlan::compare_canonical);
+        review.applications = applications
+            .into_iter()
+            .map(|application| application.finish(&review.plans))
+            .collect::<Result<_, _>>()?;
+        review
+            .applications
+            .sort_by(|left, right| left.application_key().cmp(&right.application_key()));
+        Ok(review)
+    }
+}
+
+impl PreparedRow {
+    fn finish(
+        &self,
+        selected: &build_providers::selections::SelectedProviderPlanFacts,
+        plan: &ProviderPlan,
+        row: &ProviderPlanRow,
+        service_ids: &[(String, ServiceId)],
+        services: &[ReviewedService],
+    ) -> Result<PackagePolicyProviderRow, Vec<Diagnostic>> {
+        let ProviderBinding::CheckedAdapter {
+            machine_identity,
+            machine_package_identity,
+        } = row.binding
+        else {
+            return Err(unavailable("the selected provider's checked realization"));
+        };
+        let installation_reach =
+            self.installation_reach(selected, plan, row, service_ids, services)?;
+        if row.calling_signature.is_some() {
+            return Err(unavailable(
+                "the selected provider's complete effect or calling policy",
+            ));
+        }
+        Ok(PackagePolicyProviderRow {
+            method: row.method.clone(),
+            requirement: self.requirement.clone(),
+            requirement_application: (row.requirement_identity
+                != row.declared_requirement_identity)
+                .then(|| plan.identity_text(row.requirement_identity).to_owned()),
+            realization: Some(self.realization.clone()),
+            native_build: None,
+            requirement_lifetime_partition: row.requirement_lifetime_partition.clone(),
+            admitted_same_stack_bytes: row.admitted_same_stack_bytes,
+            binding: PackagePolicyProviderBinding::CheckedAdapter {
+                machine_identity: plan.identity_text(machine_identity).to_owned(),
+                machine_package_identity,
+            },
+            compiler_intrinsic_execution: None,
+            installation_reach,
+        })
+    }
+    fn installation_reach(
+        &self,
+        selected: &build_providers::selections::SelectedProviderPlanFacts,
+        plan: &ProviderPlan,
+        row: &ProviderPlanRow,
+        service_ids: &[(String, ServiceId)],
+        services: &[ReviewedService],
+    ) -> Result<Option<PackageReviewSelectedInstallationReach>, Vec<Diagnostic>> {
+        let matches = selected
+            .installation_reach_resolutions()
+            .iter()
+            .filter(|reach| {
+                reach.provider_plan_report_identity == plan.report_fingerprint()
+                    && selected.identity_text(reach.requirement_identity)
+                        == plan.identity_text(row.requirement_identity)
+            })
+            .collect::<Vec<_>>();
+        let reach = match (self.installation_bound, matches.as_slice()) {
+            (false, []) => return Ok(None),
+            (true, [reach]) => *reach,
+            _ => return Err(unavailable("the exact selected installation reach row")),
+        };
+        let project = |names: &[String]| -> Result<_, Vec<Diagnostic>> {
+            let mut ids = Vec::with_capacity(names.len());
+            for name in names {
+                let first = service_ids.partition_point(|(canonical, _)| canonical < name);
+                let last = service_ids.partition_point(|(canonical, _)| canonical <= name);
+                let [(_, id)] = &service_ids[first..last] else {
+                    return Err(unavailable(
+                        "the selected reach's exact service declaration",
+                    ));
+                };
+                ids.push(*id);
+            }
+            reviewed_services(services, &ids)
+        };
+        let upper_bound = project(&reach.upper_bound)?;
+        if upper_bound != reviewed_services(services, &self.upper_bound)? {
+            return Err(unavailable("the selected reach's published upper bound"));
+        }
+        Ok(Some(PackageReviewSelectedInstallationReach {
+            upper_bound,
+            resolved: project(&reach.resolved_row)?,
+        }))
+    }
+}
+
+impl PolicySource<'_> {
+    pub(in crate::planning::package_review) fn providers(
+        &self,
+        checked: &compiler::SelectedProviderResult,
+        package: PackageKeyIdentity,
+        target: TargetProfile,
+        declarations: &AcceptedDeclarations<'_>,
+        native_bindings: &[PackagePolicyServiceMethod],
+        choices: Vec<ProviderChoice>,
+    ) -> Result<ReviewedProviders, Vec<Diagnostic>> {
+        let accepted = declarations.accepted;
+        let module = accepted.module();
+        let mut review = ReviewedProviders {
+            slots: Vec::new(),
+            callables: Vec::new(),
+            plans: Vec::new(),
+            public_traits: Vec::new(),
+            applications: Vec::new(),
+            semantic_dependencies: Vec::new(),
+            boundaries: Vec::new(),
+            services: Vec::new(),
+        };
+        if module.interfaces.services.is_empty()
+            && module.interfaces.boundary_machines.is_empty()
+            && module.interfaces.provider_candidates.is_empty()
+            && choices.is_empty()
+            && self.declarations.explicit_providers().is_empty()
+        {
+            self.project_declared_services(package, &mut review)?;
+            return Ok(review);
+        }
+        crate::planning::package_review::callables::validate_body_effect_inventory(module)?;
+        if accepted.closure().elaboration().boundaries.len() != declarations.boundaries.len() {
+            return Err(unavailable(
+                "the source declaration for every boundary in the accepted module",
+            ));
+        }
+        let (authored, mut supplied_slots) = self.authored_providers(target)?;
+        let mut providers = Vec::with_capacity(choices.len());
+        let mut provider_bodies = Vec::new();
+        for selected in choices {
+            if selected.target != target.target_name() {
+                return Err(unavailable(
+                    "the selected provider's exact package and deployment",
+                ));
+            }
+            let key = selected.key();
+            let first = authored.partition_point(|choice| choice.key() < key);
+            let last = authored.partition_point(|choice| choice.key() <= key);
+            let [choice] = &authored[first..last] else {
+                return Err(unavailable(
+                    "the plan's exact authored provider and service selection",
+                ));
+            };
+            provider_bodies.extend(
+                selected
+                    .rows
+                    .iter()
+                    .flat_map(|row| row.candidates.iter().map(|&(_, body)| body)),
+            );
+            providers.push(self.prepare_provider(declarations, selected, choice, &mut review)?);
+            review.slots.push(choice.subject);
+        }
+        review.boundaries.sort_unstable();
+        review
+            .slots
+            .sort_unstable_by_key(|symbol| symbol_key(*symbol));
+        supplied_slots.sort_unstable_by_key(|symbol| symbol_key(*symbol));
+        supplied_slots.dedup();
+        // A declared service can be reviewed without an installation. It
+        // cannot account for a provider choice made by the actual Build.
+        if supplied_slots.iter().any(|slot| {
+            review
+                .slots
+                .binary_search_by_key(&symbol_key(*slot), |symbol| symbol_key(*symbol))
+                .is_err()
+        }) {
+            return Err(unavailable("the exact Build provider selection custody"));
+        }
+        if let Some(reviewed) = checked.package_review()
+            && let Ok(leaves) = reviewed.numeric.as_deref()
+        {
+            for binding in leaves {
+                if let Some(target::CanonicalFloatRealization::CheckedMachine { machine, .. }) =
+                    binding.leaf().target_realization
+                {
+                    let (_, candidate) =
+                        terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                            module,
+                            binding.boundary(),
+                            machine,
+                        )
+                        .map_err(unavailable)?;
+                    provider_bodies.push(candidate.candidate);
+                }
+            }
+        }
+        // Canonical numeric declarations obtain execution from the target,
+        // independently of the Build's authored provider selections.
+        let numeric =
+            crate::planning::package_review::numeric::prepare(self, target, provider_bodies)?;
+        review.boundaries.extend(numeric.boundaries());
+        review.boundaries.sort_unstable();
+        self.project_remaining_requirements(declarations, native_bindings, &mut review)?;
+        self.project_declared_services(package, &mut review)?;
+        review.boundaries.sort_unstable();
+        // Source publication has already judged each parent application. The
+        // public trait carries its authored parents, and normalized callable
+        // ceilings name the concrete inherited authorities.
+        review.services.extend(
+            module
+                .interfaces
+                .services
+                .iter()
+                .flat_map(|service| service.parents.iter().copied()),
+        );
+        review.services.sort_unstable();
+        review.services.dedup();
+        // Unrelated declarations and unreviewed authority still refuse. A
+        // Product can keep alternate checked bodies for other deployments;
+        // their exact Build selections travel in the handoff separately.
+        if !review
+            .boundaries
+            .iter()
+            .copied()
+            .eq(declarations.boundaries.iter().map(|boundary| boundary.id))
+            || review.boundaries.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err(unavailable(
+                "a reviewed source or authenticated primitive for every accepted boundary",
+            ));
+        }
+        let mut service_ids = Vec::new();
+        if providers
+            .iter()
+            .any(|provider| provider.rows.iter().any(|row| row.installation_bound))
+        {
+            service_ids.extend(module.interfaces.services.iter().filter_map(|service| {
+                module
+                    .identities
+                    .text(service.identity)
+                    .map(|name| (name.to_owned(), service.id))
+            }));
+            service_ids.sort_unstable();
+        }
+        PreparedProviders {
+            service_ids,
+            review,
+            choices: providers,
+            numeric: Some(numeric),
+            services: declarations.services,
+        }
+        .finish(checked, target, self.declarations.root_grants())
+    }
+
+    fn project_remaining_requirements(
+        &self,
+        declarations: &AcceptedDeclarations<'_>,
+        native_bindings: &[PackagePolicyServiceMethod],
+        review: &mut ReviewedProviders,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let typed = self.typed();
+        let originals = &declarations.accepted.closure().elaboration().boundaries;
+        let mut reviewed = Vec::new();
+        let mut primitives = Vec::new();
+        for &boundary in &declarations.boundaries {
+            if review.boundaries.binary_search(&boundary.id).is_ok() {
+                continue;
+            }
+            // A hosted primitive executes a distinct, authenticated declaration
+            // of an ordinary service requirement. The public requirement and
+            // the receiver's terminal permission retain their own identities.
+            if let Some(requirement) =
+                terminal_semantics::closed_conformances::hosted_primitive_requirement(
+                    declarations.accepted.module(),
+                    boundary,
+                )
+                .map_err(unavailable)?
+            {
+                primitives.push((boundary.id, requirement));
+                continue;
+            }
+            let Some(service) = boundary.owning_service else {
+                continue;
+            };
+            let owner = declarations.service(service)?.owner;
+            let original = *originals
+                .get(boundary.id)
+                .ok_or_else(|| unavailable("the declaration of an active boundary"))?;
+            let template = typed
+                .closed_requirement_application(original)
+                .map_or(original, |closed| closed.template);
+            let (_, applied_signature) = typed
+                .trait_machine_signature(original)
+                .filter(|(slot, _)| slot.symbol == owner)
+                .ok_or_else(|| unavailable("the applied signature of an active boundary"))?;
+            let (_, signature) = typed
+                .trait_machine_signature(template)
+                .filter(|(slot, _)| slot.symbol == owner)
+                .ok_or_else(|| unavailable("the original signature of an active boundary"))?;
+            let identity = self.nominal(template)?;
+            if native_bindings
+                .binary_search_by(|method| method.requirement.cmp(&identity))
+                .is_err()
+            {
+                self.checked_requirement(
+                    signature,
+                    applied_signature,
+                    boundary,
+                    identity,
+                    declarations,
+                )?;
+            }
+            reviewed.push(boundary.id);
+            review.services.push(service);
+            review.services.extend(&boundary.published_service_ceiling);
+            review
+                .services
+                .extend(&boundary.published_synchronous_entries);
+        }
+        review.boundaries.extend(reviewed);
+        review.boundaries.sort_unstable();
+        if primitives
+            .iter()
+            .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
+        {
+            return Err(unavailable(
+                "the public requirement realized by a checked hosted primitive",
+            ));
+        }
+        review
+            .boundaries
+            .extend(primitives.into_iter().map(|(primitive, _)| primitive));
+        Ok(())
+    }
+
+    fn project_declared_services(
+        &self,
+        package: PackageKeyIdentity,
+        review: &mut ReviewedProviders,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let typed = self.typed();
+        for declaration in typed.traits() {
+            if !declaration.is_boundary || !self.owns(declaration.symbol, package)? {
+                continue;
+            }
+            let signatures = typed.trait_machine_signatures(declaration);
+            let mut requirements = Vec::new();
+            for signature in signatures {
+                let requirement = self.requirement(declaration, signature)?;
+                review
+                    .callables
+                    .push(self.declared_boundary(declaration, &requirement)?);
+                requirements.push(requirement);
+            }
+            requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+            review.slots.push(declaration.symbol);
+            if declaration.is_public {
+                review
+                    .public_traits
+                    .push(self.trait_shape(declaration, requirements)?);
+            }
+        }
+        review
+            .slots
+            .sort_unstable_by_key(|symbol| symbol_key(*symbol));
+        review.slots.dedup();
+        review
+            .public_traits
+            .sort_by(|left, right| left.identity.cmp(&right.identity));
+        Ok(())
+    }
+
+    /// A boundary requirement's declaration is reviewable even when no body calls it.
+    fn declared_boundary(
+        &self,
+        owner: &source_compiler::representations::source_state::trait_definition::TraitDefinition,
+        requirement: &review_evidence::record::PackagePolicyTraitRequirement,
+    ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        let reach = requirement
+            .service_reach
+            .clone()
+            .ok_or_else(|| unavailable("a boundary requirement's explicit service ceiling"))?;
+        let crashes = requirement
+            .published_crash
+            .clone()
+            .ok_or_else(|| unavailable("a boundary requirement's explicit crash ceiling"))?;
+        let installation = requirement.service_reach_is_installation_bound;
+        // The callable is also published outside its trait. Its contract keeps
+        // the same binder ordinals it had inside the trait and method scopes.
+        let mut type_parameters = self.type_parameters(owner.symbol)?;
+        type_parameters.extend_from_slice(&requirement.type_parameters);
+        let mut conformance_bounds = self.conformance_bounds(
+            owner.symbol,
+            &owner.lifetime_parameters,
+            &owner.conformance_bounds,
+        )?;
+        let parent_bounds = u32::try_from(conformance_bounds.len())
+            .map_err(|_| unavailable("a boundary callable's conformance binder count"))?;
+        for bound in &requirement.conformance_bounds {
+            let mut bound = bound.clone();
+            bound.binder_ordinal = parent_bounds
+                .checked_add(bound.binder_ordinal)
+                .ok_or_else(|| unavailable("a boundary callable's conformance binder ordinal"))?;
+            conformance_bounds.push(bound);
+        }
+        let lifetime_parameter_count = owner
+            .lifetime_parameters
+            .len()
+            .checked_add(requirement.lifetime_parameter_count)
+            .ok_or_else(|| unavailable("a boundary callable's lifetime binder count"))?;
+        Ok(boundary_callable(BoundaryCallable {
+            identity: requirement.identity.clone(),
+            spelling: requirement.spelling,
+            lifetime_parameter_count,
+            type_parameters,
+            conformance_bounds,
+            parameters: requirement.parameters.clone(),
+            return_type: requirement.return_type.clone(),
+            contracts: requirement.contracts.clone(),
+            reach,
+            installation,
+            synchronous_invocations: requirement.synchronous_invocations.clone(),
+            may_suspend: requirement.suspends,
+            may_block: requirement.blocks,
+            termination: requirement.termination.clone(),
+            published_crash: crashes,
+        }))
+    }
+}
