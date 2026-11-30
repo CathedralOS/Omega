@@ -35,7 +35,10 @@ pub(super) fn publish(
             )
         })
     });
-    if !has_static_interrupt_calls && sites.is_empty() {
+    if !has_static_interrupt_calls
+        && sites.is_empty()
+        && program.native_callback_boundaries.is_empty()
+    {
         return Ok(());
     }
     let sources = source_admission::source_identity::toolchain_source_identities(
@@ -97,6 +100,48 @@ pub(super) fn publish(
             let Some(checked) = boundary_decl.declaration.as_ref() else {
                 continue;
             };
+            if let Some((_, callbacks)) = program
+                .native_callback_boundaries
+                .iter()
+                .find(|(id, _)| *id == boundary)
+            {
+                for cb in callbacks {
+                    let inbound_boundary = module
+                        .boundary_machine(cb.boundary)
+                        .ok_or("native callback lost its inbound boundary")?;
+                    let inbound_callable = inbound_boundary
+                        .declaration
+                        .as_ref()
+                        .ok_or("native callback lost its boundary callable")?;
+                    let requirement = identities
+                        .text(inbound_boundary.identity)
+                        .filter(|text| !text.is_empty())
+                        .ok_or("native callback lost its requirement identity")?
+                        .to_owned();
+                    let body = module
+                        .machine(cb.body)
+                        .and_then(|row| row.declaration.as_ref())
+                        .ok_or("native callback lost its checked body declaration")?
+                        .clone();
+                    let application_index = next_application_index;
+                    next_application_index = next_application_index
+                        .checked_add(1)
+                        .ok_or("too many callback applications")?;
+                    new_callback_applications.push(TerminalCallbackApplication {
+                        application_index,
+                        registrar_machine: machine.id,
+                        registrar: operation.id,
+                        static_machine_ordinal: cb.static_machine_ordinal,
+                        requirement,
+                        calling_owner_application: cb.calling_owner_application.clone(),
+                        boundary: Some(cb.boundary),
+                        published_contract: inbound_callable.source.contract,
+                        entry_admitted: true,
+                        body,
+                    });
+                }
+                continue;
+            }
             match checked.execution {
                 CheckedBoundaryExecution::StaticInterruptBeginCompletion
                 | CheckedBoundaryExecution::StaticInterruptInstall => {

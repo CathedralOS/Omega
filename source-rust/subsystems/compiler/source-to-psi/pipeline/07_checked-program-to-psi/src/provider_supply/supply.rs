@@ -226,6 +226,17 @@ impl PreparedTargetSupply {
             SupplyPurpose::CompilerInvocation => Vec::new(),
         };
         let mut roots = roots.to_vec();
+        for callback in &module.interfaces.callback_applications {
+            if callback.entry_admitted
+                && let Some(machine) = module
+                    .machines
+                    .iter()
+                    .find(|machine| machine.declaration.as_ref() == Some(&callback.body))
+                && !roots.contains(&machine.id)
+            {
+                roots.push(machine.id);
+            }
+        }
         // Every boundary the walk has met, demanded or refused, so each is
         // decided once; `resolved` holds the ones the walk continues through.
         let mut met = Vec::<BoundaryMachineId>::new();

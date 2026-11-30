@@ -258,6 +258,10 @@ pub(crate) struct Program<'t> {
     pub callables: crate::callables::CallableNamespace,
     pub boundaries: crate::declare::boundaries::BoundaryNamespace,
     pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
+    pub(crate) native_callback_boundaries: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        Vec<calls::installed_interrupts::SourceInstalledCallback>,
+    )>,
     pub(crate) access_views: Vec<access_views::ReadAccessView>,
     pub(crate) access_view_accessors: Vec<access_views::ReadAccessAccessor>,
     pub(crate) access_lifecycles: Vec<access_views::ReadAccessLifecycle>,
@@ -688,6 +692,7 @@ impl<'t> Program<'t> {
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
             installed_interrupts: Vec::new(),
+            native_callback_boundaries: Vec::new(),
             access_views: Vec::new(),
             access_view_accessors: Vec::new(),
             access_lifecycles: Vec::new(),

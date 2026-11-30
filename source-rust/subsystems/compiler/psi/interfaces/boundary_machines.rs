@@ -355,25 +355,33 @@ impl CheckedBoundaryCallable {
         {
             return Ok(false);
         }
-        if self.method_arguments.len() != abi.operands.len()
-            || self
-                .method_arguments
-                .iter()
-                .zip(&abi.operands)
-                .any(|(argument, operand)| {
-                    use semantic_vocabulary::CallingOperandKind;
-                    let index = match (argument, operand.kind) {
-                        (crate::ClosedReachArgument::Type(index), CallingOperandKind::Type)
-                        | (
-                            crate::ClosedReachArgument::Const(index),
-                            CallingOperandKind::Const | CallingOperandKind::Value,
-                        ) => *index,
-                        (crate::ClosedReachArgument::Machine { identity, .. }, CallingOperandKind::Machine) => *identity,
-                        _ => return true,
-                    };
-                    identities.text(index) != Some(operand.identity.as_str())
-                })
-        {
+        let mut abi_index = 0_usize;
+        for (ordinal, argument) in self.method_arguments.iter().enumerate() {
+            if let Some(operand) = abi.operands.get(abi_index)
+                && usize::try_from(operand.ordinal).ok() == Some(ordinal)
+            {
+                use semantic_vocabulary::CallingOperandKind;
+                let index = match (argument, operand.kind) {
+                    (crate::ClosedReachArgument::Type(index), CallingOperandKind::Type)
+                    | (
+                        crate::ClosedReachArgument::Const(index),
+                        CallingOperandKind::Const | CallingOperandKind::Value,
+                    ) => *index,
+                    (
+                        crate::ClosedReachArgument::Machine { identity, .. },
+                        CallingOperandKind::Machine,
+                    ) => *identity,
+                    _ => return Ok(false),
+                };
+                if identities.text(index) != Some(operand.identity.as_str()) {
+                    return Ok(false);
+                }
+                abi_index += 1;
+            } else if !matches!(argument, crate::ClosedReachArgument::Machine { .. }) {
+                return Ok(false);
+            }
+        }
+        if abi_index != abi.operands.len() {
             return Ok(false);
         }
         let arguments = self
@@ -391,7 +399,9 @@ impl CheckedBoundaryCallable {
                     crate::ClosedReachArgument::Machine { identity, .. } => Ok(
                         MachineOperandSelectionIdentity::Machine(text(*identity)?.to_owned()),
                     ),
-                    _ => Err("boundary calling needs a complete type, value or machine tuple".to_owned()),
+                    _ => Err(
+                        "boundary calling needs a complete type, value or machine tuple".to_owned(),
+                    ),
                 }
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -435,8 +445,7 @@ impl CheckedBoundaryCallable {
                                     .zip(right.declaration.as_ref())
                                     .is_some_and(|(left, right)| {
                                         left.execution == CheckedBoundaryExecution::Provider
-                                            && right.execution
-                                                == CheckedBoundaryExecution::Provider
+                                            && right.execution == CheckedBoundaryExecution::Provider
                                             && left.source.same_identity_as(
                                                 identities,
                                                 &right.source,
@@ -554,8 +563,7 @@ impl BoundaryMachineDeclaration {
                                     .projected_qualifications
                                     .iter()
                                     .filter(|row| {
-                                        !row.path
-                                            .contains(&crate::StructuralPathSegment::Referent)
+                                        !row.path.contains(&crate::StructuralPathSegment::Referent)
                                     })
                                     .map(|row| &row.domain),
                             )
@@ -744,7 +752,9 @@ impl BoundaryContentGuarantee {
         for clause in &contract.ensures {
             if let Proposition::ContentConservation(law) = &clause.proposition {
                 let report = ContentConservationGuarantee::from_declaration(
-                    law, &contract.structural_parameters, result,
+                    law,
+                    &contract.structural_parameters,
+                    result,
                 )?;
                 guarantees.push(Self::Conservation(report));
             }

@@ -59,6 +59,58 @@ pub(crate) fn component_calling_application(
         .ok_or_else(|| "component callable lost its default calling application".into())
 }
 
+pub(crate) fn callback_inbound_calling_application(
+    program: &super::CallingProgram,
+    profile: target::TargetProfile,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    owner: &str,
+    settled: &[calling_conventions::BoundaryCallingApplication],
+) -> Result<calling_conventions::BoundaryCallingApplication, String> {
+    let module = program.artifact.semantic_module();
+    let declaration = module.boundary_calling_abi(boundary)?;
+    let key = declaration.identity(&module.identities)?;
+    let mut offered = settled.iter().filter(|row| {
+        row.abi == key
+            && row.target == profile.native_target()
+            && row.calling_owner_application.as_deref() == Some(owner)
+    });
+    if let Some(row) = offered.next() {
+        if offered.next().is_some() {
+            return Err(
+                "callback inbound entry has competing physical calling applications".into(),
+            );
+        }
+        return Ok(row.clone());
+    }
+    for request in &module.interfaces.calling_policy_requests {
+        let instances = request
+            .instances
+            .as_ref()
+            .map_err(|errors| errors.join("; "))?;
+        if instances.iter().any(|row| {
+            module.identities.text(row.declaring_application)
+                == Some(key.declaring_application.as_str())
+        }) {
+            return Err(
+                "callback inbound entry lost its selected custom calling application".into(),
+            );
+        }
+    }
+    if !default_abi_eligible(declaration) {
+        return Err("callback inbound entry needs an explicitly selected calling policy".into());
+    }
+    let mut rows = super::plan_computation::evaluate_default_calling_applications_with_owner(
+        program,
+        &[key],
+        profile,
+        calling_conventions::CallingPolicy::native_for_target(profile.native_target()),
+        None,
+        Some(owner),
+    )?;
+    rows.pop()
+        .ok_or_else(|| "callback inbound entry lost its default calling application".into())
+}
+
 /// A row may be needed both for execution and for package review. Reuse only
 /// the default ABI computed from this exact artifact, target and binding receipt.
 pub(crate) struct NativeCallingResults {
@@ -124,7 +176,8 @@ pub(crate) fn native_calling_results(
             })?;
         let name = application_identity::type_identity::callable_display_path(requirement);
         let signature = module
-            .interfaces.calling_signatures
+            .interfaces
+            .calling_signatures
             .iter()
             .find(|signature| signature.boundary == supplied.boundary)
             .ok_or_else(|| {
@@ -151,7 +204,9 @@ pub(crate) fn native_calling_results(
                 "native boundary `{name}` has another declaration's calling ABI"
             )));
         }
-        if let Some(application) = selected.iter().find(|application| application.abi == key && application.target == profile.native_target()) {
+        if let Some(application) = selected.iter().find(|application| {
+            application.abi == key && application.target == profile.native_target()
+        }) {
             check_binding_entry_control(&supplied.binding, profile, application, &name)
                 .map_err(failure)?;
             result.retain(origin, application.clone());

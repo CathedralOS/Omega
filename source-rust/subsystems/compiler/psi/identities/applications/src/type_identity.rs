@@ -102,44 +102,73 @@ pub fn closed_requirement_matches_calling_abi(
         owner_reader.finish()?;
         reader.expect(b',')?;
         reader.expect_tag(CoordinateTag::LocalArguments)?;
-        let operands_match = grammar::compound(reader, syntax, |reader, syntax| {
-            let mut ordinal = 0_usize;
-            let mut matched = true;
-            while !reader.next(b')') {
-                if ordinal != 0 {
-                    reader.expect(b',')?;
+        let (operands_match, omitted_callbacks) =
+            grammar::compound(reader, syntax, |reader, syntax| {
+                let mut ordinal = 0_usize;
+                let mut abi_index = 0_usize;
+                let mut matched = true;
+                let mut omitted_callbacks = Vec::new();
+                while !reader.next(b')') {
+                    if ordinal != 0 {
+                        reader.expect(b',')?;
+                    }
+                    reader.expect_tag(CoordinateTag::Parameter)?;
+                    let (matches, is_omitted_callback) =
+                        grammar::compound(reader, syntax, |reader, syntax| {
+                            let kind = reader.atom(Label::Kind, syntax)?;
+                            reader.expect(b',')?;
+                            let start = reader.position();
+                            index::static_argument(reader, syntax)?;
+                            let identity = reader.consumed_since(start);
+                            if let Some(operand) = abi.operands.get(abi_index)
+                                && usize::try_from(operand.ordinal).ok() == Some(ordinal)
+                            {
+                                let expected_kind = match operand.kind {
+                                    CallingOperandKind::Type => "type",
+                                    CallingOperandKind::Const => "const",
+                                    CallingOperandKind::Value => "value",
+                                    CallingOperandKind::Machine => "machine",
+                                    CallingOperandKind::Implementation => "conformance",
+                                    CallingOperandKind::Proposition => "proposition",
+                                    CallingOperandKind::Proof => "proof",
+                                };
+                                Ok((kind == expected_kind && identity == operand.identity, false))
+                            } else {
+                                // Native callback binders share one target-closed calling ABI
+                                // and are intentionally omitted from `abi.operands`.
+                                Ok((kind == "machine", kind == "machine"))
+                            }
+                        })?;
+                    if is_omitted_callback {
+                        omitted_callbacks.push(ordinal);
+                    } else {
+                        abi_index = abi_index
+                            .checked_add(1)
+                            .ok_or(Error::ResourceLimitExceeded)?;
+                    }
+                    matched &= matches;
+                    ordinal = ordinal.checked_add(1).ok_or(Error::ResourceLimitExceeded)?;
                 }
-                reader.expect_tag(CoordinateTag::Parameter)?;
-                let matches = grammar::compound(reader, syntax, |reader, syntax| {
-                    let kind = reader.atom(Label::Kind, syntax)?;
-                    reader.expect(b',')?;
-                    let start = reader.position();
-                    index::static_argument(reader, syntax)?;
-                    let identity = reader.consumed_since(start);
-                    Ok(abi.operands.get(ordinal).is_some_and(|operand| {
-                        let expected_kind = match operand.kind {
-                            CallingOperandKind::Type => "type",
-                            CallingOperandKind::Const => "const",
-                            CallingOperandKind::Value => "value",
-                            CallingOperandKind::Machine => "machine",
-                            CallingOperandKind::Implementation => "conformance",
-                            CallingOperandKind::Proposition => "proposition",
-                            CallingOperandKind::Proof => "proof",
-                        };
-                        usize::try_from(operand.ordinal).ok() == Some(ordinal)
-                            && kind == expected_kind
-                            && identity == operand.identity
-                    }))
-                })?;
-                matched &= matches;
-                ordinal = ordinal.checked_add(1).ok_or(Error::ResourceLimitExceeded)?;
-            }
-            Ok(matched && ordinal == abi.operands.len())
-        })?;
-        Ok(actual_template == template && owner == abi.declaring_application && operands_match)
+                Ok((
+                    matched && abi_index == abi.operands.len(),
+                    omitted_callbacks,
+                ))
+            })?;
+        Ok((
+            actual_template == template && owner == abi.declaring_application && operands_match,
+            omitted_callbacks,
+        ))
     })?;
     reader.finish()?;
-    Ok(matched && closed_callable_matches(callable, template, nominal_template, abi, &mut syntax)?)
+    Ok(matched.0
+        && closed_callable_matches(
+            callable,
+            template,
+            nominal_template,
+            abi,
+            &matched.1,
+            &mut syntax,
+        )?)
 }
 
 /// Compare the retained closed callable with the same original method and
@@ -157,6 +186,7 @@ pub fn closed_callable_matches_calling_abi(
         semantic_template,
         nominal_template,
         abi,
+        &[],
         &mut DeclarationIdentitySyntax::default(),
     )
 }
@@ -221,6 +251,7 @@ fn closed_callable_matches(
     semantic_template: &str,
     nominal_template: &str,
     abi: &semantic_vocabulary::CallingAbiIdentity,
+    omitted_callbacks: &[usize],
     syntax: &mut dyn TypeIdentityPackageOwnerVisitor,
 ) -> Result<bool> {
     use encoding::CoordinateTag;
@@ -259,6 +290,7 @@ fn closed_callable_matches(
         reader.expect_tag(CoordinateTag::LocalArguments)?;
         let operands_match = grammar::compound(reader, syntax, |reader, syntax| {
             let mut ordinal = 0_usize;
+            let mut abi_index = 0_usize;
             let mut matched = true;
             while !reader.next(b')') {
                 if ordinal != 0 {
@@ -267,13 +299,19 @@ fn closed_callable_matches(
                 let start = reader.position();
                 index::static_argument(reader, syntax)?;
                 let identity = reader.consumed_since(start);
-                matched &= abi.operands.get(ordinal).is_some_and(|operand| {
-                    usize::try_from(operand.ordinal).ok() == Some(ordinal)
-                        && identity == operand.identity
-                });
+                if let Some(operand) = abi.operands.get(abi_index)
+                    && usize::try_from(operand.ordinal).ok() == Some(ordinal)
+                {
+                    matched &= identity == operand.identity;
+                    abi_index = abi_index
+                        .checked_add(1)
+                        .ok_or(Error::ResourceLimitExceeded)?;
+                } else {
+                    matched &= omitted_callbacks.contains(&ordinal);
+                }
                 ordinal = ordinal.checked_add(1).ok_or(Error::ResourceLimitExceeded)?;
             }
-            Ok(matched && ordinal == abi.operands.len())
+            Ok(matched && abi_index == abi.operands.len())
         })?;
         reader.expect(b',')?;
         // The existing declaration and calling geometry owners check runtime

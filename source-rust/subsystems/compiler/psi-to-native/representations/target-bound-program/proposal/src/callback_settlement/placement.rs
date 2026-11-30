@@ -13,6 +13,7 @@ use terminal_psi::{TerminalCallbackApplication, TerminalModule};
 pub fn settle_native_callback_placements(
     module: &TerminalModule,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
+    native_bindings: &native_binding_admission::RetainedNativeBindings,
     calling: &[BoundaryCallingApplication],
 ) -> Result<Vec<NativeCallbackPlacement>, String> {
     let operations = CallbackTerminalOperations::new(
@@ -42,15 +43,24 @@ pub fn settle_native_callback_placements(
             .identities
             .text(declaration.identity)
             .ok_or("callback registrar has no boundary identity")?;
-        let Some((selected_plan, row)) = selected.selected_requirement_row(requirement) else {
-            continue;
-        };
-        if matches!(
-            row.binding,
-            build_providers::plans::ProviderBinding::CheckedAdapter { .. }
-        ) {
-            continue;
-        }
+        let selected_schema =
+            if let Some((selected_plan, row)) = selected.selected_requirement_row(requirement) {
+                if matches!(
+                    row.binding,
+                    build_providers::plans::ProviderBinding::CheckedAdapter { .. }
+                ) {
+                    continue;
+                }
+                &selected_plan.schema
+            } else if let Some(native_row) = native_bindings
+                .rows
+                .iter()
+                .find(|row| row.boundary == boundary)
+            {
+                &native_row.schema
+            } else {
+                continue;
+            };
         if !application.entry_admitted {
             return Err(
                 "foreign callback registration requires an explicit selected callback calling plan"
@@ -60,12 +70,9 @@ pub fn settle_native_callback_placements(
         let (inbound_boundary, inbound) = inbound_application(module, calling, application)?;
         let registrar_boundary = boundary;
         let registrar_abi = module.calling_abi_identity(registrar_boundary)?;
-        let selected_calling = selected_plan
-            .schema
-            .calling_application(&registrar_abi)
-            .ok_or(
-                "callback registrar lost its independently selected exact calling application",
-            )?;
+        let selected_calling = selected_schema.calling_application(&registrar_abi).ok_or(
+            "callback registrar lost its independently selected exact calling application",
+        )?;
         let registrar = calling_application(calling, &registrar_abi, None, Some(selected_calling))?;
         placements.push(place_callback(
             module,

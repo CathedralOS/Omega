@@ -473,6 +473,7 @@ impl Program<'_> {
             self.typed, target,
         );
         let (signature, _) = self.boundary_signature(context, declared)?;
+        let has_native_callbacks = !declared.native_callback_parameters.is_empty();
         // The boundary and service retain their declaring owner below. A read
         // of this member does not select its siblings' source contract clauses.
         self.admitted_declarations.include(target);
@@ -487,6 +488,9 @@ impl Program<'_> {
             declaration,
             accessor: None,
         });
+        if has_native_callbacks {
+            self.record_native_callback_boundary(context, id, target)?;
+        }
         Ok(Some((id, signature)))
     }
 }

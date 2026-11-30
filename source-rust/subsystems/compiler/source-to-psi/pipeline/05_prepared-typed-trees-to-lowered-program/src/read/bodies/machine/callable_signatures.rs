@@ -67,7 +67,6 @@ impl<'t> Program<'t> {
         if (!abstract_schema && !signature.type_parameters.is_empty())
             || !signature.conformance_bounds.is_empty()
             || (is_boundary && signature.is_default)
-            || !signature.native_callback_parameters.is_empty()
         {
             return Err(refuse_at(
                 id,
@@ -329,12 +328,11 @@ impl<'t> Program<'t> {
                 (self.rigid_requirement_binders(id, requirement)?, Vec::new())
             }
         };
-        if !requirement.native_callback_parameters.is_empty()
-            || (requirement.is_default
-                && !self
-                    .typed
-                    .trait_machine_signature(requirement.symbol)
-                    .is_some_and(|(owner, _)| !owner.is_boundary))
+        if requirement.is_default
+            && !self
+                .typed
+                .trait_machine_signature(requirement.symbol)
+                .is_some_and(|(owner, _)| !owner.is_boundary)
         {
             return unserved("default or native-callback requirement");
         }

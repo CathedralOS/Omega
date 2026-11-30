@@ -13,7 +13,7 @@ impl Lower<'_> {
         base: Handle<ProductOperandType>,
         constraints: HandleSpan<ProductOperandConstraint>,
     ) -> Formed<Closed> {
-        let Closed::Type(base_type) = self.ty(base, true)? else {
+        let Closed::Type(base_type) = self.ty(base, super::ExpectedArgument::Type)? else {
             return Err(Stop::Rejected(
                 "a qualified static argument requires a carrier type".into(),
             ));
