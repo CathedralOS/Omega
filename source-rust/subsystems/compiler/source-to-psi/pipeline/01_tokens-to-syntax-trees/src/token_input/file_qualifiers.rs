@@ -198,6 +198,100 @@ impl<'source> FileQualifiers<'source> {
                 self.mark_product_argument(trees, member);
             }
         }
+        if argument.type_reference.is_valid() {
+            self.mark_product_type_reference(trees, argument.type_reference);
+        }
+    }
+
+    fn mark_product_type_reference(
+        &self,
+        trees: &SyntaxTrees,
+        reference: syntax_trees::types::TypeReferenceHandle,
+    ) {
+        use syntax_trees::types::{FixedArrayLength, TypeConstraintNode};
+        if !reference.is_valid() {
+            return;
+        }
+        match trees.type_references.type_reference(reference) {
+            TypeReferenceNode::Named(name) | TypeReferenceNode::SomeOpening(name) => {
+                self.mark(std::slice::from_ref(name), QualifierUse::Product);
+            }
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => {
+                self.mark(std::slice::from_ref(base_name), QualifierUse::Product);
+                for &argument in trees.type_references.type_reference_handles(*arguments) {
+                    self.mark_product_type_reference(trees, argument);
+                }
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                self.mark_product_type_reference(trees, *element_type);
+                if let FixedArrayLength::ConstParameter(name) | FixedArrayLength::ConstCall(name) =
+                    length
+                {
+                    self.mark(std::slice::from_ref(name), QualifierUse::Product);
+                }
+            }
+            TypeReferenceNode::Slice { element_type } => {
+                self.mark_product_type_reference(trees, *element_type);
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.mark_product_type_reference(trees, *referee);
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                self.mark_product_type_reference(trees, *base_type);
+                for constraint in trees.type_references.constraints(*constraints) {
+                    match constraint {
+                        TypeConstraintNode::Named(name) => {
+                            self.mark(std::slice::from_ref(name), QualifierUse::Product);
+                        }
+                        TypeConstraintNode::Domain(domain) => {
+                            self.mark(std::slice::from_ref(&domain.name), QualifierUse::Product);
+                            for &argument in trees
+                                .type_references
+                                .type_reference_handles(domain.arguments)
+                            {
+                                self.mark_product_type_reference(trees, argument);
+                            }
+                        }
+                        TypeConstraintNode::ArithmeticDomain(_) => {}
+                    }
+                }
+            }
+            TypeReferenceNode::StaticSelection(argument)
+            | TypeReferenceNode::ConstructorCarrier(argument) => {
+                self.mark_product_argument(trees, argument);
+            }
+            TypeReferenceNode::Callable { signature } => {
+                let signature = trees.items.state_signature(*signature);
+                for &parameter in trees.items.state_parameters(signature.parameters) {
+                    let parameter = trees.items.state_parameter(parameter);
+                    self.mark_product_type_reference(trees, parameter.type_reference);
+                }
+                self.mark_product_type_reference(trees, signature.return_type);
+                for &reach in trees
+                    .type_references
+                    .type_reference_handles(signature.service_reaches)
+                {
+                    self.mark_product_type_reference(trees, reach);
+                }
+                for &invoke in trees
+                    .type_references
+                    .type_reference_handles(signature.invokes)
+                {
+                    self.mark_product_type_reference(trees, invoke);
+                }
+            }
+            TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {}
+        }
     }
 
     pub(crate) fn occurrences(

@@ -63,6 +63,29 @@ pub(crate) fn encode_service_receiver(
     }
 }
 
+/// Plain providers keep the nominal encoding. Tag 2 frames an applied provider
+/// declaration alongside its complete static arguments.
+pub(crate) fn encode_provider_receiver(
+    encoder: &mut Encoder,
+    declaration: &PackageReviewNominalIdentity,
+    application: Option<&crate::record::PackageReviewTypeIdentity>,
+) -> Result<(), PackageReviewEncodingError> {
+    if let Some(application) = application {
+        if !encoder.applied_providers {
+            return Err(PackageReviewEncodingError::new(
+                "schema does not retain applied providers",
+            ));
+        }
+        encoder.observe_static_argument(&application.canonical)?;
+        encoder.encoded_applied_provider = true;
+        encoder.tag("applied_provider", 2);
+        encoder.field_by("declaration", declaration, encode_nominal)?;
+        encoder.string_field("application", &application.canonical)
+    } else {
+        encode_nominal(encoder, declaration)
+    }
+}
+
 pub(in crate::encoding) fn encode_selection_owner(
     encoder: &mut Encoder,
     owner: &PackageReviewNominalOwner,

@@ -69,6 +69,58 @@ fn applied_service_reach_uses_the_declared_parent_argument_and_invokes_only_its_
 }
 
 #[test]
+fn applied_service_transitive_boundary_parent_closure_skips_ordinary_trait_parents() {
+    let source = crate::resolve_fixture(
+        r#"
+        trait Ordinary<const Id: u64> {}
+        boundary trait Parent<const Id: u64> {}
+        boundary trait Child<const Id: u64>: Parent<0u64> + Ordinary<Id> {}
+        boundary trait GrandChild<const Id: u64>: Child<Id> + Ordinary<Id> {}
+        machine parent0() reaches Parent<0u64> {}
+        machine parent17() reaches Parent<17u64> {}
+        machine child17() reaches Child<17u64> {}
+        machine grand() reaches GrandChild<17u64> invokes GrandChild<17u64> {}
+    "#,
+    );
+    let typed = crate::lower_symbol_resolved_trees(&source).unwrap();
+    let machine = |name: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|m| m.name.as_str() == name)
+            .unwrap()
+    };
+    let member = |name: &str| {
+        let target = &typed
+            .authored_service_reach_rows_for(machine(name).symbol)
+            .next()
+            .unwrap()
+            .targets[0];
+        match target.service {
+            ReachSubject::Service(id) => typed.service_reaches.canonical_id(id),
+            _ => panic!("expected checked service coordinate"),
+        }
+    };
+    let parent0 = member("parent0");
+    let parent17 = member("parent17");
+    let child17 = member("child17");
+    let grand17 = member("grand");
+    let mut closure = Vec::new();
+    typed.service_reaches.extend_closure(grand17, &mut closure);
+    assert_eq!(closure, vec![grand17, child17, parent0]);
+    assert!(!closure.contains(&parent17));
+    let invokes = typed
+        .signature_invokes
+        .span_or_empty(machine("grand").invokes);
+    assert_eq!(invokes.len(), 1);
+    let AuthoredInvocationTarget::AppliedService(entry) = invokes.iter().next().unwrap().target
+    else {
+        panic!("entry lost its application")
+    };
+    assert_eq!(typed.service_reaches.canonical_id(entry), grand17);
+}
+
+#[test]
 fn applied_service_rejects_a_const_from_the_wrong_integer_carrier() {
     let source = crate::resolve_fixture(
         "boundary trait Sensor<const Id: u64> {} machine invalid() reaches Sensor<17u32> {}",

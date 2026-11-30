@@ -1272,11 +1272,21 @@ fn describe(
     };
     let mut parts = bounds;
     parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
-    let renaming: Vec<_> = arguments
+    let mut renaming: Vec<_> = arguments
         .iter()
         .copied()
         .zip(join.parameters.iter().map(|parameter| parameter.id))
         .collect();
+    for binding in &snapshot_bindings {
+        if let Proposition::Equal(
+            ScalarTerm::Value { id: snapshot, .. },
+            ScalarTerm::Value { id: actual, .. },
+        ) = binding
+            && !renaming.iter().any(|(from, _)| *from == *actual)
+        {
+            renaming.push((*actual, *snapshot));
+        }
+    }
     let scalar_bindings = join
         .parameters
         .iter()
@@ -2197,6 +2207,86 @@ mod tests {
             }
         }
         assert!(guarantee_refused, "both real arrivals must remain possible");
+    }
+
+    #[test]
+    fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
+        fn judged(text: &str) -> Vec<crate::RouteVerdict> {
+            let mut sources = crate::source_inputs::SourceMap::default();
+            let source = sources
+                .add_checked_instance(
+                    "package/main.omg".into(),
+                    text.to_owned(),
+                    "package".into(),
+                    None,
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let tokens = crate::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            let syntax =
+                crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+            let mut request = crate::resolution::ResolutionRequest::new(syntax);
+            request.sources = Some(std::sync::Arc::new(sources));
+            let resolved = crate::resolution::resolve(request).unwrap();
+            let typed = crate::prepare_fixture(
+                crate::typing::lower_symbol_resolved_trees(&resolved).unwrap(),
+            );
+            let prepared = crate::lowering::prepare_compilation(
+                &typed,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to checker input");
+            crate::judge_compilation(prepared.program)
+                .into_iter()
+                .map(Result::unwrap)
+                .collect()
+        }
+        let source = r#"
+            data Carrier [copy] { total: u64; tag: u64; }
+            public machine reading(x: u64) -> u64 ensures result >= 1000u64 {
+                match x >= 1000u64 { true -> x, false -> 1000u64 }
+            }
+            public machine main(flag: bool, x: u64) -> u64 {
+                let carrier: Carrier = match flag {
+                    true -> Carrier { total: reading(x), tag: 17u64 },
+                    false -> Carrier { total: reading(x), tag: 29u64 }
+                };
+                carrier.total - 1000u64
+            }
+        "#;
+        let positive = judged(source);
+        assert!(
+            positive
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "{positive:?}"
+        );
+        let weak = source.replace(
+            "ensures result >= 1000u64 {\n                match x >= 1000u64 { true -> x, false -> 1000u64 }",
+            "ensures result >= 999u64 {\n                match x >= 999u64 { true -> x, false -> 999u64 }",
+        );
+        let negative = judged(&weak);
+        assert!(
+            negative
+                .iter()
+                .any(|verdict| matches!(verdict, crate::RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty())),
+            "weak postcondition must not prove subtraction without underflow: {negative:?}"
+        );
     }
 
     #[test]

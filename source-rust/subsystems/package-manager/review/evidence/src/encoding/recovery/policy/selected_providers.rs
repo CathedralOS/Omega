@@ -35,6 +35,7 @@ impl PackagePolicySelectedProviders {
                     version,
                     crate::encoding::PROVIDER_POLICY_WITHOUT_APPLICATION_GRANTS
                         | crate::encoding::PROVIDER_POLICY_WITH_APPLICATION_GRANTS
+                        | crate::encoding::PROVIDER_POLICY_WITH_APPLIED_SERVICES
                         | PACKAGE_SELECTED_PROVIDER_POLICY_VERSION
                 )
             },
@@ -76,12 +77,20 @@ pub(in crate::encoding::recovery) fn plan(
     let plan_name = reader.string()?;
     let realizing_package = reader.option(package)?;
     let receiver = super::identity::service(reader)?;
+    let provider_type = reader.string()?;
+    let (provider_type_declaration, provider_application) =
+        match reader.option(super::identity::provider_receiver)? {
+            Some((declaration, application)) => (Some(declaration), application),
+            None => (None, None),
+        };
     Ok(PackagePolicyProviderPlan {
-        plan_name, realizing_package,
+        plan_name,
+        realizing_package,
         schema_declaration: receiver.declaration,
         schema_application: receiver.application,
-        provider_type: reader.string()?,
-        provider_type_declaration: reader.option(nominal)?,
+        provider_type,
+        provider_type_declaration,
+        provider_application,
         target: reader.string()?,
         methods: reader.sequence(1, service::method)?,
         rows: reader.sequence(1, row)?,

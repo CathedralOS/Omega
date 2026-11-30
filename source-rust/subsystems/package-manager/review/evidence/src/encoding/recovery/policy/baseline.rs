@@ -55,11 +55,14 @@ impl PackagePolicyBaseline {
                 | crate::encoding::BASELINE_WITH_NETWORK_REQUESTS
                 | crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
                 | crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
+                | crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
                 | PACKAGE_POLICY_BASELINE_VERSION
         ) {
             return Err(Error::UnsupportedVersion);
         }
         reader.applied_services = schema_version >= crate::encoding::BASELINE_WITH_APPLIED_SERVICES;
+        reader.applied_providers =
+            schema_version >= crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS;
         let policy = Self {
             schema_version,
             package: package(&mut reader)?,

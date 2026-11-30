@@ -150,7 +150,9 @@ impl Builder {
         let (binary_length, text_length, remaining) = measure.row_metrics()?;
         // Only a row that writes an application changes its format. A stable
         // finding key still identifies the same declaration if its ceiling changes.
-        let baseline_schema = if measure.encoded_applied_service {
+        let baseline_schema = if measure.encoded_applied_provider {
+            baseline_schema.max(crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS)
+        } else if measure.encoded_applied_service {
             baseline_schema.max(crate::encoding::BASELINE_WITH_APPLIED_SERVICES)
         } else {
             baseline_schema

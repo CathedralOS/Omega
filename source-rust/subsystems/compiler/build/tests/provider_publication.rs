@@ -9,10 +9,10 @@ mod fixed_image;
 mod fixture_repository;
 #[path = "provider_publication/function_table.rs"]
 mod function_table;
-#[path = "provider_publication/provider_grants.rs"]
-mod provider_grants;
 #[path = "provider_publication/owned_psi.rs"]
 mod owned_psi;
+#[path = "provider_publication/provider_grants.rs"]
+mod provider_grants;
 
 use compiler::{Artifact, CompileRequest, NativeTarget, Program, TargetProviderInstallation};
 use host_provider_inputs::ProviderInstallationInputs;
@@ -201,7 +201,10 @@ machine fused_mode() -> CompositionMode { CompositionMode::Fused }"#,
                 Some(ProductTarget::UefiX86_64),
                 Some(CompositionMode::Fused)
             ),
-            (Some(ProductTarget::Interpreter), Some(CompositionMode::Fused)),
+            (
+                Some(ProductTarget::Interpreter),
+                Some(CompositionMode::Fused)
+            ),
         ]
     );
 }
@@ -214,8 +217,8 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
         TargetProfile::MacosArm64,
         TargetProfile::WindowsX64,
     ];
-    let fixture = fixture_repository::root()
-        .join("tests/fixtures/calls/run/scalar_contract_route_exit");
+    let fixture =
+        fixture_repository::root().join("tests/fixtures/calls/run/scalar_contract_route_exit");
     let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
         "entry-contract-collision",
         false,
@@ -281,8 +284,13 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
         let contract = module
             .program_entry_contract(profile.target_name())
             .unwrap();
-        assert_eq!(contract.physical_source_digest,
-            *target::entry_contract::exact_physical_contract_package_source_digest(slot.physical_contract_package.unwrap()).as_bytes());
+        assert_eq!(
+            contract.physical_source_digest,
+            *target::entry_contract::exact_physical_contract_package_source_digest(
+                slot.physical_contract_package.unwrap()
+            )
+            .as_bytes()
+        );
         let schema = &module
             .service_schema(contract.schema_declaration, contract.schema_application)
             .unwrap()
@@ -302,7 +310,8 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
         }
     }
     let actual: std::collections::BTreeSet<_> = module
-        .interfaces.calling_abi_signatures
+        .interfaces
+        .calling_abi_signatures
         .iter()
         .map(|abi| {
             assert!(abi.storage.is_ok(), "{:?}", abi.storage);
@@ -312,10 +321,14 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
         })
         .collect();
     assert_eq!(expected.len(), 5);
-    assert_eq!(module.interfaces.calling_abi_signatures.len(), expected.len());
+    assert_eq!(
+        module.interfaces.calling_abi_signatures.len(),
+        expected.len()
+    );
     assert_eq!(actual, expected);
     let linear = module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .find(|row| row.owns_linear_claim)
         .unwrap();
@@ -638,7 +651,8 @@ fn folded_product(path: &Path, profile: TargetProfile) -> product_publication::C
     assert!(
         source
             .semantic_module()
-            .scalars.folded_constants
+            .scalars
+            .folded_constants
             .dependencies
             .is_empty()
     );
@@ -683,11 +697,9 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
     let reopened = CanonicalTerminalArtifact::from_bytes(&original.artifact().to_bytes()).unwrap();
     let view = reopened.view();
     let proposal = original.native_realization_proposal();
-    let execution = provider_realization::native_execution::prepare_program(
-        proposal,
-        original.authorization(),
-    )
-    .unwrap();
+    let execution =
+        provider_realization::native_execution::prepare_program(proposal, original.authorization())
+            .unwrap();
     let root_reach = execution.scope().reach();
     assert!(!root_reach.scalar_application_demand().is_empty());
     // The empty transition arm reads none of the size-dependent constants in main.
@@ -699,7 +711,10 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
             root_reach.contains_machine(machine.id)
                 && machine.operations().next().is_none()
                 && machine.blocks.iter().all(|block| {
-                    matches!(block.terminator, terminal_psi::Terminator::ReturnUnit { .. })
+                    matches!(
+                        block.terminator,
+                        terminal_psi::Terminator::ReturnUnit { .. }
+                    )
                 })
         })
         .expect("the native program reaches its empty done arm");
@@ -742,7 +757,8 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
     }
     let digests: Vec<_> = view
         .module()
-        .scalars.folded_constants
+        .scalars
+        .folded_constants
         .dependencies
         .iter()
         .filter(|dependency| dependency.target == linux.target_name())
@@ -765,12 +781,10 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
     let other = folded_product(&root, linux)
         .into_retained_terminal_artifact()
         .unwrap();
-    let mismatched = provider_realization::native_execution::prepare_program(
-        proposal,
-        other.authorization(),
-    )
-    .err()
-    .expect("the original proposal cannot prepare a different folded program");
+    let mismatched =
+        provider_realization::native_execution::prepare_program(proposal, other.authorization())
+            .err()
+            .expect("the original proposal cannot prepare a different folded program");
     assert_eq!(mismatched.len(), 1);
     assert_eq!(
         mismatched[0].message,
@@ -1062,10 +1076,20 @@ machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::App
     let owner = inputs.root();
     let settled = returned.settle_dependency(inputs.clone()).unwrap();
     let product = settled.open_product(inputs).unwrap();
-    let checked = product.product_stage(&[target]).unwrap().review_policy(target).unwrap();
-    let mut builds = checked.policy.callables.callables().iter()
+    let checked = product
+        .product_stage(&[target])
+        .unwrap()
+        .review_policy(target)
+        .unwrap();
+    let mut builds = checked
+        .policy
+        .callables
+        .callables()
+        .iter()
         .filter(|callable| callable.role == PackagePolicyCallableRole::Build);
-    let build = builds.next().expect("the executed Build is part of the review");
+    let build = builds
+        .next()
+        .expect("the executed Build is part of the review");
     assert!(builds.next().is_none());
     assert_eq!(
         build.identity.owner,
@@ -1982,7 +2006,12 @@ Provider satisfies Reading {{
         else {
             panic!("expected the Marked domain's equality predicate");
         };
-        let Expression::Indexed { meaning, collection, index } = left.as_ref() else {
+        let Expression::Indexed {
+            meaning,
+            collection,
+            index,
+        } = left.as_ref()
+        else {
             panic!("expected the domain predicate to retain self[0]");
         };
         assert_eq!(*meaning, PackageReviewContractOperatorMeaning::Builtin);
@@ -2018,8 +2047,12 @@ fn selected_provider_review_preserves_declared_crash_suspend_and_stack_contracts
     assert_eq!(program.matches(observation).count(), 1);
     std::fs::write(
         temporary.path().join("main.omg"),
-        program.replace(observation, "machine seen(value: @Token) reaches none crashes none stack 128 bytes;"),
-    ).unwrap();
+        program.replace(
+            observation,
+            "machine seen(value: @Token) reaches none crashes none stack 128 bytes;",
+        ),
+    )
+    .unwrap();
     let target = TargetProfile::LinuxX64;
     let reviewed = reviewed_policy(&temporary.path().join("build.omg"), target);
     let policy = &reviewed.policy;
@@ -2069,7 +2102,11 @@ fn selected_provider_review_preserves_declared_crash_suspend_and_stack_contracts
         };
         assert_eq!(method.requirement, requirement.identity);
         assert_eq!(method.may_suspend, suspends);
-        let bound = if service == "main.omg::Observation" { 128 } else { 0 };
+        let bound = if service == "main.omg::Observation" {
+            128
+        } else {
+            0
+        };
         assert_eq!(requirement.admitted_same_stack_bytes, bound);
         assert_eq!(method.admitted_same_stack_bytes, bound);
     }
@@ -2350,4 +2387,80 @@ fn selected_provider_review_keeps_a_guarded_crash_route_over_formal_positions() 
         })
         .unwrap();
     assert_eq!(plan.methods.len(), 1);
+}
+
+#[test]
+fn selected_applied_provider_review_preserves_provider_static_arguments() {
+    use review_evidence::record::PackagePolicyBaseline;
+
+    let source =
+        fixture_repository::root().join("samples/cli/support/fact_dependencies/reading_provider");
+    let build = source.join("build.omg");
+    for (target, expected_provider, expected_element) in [
+        (
+            TargetProfile::WindowsX64,
+            "main/provider.omg::FirstReading",
+            "u64",
+        ),
+        (
+            TargetProfile::LinuxArm64,
+            "main/provider.omg::SecondReading",
+            "u32",
+        ),
+    ] {
+        let (returned, inputs) = run_project_build_with_sources(
+            &build,
+            &[target],
+            &["build.omg", "main.omg", "main/provider.omg"],
+        );
+        let reviewed = returned
+            .settle_dependency(inputs.clone())
+            .unwrap()
+            .open_product(inputs)
+            .unwrap()
+            .product_stage(&[target])
+            .unwrap()
+            .review_policy(target)
+            .unwrap();
+        let policy = &reviewed.policy;
+        policy
+            .validate_package_membership(|key| key == policy.package, Default::default())
+            .expect("applied provider static arguments must belong to the package");
+        let bytes = policy.canonical_bytes().unwrap();
+        let reopened =
+            PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+        assert_eq!(reopened.canonical_bytes().unwrap(), bytes);
+        let [plan] = reopened.selected_providers.plans.as_slice() else {
+            panic!("expected one selected Reading provider plan for {target:?}");
+        };
+        assert_eq!(plan.schema_declaration.path, "main/provider.omg::Reading");
+        let schema_app = plan
+            .schema_application
+            .as_ref()
+            .expect("Reading<17u64> must retain its applied service identity");
+        assert!(
+            schema_app.canonical().contains("integer(17)"),
+            "{schema_app:?}"
+        );
+        assert_eq!(
+            plan.provider_type_declaration()
+                .map(|decl| decl.path.as_str()),
+            Some(expected_provider)
+        );
+        let provider_app = plan
+            .provider_application()
+            .expect("generic provider must retain its exact static arguments");
+        assert!(
+            provider_app
+                .canonical()
+                .contains("main/provider.omg::Holder")
+                && provider_app.canonical().contains(expected_element)
+                && provider_app.canonical().contains("integer(17)"),
+            "provider application lost static arguments: {provider_app:?}"
+        );
+        assert_eq!(
+            plan.rows[0].realization.as_ref().map(|r| r.path.as_str()),
+            Some(format!("{expected_provider}::total").as_str())
+        );
+    }
 }

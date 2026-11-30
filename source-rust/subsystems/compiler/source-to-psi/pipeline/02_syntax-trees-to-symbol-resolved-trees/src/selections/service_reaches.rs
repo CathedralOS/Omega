@@ -441,6 +441,35 @@ fn resolve_application(
         ))
         .with_source_span(reference.name.source_span()));
     }
+    if !applied && generic {
+        let mut parameters = declaration
+            .lifetime_parameters
+            .iter()
+            .map(|parameter| {
+                let text = parameter.as_str();
+                if text.starts_with('\'') {
+                    text.to_owned()
+                } else {
+                    format!("'{text}")
+                }
+            })
+            .collect::<Vec<_>>();
+        parameters.extend(
+            program
+                .tables
+                .declarations
+                .data_type_parameters
+                .span_or_empty(declaration.type_parameters)
+                .iter()
+                .map(|parameter| parameter.name.as_str().to_owned()),
+        );
+        let form = format!("{}<{}>", reference.name, parameters.join(", "));
+        return Err(Diagnostic::error(format!(
+            "boundary service `{}` requires an explicit application such as `{form}`",
+            reference.name
+        ))
+        .with_source_span(reference.name.source_span()));
+    }
     if !applied {
         return Ok(service);
     }
@@ -699,6 +728,59 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(authored.len(), 1);
             assert_eq!(authored[0].targets[0].service, expected);
+        }
+    }
+
+    #[test]
+    fn bare_parameterized_boundary_service_is_rejected_at_every_effect_use() {
+        let cases = [
+            (
+                "checked body reaches",
+                "boundary trait Sensor<const Id: u64> {} machine read() reaches Sensor {}",
+                "Sensor<Id>",
+            ),
+            (
+                "checked body invokes",
+                "boundary trait Sensor<const Id: u64> {} machine read() invokes Sensor {}",
+                "Sensor<Id>",
+            ),
+            (
+                "boundary requirement reaches",
+                "boundary trait Sensor<const Id: u64> {} boundary trait Wrapper { machine read() reaches Sensor crashes none; }",
+                "Sensor<Id>",
+            ),
+            (
+                "trait requirement reaches",
+                "boundary trait Sensor<const Id: u64> {} trait Wrapper { machine read() reaches Sensor; }",
+                "Sensor<Id>",
+            ),
+            (
+                "runtime callable reaches",
+                "boundary trait Sensor<const Id: u64> {} data Op = machine() reaches Sensor crashes none;",
+                "Sensor<Id>",
+            ),
+            (
+                "boundary parent",
+                "boundary trait Sensor<const Id: u64> {} boundary trait Child: Sensor {}",
+                "Sensor<Id>",
+            ),
+            (
+                "lifetime and const parameters",
+                "boundary trait Sensor<'a, const Id: u64> {} machine read() reaches Sensor {}",
+                "Sensor<'a, Id>",
+            ),
+        ];
+        for (label, text, expected_form) in cases {
+            let errors = resolve(crate::resolution::tests::source_request(text))
+                .expect_err(&format!("{label} must reject bare Sensor"));
+            assert!(
+                errors.iter().any(|error| {
+                    error.message.contains("requires an explicit application")
+                        && error.message.contains(expected_form)
+                        && error.source_span.is_some()
+                }),
+                "{label}: {errors:?}"
+            );
         }
     }
 }

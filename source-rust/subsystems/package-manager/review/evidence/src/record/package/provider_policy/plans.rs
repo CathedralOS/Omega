@@ -29,6 +29,12 @@ impl PackagePolicySelectedProviders {
             })
     }
 
+    pub(crate) fn has_applied_providers(&self) -> bool {
+        self.plans
+            .iter()
+            .any(|plan| plan.provider_application.is_some())
+    }
+
     field_projection_accessors!(copied package: PackageKeyIdentity, target: TargetProfile);
     field_projection_accessors!(sliced plans: &[PackagePolicyProviderPlan]);
     field_projection_accessors!(sliced families: &[PackagePolicyProviderFamily]);
@@ -42,6 +48,7 @@ pub struct PackagePolicyProviderPlan {
     pub schema_application: Option<crate::record::PackageReviewTypeIdentity>,
     pub provider_type: String,
     pub provider_type_declaration: Option<PackageReviewNominalIdentity>,
+    pub provider_application: Option<crate::record::PackageReviewTypeIdentity>,
     pub target: String,
     pub methods: Vec<PackagePolicyServiceMethod>,
     pub rows: Vec<PackagePolicyProviderRow>,
@@ -61,6 +68,10 @@ impl PackagePolicyProviderPlan {
 
     pub fn provider_type_declaration(&self) -> Option<&PackageReviewNominalIdentity> {
         self.provider_type_declaration.as_ref()
+    }
+
+    pub fn provider_application(&self) -> Option<&crate::record::PackageReviewTypeIdentity> {
+        self.provider_application.as_ref()
     }
 
     pub fn target(&self) -> &str {
