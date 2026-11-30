@@ -913,6 +913,12 @@ impl<'t> Program<'t> {
         if let Some(assembly) = self.assembly_call_expression(id, slots, call, source)? {
             return Ok(assembly);
         }
+        if !self.checking_generic_entry(id)
+            && let Some(descriptor) =
+                self.descriptor_control_call_expression(id, slots, call, source)?
+        {
+            return Ok(descriptor);
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         if let Some(read) = self.read_call_mode(
             id,
@@ -2397,7 +2403,15 @@ impl<'t> Program<'t> {
             .typed
             .sealed_callable(target)
             .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+            || matches!(
+                self.typed.core_vocabulary(target),
+                Some(
+                    language_core::core_vocabulary::CoreVocabulary::TaskRegister(_)
+                        | language_core::core_vocabulary::CoreVocabulary::SegmentSelector(_)
+                )
+            )
         {
+            self.visible_to(id, target)?;
             // The generic caller proves the primitive's declared contract at
             // its own type arguments. The closed call names the checked boundary.
             let (_, header) = self
@@ -5147,6 +5161,14 @@ impl Touches<'_> {
             ExpressionKind::RegisterAccess { inputs, .. } => {
                 for input in inputs {
                     if self.expression(input, false, captures)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            ExpressionKind::DescriptorControl(operation) => {
+                for (input, mutates) in operation.inputs() {
+                    if self.expression(input, mutates, captures)? {
                         return Ok(true);
                     }
                 }

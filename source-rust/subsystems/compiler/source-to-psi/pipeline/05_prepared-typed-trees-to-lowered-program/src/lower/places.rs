@@ -1155,6 +1155,11 @@ fn expression_homes<'b>(
                 expression_homes(input, slots, homes);
             }
         }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                expression_homes(input, slots, homes);
+            }
+        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::Float(_)
@@ -2867,8 +2872,8 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
             }
-            ExpressionKind::RegisterAccess { .. } => {
-                Err(self.internal("a scalar register access is used as storage"))
+            ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
+                Err(self.internal("a scalar hardware control operation is used as storage"))
             }
             ExpressionKind::Block { statements, value } => {
                 for statement in statements {

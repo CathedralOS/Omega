@@ -39,6 +39,7 @@ pub(super) fn walk<'a, E>(
             },
             ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
             | ExpressionKind::Slot(_)
             | ExpressionKind::OwnedTemporary { .. }
             | ExpressionKind::Borrow { .. }

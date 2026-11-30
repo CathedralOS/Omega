@@ -362,6 +362,452 @@ impl Program<'_> {
         }))
     }
 
+    fn read_descriptor_array_argument(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        raw: ExpressionHandle,
+        element_bits: u16,
+        expected_len: u64,
+        require_mutable: bool,
+        role: &'static str,
+        source: SourceOrigin,
+    ) -> Checked<(Expression, language_core::ReferenceAccess)> {
+        let unsupported = |what| refuse_at(id, Unserved::Call(what));
+        let (operand, access, via_reference) = match self.node(id, raw)? {
+            ExpressionNode::Borrow(borrow) => {
+                let operand = self.expression(id, slots, borrow.target, None)?;
+                (operand, borrow.access, false)
+            }
+            _ => {
+                let operand = self.expression(id, slots, raw, None)?;
+                let borrowed = match &operand.kind {
+                    ExpressionKind::Slot(slot) => slots[*slot].borrowed,
+                    _ => None,
+                };
+                if let Some(access) = borrowed {
+                    (operand, access, false)
+                } else if let Some(ty @ ValueType::Record(..)) = operand.result
+                    && let Some((referent, access)) = self.reference_referent(id, ty)?
+                {
+                    let access = match access {
+                        terminal_psi::StructuralAccess::SharedBorrow => {
+                            language_core::ReferenceAccess::Shared
+                        }
+                        terminal_psi::StructuralAccess::MutableBorrow => {
+                            language_core::ReferenceAccess::Mutable
+                        }
+                        terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                            language_core::ReferenceAccess::WriteOnly
+                        }
+                        _ => {
+                            return Err(reject(
+                                id,
+                                operand.source,
+                                format!("descriptor {role} must be a borrowed fixed array"),
+                            ));
+                        }
+                    };
+                    (
+                        Expression {
+                            call_context: None,
+                            source: operand.source,
+                            result: Some(referent),
+                            kind: ExpressionKind::Referent(Box::new(operand)),
+                        },
+                        access,
+                        true,
+                    )
+                } else {
+                    return Err(reject(
+                        id,
+                        operand.source,
+                        format!("descriptor {role} must be a borrowed fixed array"),
+                    ));
+                }
+            }
+        };
+        let access_ok = if require_mutable {
+            access == language_core::ReferenceAccess::Mutable
+        } else {
+            matches!(
+                access,
+                language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
+            )
+        };
+        if !access_ok {
+            return Err(reject(
+                id,
+                source,
+                format!("descriptor {role} borrow does not match its required access"),
+            ));
+        }
+        let Some(ValueType::Record(record, qualification, _)) = operand.result else {
+            return Err(reject(
+                id,
+                operand.source,
+                format!(
+                    "descriptor {role} must be an unqualified `[u{element_bits}; {expected_len}]` array"
+                ),
+            ));
+        };
+        if !qualification.domains.is_empty() || qualification.policy.is_some() {
+            return Err(unsupported(
+                "descriptor operand cannot carry a domain qualification",
+            ));
+        }
+        let valid_array = match self.data_type(id, record)?.shape {
+            crate::StorageShape::FixedArray {
+                element,
+                qualification,
+                length: terminal_psi::ArrayExtent::Literal(len),
+            } if len == expected_len
+                && qualification.domains.is_empty()
+                && qualification.policy.is_none() =>
+            {
+                matches!(
+                    self.data_type(id, element)?.shape,
+                    crate::StorageShape::PrimitiveScalar {
+                        scalar_type: ScalarType::Integer(integer),
+                        qualification: element_qualification,
+                    } if element_qualification.domains.is_empty()
+                        && element_qualification.policy.is_none()
+                        && !integer.is_address()
+                        && integer.sign() == IntegerSign::Unsigned
+                        && integer.bits() == Some(element_bits)
+                )
+            }
+            _ => false,
+        };
+        if !valid_array {
+            return Err(reject(
+                id,
+                operand.source,
+                format!(
+                    "descriptor {role} must be an unqualified `[u{element_bits}; {expected_len}]` array"
+                ),
+            ));
+        }
+        let Some(root) = super::storage_path::root_slot(id, &operand, &self.captures)? else {
+            return Err(unsupported(
+                "descriptor operand has no addressable storage root",
+            ));
+        };
+        if slots[root].erased {
+            return Err(unsupported("descriptor operand borrows erased storage"));
+        }
+        if require_mutable
+            && !via_reference
+            && slots[root].borrowed != Some(language_core::ReferenceAccess::Mutable)
+            && !(slots[root].borrowed.is_none() && slots[root].assignable)
+        {
+            return Err(reject(
+                id,
+                operand.source,
+                format!("descriptor {role} requires mutable backing"),
+            ));
+        }
+        Ok((operand, access))
+    }
+
+    fn descriptor_entries_operand(
+        &self,
+        id: MachineId,
+        call: &TableCallExpression,
+        min_entries: u16,
+        source: SourceOrigin,
+    ) -> Checked<u16> {
+        let unavailable = |what| refuse_at(id, Unserved::Call(what));
+        self.typed
+            .bodyless_callable_signature(call.authored_machine_application, call.target_symbol)
+            .map_err(unavailable)?
+            .ok_or_else(|| {
+                unavailable("descriptor control call has no prepared closed declaration contract")
+            })?;
+        let [binding] = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(call.authored_machine_application)
+        else {
+            return Err(unavailable(
+                "descriptor control call requires one closed entry-count constant",
+            ));
+        };
+        let crate::source_state::static_applications::StaticMachineBindingValue::Const(reference) =
+            binding.value
+        else {
+            return Err(unavailable(
+                "descriptor control entry-count operand must be a closed constant",
+            ));
+        };
+        let literal = self
+            .typed
+            .static_const_literal_from_type_reference(reference)
+            .ok_or_else(|| {
+                unavailable("descriptor control entry-count operand has no integer value")
+            })?;
+        let value = literal
+            .value_bignum()
+            .and_then(|value| value.to_u64())
+            .and_then(|value| u16::try_from(value).ok());
+        match value {
+            Some(entries) if (min_entries..=8192).contains(&entries) => Ok(entries),
+            _ => Err(reject(
+                id,
+                source,
+                format!("descriptor-table entry count must be within {min_entries}..=8192"),
+            )),
+        }
+    }
+
+    pub(super) fn descriptor_control_call_expression(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        call: &TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use crate::body::DescriptorControlOperation;
+        use language_core::core_vocabulary::{SegmentSelectorOperation, TaskRegisterOperation};
+        use language_core::descriptor_tables::{SegmentRegister, SegmentReload};
+
+        if !call.target_symbol.is_valid() {
+            return Ok(None);
+        }
+        let machine_symbol = self
+            .typed
+            .machine_by_symbol(call.target_symbol)
+            .or_else(|| self.typed.machine_holding_state(call.target_symbol))
+            .map(|machine| machine.symbol)
+            .unwrap_or(call.target_symbol);
+        let vocabulary = self.typed.core_vocabulary(machine_symbol);
+        if !matches!(
+            vocabulary,
+            Some(CoreVocabulary::TaskRegister(_) | CoreVocabulary::SegmentSelector(_))
+        ) {
+            return Ok(None);
+        }
+        let unavailable = |what| refuse_at(id, Unserved::Call(what));
+        self.visible_to(id, machine_symbol)?;
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        let namespace = self
+            .typed
+            .expression_table
+            .name_path_node(call.receiver)
+            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+        if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
+            || call.build_selection.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(unavailable(
+                "descriptor control call has another call operation or value receiver",
+            ));
+        }
+        let (Some(source_service), Some(service)) =
+            self.resolve_assembly_service(id, AsmAuthorityRequirement::MachineOwner, source)?
+        else {
+            return Err(unavailable(
+                "descriptor control operation requires MachineControl authority",
+            ));
+        };
+        let raw_inputs = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+            .to_vec();
+        let u16_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).expect("u16 is valid"));
+        let u8_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
+        let read_selector_arg = |this: &mut Self,
+                                 handle: ExpressionHandle|
+         -> Checked<Expression> {
+            let expr = this.expression(id, slots, handle, Some(ValueType::plain(u16_scalar)))?;
+            if expr.result.and_then(ValueType::scalar) != Some(u16_scalar) {
+                return Err(reject(
+                    id,
+                    expr.source,
+                    "descriptor selector operand must be `u16`",
+                ));
+            }
+            Ok(expr)
+        };
+
+        let (operation, result_scalar) = match vocabulary {
+            Some(CoreVocabulary::TaskRegister(TaskRegisterOperation::Read)) => {
+                if !raw_inputs.is_empty() {
+                    return Err(unavailable("read_task_register takes no arguments"));
+                }
+                (
+                    DescriptorControlOperation::ReadTaskRegister {
+                        source_service,
+                        service,
+                    },
+                    u16_scalar,
+                )
+            }
+            Some(CoreVocabulary::SegmentSelector(
+                selector_op @ (SegmentSelectorOperation::ReadCode
+                | SegmentSelectorOperation::ReadData
+                | SegmentSelectorOperation::ReadExtra
+                | SegmentSelectorOperation::ReadStack
+                | SegmentSelectorOperation::ReadFs
+                | SegmentSelectorOperation::ReadGs),
+            )) => {
+                if !raw_inputs.is_empty() {
+                    return Err(unavailable("segment selector read takes no arguments"));
+                }
+                let register = match selector_op {
+                    SegmentSelectorOperation::ReadCode => SegmentRegister::Code,
+                    SegmentSelectorOperation::ReadData => SegmentRegister::Data,
+                    SegmentSelectorOperation::ReadExtra => SegmentRegister::Extra,
+                    SegmentSelectorOperation::ReadStack => SegmentRegister::Stack,
+                    SegmentSelectorOperation::ReadFs => SegmentRegister::Fs,
+                    SegmentSelectorOperation::ReadGs => SegmentRegister::Gs,
+                    _ => unreachable!(),
+                };
+                (
+                    DescriptorControlOperation::ReadSegmentSelector {
+                        register,
+                        source_service,
+                        service,
+                    },
+                    u16_scalar,
+                )
+            }
+            Some(CoreVocabulary::SegmentSelector(
+                reload_op @ (SegmentSelectorOperation::ReloadCode
+                | SegmentSelectorOperation::ReloadData),
+            )) => {
+                let [gdt_handle, selector_handle, scratch_handle] = raw_inputs.as_slice() else {
+                    return Err(unavailable(
+                        "segment reload requires GDT, selector and scratch arguments",
+                    ));
+                };
+                let entries = self.descriptor_entries_operand(id, call, 1, source)?;
+                let (gdt, _) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    *gdt_handle,
+                    64,
+                    u64::from(entries),
+                    true,
+                    "GDT",
+                    source,
+                )?;
+                let selector = read_selector_arg(self, *selector_handle)?;
+                let (scratch, _) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    *scratch_handle,
+                    8,
+                    10,
+                    true,
+                    "scratch",
+                    source,
+                )?;
+                let kind = match reload_op {
+                    SegmentSelectorOperation::ReloadCode => SegmentReload::Code,
+                    SegmentSelectorOperation::ReloadData => SegmentReload::Data,
+                    _ => unreachable!(),
+                };
+                (
+                    DescriptorControlOperation::ReloadSegmentDescriptors {
+                        kind,
+                        entries,
+                        gdt: Box::new(gdt),
+                        selector: Box::new(selector),
+                        scratch: Box::new(scratch),
+                        source_service,
+                        service,
+                    },
+                    u8_scalar,
+                )
+            }
+            Some(CoreVocabulary::TaskRegister(TaskRegisterOperation::Activate)) => {
+                let [
+                    gdt_handle,
+                    task_state_handle,
+                    selector_handle,
+                    scratch_handle,
+                ] = raw_inputs.as_slice()
+                else {
+                    return Err(unavailable(
+                        "activate_task_register requires GDT, task state, selector and scratch arguments",
+                    ));
+                };
+                let entries = self.descriptor_entries_operand(id, call, 2, source)?;
+                let (gdt, _) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    *gdt_handle,
+                    64,
+                    u64::from(entries),
+                    true,
+                    "GDT",
+                    source,
+                )?;
+                let (task_state, task_state_access) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    *task_state_handle,
+                    8,
+                    104,
+                    false,
+                    "task state",
+                    source,
+                )?;
+                let selector = read_selector_arg(self, *selector_handle)?;
+                let (scratch, _) = self.read_descriptor_array_argument(
+                    id,
+                    slots,
+                    *scratch_handle,
+                    8,
+                    10,
+                    true,
+                    "scratch",
+                    source,
+                )?;
+                (
+                    DescriptorControlOperation::ActivateTaskRegister {
+                        entries,
+                        gdt: Box::new(gdt),
+                        task_state: Box::new(task_state),
+                        task_state_access,
+                        selector: Box::new(selector),
+                        scratch: Box::new(scratch),
+                        source_service,
+                        service,
+                    },
+                    u8_scalar,
+                )
+            }
+            _ => unreachable!(),
+        };
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::DescriptorControl(operation),
+            result: Some(ValueType::plain(result_scalar)),
+            source,
+        }))
+    }
+
     pub(super) fn assembly_machine(
         &mut self,
         id: MachineId,

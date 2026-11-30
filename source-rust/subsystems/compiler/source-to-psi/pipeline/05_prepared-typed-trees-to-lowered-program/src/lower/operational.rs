@@ -175,6 +175,11 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, input)?;
             }
         }
+        ExpressionKind::DescriptorControl(operation) => {
+            for (input, _) in operation.inputs() {
+                expression(machine, input)?;
+            }
+        }
         ExpressionKind::Integer(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)

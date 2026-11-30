@@ -623,6 +623,14 @@ impl<'b> Walk<'b> {
                 }
                 Ok(true)
             }
+            ExpressionKind::DescriptorControl(operation) => {
+                for (input, _) in operation.inputs() {
+                    if !self.expression(machine, input)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
             | ExpressionKind::Float(_)
