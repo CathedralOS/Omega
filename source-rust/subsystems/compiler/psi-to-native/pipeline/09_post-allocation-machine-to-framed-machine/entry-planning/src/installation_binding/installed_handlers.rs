@@ -16,7 +16,7 @@ pub enum Error {
     Memory(installation_admission::ram::Error),
     Selected(installation_admission::selected::Error),
     Cpu(installation_admission::cpu::Error),
-    Demand(frame_planning::stack_demand::StackDemandError),
+    Demand(machine_code::physical_stack::StackDemandError),
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -95,7 +95,7 @@ pub fn measure_installed_handler(
     let entry_plan = bridge.installed_interrupt().ok_or(Error::Mismatch(
         "installed stack demand has no admitted arrival bridge",
     ))?;
-    let body = frame_planning::stack_demand::derive_physical_stack_demand(
+    let body = machine_code::physical_stack::derive_physical_stack_demand(
         &facts.physical.stack,
         program.entry,
         Vec::new(),

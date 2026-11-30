@@ -1,0 +1,82 @@
+use super::SelectedInstructionRoster;
+use selected_instructions::{
+    SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedCallTarget, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedTerminator,
+};
+use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+
+fn instruction(id: u32, callee: u32) -> SelectedInstruction {
+    SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::InvokeNoNormal {
+            target: SelectedCallTarget::Machine(MachineId::new(u64::from(callee)).unwrap()),
+        },
+        constraint: register_model::RegisterConstraintKey::instruction(0),
+        operands: Vec::new(),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+        provenance: Default::default(),
+    }
+}
+
+fn block(id: u32, body: Vec<SelectedInstruction>, terminator: u32) -> SelectedBlock {
+    SelectedBlock {
+        id: SelectedBlockId(id),
+        origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+        instructions: body,
+        terminator: SelectedTerminator::InvokeNoNormal {
+            instruction: instruction(terminator, 90 + id),
+            psi_edge: EdgeId::new(u64::from(id) + 1).unwrap(),
+        },
+    }
+}
+
+fn callee(instruction: &SelectedInstruction) -> Option<MachineId> {
+    instruction.kind.machine_callee()
+}
+
+#[test]
+fn lookups_match_a_front_to_back_scan_of_bodies_and_terminators() {
+    // Id 4 is a body instruction in block 1 and the terminator of block 0,
+    // so block order puts the terminator first.
+    let blocks = [
+        block(0, vec![instruction(7, 1)], 4),
+        block(1, vec![instruction(4, 2), instruction(2, 3)], 9),
+    ];
+    let roster = SelectedInstructionRoster::new(&blocks);
+
+    let first = roster.instruction_or_terminator(SelectedInstructionId(4));
+    assert_eq!(first.and_then(callee), MachineId::new(90));
+    let body = roster.body_instruction(SelectedInstructionId(4));
+    assert_eq!(body.and_then(callee), MachineId::new(2));
+    assert!(roster.unique(SelectedInstructionId(4)).is_none());
+    let (owner, row) = roster
+        .unique_body_instruction(SelectedInstructionId(4))
+        .unwrap();
+    assert_eq!(
+        (owner.id, callee(row)),
+        (SelectedBlockId(1), MachineId::new(2))
+    );
+
+    let (owner, row) = roster.unique(SelectedInstructionId(9)).unwrap();
+    assert_eq!(
+        (owner.id, callee(row)),
+        (SelectedBlockId(1), MachineId::new(91))
+    );
+    assert!(roster.body_instruction(SelectedInstructionId(9)).is_none());
+    assert!(
+        roster
+            .unique_body_instruction(SelectedInstructionId(9))
+            .is_none()
+    );
+
+    assert!(roster.contains(SelectedInstructionId(2)));
+    assert!(!roster.contains(SelectedInstructionId(3)));
+    assert!(
+        roster
+            .instruction_or_terminator(SelectedInstructionId(8))
+            .is_none()
+    );
+    assert!(!SelectedInstructionRoster::default().contains(SelectedInstructionId(7)));
+}
