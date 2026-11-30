@@ -1,0 +1,1161 @@
+use super::*;
+
+impl BlockBindings {
+    pub(crate) fn retain_storage(
+        &self,
+        retained: &mut crate::storage::structural_storage::RetainedStorage,
+    ) {
+        for value in self.structural.values() {
+            retained.value(value);
+        }
+        for backing in self.aggregate_backings.values() {
+            retained.aggregate_backing(backing);
+        }
+        for view in self.element_views.values() {
+            view.retain_storage(retained);
+        }
+        for loan in self.primitive_loans.values() {
+            retained.primitive_endpoint(&loan.storage.endpoint);
+        }
+        for binding in self.byte_sequences.values() {
+            retained.byte_binding(binding);
+        }
+        self.aggregate_payload.retain_storage(retained);
+    }
+
+    pub(crate) fn reserve_identities(&self, execution: &mut TerminalExecution) {
+        execution
+            .local_structural_identities
+            .commit_cursor(self.identity_cursor);
+    }
+
+    pub(crate) fn commit(
+        mut self,
+        execution: &mut TerminalExecution,
+        target: BlockId,
+    ) -> Result<(), TerminalInterpretError> {
+        for source in &self.owned_sources {
+            execution
+                .live_claims
+                .retain(|_, claim| claim.place != Some(*source));
+            if let Some(retired) = execution.structural_values.remove(source) {
+                let origin = execution
+                    .reference_referents
+                    .get(&crate::boundary::values::StructuralRuntimePlace::from(
+                        &retired,
+                    ))
+                    .cloned();
+                execution
+                    .retired_structural_homes
+                    .push((*source, retired, origin));
+            }
+            execution.aggregate_argument_backings.remove(source);
+            execution.byte_sequence_values.remove(source);
+            execution.scalar_array_values.remove(source);
+            execution.element_view_values.remove(source);
+            execution.primitive_loan_values.remove(source);
+            execution
+                .live_affine_frontier
+                .retain(|entry| entry.place != *source);
+        }
+        execution.retire_reentered_results(target)?;
+        for destination in self.structural.keys() {
+            if let Some(previous) = execution.structural_values.remove(destination) {
+                let origin = execution
+                    .reference_referents
+                    .get(&crate::boundary::values::StructuralRuntimePlace::from(
+                        &previous,
+                    ))
+                    .cloned();
+                execution
+                    .retired_structural_homes
+                    .push((*destination, previous.clone(), origin));
+                execution.queue_retired_descriptor_home((&previous).into());
+            }
+            execution.aggregate_argument_backings.remove(destination);
+            execution.scalar_array_values.remove(destination);
+            execution.primitive_loan_values.remove(destination);
+            execution.element_view_values.remove(destination);
+            execution.byte_sequence_values.remove(destination);
+        }
+        execution.collect_retired_successor_storage(&self);
+        if self
+            .structural
+            .keys()
+            .any(|place| execution.scalar_array_values.retains_retired(place))
+        {
+            return Err(malformed());
+        }
+        self.aggregate_payload.publish(execution)?;
+        execution.live_claims.extend(self.claims);
+        execution.values.append(&mut self.scalars)?;
+        execution.structural_values.append(&mut self.structural)?;
+        execution
+            .aggregate_argument_backings
+            .append(&mut self.aggregate_backings)?;
+        execution
+            .byte_sequence_values
+            .append(&mut self.byte_sequences)?;
+        execution
+            .primitive_loan_values
+            .append(&mut self.primitive_loans)?;
+        execution
+            .element_view_values
+            .append(&mut self.element_views)?;
+        execution
+            .live_affine_frontier
+            .extend(self.affine_destinations);
+        Ok(())
+    }
+
+    pub(in crate::instructions::terminators) fn prepare_cleanup_actions(
+        &self,
+        execution: &TerminalExecution,
+        structural_arguments: &[StructuralArgument],
+        actions: &[terminal_psi::TerminalAffineCleanupAction],
+        exit: CleanupExit<'_>,
+    ) -> Result<
+        (
+            Vec<terminal_psi::TerminalAffineCleanupAction>,
+            ProjectedTransfers,
+        ),
+        TerminalInterpretError,
+    > {
+        use terminal_psi::TerminalAffineCleanupAction;
+        let mut selected = actions.to_vec();
+        for (action, selected) in actions.iter().zip(&mut selected) {
+            let path = match selected {
+                TerminalAffineCleanupAction::DiscardResidual(discard) => &mut discard.path,
+                TerminalAffineCleanupAction::InvokeOwned(cleanup) => &mut cleanup.subject.path,
+                _ => continue,
+            };
+            if path.iter().any(|segment| segment.runtime_index().is_some()) {
+                execution.select_runtime_projection(
+                    action.place(),
+                    execution.live_structural_type(action.place())?,
+                    action.path(),
+                    path,
+                )?;
+            }
+        }
+        let account = execution.account.as_ref();
+        let mut values = CleanupHomes::new(execution)?;
+        let mut projected_frontier = CleanupFrontier {
+            base: &execution.live_affine_frontier,
+            changes: RuntimeRows::new(account),
+        };
+        let mut transferred_claims = RuntimeRows::<ClaimId, ()>::new(account);
+        for argument in structural_arguments.iter().filter(|argument| {
+            argument.access == StructuralAccess::Owned
+                && !argument.path.is_empty()
+                && self.projected_sources.contains(&argument.place)
+        }) {
+            let held = projected_ownership_claims(
+                execution
+                    .live_claims
+                    .iter()
+                    .filter(|(id, _)| !transferred_claims.contains_key(id)),
+                argument,
+            )?;
+            let affine = crate::engine::custody::consume_projected_affine_complement(
+                &execution.structural_types(),
+                &values,
+                &execution
+                    .array_initialization
+                    .cases(&execution.structural_cases),
+                &mut projected_frontier,
+                argument,
+            )?;
+            if !affine && held.is_empty() {
+                return Err(TerminalInterpretError::AffineFrontierMismatch);
+            }
+            for (id, _) in held {
+                transferred_claims.insert(id, ())?;
+            }
+        }
+        let mut frontier = CleanupFrontier {
+            base: &projected_frontier,
+            changes: RuntimeRows::new(account),
+        };
+        let mut removed_claims = RuntimeRows::<ClaimId, ()>::new(account);
+        let claims = || {
+            execution
+                .live_claims
+                .iter()
+                .filter(|(id, _)| !transferred_claims.contains_key(id))
+        };
+        for action in &selected {
+            let place = action.place();
+            let path = action.path();
+            if self.owned_sources.contains(&place)
+                || (path.is_empty()
+                    && self.projected_sources.contains(&place)
+                    && !matches!(action, TerminalAffineCleanupAction::RetireHome(_)))
+            {
+                return Err(TerminalInterpretError::AffineFrontierMismatch);
+            }
+            let remaining_claims = || claims().filter(|(id, _)| !removed_claims.contains_key(id));
+            match action {
+                TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
+                    terminal_semantics::nominal_cleanup::owned_target(
+                        execution.structural_types().values(),
+                        execution.program.machines().values(),
+                        cleanup,
+                    )
+                    .map_err(|_| malformed())?;
+                    // The full call transaction runs after edge capture.
+                    // Preflight removes only the caller's transferred
+                    // custody; it never simulates the target's body.
+                    let types = execution.structural_types();
+                    let cases = &execution
+                        .array_initialization
+                        .cases(&execution.structural_cases);
+                    let held = crate::engine::custody::projected_ownership_claims(
+                        remaining_claims(),
+                        &cleanup.subject,
+                    )?;
+                    let mut expected = held.iter().map(|(id, claim)| (*id, claim.path.as_slice()));
+                    for transfer in &cleanup.claim_transfers {
+                        if transfer.argument_index != 0 {
+                            return Err(TerminalInterpretError::ClaimTransferMismatch);
+                        }
+                        let mut path = cleanup.subject.path.clone();
+                        path.extend_from_slice(&transfer.path);
+                        if crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                            &types, &values, cases, place, &path,
+                        )? {
+                            if expected.next() != Some((transfer.claim, transfer.path.as_slice())) {
+                                return Err(TerminalInterpretError::ClaimTransferMismatch);
+                            }
+                        } else if execution.live_claims.contains_key(&transfer.claim)
+                            && !transferred_claims.contains_key(&transfer.claim)
+                            && !removed_claims.contains_key(&transfer.claim)
+                        {
+                            return Err(TerminalInterpretError::ClaimTransferMismatch);
+                        }
+                    }
+                    if expected.next().is_some() {
+                        return Err(TerminalInterpretError::ClaimTransferMismatch);
+                    }
+                    if held.is_empty() {
+                        crate::engine::custody::consume_affine_projection(
+                            &types,
+                            &values,
+                            cases,
+                            &mut frontier,
+                            &cleanup.subject,
+                        )?;
+                    } else {
+                        let owned = crate::engine::custody::validate_complete_affine_frontier(
+                            &types,
+                            &values,
+                            cases,
+                            &frontier,
+                            remaining_claims().map(|(_, claim)| claim),
+                            &cleanup.subject,
+                            cleanup.structural_type,
+                        )?;
+                        for entry in owned {
+                            frontier.discard(&entry)?;
+                        }
+                        for (id, _) in held {
+                            removed_claims.insert(id, ())?;
+                        }
+                    }
+                    if cleanup.subject.path.is_empty() {
+                        values.remove(cleanup.subject.place)?;
+                    }
+                }
+                TerminalAffineCleanupAction::DiscardRoot(_) => {
+                    let structural_type = values.require_home(place)?.structural_type;
+                    if remaining_claims().any(|(_, claim)| claim.place == Some(place))
+                        || frontier
+                            .entries()
+                            .filter(|entry| entry.place == place)
+                            .ne(std::iter::once(&whole_path_discard(place, structural_type)))
+                    {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                    frontier.discard(&whole_path_discard(place, structural_type))?;
+                    values.remove(place)?;
+                }
+
+                TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                    crate::engine::custody::consume_affine_discard(
+                        &execution.structural_types(),
+                        &values,
+                        &execution
+                            .array_initialization
+                            .cases(&execution.structural_cases),
+                        &mut frontier,
+                        remaining_claims().map(|(_, claim)| claim),
+                        discard,
+                    )?;
+                }
+                TerminalAffineCleanupAction::RetireHome(_) => {
+                    if remaining_claims().any(|(_, claim)| claim.place == Some(place)) {
+                        return Err(TerminalInterpretError::AffineFrontierMismatch);
+                    }
+                    values.retire(place)?;
+                    frontier.discard_matching(|entry| entry.place == place)?;
+                }
+            }
+        }
+        if self.structural.keys().any(|place| {
+            execution.live_affine_discard_at(*place).is_some()
+                && !self.owned_sources.contains(place)
+                && !self.projected_sources.contains(place)
+                && !selected.iter().any(|action| action.place() == *place)
+        }) {
+            return Err(TerminalInterpretError::AffineFrontierMismatch);
+        }
+        let kept = |id: &ClaimId, claim: &LiveClaim| {
+            !transferred_claims.contains_key(id)
+                && !removed_claims.contains_key(id)
+                && !claim
+                    .place
+                    .is_some_and(|place| self.owned_sources.contains(&place))
+        };
+        if self.claims.keys().any(|id| {
+            execution
+                .live_claims
+                .get(id)
+                .is_some_and(|claim| kept(id, claim))
+        }) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        if let CleanupExit::ReturnStructural(source, expected) = exit {
+            let remaining = || {
+                execution
+                    .live_claims
+                    .iter()
+                    .filter(|(id, claim)| kept(id, claim))
+            };
+            if !remaining()
+                .map(|(id, claim)| (claim.place, *id, &claim.path))
+                .eq(expected
+                    .iter()
+                    .map(|binding| (Some(source), binding.claim, &binding.path)))
+            {
+                let mut actual = Vec::new();
+                let mut unreturned = Vec::new();
+                for (id, claim) in remaining() {
+                    if claim.place == Some(source) {
+                        actual.push(terminal_psi::StructuralResultClaimBinding {
+                            claim: *id,
+                            path: claim.path.clone(),
+                        });
+                    } else {
+                        unreturned.push(*id);
+                    }
+                }
+                return Err(TerminalInterpretError::StructuralReturnClaimsMismatch {
+                    source,
+                    expected: expected.to_vec(),
+                    actual,
+                    unreturned,
+                });
+            }
+        }
+        if !matches!(exit, CleanupExit::Successor) {
+            let returned_place = match exit {
+                CleanupExit::ReturnStructural(place, _) => Some(place),
+                _ => None,
+            };
+            let mut affine = frontier
+                .entries()
+                .filter(|entry| Some(entry.place) != returned_place)
+                .peekable();
+            let mut claims = execution
+                .live_claims
+                .iter()
+                .filter(|(id, claim)| {
+                    kept(id, claim) && !(returned_place.is_some() && claim.place == returned_place)
+                })
+                .peekable();
+            if affine.peek().is_some() || claims.peek().is_some() {
+                return Err(TerminalInterpretError::UnsettledReturnFrontier {
+                    affine: affine.cloned().collect(),
+                    claims: claims.map(|(id, _)| *id).collect(),
+                });
+            }
+        }
+        Ok((
+            selected,
+            ProjectedTransfers {
+                frontier: projected_frontier.changes,
+                claims: transferred_claims,
+            },
+        ))
+    }
+}
+
+impl TerminalExecution<'_> {
+    /// A cast changes memberships on its one declared edge argument.
+    /// Both value capture and descriptor backing checks must compare the
+    /// value after that same change, while ordinary transfers retain the
+    /// source's memberships.
+    pub(crate) fn present_arrival_memberships(
+        &self,
+        edge: EdgeId,
+        parameter: &StructuralParameterDeclaration,
+        argument: &StructuralArgument,
+        mut value: TerminalStructuralValue,
+    ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
+        let changes = &self.program.catalogs.types.structural_qualification_changes;
+        let key = (self.current_machine, edge, parameter.position);
+        // The canonical catalog is sorted and unique by this exact key.
+        // Reuse it directly for each captured descriptor, without a new
+        // index or a repeated walk over every cast in the program.
+        let at = changes
+            .partition_point(|change| (change.machine, change.edge, change.argument_ordinal) < key);
+        if let Some(change) = changes
+            .get(at)
+            .filter(|change| (change.machine, change.edge, change.argument_ordinal) == key)
+        {
+            if changes
+                .get(at + 1)
+                .is_some_and(|next| (next.machine, next.edge, next.argument_ordinal) == key)
+                || change.source != argument.place
+                || change.destination != parameter.place
+                || !argument.path.is_empty()
+            {
+                return Err(malformed());
+            }
+            value.qualifications = parameter.qualifications.clone();
+            value.projected_qualifications = parameter.projected_qualifications.clone();
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn prepare_block_bindings(
+        &self,
+        edge: EdgeId,
+        target: BlockId,
+        scalar_arguments: &[TerminalScalarValue],
+        structural_arguments: &[StructuralArgument],
+    ) -> Result<BlockBindings, TerminalInterpretError> {
+        let machine = self.program.verified_machine(self.current_machine)?;
+        let block = machine
+            .block(&target)
+            .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+        let scalars = bind_arguments(&block.parameters, scalar_arguments, self.account.as_ref())?;
+        if block.structural_parameters.len() != structural_arguments.len() {
+            return Err(TerminalInterpretError::StructuralArgumentCount {
+                expected: block.structural_parameters.len(),
+                actual: structural_arguments.len(),
+            });
+        }
+        let mut resolved_arguments = Vec::with_capacity(structural_arguments.len());
+        let mut aggregate_backings = RuntimeRows::new(self.account.as_ref());
+        let contains_payloads = structural_arguments
+            .iter()
+            .any(|argument| self.scalar_array_values.contains_key(&argument.place));
+        let mut descriptor_parameters = Vec::new();
+        let mut descriptor_arguments = Vec::new();
+        let mut packed_arguments = Vec::new();
+        let mut primitive_loans = RuntimeRows::new(self.account.as_ref());
+        let mut array_loans = RuntimeRows::new(self.account.as_ref());
+        let mut byte_loans = RuntimeRows::new(self.account.as_ref());
+        let mut local_array_roots = RuntimeRows::new(self.account.as_ref());
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let mut owned_sources = BTreeSet::new();
+        let mut claims = BTreeMap::new();
+        let mut projected_sources = BTreeSet::new();
+        for (position, (parameter, argument)) in block
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .enumerate()
+        {
+            self.require_owned_value_claims(argument)?;
+            if usize::try_from(parameter.position).ok() != Some(position)
+                || argument.access != parameter.access
+            {
+                return Err(malformed());
+            }
+            if parameter.access != StructuralAccess::Owned
+                && matches!(
+                    self.structural_declaration(parameter.structural_type)?
+                        .shape,
+                    StructuralTypeShape::PrimitiveScalar(_)
+                )
+            {
+                if !self.block_parameter_is_declared(target, parameter) {
+                    return Err(malformed());
+                }
+                let loan = self
+                    .capture_primitive_loan(parameter, argument, &mut identity_cursor)
+                    .map_err(|error| {
+                        error.in_argument_preparation("capture primitive state arrival")
+                    })?;
+                resolved_arguments.push(loan.referent.clone());
+                primitive_loans.insert(parameter.place, loan)?;
+                if contains_payloads {
+                    descriptor_parameters.push(parameter.clone());
+                    descriptor_arguments.push(argument.clone());
+                }
+                continue;
+            }
+            if let Some((referent, loan)) = self
+                .prepare_scalar_array_loan(
+                    parameter,
+                    argument,
+                    &mut identity_cursor,
+                    &mut local_array_roots,
+                )
+                .map_err(|error| error.in_argument_preparation("capture array state arrival"))?
+            {
+                if !self.block_parameter_is_declared(target, parameter)
+                    || self.live_affine_discard_at(parameter.place).is_some()
+                    || array_loans.insert(parameter.place, loan)?.is_some()
+                {
+                    return Err(malformed());
+                }
+                resolved_arguments.push(referent);
+                if contains_payloads {
+                    descriptor_parameters.push(parameter.clone());
+                    descriptor_arguments.push(argument.clone());
+                }
+                continue;
+            }
+            if parameter.access != StructuralAccess::Owned
+                && matches!(
+                    self.structural_declaration(parameter.structural_type)?
+                        .shape,
+                    StructuralTypeShape::ByteSequence(_)
+                )
+                && let Some((referent, binding)) = self
+                    .prepare_byte_sequence_loan(
+                        parameter,
+                        argument,
+                        &mut identity_cursor,
+                        &mut local_array_roots,
+                    )
+                    .map_err(|error| error.in_argument_preparation("capture byte state arrival"))?
+            {
+                if !self.block_parameter_is_declared(target, parameter)
+                    || self.live_affine_frontier.iter().any(|entry| {
+                        entry.place == parameter.place
+                            || (entry.place == argument.place && !entry.path.is_empty())
+                    })
+                    || byte_loans.insert(parameter.place, binding)?.is_some()
+                {
+                    return Err(malformed());
+                }
+                resolved_arguments.push(referent);
+                if contains_payloads {
+                    descriptor_parameters.push(parameter.clone());
+                    descriptor_arguments.push(argument.clone());
+                }
+                continue;
+            }
+            if let Some(root) = self.scalar_array_values.get(&argument.place) {
+                let source_matches = self.owned_source_for(
+                    argument.place,
+                    root.structural_type,
+                    StructuralMultiplicity::Unrestricted,
+                );
+                let value =
+                    crate::storage::record::storage::ConstructorValue::resolve(self, argument)?;
+                if !self.block_parameter_is_declared(target, parameter)
+                    || !source_matches
+                    || parameter.access != StructuralAccess::Owned
+                    || parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                    || parameter.structural_type != value.structural_type()
+                    || machine
+                        .block_entry_claims
+                        .iter()
+                        .any(|claim| claim.input == parameter.place)
+                    || self.live_claims.values().any(|claim| {
+                        claim.place == Some(argument.place) || claim.place == Some(parameter.place)
+                    })
+                    || self.live_affine_frontier.iter().any(|entry| {
+                        entry.place == argument.place || entry.place == parameter.place
+                    })
+                {
+                    return Err(malformed());
+                }
+                packed_arguments.push((parameter, argument, value));
+                continue;
+            }
+            let value = verified_structural_place(&self.structural_values, argument.place)?;
+            let mut projected_value = None;
+            match parameter.access {
+                StructuralAccess::Owned => {
+                    if !self.block_parameter_is_declared(target, parameter) {
+                        return Err(malformed());
+                    }
+                    if argument.path.is_empty()
+                        || parameter.multiplicity == StructuralMultiplicity::Unrestricted
+                    {
+                        let selected = resolve_single_structural_argument(
+                            &self.structural_types(),
+                            &self.structural_values,
+                            argument,
+                        )?;
+                        let selected = self.present_owned_descriptor(
+                            selected,
+                            parameter.structural_type,
+                            parameter.multiplicity,
+                        )?;
+                        let source_matches = self.owned_source_for(
+                            argument.place,
+                            value.structural_type,
+                            parameter.multiplicity,
+                        );
+                        if !source_matches {
+                            return Err(malformed());
+                        }
+                        let carried = crate::engine::custody::whole_value_frontier(
+                            &self.structural_types(),
+                            argument.place,
+                            parameter.structural_type,
+                            parameter.multiplicity,
+                            self.live_claim_paths_at(argument.place),
+                            &|current| {
+                                self.stored_case_at_discard(&self.structural_values, current)
+                            },
+                        )?;
+                        if self
+                            .live_affine_frontier
+                            .iter()
+                            .filter(|entry| entry.place == argument.place)
+                            .ne(carried.iter())
+                            || projected_sources.contains(&argument.place)
+                        {
+                            return Err(TerminalInterpretError::AffineFrontierMismatch);
+                        }
+                        if parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                            && !owned_sources.insert(argument.place)
+                        {
+                            return Err(TerminalInterpretError::AffineFrontierMismatch);
+                        }
+                        let mut count = 0;
+                        for (identity, claim) in &self.live_claims {
+                            if claim.place != Some(argument.place) {
+                                continue;
+                            }
+                            if parameter.multiplicity == StructuralMultiplicity::Unrestricted {
+                                return Err(malformed());
+                            }
+                            let mut moved = claim.clone();
+                            moved.place = Some(parameter.place);
+                            if claims.insert(*identity, moved).is_some() {
+                                return Err(malformed());
+                            }
+                            count += 1;
+                        }
+                        if parameter.multiplicity == StructuralMultiplicity::Linear && count == 0 {
+                            return Err(malformed());
+                        }
+                        projected_value = Some(selected);
+                    } else {
+                        let root = value;
+                        let view = resolve_single_structural_argument(
+                            &self.structural_types(),
+                            &self.structural_values,
+                            argument,
+                        )?;
+                        if view.structural_type != parameter.structural_type {
+                            return Err(TerminalInterpretError::StructuralArgumentType {
+                                place: parameter.place,
+                                expected: parameter.structural_type,
+                                actual: view.structural_type,
+                            });
+                        }
+                        let source_matches = self.owned_source_for(
+                            argument.place,
+                            root.structural_type,
+                            StructuralMultiplicity::Affine,
+                        );
+                        if !source_matches
+                            || !matches!(
+                                parameter.multiplicity,
+                                StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+                            )
+                        {
+                            return Err(malformed());
+                        }
+                        let selected_claims =
+                            projected_ownership_claims(&self.live_claims, argument)?;
+                        let claims_match = match parameter.multiplicity {
+                            StructuralMultiplicity::Linear => {
+                                matches!(selected_claims.as_slice(),
+                            [(_, claim)] if claim.path.is_empty()
+                                && claim.multiplicity == Some(StructuralMultiplicity::Linear))
+                            }
+                            StructuralMultiplicity::Affine => selected_claims
+                                .iter()
+                                .all(|(_, claim)| !claim.path.is_empty()),
+                            StructuralMultiplicity::Unrestricted => false,
+                        };
+                        if !claims_match || owned_sources.contains(&argument.place) {
+                            return Err(TerminalInterpretError::AffineFrontierMismatch);
+                        }
+                        for (identity, mut claim) in selected_claims {
+                            claim.place = Some(parameter.place);
+                            if claims.insert(identity, claim).is_some() {
+                                return Err(TerminalInterpretError::ClaimTransferMismatch);
+                            }
+                        }
+                        projected_sources.insert(argument.place);
+                        projected_value = Some(view);
+                    }
+                }
+                terminal_psi::reading_borrow_pair_pattern!()
+                    if view_descriptor_parameter(parameter, self.structural_types().values()) =>
+                {
+                    if !view_descriptor_parameter(parameter, self.structural_types().values())
+                        || !self.block_parameter_is_declared(target, parameter)
+                        || self.live_affine_frontier.iter().any(|entry| {
+                            entry.place == parameter.place
+                                || (entry.place == argument.place && !entry.path.is_empty())
+                        })
+                    {
+                        return Err(malformed());
+                    }
+                    projected_value = Some(self.install_presented_descriptor(
+                        argument,
+                        parameter,
+                        &mut aggregate_backings,
+                    )?);
+                }
+                StructuralAccess::SharedBorrow
+                | StructuralAccess::MutableBorrow
+                | StructuralAccess::WriteOnlyBorrow
+                    if borrowed_storage_parameter(parameter, self.structural_types().values()) =>
+                {
+                    if parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        || self.live_affine_discard_at(parameter.place).is_some()
+                        || !self.borrowed_argument_source(argument, parameter.access)
+                        || (parameter.access != StructuralAccess::SharedBorrow
+                            && !self.block_parameter_is_declared(target, parameter))
+                    {
+                        return Err(malformed());
+                    }
+                    projected_value = Some(self.install_presented_descriptor(
+                        argument,
+                        parameter,
+                        &mut aggregate_backings,
+                    )?);
+                }
+                StructuralAccess::SharedBorrow => {
+                    if parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        || self.live_affine_discard_at(parameter.place).is_some()
+                    {
+                        return Err(malformed());
+                    }
+                    if matches!(self.structural_types().get(&parameter.structural_type), Some(declaration)
+                                        if declaration.shape.is_borrowed_byte_carrier())
+                    {
+                        if !argument.path.is_empty()
+                            || self.live_affine_discard_at(argument.place).is_some()
+                        {
+                            return Err(malformed());
+                        }
+                    } else {
+                        return Err(malformed());
+                    }
+                }
+                StructuralAccess::MutableBorrow => {
+                    if parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        || !matches!(self.structural_types().get(&parameter.structural_type), Some(declaration)
+                                                if declaration.shape.is_borrowed_byte_carrier())
+                        || self.live_affine_frontier.iter().any(|entry| {
+                            entry.place == argument.place || entry.place == parameter.place
+                        })
+                    {
+                        return Err(malformed());
+                    }
+                    self.mutable_byte_sequence_storage(argument.place)?;
+                }
+                _ => return Err(malformed()),
+            }
+            if contains_payloads {
+                descriptor_parameters.push(parameter.clone());
+                descriptor_arguments.push(argument.clone());
+            }
+            let arrived = projected_value.unwrap_or_else(|| value.clone());
+            // An explicit structural cast (`value as +D`, `value as -D`)
+            // arrives in its destination's whole-value domains, and a
+            // reference in the domains its destination displays on its
+            // referent; the verified module already admitted the change,
+            // its issuer and its proof.
+            let arrived = self.present_arrival_memberships(edge, parameter, argument, arrived)?;
+            resolved_arguments.push(arrived);
+        }
+        for parameter in &block.structural_parameters {
+            if crate::engine::custody::place_is_claimed(&self.live_claims, parameter.place)
+                && !owned_sources.contains(&parameter.place)
+            {
+                return Err(malformed());
+            }
+        }
+        let descriptor_parameters = if contains_payloads {
+            descriptor_parameters.as_slice()
+        } else {
+            &block.structural_parameters
+        };
+        let descriptor_arguments = if contains_payloads {
+            descriptor_arguments.as_slice()
+        } else {
+            structural_arguments
+        };
+        let mut byte_sequences = if byte_loans.is_empty() {
+            self.bind_byte_sequence_arguments(
+                descriptor_parameters,
+                descriptor_arguments,
+                &resolved_arguments,
+                Some(edge),
+            )
+            .map_err(|error| error.in_argument_preparation("bind byte state arrivals"))?
+        } else {
+            let mut parameters = Vec::new();
+            let mut arguments = Vec::new();
+            let mut values = Vec::new();
+            for ((parameter, argument), value) in descriptor_parameters
+                .iter()
+                .zip(descriptor_arguments)
+                .zip(&resolved_arguments)
+            {
+                if !byte_loans.contains_key(&parameter.place) {
+                    parameters.push(parameter.clone());
+                    arguments.push(argument.clone());
+                    values.push(value.clone());
+                }
+            }
+            self.bind_byte_sequence_arguments(&parameters, &arguments, &values, Some(edge))
+                .map_err(|error| error.in_argument_preparation("bind byte state arrivals"))?
+        };
+        if byte_loans
+            .keys()
+            .any(|place| byte_sequences.contains_key(place))
+        {
+            return Err(malformed());
+        }
+        byte_sequences.append(&mut byte_loans)?;
+        for (parameter, value) in descriptor_parameters.iter().zip(&mut resolved_arguments) {
+            if parameter.access == StructuralAccess::Owned
+                && byte_sequences.contains_key(&parameter.place)
+            {
+                value.absorb_qualifications(&parameter.qualifications);
+            }
+        }
+        let provenance = self.structural_argument_provenance(descriptor_arguments)?;
+        let mut structural = bind_active_retained_arguments(
+            descriptor_parameters,
+            descriptor_arguments,
+            &resolved_arguments,
+            &provenance,
+            &|argument_index, rows| {
+                let source = &descriptor_arguments[argument_index];
+                let mut active = Vec::new();
+                for row in rows {
+                    let is_active = case_projection_with_checked_membership_is_active(
+                    &self.structural_types(),
+                    resolved_arguments[argument_index].structural_type,
+                    &row.path,
+                    &|prefix| {
+                        // Conditions name the selected value, while a Referent
+                        // crosses the original descriptor's captured backing.
+                        // Resolve before cleanup or destination rebinding; this
+                        // metadata query grants no payload read/write access.
+                        let mut selected = Vec::with_capacity(source.path.len() + prefix.len());
+                        selected.extend_from_slice(&source.path);
+                        selected.extend_from_slice(prefix);
+                        let carrier = self.resolve_case_guard_carrier(source.place, &selected)?;
+                        Ok(stored_case_at_projection(
+                            &self.structural_types(),
+                            &carrier,
+                            &self.array_initialization.cases(&self.structural_cases),
+                            &[],
+                        ))
+                    },
+                    )?;
+                    if is_active {
+                        active.push(row.clone());
+                    }
+                }
+                Ok(active)
+            },
+            &self.structural_types(),
+            self.account.as_ref(),
+        )
+        .map_err(|error| {
+        if std::env::var_os("OMEGA_STATE_REFERENCE_DIAGNOSTICS").is_some() {
+            for (((parameter, source), value), origin) in descriptor_parameters
+                .iter()
+                .zip(descriptor_arguments)
+                .zip(&resolved_arguments)
+                .zip(&provenance)
+            {
+                eprintln!(
+                    "STATE arrival refused: error={error:?} parameter={parameter:?} source={source:?} value={value:?} source_parameter={:?} reference_projection={:?}",
+                    origin.parameter,
+                    origin.reference_projection,
+                );
+            }
+        }
+        error.in_argument_preparation("bind captured state arrivals")
+    })?;
+        let mut bound_claims = BTreeMap::new();
+        for parameter in descriptor_parameters {
+            let catalogue = machine
+                .block_entry_claims
+                .iter()
+                .filter(|binding| binding.input == parameter.place)
+                .collect::<Vec<_>>();
+            let mut active = Vec::new();
+            for binding in &catalogue {
+                if crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                    &self.structural_types(),
+                    &structural,
+                    &self.array_initialization.cases(&self.structural_cases),
+                    parameter.place,
+                    &binding.path,
+                )? {
+                    active.push(*binding);
+                }
+            }
+            for (identity, claim) in claims
+                .iter()
+                .filter(|(_, claim)| claim.place == Some(parameter.place))
+            {
+                let destination = if catalogue.is_empty() {
+                    *identity
+                } else {
+                    let matching = active
+                        .iter()
+                        .position(|binding| binding.path == claim.path)
+                        .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+                    let binding = active.swap_remove(matching);
+                    let expected_multiplicity =
+                        LiveClaim::path_multiplicity(&binding.path, parameter.multiplicity);
+                    if claim.multiplicity != Some(expected_multiplicity) {
+                        return Err(TerminalInterpretError::ClaimTransferMismatch);
+                    }
+                    binding.claim
+                };
+                if bound_claims.insert(destination, claim.clone()).is_some() {
+                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                }
+            }
+            if !active.is_empty() {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        if bound_claims.len() != claims.len() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        let claims = bound_claims;
+        let mut affine_destinations =
+            bind_affine_frontier(descriptor_parameters, &structural, &self.structural_types())?;
+        crate::engine::custody::exclude_linear_regions(
+            &self.structural_types(),
+            &mut affine_destinations,
+            claims
+                .values()
+                .filter_map(|claim| claim.place.map(|place| (place, claim.path.as_slice()))),
+            &|current| self.stored_case_at_discard(&structural, current),
+        )?;
+        let mut element_views = self
+            .bind_element_view_arguments(
+                descriptor_parameters,
+                descriptor_arguments,
+                &resolved_arguments,
+            )
+            .map_err(|error| error.in_argument_preparation("bind element state arrivals"))?;
+        if array_loans
+            .keys()
+            .any(|place| element_views.contains_key(place))
+        {
+            return Err(malformed());
+        }
+        element_views.append(&mut array_loans)?;
+        let mut aggregate_payload = self
+            .stage_owned_value_arguments(
+                descriptor_parameters,
+                &mut structural,
+                &mut identity_cursor,
+            )
+            .map_err(|error| error.in_argument_preparation("stage owned state arrivals"))?;
+        for (parameter, argument, value) in packed_arguments {
+            let identity = self
+                .local_structural_identities
+                .allocate_staged(&mut identity_cursor)?;
+            let (whole, projected) = value.memberships();
+            let mut captured = TerminalStructuralValue::minted(
+                identity,
+                parameter.structural_type,
+                whole.to_vec(),
+            );
+            captured.projected_qualifications = projected.to_vec();
+            if let crate::storage::record::storage::ConstructorValue::PackedScalars {
+                elements,
+                ..
+            } = &value
+            {
+                self.validate_scalar_array_contents_qualifications(
+                    parameter.structural_type,
+                    elements.iter().map(ScalarCell::scalar_type),
+                    &parameter.qualifications,
+                )?;
+                captured.absorb_qualifications(&parameter.qualifications);
+            }
+            let admitted = bind_active_structural_arguments(
+                std::slice::from_ref(parameter),
+                std::slice::from_ref(&captured),
+                &self.structural_types(),
+                &self.array_initialization.cases(&self.structural_cases),
+                self.account.as_ref(),
+            )?;
+            let captured = admitted.get(&parameter.place).cloned().ok_or(malformed())?;
+            aggregate_payload.stage(
+                self,
+                argument,
+                &value,
+                &crate::boundary::values::StructuralRuntimePlace::from(&captured),
+                false,
+            )?;
+            if structural.insert(parameter.place, captured)?.is_some() {
+                return Err(malformed());
+            }
+        }
+        Ok(BlockBindings {
+            scalars,
+            structural,
+            aggregate_backings,
+            byte_sequences,
+            primitive_loans,
+            element_views,
+            owned_sources,
+            claims,
+            projected_sources,
+            affine_destinations,
+            aggregate_payload,
+            identity_cursor,
+        })
+    }
+
+    fn borrowed_argument_source(
+        &self,
+        argument: &StructuralArgument,
+        requested: StructuralAccess,
+    ) -> bool {
+        let place = argument.place;
+        let Some(value) = self.structural_values.get(&place) else {
+            return false;
+        };
+        let multiplicity = if let Some(source) = self.owned_block_source(place) {
+            if source.structural_type != value.structural_type
+                || !crate::storage::reference::access_covers(source.access, requested)
+                || (source.access != StructuralAccess::Owned
+                    && source.multiplicity != StructuralMultiplicity::Unrestricted)
+            {
+                return false;
+            }
+            source.multiplicity
+        } else if self.owned_source_for(
+            place,
+            value.structural_type,
+            StructuralMultiplicity::Linear,
+        ) {
+            StructuralMultiplicity::Linear
+        } else if self.owned_source_for(
+            place,
+            value.structural_type,
+            StructuralMultiplicity::Affine,
+        ) {
+            StructuralMultiplicity::Affine
+        } else if self.owned_source_for(
+            place,
+            value.structural_type,
+            StructuralMultiplicity::Unrestricted,
+        ) {
+            StructuralMultiplicity::Unrestricted
+        } else {
+            return false;
+        };
+        match multiplicity {
+            StructuralMultiplicity::Unrestricted => self
+                .live_affine_frontier
+                .iter()
+                .all(|entry| entry.place != place),
+            StructuralMultiplicity::Affine | StructuralMultiplicity::Linear => self
+                .reference_carrier_access(place, value.structural_type, &argument.path)
+                .is_ok_and(|access| crate::storage::reference::access_covers(access, requested)),
+        }
+    }
+
+    fn block_parameter_is_declared(
+        &self,
+        target: BlockId,
+        parameter: &StructuralParameterDeclaration,
+    ) -> bool {
+        self.owned_block_source(parameter.place) == Some(parameter)
+            && self
+                .program
+                .machines()
+                .get(&self.current_machine)
+                .is_some_and(|machine| {
+                    machine.structural_places.iter().any(|declaration| {
+                        declaration.id == parameter.place
+                            && declaration.kind
+                                == StructuralPlaceKind::BlockParameter {
+                                    block: target,
+                                    position: parameter.position,
+                                }
+                    })
+                })
+    }
+
+    pub(crate) fn owned_source_for(
+        &self,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+        multiplicity: StructuralMultiplicity,
+    ) -> bool {
+        let Some(machine) = self.program.machines().get(&self.current_machine) else {
+            return false;
+        };
+        terminal_semantics::structural_argument_source(machine, place, 0).is_some_and(|source| {
+            source.structural_type == structural_type
+                && source.access == StructuralAccess::Owned
+                && source.multiplicity == multiplicity
+        })
+    }
+
+    fn install_presented_descriptor(
+        &self,
+        argument: &StructuralArgument,
+        parameter: &StructuralParameterDeclaration,
+        aggregate_backings: &mut RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
+    ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
+        let (view, backing) =
+            self.present_structural_argument(argument, parameter.structural_type)?;
+        if let Some(backing) = backing
+            && aggregate_backings
+                .insert(parameter.place, backing)?
+                .is_some()
+        {
+            return Err(malformed());
+        }
+        if view.structural_type != parameter.structural_type {
+            return Err(TerminalInterpretError::StructuralArgumentType {
+                place: parameter.place,
+                expected: parameter.structural_type,
+                actual: view.structural_type,
+            });
+        }
+        Ok(view)
+    }
+
+    pub(crate) fn owned_block_source(
+        &self,
+        place: PlaceId,
+    ) -> Option<&StructuralParameterDeclaration> {
+        let machine = self.program.machines().get(&self.current_machine)?;
+        terminal_semantics::arrival_parameter(machine, place)
+    }
+}
