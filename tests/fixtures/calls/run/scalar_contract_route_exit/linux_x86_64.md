@@ -8,14 +8,14 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from `c13252ec5fa7f60d8a41537afed3cb4fe7a32c5d` read 52 source files and published this fixture under semantic format marker 314 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `e04fea3342497f6619e9b89a458705ac2f09a1c8184d2a1b29ae5818d1447b38`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `c13252ec5fa7f60d8a41537afed3cb4fe7a32c5d`, tree `da30fbbdf7307e4736571bc411d8520a957381de`.
+The compiler built from `32369215b2fa5fd76f434852ff1bdfa0bd0a9575` read 52 source files and published this fixture under semantic format marker 315 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `e4c8fa018c7faea633e34237a46c23b2bae7e9bdf0d6674b56118dbcf2fff842`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `32369215b2fa5fd76f434852ff1bdfa0bd0a9575`, tree `da30fbbdf7307e4736571bc411d8520a957381de`.
 
-Format 314 records unified static binder contract dependencies (`reach_dependency`, `crash_dependencies`, and `termination_dependency`) on closed reach applications and captures alongside the activation ownership and claim records from format 312.
+Format 315 records published write-frame dependencies (`write_frame_dependency`) on closed reach applications and captures and selected published write frames (`selected_writes`) on closed reach machine bindings alongside the contract dependencies from format 314.
 
 | Input or receipt | Digest |
 | --- | --- |
-| Canonical artifact manifest | `61d149e72ce3bcb07262a639d5718a2f943c1f5554ca5095b7169e03630b3242` |
-| Saved file SHA-256, 219071 bytes | `b6bd7221aefbb194d9e2ca9167edee68ec8e38ec08702cf2a634ccb127f9e0fc` |
+| Canonical artifact manifest | `e6465b98d4360bc110f614bf7d677458d03a9af120d899843b4e4e4223901bbb` |
+| Saved file SHA-256, 219111 bytes | `6b3edb62ebcb365c5f00f2b6bf58f3c2e605156e1fc732730ace4497638aed45` |
 | main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
 | build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
 | `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `da744cd48323520484545a412be9d6334b81d3b55806e056dcf920cda444ac2b` |

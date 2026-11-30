@@ -873,6 +873,7 @@ pub fn template_commitment<'identity>(
     blocking: &ContractDependency<bool, Vec<u32>>,
     crashes: &[ContractDependency<bool, Vec<u32>>; 2],
     termination: &ContractDependency<bool, Vec<u32>>,
+    write_frame: &terminal_psi::PortableWriteFrameDependency,
     service_identity: impl Fn(ServiceId) -> Option<&'identity str>,
 ) -> Result<[u8; 32]> {
     if !suspension.is_normalized()
@@ -900,7 +901,7 @@ pub fn template_commitment<'identity>(
     projections.sort_unstable();
     projections.dedup();
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.generic-callable-reach-contract.v3\0",
+        b"omega.generic-callable-reach-contract.v4\0",
     );
     digest.raw(&base);
     digest.len(services.len());
@@ -961,5 +962,6 @@ pub fn template_commitment<'identity>(
             digest.u64(u64::from(*parameter));
         }
     }
+    terminal_psi::hash_portable_write_frame_dependency(&mut digest, write_frame);
     Ok(digest.finish())
 }

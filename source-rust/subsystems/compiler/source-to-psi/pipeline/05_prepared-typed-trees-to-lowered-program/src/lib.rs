@@ -914,6 +914,7 @@ pub(crate) struct CalleeSummary {
     pub completes_normally: bool,
     pub fixed_inputs_and_full_write_ceiling: bool,
     pub fixed_root_body: Option<MachineId>,
+    pub fixed_root_write_frame: Option<Option<Vec<terminal_psi::PortableWriteEntry>>>,
 }
 
 #[derive(Default)]
@@ -932,9 +933,13 @@ impl CalleeSummaries {
                     summary.fixed_inputs_and_full_write_ceiling;
                 summary.fixed_inputs_and_full_write_ceiling =
                     known.fixed_inputs_and_full_write_ceiling;
-                if known.fixed_root_body != summary.fixed_root_body {
+                if known.fixed_root_body != summary.fixed_root_body
+                    || known.fixed_root_write_frame != summary.fixed_root_write_frame
+                {
                     known.fixed_root_body = None;
                     summary.fixed_root_body = None;
+                    known.fixed_root_write_frame = None;
+                    summary.fixed_root_write_frame = None;
                 }
                 if *known != summary {
                     *slot = None;
@@ -2851,7 +2856,12 @@ fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(module, tables)?;
+    lower::publish_write_frames(
+        module,
+        tables,
+        &elaboration.static_reach_parameters,
+        &mut elaboration.generic_callable_declarations,
+    )?;
     publication::claims::publish(
         diagnostic,
         module,

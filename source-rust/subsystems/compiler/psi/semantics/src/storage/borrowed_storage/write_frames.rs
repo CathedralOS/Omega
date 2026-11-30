@@ -41,26 +41,14 @@ pub fn inferred_write_frames(
     derive_write_frames(module, &|_| true, &|_| Ok(()))
 }
 
-/// Borrowed storage and native addresses need write frames at executable
-/// calls. A contract applying a selected operation also needs a frame: the
-/// receiver checks that the operation writes nothing, even for scalar inputs.
+/// Every checked body infers and publishes its write frame. Bodyless headers
+/// retain `None` (the conservative ceiling); a checked body that writes only
+/// locals publishes `Some([])` (an empty frame).
 pub fn inferred_published_write_frames(
     module: &terminal_psi::TerminalModule,
-    selected_operations: impl Iterator<Item = MachineId>,
+    _selected_operations: impl Iterator<Item = MachineId>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    let mut operations: Vec<_> = selected_operations.collect();
-    operations.sort_unstable();
-    operations.dedup();
-    let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
-    derive_write_frames(
-        module,
-        &|machine| {
-            !machine.structural_parameters.is_empty()
-                || (tracks_native_addresses && !machine.parameters.is_empty())
-                || operations.binary_search(&machine.id).is_ok()
-        },
-        &|_| Ok(()),
-    )
+    derive_write_frames(module, &|machine| !machine.blocks.is_empty(), &|_| Ok(()))
 }
 
 fn derive_write_frames(
@@ -527,6 +515,429 @@ fn machine_write_frame(
     paths.sort_unstable();
     paths.dedup();
     Ok(Some(paths))
+}
+
+/// Convert one module-local `(formal_ordinal, field_ids)` write path to a
+/// portable identity independent of module-local numbering.
+pub fn portable_write_path(
+    module: &terminal_psi::TerminalModule,
+    header: &terminal_psi::MachineContract,
+    ordinal: u32,
+    fields: &[semantic_vocabulary::StructuralFieldId],
+) -> Result<terminal_psi::PortableWriteEntry, &'static str> {
+    header.validate_parameter_order()?;
+    let (kind, position) = header
+        .write_formal(ordinal)
+        .ok_or("a write frame's formal ordinal is out of range")?;
+    let authored_parameter = header
+        .parameter_order
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| **candidate == kind)
+        .nth(position)
+        .and_then(|(position, _)| u32::try_from(position).ok())
+        .ok_or("a write frame's authored parameter position is unavailable")?;
+    if kind == terminal_psi::BoundaryParameterKind::Scalar {
+        if !fields.is_empty() {
+            return Err("a native write frame cannot carry structural fields");
+        }
+        return Ok(terminal_psi::PortableWriteEntry::NativeAddress { authored_parameter });
+    }
+    let formal = &header.structural_parameters[position];
+    let mut tip = Some(formal.structural_type);
+    let mut portable_fields = Vec::with_capacity(fields.len());
+    for (step, field) in fields.iter().enumerate() {
+        let owner = terminal_psi::unique_structural_declaration(
+            &module.types.structural_types,
+            tip.ok_or("a write frame traverses a scalar leaf")?,
+            &[],
+        )
+        .ok_or("a write frame's field owner is not unique")?;
+        let candidates = owner
+            .shape
+            .direct_fields()
+            .ok_or("a write frame names a field on a non-record type")?;
+        let mut matching = candidates
+            .iter()
+            .filter(|candidate| candidate.id == *field && !candidate.relevance.is_erased());
+        let member = matching
+            .next()
+            .ok_or("a write frame names a missing or erased field")?;
+        if matching.next().is_some() {
+            return Err("a write frame names an ambiguous field");
+        }
+        let owner_identity = module
+            .identities
+            .text(owner.identity)
+            .filter(|text| !text.is_empty())
+            .ok_or("a write frame's owner identity is missing")?;
+        let field_identity = module
+            .identities
+            .text(member.identity)
+            .filter(|text| !text.is_empty())
+            .ok_or("a write frame's field identity is missing")?;
+        portable_fields.push((owner_identity.to_owned(), field_identity.to_owned()));
+        if step + 1 < fields.len() {
+            tip = member.field_type.as_structural().or(member.inline_carrier);
+        }
+    }
+    Ok(terminal_psi::PortableWriteEntry::Structural {
+        authored_parameter,
+        fields: portable_fields,
+    })
+}
+
+/// Convert a machine contract's complete published write frame to a sorted,
+/// deduplicated list of portable paths (`None` for the opaque ceiling).
+pub fn portable_write_frame(
+    module: &terminal_psi::TerminalModule,
+    header: &terminal_psi::MachineContract,
+) -> Result<Option<Vec<terminal_psi::PortableWriteEntry>>, &'static str> {
+    let Some(written) = &header.published_writes else {
+        return Ok(None);
+    };
+    if written.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let mut paths = Vec::with_capacity(written.len());
+    for (ordinal, fields) in written {
+        paths.push(portable_write_path(module, header, *ordinal, fields)?);
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(Some(paths))
+}
+
+/// Convert a module-local write-frame dependency term to its portable form
+/// for template commitment.
+pub fn portable_write_frame_dependency(
+    module: &terminal_psi::TerminalModule,
+    header: &terminal_psi::MachineContract,
+    dependency: &terminal_psi::ClosedWriteFrameDependency,
+) -> Result<terminal_psi::PortableWriteFrameDependency, &'static str> {
+    let Some(term) = dependency else {
+        return Ok(None);
+    };
+    let mut concrete = term
+        .concrete
+        .iter()
+        .map(|(formal, fields)| portable_write_path(module, header, *formal, fields))
+        .collect::<Result<Vec<_>, _>>()?;
+    concrete.sort_unstable();
+    concrete.dedup();
+    let mut parameters = term
+        .parameters
+        .iter()
+        .map(|projection| match projection {
+            terminal_psi::WriteFrameBinderMapping::Invoked { binder } => {
+                Ok(terminal_psi::PortableWriteFrameMapping::Invoked { binder: *binder })
+            }
+            terminal_psi::WriteFrameBinderMapping::Formal {
+                binder,
+                callee_formal,
+                target,
+            } => {
+                let target = match target {
+                    terminal_psi::WriteFrameTarget::Opaque => {
+                        terminal_psi::PortableWriteFrameTarget::Opaque
+                    }
+                    terminal_psi::WriteFrameTarget::Exact { formal, fields } => {
+                        terminal_psi::PortableWriteFrameTarget::Exact(portable_write_path(
+                            module, header, *formal, fields,
+                        )?)
+                    }
+                    terminal_psi::WriteFrameTarget::Whole { formal, fields } => {
+                        terminal_psi::PortableWriteFrameTarget::Whole(portable_write_path(
+                            module, header, *formal, fields,
+                        )?)
+                    }
+                };
+                Ok(terminal_psi::PortableWriteFrameMapping::Formal {
+                    binder: *binder,
+                    callee_formal: *callee_formal,
+                    target,
+                })
+            }
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    parameters.sort_unstable();
+    parameters.dedup();
+    Ok(Some(terminal_psi::ContractDependency {
+        concrete,
+        parameters,
+    }))
+}
+
+/// One forwarded generic call site's argument mapping for write-frame propagation.
+#[derive(Debug, Clone)]
+pub struct ForwardedWriteFrameSite {
+    pub site: terminal_psi::CallSite,
+    pub callee: MachineId,
+    pub bindings: Vec<(u32, u32)>,
+    pub arg_targets:
+        Vec<Vec<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>>>,
+}
+
+/// Direct fixed writes, direct static callback projections, and forwarded generic
+/// call sites derived from one machine body.
+#[derive(Debug, Clone)]
+pub struct DirectWriteFrameDependency {
+    pub term: terminal_psi::ClosedWriteFrameDependency,
+    pub forwarded: Vec<ForwardedWriteFrameSite>,
+}
+
+/// A single request to derive direct write-frame dependencies for `owner`.
+pub struct DirectWriteFrameRequest<'a> {
+    pub owner: MachineId,
+    /// `(site, binder, callee_machine)` for each direct static callback call.
+    pub static_callbacks: &'a [(semantic_vocabulary::InvocationSite, u32, MachineId)],
+    pub forwarded_calls: &'a [terminal_psi::ClosedForwardedCall],
+}
+
+fn translate_storage_location(
+    machine: &terminal_psi::TerminalMachine,
+    region: &crate::descriptors::descriptor_lifetimes::DescriptorLocation,
+) -> Result<(u32, Vec<semantic_vocabulary::StructuralFieldId>), &'static str> {
+    use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
+
+    let mut parameters = machine
+        .structural_parameters
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| parameter.place == region.root);
+    let (position, _) = parameters
+        .next()
+        .ok_or("write frame names storage outside its structural formals")?;
+    if parameters.next().is_some() {
+        return Err("write frame has an ambiguous structural formal");
+    }
+    let position =
+        u32::try_from(position).map_err(|_| "write-frame formal ordinal cannot be represented")?;
+    let mut fields = Vec::with_capacity(region.path.len());
+    for segment in &region.path {
+        let DescriptorPathSegment::Field(field) = segment else {
+            return Err("published write frame contains a non-field step");
+        };
+        fields.push(*field);
+    }
+    Ok((position, fields))
+}
+
+fn translate_native_formal(
+    machine: &terminal_psi::TerminalMachine,
+    formal: semantic_vocabulary::ValueId,
+) -> Result<u32, &'static str> {
+    let scalar = machine
+        .parameters
+        .iter()
+        .position(|parameter| parameter.id == formal)
+        .ok_or("native write frame has no corresponding scalar formal")?;
+    machine
+        .structural_parameters
+        .len()
+        .checked_add(scalar)
+        .and_then(|index| u32::try_from(index).ok())
+        .ok_or("native write formal exceeds ordinal range")
+}
+
+fn translate_raw_target(
+    machine: &terminal_psi::TerminalMachine,
+    target: &crate::descriptors::replay::engine::RawWriteFrameTarget,
+) -> Result<terminal_psi::WriteFrameTarget<semantic_vocabulary::StructuralFieldId>, &'static str> {
+    use crate::descriptors::replay::engine::RawWriteFrameTarget;
+    use terminal_psi::WriteFrameTarget;
+
+    match target {
+        RawWriteFrameTarget::Opaque => Ok(WriteFrameTarget::Opaque),
+        RawWriteFrameTarget::NativeAddress(formal) => Ok(WriteFrameTarget::Whole {
+            formal: translate_native_formal(machine, *formal)?,
+            fields: Vec::new(),
+        }),
+        RawWriteFrameTarget::Storage(region) => {
+            let (formal, fields) = translate_storage_location(machine, region)?;
+            Ok(WriteFrameTarget::Exact { formal, fields })
+        }
+        RawWriteFrameTarget::WholeStorage(region) => {
+            let (formal, fields) = translate_storage_location(machine, region)?;
+            Ok(WriteFrameTarget::Whole { formal, fields })
+        }
+    }
+}
+
+/// Derive direct write-frame dependencies (fixed writes, direct callback
+/// projections, and forwarded generic call argument mappings) for a batch of
+/// machines sharing one `TerminalModule` using the existing descriptor flow graph.
+pub fn direct_write_frame_dependencies(
+    module: &terminal_psi::TerminalModule,
+    requests: &[DirectWriteFrameRequest<'_>],
+) -> Result<Vec<DirectWriteFrameDependency>, WriteFrameError> {
+    use crate::descriptors::replay::StorageWriteTarget;
+    use crate::descriptors::replay::engine::{
+        ForwardedWriteSite, RawWriteFrameMapping, StaticCallbackWriteSite,
+    };
+
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut graph = Vec::new();
+    for row in write_frame_rows(module) {
+        match row {
+            Ok(body) => graph.push(body),
+            Err(DescriptorGraphError::IncompleteMachine { .. }) => {}
+            Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                return Err(WriteFrameError::at(
+                    machine,
+                    "write frame has no unique machine",
+                ));
+            }
+        }
+    }
+    let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
+    let mut analysis =
+        DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
+    let mut results = Vec::with_capacity(requests.len());
+    for request in requests {
+        let machine = frame_owner(module, request.owner)?;
+        if !analysis.has_machine(request.owner) {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        }
+        let mut scalar_storage: Vec<Vec<semantic_vocabulary::ValueId>> = Vec::new();
+        for &(_, _, callee_id) in request.static_callbacks {
+            let callee = frame_owner(module, callee_id)?;
+            scalar_storage.push(callee.parameters.iter().map(|p| p.id).collect());
+        }
+        let fwd_offset = scalar_storage.len();
+        for call in request.forwarded_calls {
+            let callee = frame_owner(module, call.callee)?;
+            scalar_storage.push(callee.parameters.iter().map(|p| p.id).collect());
+        }
+        let static_sites: Vec<_> = request
+            .static_callbacks
+            .iter()
+            .enumerate()
+            .map(|(idx, &(site, binder, callee_id))| {
+                let callee = frame_owner(module, callee_id)?;
+                Ok(StaticCallbackWriteSite {
+                    site,
+                    binder,
+                    callee_structural_count: callee.structural_parameters.len(),
+                    callee_scalar_ids: &scalar_storage[idx],
+                })
+            })
+            .collect::<Result<Vec<_>, WriteFrameError>>()?;
+        let forwarded_sites: Vec<_> = request
+            .forwarded_calls
+            .iter()
+            .enumerate()
+            .map(|(idx, call)| {
+                let callee = frame_owner(module, call.callee)?;
+                Ok(ForwardedWriteSite {
+                    call,
+                    callee_structural_count: callee.structural_parameters.len(),
+                    callee_scalar_ids: &scalar_storage[fwd_offset + idx],
+                })
+            })
+            .collect::<Result<Vec<_>, WriteFrameError>>()?;
+        let raw = analysis
+            .direct_write_frame_dependency(
+                request.owner,
+                &static_sites,
+                &forwarded_sites,
+                tracks_native_addresses,
+            )
+            .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+        analysis.release_storage_snapshots();
+        let Some((fixed, projections)) = raw.fixed else {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        };
+        let mut concrete = Vec::with_capacity(fixed.len());
+        let mut opaque = false;
+        for target in fixed {
+            match target {
+                StorageWriteTarget::Storage(region) => {
+                    concrete.push(
+                        translate_storage_location(machine, &region)
+                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
+                    );
+                }
+                StorageWriteTarget::NativeAddress(formal) => {
+                    let ordinal = translate_native_formal(machine, formal)
+                        .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+                    concrete.push((ordinal, Vec::new()));
+                }
+                StorageWriteTarget::Unlocated => {
+                    opaque = true;
+                    break;
+                }
+            }
+        }
+        if opaque {
+            results.push(DirectWriteFrameDependency {
+                term: None,
+                forwarded: Vec::new(),
+            });
+            continue;
+        }
+        let mut translated_projections = Vec::with_capacity(projections.len());
+        for projection in projections {
+            match projection {
+                RawWriteFrameMapping::Invoked { binder } => {
+                    translated_projections
+                        .push(terminal_psi::WriteFrameBinderMapping::Invoked { binder });
+                }
+                RawWriteFrameMapping::Formal {
+                    binder,
+                    callee_formal,
+                    target,
+                } => {
+                    let target = translate_raw_target(machine, &target)
+                        .map_err(|detail| WriteFrameError::at(request.owner, detail))?;
+                    translated_projections.push(terminal_psi::WriteFrameBinderMapping::Formal {
+                        binder,
+                        callee_formal,
+                        target,
+                    });
+                }
+            }
+        }
+        let mut term = Some(terminal_psi::ContractDependency {
+            concrete,
+            parameters: translated_projections,
+        });
+        terminal_psi::normalize_write_frame_dependency(&mut term);
+        let mut forwarded = Vec::with_capacity(raw.forwarded.len());
+        for site in raw.forwarded {
+            let mut arg_targets = Vec::with_capacity(site.arg_targets.len());
+            for targets in site.arg_targets {
+                let mut translated = Vec::with_capacity(targets.len());
+                for target in targets {
+                    translated.push(
+                        translate_raw_target(machine, &target)
+                            .map_err(|detail| WriteFrameError::at(request.owner, detail))?,
+                    );
+                }
+                translated.sort_unstable();
+                translated.dedup();
+                arg_targets.push(translated);
+            }
+            forwarded.push(ForwardedWriteFrameSite {
+                site: site.site,
+                callee: site.callee,
+                bindings: site.bindings,
+                arg_targets,
+            });
+        }
+        results.push(DirectWriteFrameDependency { term, forwarded });
+    }
+    Ok(results)
 }
 
 /// A supplied frame is usable only when the canonical body derives it.

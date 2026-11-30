@@ -1,6 +1,6 @@
 /*
 Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 314`), canonical
+`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 315`), canonical
 ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
 wire sections.
 */
@@ -3573,6 +3573,7 @@ mod routed_scalar_tests {
             blocking_dependency: false.into(),
             crash_dependencies: [false.into(), false.into()],
             termination_dependency: true.into(),
+            write_frame_dependency: None,
             specialization_commitment: commitment,
             parameter_kinds: vec![1],
             telescope: vec![ClosedReachParameter::Const {
@@ -3590,7 +3591,9 @@ mod routed_scalar_tests {
             &application.blocking_dependency,
             &application.crash_dependencies,
             &application.termination_dependency,
+            &application.write_frame_dependency,
             |_| None,
+            |_, _| Err("unused"),
         )
         .unwrap();
         module.machines[0].closed_reach_application = Some(application);
@@ -3716,13 +3719,16 @@ mod routed_scalar_tests {
                 &false.into(),
                 &[false.into(), false.into()],
                 &true.into(),
+                &None,
                 |_| None,
+                |_, _| Err("unused"),
             )
             .unwrap(),
             suspension_dependency: false.into(),
             blocking_dependency: false.into(),
             crash_dependencies: [false.into(), false.into()],
             termination_dependency: true.into(),
+            write_frame_dependency: None,
             specialization_commitment: commitment,
             parameter_kinds: Vec::new(),
             telescope: Vec::new(),
@@ -3810,6 +3816,7 @@ mod routed_scalar_tests {
                     selected_identity: TerminalIdentityIndex(2),
                     selected_contract_commitment: [3; 32],
                     selected_reach: Vec::new(),
+                    selected_writes: None,
                     callee: None,
                     schema: None,
                 },
@@ -3825,7 +3832,9 @@ mod routed_scalar_tests {
                 &application.blocking_dependency,
                 &application.crash_dependencies,
                 &application.termination_dependency,
+                &application.write_frame_dependency,
                 |_| None,
+                |_, _| Err("unused"),
             )
             .unwrap();
         }
@@ -3859,7 +3868,9 @@ mod routed_scalar_tests {
                             &application.blocking_dependency,
                             &application.crash_dependencies,
                             &application.termination_dependency,
+                            &application.write_frame_dependency,
                             |_| None,
+                            |_, _| Err("unused"),
                         )
                         .unwrap();
                 }
@@ -3913,7 +3924,9 @@ mod routed_scalar_tests {
                 &application.blocking_dependency,
                 &application.crash_dependencies,
                 &application.termination_dependency,
+                &application.write_frame_dependency,
                 |_| None,
+                |_, _| Err("unused"),
             )
             .unwrap();
             application.capture = Some(terminal_psi::ClosedReachCapture {
@@ -3924,6 +3937,7 @@ mod routed_scalar_tests {
                 blocking_dependency: application.blocking_dependency.clone(),
                 crash_dependencies: application.crash_dependencies.clone(),
                 termination_dependency: application.termination_dependency.clone(),
+                write_frame_dependency: application.write_frame_dependency.clone(),
                 specialization_commitment: [6; 32],
                 parameter_kinds: vec![0],
                 telescope: capture_telescope,
@@ -3935,7 +3949,9 @@ mod routed_scalar_tests {
                 &application.blocking_dependency,
                 &application.crash_dependencies,
                 &application.termination_dependency,
+                &application.write_frame_dependency,
                 |_| None,
+                |_, _| Err("unused"),
             )
             .unwrap();
             capture_commitment
@@ -4184,7 +4200,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 314;
+pub(crate) const FORMAT_MARKER: u16 = 315;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

@@ -400,7 +400,12 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
-    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
+    pub(crate) root_witness_callees: Vec<(
+        MachineId,
+        MachineId,
+        crate::body::Signature,
+        Option<Vec<terminal_psi::PortableWriteEntry>>,
+    )>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record

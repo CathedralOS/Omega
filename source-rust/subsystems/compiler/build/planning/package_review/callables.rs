@@ -15,7 +15,8 @@ use review_evidence::record::{
     PackageReviewCallableSupply, PackageReviewCheckedServiceReach, PackageReviewCrashCause,
     PackageReviewCrashInterface, PackageReviewNominalIdentity, PackageReviewNominalOwner,
     PackageReviewSemanticDependencyExposure, PackageReviewSignatureParameter,
-    PackageReviewSynchronousInvocation, PackageReviewTypeIdentity, PackageReviewWriteFrameCompleteness,
+    PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
+    PackageReviewWriteFrameCompleteness,
 };
 use semantic_vocabulary::{MachineId, PackageKeyIdentity, ServiceId, TargetMachineCallable};
 use terminal_psi::{CrashRouteGuard, MachineContract, TerminalModule};
@@ -863,84 +864,46 @@ fn mutation(
     module: &TerminalModule,
     header: &MachineContract,
 ) -> Result<PackagePolicyMutation, Vec<Diagnostic>> {
-    let Some(written) = &header.published_writes else {
+    let Some(portable) = terminal_semantics::borrowed_storage::portable_write_frame(module, header)
+        .map_err(unavailable)?
+    else {
         return Ok(PackagePolicyMutation {
             completeness: PackageReviewWriteFrameCompleteness::Opaque,
             paths: Vec::new(),
         });
     };
-    header.validate_parameter_order().map_err(unavailable)?;
-    let mut paths = Vec::with_capacity(written.len());
-    for (ordinal, fields) in written {
-        let (kind, position) = header
-            .write_formal(*ordinal)
-            .ok_or_else(|| unavailable("a write frame's formal ordinal"))?;
-        let authored_position = header
-            .parameter_order
-            .iter()
-            .enumerate()
-            .filter(|(_, candidate)| **candidate == kind)
-            .nth(position)
-            .map(|(position, _)| position)
-            .ok_or_else(|| unavailable("a write frame's authored parameter position"))?;
+    let mut paths = Vec::with_capacity(portable.len());
+    for entry in portable {
         let mut path = String::new();
-        review_evidence::record::write_framed_identity(
-            &mut path,
-            "parameter",
-            [authored_position.to_string().as_str()],
-        )
-        .map_err(|_| unavailable("a write frame's parameter identity"))?;
-        if kind == terminal_psi::BoundaryParameterKind::Scalar {
-            if !fields.is_empty() {
-                return Err(unavailable(
-                    "a native write frame containing structural fields",
-                ));
+        match entry {
+            terminal_psi::PortableWriteEntry::NativeAddress { authored_parameter } => {
+                review_evidence::record::write_framed_identity(
+                    &mut path,
+                    "parameter",
+                    [authored_parameter.to_string().as_str()],
+                )
+                .map_err(|_| unavailable("a write frame's parameter identity"))?;
+                review_evidence::record::write_framed_identity(&mut path, "native-address", [])
+                    .map_err(|_| unavailable("a native write frame's target identity"))?;
             }
-            review_evidence::record::write_framed_identity(&mut path, "native-address", [])
-                .map_err(|_| unavailable("a native write frame's target identity"))?;
-            paths.push(path);
-            continue;
-        }
-        let formal = &header.structural_parameters[position];
-        let mut tip = Some(formal.structural_type);
-        for (position, field) in fields.iter().enumerate() {
-            let owner = terminal_psi::unique_structural_declaration(
-                &module.types.structural_types,
-                tip.ok_or_else(|| unavailable("a write frame traversing a scalar leaf"))?,
-                &[],
-            )
-            .ok_or_else(|| unavailable("a write frame's unique field owner"))?;
-            let candidates = owner
-                .shape
-                .direct_fields()
-                .ok_or_else(|| unavailable("a write frame's declared record fields"))?;
-            let mut matching = candidates
-                .iter()
-                .filter(|candidate| candidate.id == *field && !candidate.relevance.is_erased());
-            let member = matching
-                .next()
-                .ok_or_else(|| unavailable("a write frame's live declared field"))?;
-            if matching.next().is_some() {
-                return Err(unavailable("an ambiguous write-frame field"));
-            }
-            let owner_identity = module
-                .identities
-                .text(owner.identity)
-                .filter(|text| !text.is_empty())
-                .ok_or_else(|| unavailable("a write frame's owner identity"))?;
-            let field_identity = module
-                .identities
-                .text(member.identity)
-                .filter(|text| !text.is_empty())
-                .ok_or_else(|| unavailable("a write frame's field identity"))?;
-            review_evidence::record::write_framed_identity(
-                &mut path,
-                "field",
-                [owner_identity, field_identity],
-            )
-            .map_err(|_| unavailable("a write frame's field identity"))?;
-            if position + 1 < fields.len() {
-                tip = member.field_type.as_structural().or(member.inline_carrier);
+            terminal_psi::PortableWriteEntry::Structural {
+                authored_parameter,
+                fields,
+            } => {
+                review_evidence::record::write_framed_identity(
+                    &mut path,
+                    "parameter",
+                    [authored_parameter.to_string().as_str()],
+                )
+                .map_err(|_| unavailable("a write frame's parameter identity"))?;
+                for (owner_identity, field_identity) in &fields {
+                    review_evidence::record::write_framed_identity(
+                        &mut path,
+                        "field",
+                        [owner_identity.as_str(), field_identity.as_str()],
+                    )
+                    .map_err(|_| unavailable("a write frame's field identity"))?;
+                }
             }
         }
         paths.push(path);

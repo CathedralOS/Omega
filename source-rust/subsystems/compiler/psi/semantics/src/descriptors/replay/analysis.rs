@@ -950,6 +950,52 @@ impl<'a> DescriptorAnalysis<'a> {
         Ok(Some(normalized))
     }
 
+    pub(crate) fn has_machine(&self, identity: MachineId) -> bool {
+        self.replay.machine(identity).is_some()
+    }
+
+    pub(crate) fn direct_write_frame_dependency(
+        &mut self,
+        identity: MachineId,
+        static_callbacks: &[engine::StaticCallbackWriteSite<'_>],
+        forwarded_calls: &[engine::ForwardedWriteSite<'_>],
+        tracks_native_addresses: bool,
+    ) -> Result<engine::RawDirectWriteFrameDependency, &'static str> {
+        let mut raw = self.replay.infer_direct_write_frame_dependency(
+            identity,
+            static_callbacks,
+            forwarded_calls,
+            tracks_native_addresses,
+        )?;
+        if let Some((fixed, _)) = &mut raw.fixed {
+            for target in fixed.iter_mut() {
+                if let StorageWriteTarget::Storage(write) = target {
+                    write.path.truncate(
+                        write
+                            .path
+                            .iter()
+                            .take_while(|segment| {
+                                matches!(segment, DescriptorPathSegment::Field(_))
+                            })
+                            .count(),
+                    );
+                }
+            }
+            fixed.sort_unstable();
+            let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(fixed.len());
+            for write in fixed.drain(..) {
+                if normalized
+                    .last()
+                    .is_none_or(|prior| !prior.contains(&write))
+                {
+                    normalized.push(write);
+                }
+            }
+            *fixed = normalized;
+        }
+        Ok(raw)
+    }
+
     /// Keep each operation at its original instruction and operand. A
     /// complete frame also requires complete frames for actual callees,
     /// reached through the existing invocation graph. Callers traverse

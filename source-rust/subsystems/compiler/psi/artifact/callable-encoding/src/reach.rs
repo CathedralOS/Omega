@@ -1,9 +1,10 @@
 //! The closed service reach of an applied machine.
-use semantic_vocabulary::ServiceId;
+use semantic_vocabulary::{ServiceId, StructuralFieldId};
 use terminal_psi::{
     CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
     ClosedReachCallApplication, ClosedReachCapture, ClosedReachMachineBinding,
-    ClosedReachParameter, ClosedReachSchema, ContractDependency,
+    ClosedReachParameter, ClosedReachSchema, ClosedWriteFrameDependency, ContractDependency,
+    PublishedWriteFrame, WriteFrameBinderMapping, WriteFrameTarget,
 };
 
 use super::CodecError;
@@ -31,6 +32,7 @@ pub fn encode(
         &application.blocking_dependency,
         &application.crash_dependencies,
         &application.termination_dependency,
+        &application.write_frame_dependency,
     )?;
     writer.bytes(&application.specialization_commitment);
     encode_kinds(writer, &application.parameter_kinds)?;
@@ -46,6 +48,7 @@ pub fn encode(
             &capture.blocking_dependency,
             &capture.crash_dependencies,
             &capture.termination_dependency,
+            &capture.write_frame_dependency,
         )?;
         writer.bytes(&capture.specialization_commitment);
         encode_kinds(writer, &capture.parameter_kinds)?;
@@ -172,6 +175,7 @@ fn encode_telescope(
                 writer.u32(binding.selected_identity.0);
                 writer.bytes(&binding.selected_contract_commitment);
                 encode_service_ceiling(writer, &binding.selected_reach)?;
+                encode_published_writes(writer, &binding.selected_writes)?;
                 encode_optional_id(writer, binding.callee);
                 writer.boolean(binding.schema.is_some());
                 if let Some(schema) = &binding.schema {
@@ -196,6 +200,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
         blocking_dependency,
         crash_dependencies,
         termination_dependency,
+        write_frame_dependency,
     ) = decode_operational(reader)?;
     let specialization_commitment = reader.array()?;
     let parameter_kinds = decode_kinds(reader)?;
@@ -209,6 +214,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
             blocking_dependency,
             crash_dependencies,
             termination_dependency,
+            write_frame_dependency,
         ) = decode_operational(reader)?;
         Some(ClosedReachCapture {
             template_identity,
@@ -218,6 +224,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
             blocking_dependency,
             crash_dependencies,
             termination_dependency,
+            write_frame_dependency,
             specialization_commitment: reader.array()?,
             parameter_kinds: decode_kinds(reader)?,
             telescope: decode_telescope(reader)?,
@@ -233,6 +240,7 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
         blocking_dependency,
         crash_dependencies,
         termination_dependency,
+        write_frame_dependency,
         specialization_commitment,
         parameter_kinds,
         telescope,
@@ -311,6 +319,7 @@ pub fn decode_telescope(reader: &mut Reader<'_>) -> Result<Vec<ClosedReachParame
                     selected_identity: TerminalIdentityIndex(reader.u32()?),
                     selected_contract_commitment: reader.array()?,
                     selected_reach: decode_ids(reader, "ServiceId")?,
+                    selected_writes: decode_published_writes(reader)?,
                     callee: decode_optional_id(reader, "MachineId")?,
                     schema: if reader.boolean()? {
                         Some(ClosedReachSchema {
@@ -351,7 +360,135 @@ type OperationalTerms = (
     Dependency,
     [Dependency; 2],
     Dependency,
+    ClosedWriteFrameDependency,
 );
+
+fn encode_write_frame_paths(
+    writer: &mut Writer,
+    paths: &[(u32, Vec<StructuralFieldId>)],
+) -> Result<(), CodecError> {
+    writer.len("write frame paths", paths.len())?;
+    for (formal, fields) in paths {
+        writer.u32(*formal);
+        writer.ids("write frame fields", fields)?;
+    }
+    Ok(())
+}
+
+fn decode_write_frame_paths(
+    reader: &mut Reader<'_>,
+) -> Result<Vec<(u32, Vec<StructuralFieldId>)>, CodecError> {
+    decode_counted(reader, |reader| {
+        Ok((reader.u32()?, decode_ids(reader, "StructuralFieldId")?))
+    })
+}
+
+fn encode_published_writes(
+    writer: &mut Writer,
+    writes: &PublishedWriteFrame,
+) -> Result<(), CodecError> {
+    match writes {
+        None => {
+            writer.boolean(false);
+            Ok(())
+        }
+        Some(paths) => {
+            writer.boolean(true);
+            encode_write_frame_paths(writer, paths)
+        }
+    }
+}
+
+fn decode_published_writes(reader: &mut Reader<'_>) -> Result<PublishedWriteFrame, CodecError> {
+    if !reader.boolean()? {
+        return Ok(None);
+    }
+    Ok(Some(decode_write_frame_paths(reader)?))
+}
+
+fn encode_write_frame_dependency(
+    writer: &mut Writer,
+    dependency: &ClosedWriteFrameDependency,
+) -> Result<(), CodecError> {
+    let Some(term) = dependency else {
+        writer.boolean(false);
+        return Ok(());
+    };
+    writer.boolean(true);
+    encode_write_frame_paths(writer, &term.concrete)?;
+    writer.len("write frame projections", term.parameters.len())?;
+    for projection in &term.parameters {
+        match projection {
+            WriteFrameBinderMapping::Invoked { binder } => {
+                writer.u8(0);
+                writer.u32(*binder);
+            }
+            WriteFrameBinderMapping::Formal {
+                binder,
+                callee_formal,
+                target,
+            } => {
+                writer.u8(1);
+                writer.u32(*binder);
+                writer.u32(*callee_formal);
+                match target {
+                    WriteFrameTarget::Opaque => writer.u8(0),
+                    WriteFrameTarget::Exact { formal, fields } => {
+                        writer.u8(1);
+                        writer.u32(*formal);
+                        writer.ids("write frame target fields", fields)?;
+                    }
+                    WriteFrameTarget::Whole { formal, fields } => {
+                        writer.u8(2);
+                        writer.u32(*formal);
+                        writer.ids("write frame target fields", fields)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_write_frame_dependency(
+    reader: &mut Reader<'_>,
+) -> Result<ClosedWriteFrameDependency, CodecError> {
+    if !reader.boolean()? {
+        return Ok(None);
+    }
+    let concrete = decode_write_frame_paths(reader)?;
+    let parameters = decode_counted(reader, |reader| match reader.u8()? {
+        0 => Ok(WriteFrameBinderMapping::Invoked {
+            binder: reader.u32()?,
+        }),
+        1 => {
+            let binder = reader.u32()?;
+            let callee_formal = reader.u32()?;
+            let target = match reader.u8()? {
+                0 => WriteFrameTarget::Opaque,
+                1 => WriteFrameTarget::Exact {
+                    formal: reader.u32()?,
+                    fields: decode_ids(reader, "StructuralFieldId")?,
+                },
+                2 => WriteFrameTarget::Whole {
+                    formal: reader.u32()?,
+                    fields: decode_ids(reader, "StructuralFieldId")?,
+                },
+                tag => return Err(CodecError::InvalidTag("WriteFrameTarget", tag)),
+            };
+            Ok(WriteFrameBinderMapping::Formal {
+                binder,
+                callee_formal,
+                target,
+            })
+        }
+        tag => Err(CodecError::InvalidTag("WriteFrameBinderMapping", tag)),
+    })?;
+    Ok(Some(ContractDependency {
+        concrete,
+        parameters,
+    }))
+}
 
 fn encode_operational(
     writer: &mut Writer,
@@ -360,13 +497,15 @@ fn encode_operational(
     blocking: &Dependency,
     crashes: &[Dependency; 2],
     termination: &Dependency,
+    write_frame: &ClosedWriteFrameDependency,
 ) -> Result<(), CodecError> {
     writer.bytes(&base);
     encode_term(writer, suspension)?;
     encode_term(writer, blocking)?;
     encode_term(writer, &crashes[0])?;
     encode_term(writer, &crashes[1])?;
-    encode_term(writer, termination)
+    encode_term(writer, termination)?;
+    encode_write_frame_dependency(writer, write_frame)
 }
 
 fn decode_operational(reader: &mut Reader<'_>) -> Result<OperationalTerms, CodecError> {
@@ -376,6 +515,7 @@ fn decode_operational(reader: &mut Reader<'_>) -> Result<OperationalTerms, Codec
         decode_term(reader)?,
         [decode_term(reader)?, decode_term(reader)?],
         decode_term(reader)?,
+        decode_write_frame_dependency(reader)?,
     ))
 }
 
@@ -428,12 +568,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_generic_contract_ends_after_its_termination_dependency() {
+    fn the_generic_contract_ends_after_its_write_frame_dependency() {
         let mut writer = Writer::default();
         let suspend = Dependency::parameter(3, true);
         let block: Dependency = true.into();
         let crashes = [Dependency::parameter(1, true), false.into()];
         let termination = Dependency::parameter(2, true);
+        let write_frame: ClosedWriteFrameDependency = Some(ContractDependency {
+            concrete: Vec::new(),
+            parameters: vec![
+                WriteFrameBinderMapping::Invoked { binder: 0 },
+                WriteFrameBinderMapping::Formal {
+                    binder: 0,
+                    callee_formal: 0,
+                    target: WriteFrameTarget::Exact {
+                        formal: 0,
+                        fields: Vec::new(),
+                    },
+                },
+            ],
+        });
         encode_operational(
             &mut writer,
             [7; 32],
@@ -441,6 +595,7 @@ mod tests {
             &block,
             &crashes,
             &termination,
+            &write_frame,
         )
         .unwrap();
         let mut expected = vec![7; 32];
@@ -450,12 +605,18 @@ mod tests {
             0, 1, 0, 0, 0, 1, 0, 0, 0, // trap: false, [1]
             0, 0, 0, 0, 0, // abort: false, []
             0, 1, 0, 0, 0, 2, 0, 0, 0, // termination: false, [2]
+            1, // write_frame: Some
+            0, 0, 0, 0, // concrete: []
+            2, 0, 0, 0, // parameters: 2 entries
+            0, 0, 0, 0, 0, // Invoked { binder: 0 }
+            1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            0, // Formal(0, 0 -> Exact(0, []))
         ]);
         assert_eq!(writer.finish(), expected);
         let mut reader = Reader::new(&expected);
         assert_eq!(
             decode_operational(&mut reader).unwrap(),
-            ([7; 32], suspend, block, crashes, termination)
+            ([7; 32], suspend, block, crashes, termination, write_frame)
         );
         assert_eq!(reader.remaining(), 0);
     }
