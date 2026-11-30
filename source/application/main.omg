@@ -17,6 +17,7 @@ use m14_test.omg as m14_test;
 use m15_test.omg as m15_test;
 use m16_test.omg as m16_test;
 use m17_test.omg as m17_test;
+use m18_test.omg as m18_test;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -113,7 +114,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine run_layer10(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
         |console|::Console::write_line("PASS [Layer 9 — m16_test.omg (Callables, some, Dispatch, Eval, Reflect, Addresses)]: 10/10 groups passed");
         transition |m17_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0  -> all_pass(),
+            0  -> run_layer11(ts, prog, mono, ir, cs, out),
             1  -> fail("FAIL: Layer 10 (m17_test.omg G1)"),
             2  -> fail("FAIL: Layer 10 (m17_test.omg G2)"),
             3  -> fail("FAIL: Layer 10 (m17_test.omg G3)"),
@@ -127,9 +128,28 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine all_pass() {
+    machine run_layer11(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
         |console|::Console::write_line("PASS [Layer 10 — m17_test.omg (Suspension, Tasks, Claims, Runs, DMA, Content, Growth, Input, EntryStacks)]: 10/10 groups passed");
-        |console|::Console::write_line("ALL 10 MARK III LAYERS PASSED (171/171 groups).");
+        transition |m18_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
+            0  -> all_pass(),
+            1  -> fail("FAIL: Layer 11 (m18_test.omg G1)"),
+            2  -> fail("FAIL: Layer 11 (m18_test.omg G2)"),
+            3  -> fail("FAIL: Layer 11 (m18_test.omg G3)"),
+            4  -> fail("FAIL: Layer 11 (m18_test.omg G4)"),
+            5  -> fail("FAIL: Layer 11 (m18_test.omg G5)"),
+            6  -> fail("FAIL: Layer 11 (m18_test.omg G6)"),
+            7  -> fail("FAIL: Layer 11 (m18_test.omg G7)"),
+            8  -> fail("FAIL: Layer 11 (m18_test.omg G8)"),
+            9  -> fail("FAIL: Layer 11 (m18_test.omg G9)"),
+            10 -> fail("FAIL: Layer 11 (m18_test.omg G10)"),
+            11 -> fail("FAIL: Layer 11 (m18_test.omg G11)"),
+            _  -> fail("FAIL: Layer 11 (m18_test.omg G12)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 11 — m18_test.omg (Inline Asm, Bare-Metal, Interrupts, UEFI, FFI, Opaque, Callbacks, Roots, StatePlan)]: 12/12 groups passed");
+        |console|::Console::write_line("ALL 11 MARK III LAYERS PASSED (183/183 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

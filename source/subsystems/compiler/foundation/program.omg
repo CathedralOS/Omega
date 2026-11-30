@@ -47,6 +47,8 @@ public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires .
 // Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
 public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
 public const FLAG_IS_AXIOM: u8 = 32;        // `boundary let` assumption (noncomputable)
+public const FLAG_ASM_BODY: u8 = 64;        // Checked `asm machine` body (M18)
+public const FLAG_OPAQUE_INERT: u8 = 128;   // `Opaque` representation proved transitively Inert (M18)
 
 // Binding erasure flags (stored in ProgramArena.param_flags[] / member_flags[]):
 public const PARAM_ERASED: u8 = 1;
@@ -202,6 +204,29 @@ public const CHK_GROWTH_UNBOUNDED: u8         = 122;
 public const CHK_INPUT_INVALID_RESULT: u8     = 123;
 public const CHK_ENTRY_STACK_INVALID: u8      = 124;
 public const CHK_ENTRY_STACK_WCSU: u8         = 125;
+// M18 Inline assembly, bare-metal, UEFI & FFI / foreign ecosystem (126..=147):
+public const CHK_ASM_UNKNOWN_OP: u8           = 126;
+public const CHK_ASM_CLOBBER_MISMATCH: u8     = 127;
+public const CHK_ASM_REG_INIT: u8             = 128;
+public const CHK_ASM_FP_CONTROL: u8           = 129;
+public const CHK_HW_MAT_SPLIT: u8             = 130;
+public const CHK_HW_VALIDATOR_IMPURE: u8      = 131;
+public const CHK_IRQ_MASK_AUTHORITY: u8       = 132;
+public const CHK_IRQ_ACK_CUSTODY: u8          = 133;
+public const CHK_UEFI_IMAGE_INVALID: u8       = 134;
+public const CHK_FOREIGN_RETIRED_VIA: u8      = 135;
+public const CHK_FOREIGN_BIND_INVALID: u8     = 136;
+public const CHK_FOREIGN_PTR_DEREF: u8        = 137;
+public const CHK_OPAQUE_UNBOUND: u8           = 138;
+public const CHK_OPAQUE_NOT_INERT: u8         = 139;
+public const CHK_CALLBACK_SLOT_INVALID: u8    = 140;
+public const CHK_CALLBACK_INVOKE_CYCLE: u8    = 141;
+public const CHK_ASSUMED_CONTRACT_REMOVED: u8 = 142;
+public const CHK_EXT_ROOT_DUPLICATE: u8       = 143;
+public const CHK_EXT_ROOT_FENCE: u8           = 144;
+public const CHK_AP_LIFECYCLE: u8             = 145;
+public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
+public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -396,6 +421,8 @@ public const TYK_SIMD: u8 = 11;           // Fixed-width Simd<T, N>: elem_ty = l
 public const TYK_CALLABLE: u8 = 12;       // Structural callable alias descriptor (8B code address, M16)
 public const TYK_WITNESS: u8 = 13;        // Opened existential `some` witness abstract type (M16)
 public const TYK_REFLECT_DESC: u8 = 14;   // Reflection/layout descriptor (FieldInfo/CallableInfo/ParameterInfo/TypeKey/CodeLayout, M16)
+public const TYK_OPAQUE: u8 = 15;         // Foreign opaque representation carrier (M18)
+public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>` (M18)
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -581,6 +608,89 @@ public data EntryStackTable {
     epoch_nest_allow: [u8; 64];      // NEST_*
     epoch_occ_bytes: [u32; 64];
     epoch_other_bytes: [u32; 64];
+}
+
+// --- M18 dirty-gated SoA tables (ForeignBindTable, OpaqueTable, CallbackTable, ExternalRootTable) ---
+
+public const FBIND_NONE: u8       = 0;
+public const FBIND_DLL_IMPORT: u8 = 1;
+public const FBIND_SYSCALL: u8    = 2;
+public const FBIND_FN_FIELD: u8   = 3;
+
+public const FBF_NEEDS_FP_ENVELOPE: u8 = 1;
+public const FBF_LIFETIME_PART_OK: u8  = 2;
+public const FBF_FIELD_REFLECT_OK: u8  = 4;
+public const FBF_SYSCALL_DIRECT: u8    = 8;
+
+public data ForeignBindTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    decl_id: [u16; 64];
+    kind: [u8; 64];                  // FBIND_*
+    flags: [u8; 64];                 // FBF_*
+    abi_id: [u8; 64];
+    sym_hash: [u64; 64];
+    lib_hash: [u64; 64];
+    param_mask: [u64; 64];           // Canonical requirement lifetime partition mask
+    field_offset: [u32; 64];         // FunctionFieldBinding offset
+}
+
+public const OPAQUE_UNBOUND: u8  = 0;
+public const OPAQUE_SELECTED: u8 = 1;
+
+public const OPQ_INERT_PROVED: u8  = 1;
+public const OPQ_BY_VALUE_USED: u8 = 2;
+public const OPQ_REF_ONLY: u8      = 4;
+
+public data OpaqueTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    decl_id: [u16; 64];
+    state: [u8; 64];                 // OPAQUE_*
+    flags: [u8; 64];                 // OPQ_*
+    byte_size: [u32; 64];
+    align: [u16; 64];
+    conf_hash: [u64; 64];
+}
+
+public const CBF_CITED: u8         = 1;
+public const CBF_THUNK_EMITTED: u8 = 2;
+public const CBF_DIRECT_SYNC: u8   = 4;
+
+public data CallbackTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    slot_decl: [u16; 64];
+    target_decl: [u16; 64];
+    record_decl: [u16; 64];
+    flags: [u8; 64];                 // CBF_*
+    invokes_mask: [u64; 64];         // Direct synchronous invokes edges bitmask
+    thunk_rva: [u32; 64];
+    req_hash: [u64; 64];
+}
+
+public const EROOT_NONE: u8      = 0;
+public const EROOT_IRQ_TABLE: u8 = 1;
+public const EROOT_CALLBACK: u8  = 2;
+public const EROOT_AP_ENTRY: u8  = 3;
+public const EROOT_UEFI: u8      = 4;
+
+public const AP_NONE: u8     = 0;
+public const AP_ADMITTED: u8 = 1;
+public const AP_INVOKED: u8  = 2;
+public const AP_STARTED: u8  = 3;
+public const AP_SETTLED: u8  = 4;
+
+public data ExternalRootTable {
+    dirty: u8;
+    count: u64;                      // 1..=63 (slot 0 sentinel)
+    owner_decl: [u16; 64];
+    install_op: [u16; 64];
+    kind: [u8; 64];                  // EROOT_*
+    ap_state: [u8; 64];              // AP_*
+    installed: [u8; 64];
+    target_hash: [u64; 64];
+    stack_bytes: [u32; 64];
 }
 
 public data TypeEntry [copy] {
@@ -844,6 +954,10 @@ public data ProgramArena {
     act_plans: ActivationPlanTable; // Flat 1D SoA M17 activation storage plans (dirty-gated O(1) reset).
     content_schemas: ContentSchemaTable; // Flat 1D SoA M17 Content<Owner, A> schemas (dirty-gated O(1) reset).
     entry_stacks: EntryStackTable; // Flat 1D SoA M17 multi-epoch EntryStack realizations (dirty-gated O(1) reset).
+    foreign_binds: ForeignBindTable; // Flat 1D SoA M18 Build-owned foreign bindings (dirty-gated O(1) reset).
+    opaques: OpaqueTable;          // Flat 1D SoA M18 Opaque representations (dirty-gated O(1) reset).
+    callbacks: CallbackTable;      // Flat 1D SoA M18 private callback slots & thunks (dirty-gated O(1) reset).
+    ext_roots: ExternalRootTable;  // Flat 1D SoA M18 unified external root ledger & AP states (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -2090,6 +2204,196 @@ public machine push_entry_stack_epoch(
     }
 }
 
+// --- M18 dirty-gated table reset & push helpers ---
+
+machine reset_foreign_binds(t: @mutable ForeignBindTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_fb(t, 1, lim), _ -> {} };
+    machine clear_fb(t: @mutable ForeignBindTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_fb(t, i, lim), _ -> {} }
+    }
+    machine step_fb(t: @mutable ForeignBindTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.decl_id[i] = 0; t.kind[i] = 0; t.flags[i] = 0; t.abi_id[i] = 0;
+        t.sym_hash[i] = 0; t.lib_hash[i] = 0; t.param_mask[i] = 0; t.field_offset[i] = 0;
+        transition { _ -> clear_fb(t, i + 1, lim) }
+    }
+}
+
+machine reset_opaques(t: @mutable OpaqueTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_op(t, 1, lim), _ -> {} };
+    machine clear_op(t: @mutable OpaqueTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_op(t, i, lim), _ -> {} }
+    }
+    machine step_op(t: @mutable OpaqueTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.decl_id[i] = 0; t.state[i] = 0; t.flags[i] = 0;
+        t.byte_size[i] = 0; t.align[i] = 0; t.conf_hash[i] = 0;
+        transition { _ -> clear_op(t, i + 1, lim) }
+    }
+}
+
+machine reset_callbacks(t: @mutable CallbackTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_cb(t, 1, lim), _ -> {} };
+    machine clear_cb(t: @mutable CallbackTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_cb(t, i, lim), _ -> {} }
+    }
+    machine step_cb(t: @mutable CallbackTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.slot_decl[i] = 0; t.target_decl[i] = 0; t.record_decl[i] = 0;
+        t.flags[i] = 0; t.invokes_mask[i] = 0; t.thunk_rva[i] = 0; t.req_hash[i] = 0;
+        transition { _ -> clear_cb(t, i + 1, lim) }
+    }
+}
+
+machine reset_ext_roots(t: @mutable ExternalRootTable) {
+    let was: u8 = t.dirty;
+    let lim: u64 = t.count;
+    t.dirty = 0;
+    t.count = 0;
+    match was != 0 && lim > 0 { true -> clear_er(t, 1, lim), _ -> {} };
+    machine clear_er(t: @mutable ExternalRootTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 { true -> step_er(t, i, lim), _ -> {} }
+    }
+    machine step_er(t: @mutable ExternalRootTable, i: u64, lim: u64)
+    requires i < 64 {
+        t.owner_decl[i] = 0; t.install_op[i] = 0; t.kind[i] = 0;
+        t.ap_state[i] = 0; t.installed[i] = 0; t.target_hash[i] = 0; t.stack_bytes[i] = 0;
+        transition { _ -> clear_er(t, i + 1, lim) }
+    }
+}
+
+public machine push_foreign_bind(
+    prog: @mutable ProgramArena,
+    decl_id: u16,
+    kind: u8,
+    flags: u8,
+    abi_id: u8,
+    sym_hash: u64,
+    lib_hash: u64,
+    param_mask: u64,
+    field_offset: u32
+) -> u64 {
+    transition prog.foreign_binds.count < 63 {
+        true -> write_fb(prog, decl_id, kind, flags, abi_id, sym_hash, lib_hash, param_mask, field_offset),
+        _ -> 0
+    }
+    machine write_fb(prog: @mutable ProgramArena, d: u16, k: u8, fl: u8, abi: u8, sh: u64, lh: u64, pm: u64, fo: u32) -> u64
+    requires prog.foreign_binds.count < 63 {
+        let next: u64 = prog.foreign_binds.count + 1;
+        prog.foreign_binds.dirty = 1;
+        prog.foreign_binds.decl_id[next] = d;
+        prog.foreign_binds.kind[next] = k;
+        prog.foreign_binds.flags[next] = fl;
+        prog.foreign_binds.abi_id[next] = abi;
+        prog.foreign_binds.sym_hash[next] = sh;
+        prog.foreign_binds.lib_hash[next] = lh;
+        prog.foreign_binds.param_mask[next] = pm;
+        prog.foreign_binds.field_offset[next] = fo;
+        prog.foreign_binds.count = next;
+        next
+    }
+}
+
+public machine push_opaque_repr(
+    prog: @mutable ProgramArena,
+    decl_id: u16,
+    state: u8,
+    flags: u8,
+    byte_size: u32,
+    align: u16,
+    conf_hash: u64
+) -> u64 {
+    transition prog.opaques.count < 63 {
+        true -> write_op(prog, decl_id, state, flags, byte_size, align, conf_hash),
+        _ -> 0
+    }
+    machine write_op(prog: @mutable ProgramArena, d: u16, st: u8, fl: u8, bs: u32, al: u16, ch: u64) -> u64
+    requires prog.opaques.count < 63 {
+        let next: u64 = prog.opaques.count + 1;
+        prog.opaques.dirty = 1;
+        prog.opaques.decl_id[next] = d;
+        prog.opaques.state[next] = st;
+        prog.opaques.flags[next] = fl;
+        prog.opaques.byte_size[next] = bs;
+        prog.opaques.align[next] = al;
+        prog.opaques.conf_hash[next] = ch;
+        prog.opaques.count = next;
+        next
+    }
+}
+
+public machine push_callback_slot(
+    prog: @mutable ProgramArena,
+    slot_decl: u16,
+    target_decl: u16,
+    record_decl: u16,
+    flags: u8,
+    invokes_mask: u64,
+    thunk_rva: u32,
+    req_hash: u64
+) -> u64 {
+    transition prog.callbacks.count < 63 {
+        true -> write_cb(prog, slot_decl, target_decl, record_decl, flags, invokes_mask, thunk_rva, req_hash),
+        _ -> 0
+    }
+    machine write_cb(prog: @mutable ProgramArena, sd: u16, td: u16, rd: u16, fl: u8, im: u64, tr: u32, rh: u64) -> u64
+    requires prog.callbacks.count < 63 {
+        let next: u64 = prog.callbacks.count + 1;
+        prog.callbacks.dirty = 1;
+        prog.callbacks.slot_decl[next] = sd;
+        prog.callbacks.target_decl[next] = td;
+        prog.callbacks.record_decl[next] = rd;
+        prog.callbacks.flags[next] = fl;
+        prog.callbacks.invokes_mask[next] = im;
+        prog.callbacks.thunk_rva[next] = tr;
+        prog.callbacks.req_hash[next] = rh;
+        prog.callbacks.count = next;
+        next
+    }
+}
+
+public machine push_ext_root(
+    prog: @mutable ProgramArena,
+    owner_decl: u16,
+    install_op: u16,
+    kind: u8,
+    ap_state: u8,
+    installed: u8,
+    target_hash: u64,
+    stack_bytes: u32
+) -> u64 {
+    transition prog.ext_roots.count < 63 {
+        true -> write_er(prog, owner_decl, install_op, kind, ap_state, installed, target_hash, stack_bytes),
+        _ -> 0
+    }
+    machine write_er(prog: @mutable ProgramArena, od: u16, io: u16, k: u8, aps: u8, ins: u8, th: u64, sb: u32) -> u64
+    requires prog.ext_roots.count < 63 {
+        let next: u64 = prog.ext_roots.count + 1;
+        prog.ext_roots.dirty = 1;
+        prog.ext_roots.owner_decl[next] = od;
+        prog.ext_roots.install_op[next] = io;
+        prog.ext_roots.kind[next] = k;
+        prog.ext_roots.ap_state[next] = aps;
+        prog.ext_roots.installed[next] = ins;
+        prog.ext_roots.target_hash[next] = th;
+        prog.ext_roots.stack_bytes[next] = sb;
+        prog.ext_roots.count = next;
+        next
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -2140,6 +2444,10 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_act_plans(@mutable prog.act_plans);
     reset_content_schemas(@mutable prog.content_schemas);
     reset_entry_stacks(@mutable prog.entry_stacks);
+    reset_foreign_binds(@mutable prog.foreign_binds);
+    reset_opaques(@mutable prog.opaques);
+    reset_callbacks(@mutable prog.callbacks);
+    reset_ext_roots(@mutable prog.ext_roots);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

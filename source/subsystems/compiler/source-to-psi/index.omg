@@ -7341,6 +7341,159 @@ public machine register_content_schema_checked(
     }
 }
 
+// --- M18 Pass 1 checks: retired `via`/`ExternalBinding`/`assume_binding_contract` & Build-owned tables ---
+
+machine span_eq_lit_m18(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+    transition l == lit.length && s <= src.length && l <= src.length - s {
+        true -> walk(src, s, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s {
+        transition i < lit.length { true -> step(src, s, lit, i), _ -> true }
+    }
+    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+        transition src[s + i] == lit[i] { true -> walk(src, s, lit, i + 1), _ -> false }
+    }
+}
+
+machine check_m18_retired_tokens(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    let k_via: [u8; 3] = "via";
+    let k_ext: [u8; 15] = "ExternalBinding";
+    let k_asm_c: [u8; 23] = "assume_binding_contract";
+    walk(src, ts, prog, @k_via[..], @k_ext[..], @k_asm_c[..], 1)
+
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, k_via: @[u8], k_ext: @[u8], k_asm_c: @[u8], i: u64) -> bool {
+        transition i <= ts.count && i < 4096 {
+            true -> step(src, ts, prog, k_via, k_ext, k_asm_c, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, k_via: @[u8], k_ext: @[u8], k_asm_c: @[u8], i: u64) -> bool
+    requires i < 4096 {
+        let t: |lex|::Token = ts.tokens[i];
+        transition t.kind == |lex|::TOK_IDENT {
+            true -> chk_id(src, ts, prog, k_via, k_ext, k_asm_c, i, t.start, t.len),
+            _ -> walk(src, ts, prog, k_via, k_ext, k_asm_c, i + 1)
+        }
+    }
+    machine chk_id(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena, k_via: @[u8], k_ext: @[u8], k_asm_c: @[u8], i: u64, s: u64, l: u64) -> bool {
+        transition {
+            l == 3  && span_eq_lit_m18(src, s, l, k_via)   -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
+            l == 15 && span_eq_lit_m18(src, s, l, k_ext)   -> fail_m18(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, s),
+            l == 23 && span_eq_lit_m18(src, s, l, k_asm_c) -> fail_m18(prog, |arena|::CHK_ASSUMED_CONTRACT_REMOVED, s),
+            _ -> walk(src, ts, prog, k_via, k_ext, k_asm_c, i + 1)
+        }
+    }
+    machine fail_m18(prog: @mutable |arena|::ProgramArena, code: u8, pos: u64) -> bool {
+        prog.err_kind = code;
+        |arena|::fail_program(prog, pos)
+    }
+}
+
+public machine register_foreign_bind_checked(
+    prog: @mutable |arena|::ProgramArena,
+    decl_id: u16,
+    kind: u8,
+    flags: u8,
+    abi_id: u8,
+    sym_hash: u64,
+    lib_hash: u64,
+    param_mask: u64,
+    field_offset: u32
+) -> u64 {
+    let valid_kind: bool = kind == |arena|::FBIND_DLL_IMPORT || kind == |arena|::FBIND_SYSCALL || kind == |arena|::FBIND_FN_FIELD;
+    let part_ok: bool = (flags & |arena|::FBF_LIFETIME_PART_OK) != 0;
+    let field_ok: bool = kind != |arena|::FBIND_FN_FIELD || ((flags & |arena|::FBF_FIELD_REFLECT_OK) != 0);
+    transition valid_kind && part_ok && field_ok && decl_id > 0 {
+        true -> |arena|::push_foreign_bind(prog, decl_id, kind, flags, abi_id, sym_hash, lib_hash, param_mask, field_offset),
+        _ -> fail_fb(prog)
+    }
+    machine fail_fb(prog: @mutable |arena|::ProgramArena) -> u64 {
+        prog.err_kind = |arena|::CHK_FOREIGN_BIND_INVALID;
+        prog.ok = false;
+        0
+    }
+}
+
+public machine register_opaque_repr_checked(
+    prog: @mutable |arena|::ProgramArena,
+    decl_id: u16,
+    state: u8,
+    flags: u8,
+    byte_size: u32,
+    align: u16,
+    conf_hash: u64
+) -> u64 {
+    let valid_state: bool = state == |arena|::OPAQUE_UNBOUND || (state == |arena|::OPAQUE_SELECTED && byte_size > 0 && align > 0);
+    transition valid_state && decl_id > 0 {
+        true -> |arena|::push_opaque_repr(prog, decl_id, state, flags, byte_size, align, conf_hash),
+        _ -> fail_op(prog)
+    }
+    machine fail_op(prog: @mutable |arena|::ProgramArena) -> u64 {
+        prog.err_kind = |arena|::CHK_OPAQUE_UNBOUND;
+        prog.ok = false;
+        0
+    }
+}
+
+public machine register_callback_slot_checked(
+    prog: @mutable |arena|::ProgramArena,
+    slot_decl: u16,
+    target_decl: u16,
+    record_decl: u16,
+    flags: u8,
+    invokes_mask: u64,
+    thunk_rva: u32,
+    req_hash: u64
+) -> u64 {
+    let cited: bool = (flags & |arena|::CBF_CITED) != 0;
+    transition cited && slot_decl > 0 && target_decl > 0 {
+        true -> |arena|::push_callback_slot(prog, slot_decl, target_decl, record_decl, flags, invokes_mask, thunk_rva, req_hash),
+        _ -> fail_cb(prog)
+    }
+    machine fail_cb(prog: @mutable |arena|::ProgramArena) -> u64 {
+        prog.err_kind = |arena|::CHK_CALLBACK_SLOT_INVALID;
+        prog.ok = false;
+        0
+    }
+}
+
+public machine register_ext_root_checked(
+    prog: @mutable |arena|::ProgramArena,
+    owner_decl: u16,
+    install_op: u16,
+    kind: u8,
+    ap_state: u8,
+    installed: u8,
+    target_hash: u64,
+    stack_bytes: u32
+) -> u64 {
+    transition owner_decl > 0 && install_op > 0 && !has_root_dup(prog, owner_decl, install_op, 1) {
+        true -> |arena|::push_ext_root(prog, owner_decl, install_op, kind, ap_state, installed, target_hash, stack_bytes),
+        _ -> fail_er(prog)
+    }
+    machine has_root_dup(prog: @|arena|::ProgramArena, od: u16, io: u16, i: u64) -> bool {
+        transition i <= prog.ext_roots.count && i < 64 {
+            true -> step_dup(prog, od, io, i),
+            _ -> false
+        }
+    }
+    machine step_dup(prog: @|arena|::ProgramArena, od: u16, io: u16, i: u64) -> bool
+    requires i < 64 {
+        transition prog.ext_roots.owner_decl[i] == od && prog.ext_roots.install_op[i] == io {
+            true -> true,
+            _ -> has_root_dup(prog, od, io, i + 1)
+        }
+    }
+    machine fail_er(prog: @mutable |arena|::ProgramArena) -> u64 {
+        prog.err_kind = |arena|::CHK_EXT_ROOT_DUPLICATE;
+        prog.ok = false;
+        0
+    }
+}
+
 // --- Entry points ---
 
 public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
@@ -7383,7 +7536,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
             true -> shift_tokens(ts, start),
             _ -> {}
         };
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
+        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
             true -> mark_ok(src, ts, prog, fid, old_imp, old_decl),
@@ -7429,7 +7582,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
     machine index_chunk(src: @[u8], item_s: u64, item_e: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
     requires end <= src.length {
         shift_tokens(ts, item_s);
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
+        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
             true -> chunk_loop(src, item_e, end, ts, prog),

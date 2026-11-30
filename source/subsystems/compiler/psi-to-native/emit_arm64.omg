@@ -555,7 +555,27 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, inst: |fir|::Inst, out: @mutable |emit
         125 -> emit_m17_claim_a64(inst.imm, out),         // OP_ACT_CLAIM: sub sp, sp, #aligned
         126 -> emit_m17_rel_a64(inst.imm, out),           // OP_ACT_RELEASE: add sp, sp, #aligned
         133 -> emit_m17_dmb_a64(inst.imm & 15, out),      // OP_DMA_BARRIER: dmb ishst/sy/ishld
+        141 -> emit_m18_asm_a64(inst.arg0, out),          // OP_ASM_INST (checked ARM64 asm)
+        142 -> true,                                      // OP_ASM_TRANSITION (0 bytes!)
+        150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
+        156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
         _  -> true
+    }
+    machine emit_m18_asm_a64(op_id: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition op_id {
+            19 -> emit_word(out, 3573751935u32), // WFI (0xD503207F)
+            20 -> emit_word(out, 3573759935u32), // DMB SY (0xD5033FBF)
+            _  -> emit_word(out, 3573751839u32)  // NOP (0xD503201F)
+        }
+    }
+    machine emit_m18_foreign_a64(flags: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        transition {
+            // Returning DLL/table call: FPCR save/restore envelope (`mrs x9, fpcr` / `msr fpcr, x9`):
+            (flags & 1) != 0 -> (emit_word(out, 3577431049u32) && emit_word(out, 3573751839u32) && emit_word(out, 3575333897u32)),
+            // Direct syscall: omit FPCR envelope, emit `svc #0` (0xD4000001):
+            (flags & 2) != 0 -> emit_word(out, 3556769793u32),
+            _ -> true
+        }
     }
     machine emit_m17_claim_a64(bound: u64, out: @mutable |emit|::OutputBuffer) -> bool {
         let al: u64 = match bound <= 4080 { true -> (((bound + 15) / 16) * 16), _ -> 16 };

@@ -628,3 +628,69 @@ public machine lifecycle_example() -> bool {
     compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
         && img.ok && img.len == 66560 && img.bytes[0] == 77 && img.bytes[1] == 90
 }
+
+// --- M18 UEFI PE32+ EFI Application Emitter (`Subsystem = 10`, zero `.idata`, `.reloc`, >= 128 KiB stack) ---
+
+public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool {
+    reset_pe64(img);
+    transition code.ok && code.len <= 65536 && stack_bytes >= 131072 {
+        true -> build_efi(code, stack_bytes, img),
+        _ -> false
+    }
+    machine build_efi(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool
+    requires code.len <= 65536 {
+        // DOS + PE\0\0 + COFF (AMD64, 2 sections: .text & .reloc, Characteristics = 0x22)
+        put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
+        put_u8(img, 128, 80); put_u8(img, 129, 69);
+        put_u16(img, 132, 34404); put_u16(img, 134, 2); put_u16(img, 148, 240); put_u16(img, 150, 34);
+        // PE32+ Optional Header: Subsystem = 10 (IMAGE_SUBSYSTEM_EFI_APPLICATION), zero Import/IAT dirs
+        put_u16(img, 152, 523);
+        put_u32(img, 156, 65536);
+        put_u32(img, 160, 512);
+        put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
+        put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
+        put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
+        put_u32(img, 184, 4096);         // SectionAlignment = 0x1000
+        put_u32(img, 188, 512);          // FileAlignment = 0x200
+        put_u32(img, 208, 73728);        // SizeOfImage = 0x12000 (hdr 0x1000 + .text 0x10000 + .reloc 0x1000)
+        put_u32(img, 212, 512);          // SizeOfHeaders
+        put_u16(img, 220, 10);           // Subsystem = 10 (EFI Application!)
+        put_u16(img, 222, 320);          // DllCharacteristics = DYNAMIC_BASE | NX_COMPAT
+        put_u64(img, 224, stack_bytes);  // SizeOfStackReserve >= 128 KiB
+        put_u64(img, 232, 131072);       // SizeOfStackCommit = 128 KiB
+        put_u64(img, 240, 0);            // SizeOfHeapReserve = 0 (no host OS heap)
+        put_u64(img, 248, 0);
+        put_u32(img, 260, 16);
+        // DataDirectory[1] (Import Table) = (0, 0) & DataDirectory[12] (IAT) = (0, 0) (zero .idata!)
+        put_u32(img, 272, 0); put_u32(img, 276, 0);
+        put_u32(img, 360, 0); put_u32(img, 364, 0);
+        // DataDirectory[5] (Base Relocation Table) = RVA 0x11000 (69632), size 12
+        put_u32(img, 304, 69632); put_u32(img, 308, 12);
+        // Section 1: ".text"
+        let s_text: [u8; 5] = ".text"; copy_slice(img, 392, @s_text[..]);
+        put_u32(img, 400, 65536); put_u32(img, 404, 4096); put_u32(img, 408, 65536); put_u32(img, 412, 512); put_u32(img, 428, 1610612768);
+        // Section 2: ".reloc"
+        let s_reloc: [u8; 6] = ".reloc"; copy_slice(img, 432, @s_reloc[..]);
+        put_u32(img, 440, 512); put_u32(img, 444, 69632); put_u32(img, 448, 512); put_u32(img, 452, 66048); put_u32(img, 468, 1107296320);
+        // Copy code bytes at file offset 512:
+        copy_code(code, img, 0);
+        // Minimal valid .reloc block at 66048 (PageRVA = 0x1000, BlockSize = 12, pad entry = 0):
+        put_u32(img, 66048, 4096); put_u32(img, 66052, 12); put_u32(img, 66056, 0);
+        img.dirty_code_end = 512 + code.len;
+        img.len = PE64_IMAGE_SIZE;
+        img.ok = true;
+        true
+    }
+    machine copy_code(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    requires code.len <= 65536 {
+        transition i < code.len && i < 65536 {
+            true -> step_cc(code, img, i),
+            _ -> {}
+        }
+    }
+    machine step_cc(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
+    requires code.len <= 65536, i < 65536 {
+        img.bytes[512 + i] = code.bytes[i];
+        transition { _ -> copy_code(code, img, i + 1) }
+    }
+}

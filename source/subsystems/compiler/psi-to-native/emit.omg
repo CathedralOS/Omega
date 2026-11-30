@@ -2463,6 +2463,50 @@ machine emit_m17_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
     }
 }
 
+// --- M18 Native x86-64 Emitters (checked asm, 0-byte transition, MXCSR envelope, callback thunks, StatePlan) ---
+
+public machine verify_state_plan(actual_fp: u64, permitted_fp: u64, actual_clob: u64, unsaved: u64, exit_ok: bool) -> bool {
+    actual_fp <= permitted_fp && (actual_clob & unsaved) == 0 && exit_ok
+}
+
+machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+    transition ins.op {
+        141 -> emit_m18_asm_x64(out, ins.arg0),
+        142 -> true, // 0-byte adjacent `transition -> next`!
+        150 -> emit_m18_foreign_x64(out, vb, ins),
+        152 -> (push_u8(out, 243) && push_u8(out, 15) && push_u8(out, 30) && push_u8(out, 250) && push_u8(out, 144)), // endbr64; nop
+        156 -> push_u8(out, 244), // hlt (0xF4)
+        _   -> true
+    }
+    machine emit_m18_asm_x64(out: @mutable OutputBuffer, op_id: u64) -> bool {
+        transition op_id {
+            1  -> push_u8(out, 144), // nop
+            7  -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 240)), // mfence
+            8  -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 232)), // lfence
+            9  -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 248)), // sfence
+            10 -> push_u8(out, 244), // hlt
+            11 -> push_u8(out, 250), // cli
+            12 -> push_u8(out, 251), // sti
+            17 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, 248)), // stmxcsr [rsp-8]
+            18 -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 248)), // ldmxcsr [rsp-8]
+            _  -> push_u8(out, 144)
+        }
+    }
+    machine emit_m18_foreign_x64(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+        let is_dll: bool = (ins.arg1 & 1) != 0;
+        let is_sys: bool = (ins.arg1 & 2) != 0;
+        transition {
+            // Returning DLL/table call: wrap in MXCSR save/restore envelope (`stmxcsr` / `ldmxcsr`):
+            is_dll -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, 248)
+                && push_u8(out, 144)
+                && push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 248)),
+            // Direct syscall: omit FP-control envelope, emit `syscall` (0F 05):
+            is_sys -> (push_u8(out, 15) && push_u8(out, 5)),
+            _ -> true
+        }
+    }
+}
+
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool {
     // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
     transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 32 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
@@ -3437,6 +3481,24 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             136 -> emit_m17_op(out, vb, ins),                     // OP_READ_LINE
             137 -> true,                                          // OP_ENTRY_STACK (erased)
             138 -> true,                                          // OP_CRITICAL_SECTION (erased)
+            140 -> emit_m18_op(out, vb, ins),                     // OP_ASM_BEGIN
+            141 -> emit_m18_op(out, vb, ins),                     // OP_ASM_INST
+            142 -> emit_m18_op(out, vb, ins),                     // OP_ASM_TRANSITION (0 bytes!)
+            143 -> emit_m18_op(out, vb, ins),                     // OP_ASM_END
+            144 -> emit_m18_op(out, vb, ins),                     // OP_HW_WRITE
+            145 -> emit_m18_op(out, vb, ins),                     // OP_HW_VALIDATE
+            146 -> emit_m18_op(out, vb, ins),                     // OP_HW_INSTALL
+            147 -> emit_m18_op(out, vb, ins),                     // OP_IRQ_MASK
+            148 -> emit_m18_op(out, vb, ins),                     // OP_IRQ_ACK
+            149 -> emit_m18_op(out, vb, ins),                     // OP_UEFI_IMAGE
+            150 -> emit_m18_op(out, vb, ins),                     // OP_FOREIGN_CALL
+            151 -> emit_m18_op(out, vb, ins),                     // OP_OPAQUE_USE
+            152 -> emit_m18_op(out, vb, ins),                     // OP_CALLBACK_THUNK
+            153 -> emit_m18_op(out, vb, ins),                     // OP_EXT_ROOT_INSTALL
+            154 -> emit_m18_op(out, vb, ins),                     // OP_AP_TRANSITION
+            155 -> emit_m18_op(out, vb, ins),                     // OP_STATE_PLAN_CHK
+            156 -> emit_m18_op(out, vb, ins),                     // OP_ASM_HALT
+            157 -> emit_m18_op(out, vb, ins),                     // OP_PTR_MARSHAL
             _  -> false
         }
     }

@@ -126,6 +126,19 @@ public const P_OP_REL_ACT_CLAIM: u8     = 128;
 public const P_OP_SPLIT_ACT_CLAIM: u8   = 129;
 public const P_OP_MERGE_ACT_CLAIM: u8   = 130;
 public const P_OP_OWNED_ACT: u8         = 131; // sub-tag in (imm>>8)&255: 0=Park,2=Prepare,3=StepFixed,4=Resume,5=StepSplit; 1 REJECTED!
+// M18 Canonical `encoding.md` tags (36, 119, 121, 133..=137, 145, 146) + modeled halt/foreign (153, 154):
+public const P_OP_PORT_WRITE: u8        = 36;
+public const P_OP_ATOMIC_FENCE: u8      = 119;
+public const P_OP_REGISTER_ACCESS: u8   = 121;
+public const P_OP_GDT: u8               = 133;
+public const P_OP_ACTIVATE_TR: u8       = 134;
+public const P_OP_READ_TR: u8           = 135;
+public const P_OP_RELOAD_SEG: u8        = 136;
+public const P_OP_READ_SEG: u8          = 137;
+public const P_OP_BORROW_AT: u8         = 145;
+public const P_OP_UPGRADE_MUT: u8       = 146;
+public const P_OP_ASM_HALT: u8          = 153; // Modeled `hlt` -> PSI_OUTCOME_HALTED (5)
+public const P_OP_FOREIGN_CALL: u8      = 154; // Native DLL/table/syscall (fail-closed unless supported by PsiTargetEnv)
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
 public const PSI_ADDR_CODE_NS: u64    = 4611686018427387904u64;  // 0x4000_0000_0000_0000
@@ -147,6 +160,7 @@ public const PSI_OUTCOME_RETURNED: u8 = 1;
 public const PSI_OUTCOME_PAUSED: u8   = 2;
 public const PSI_OUTCOME_FAULTED: u8  = 3;
 public const PSI_OUTCOME_PARKED: u8   = 4; // Source suspension park (distinct from budget PAUSED = 2)
+public const PSI_OUTCOME_HALTED: u8   = 5; // Modeled `hlt` / architectural halt (M18, assembly.md)
 
 public data PsiBuffer {
     bytes: [u8; 65536];
@@ -291,6 +305,18 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool {
         129 -> true,  // SplitActivationClaim (M17)
         130 -> true,  // MergeActivationClaim (M17)
         131 -> true,  // OwnedActivation (M17; sub-tag 1 rejected in read_generic)
+        36  -> true,  // PortWrite (M18)
+        119 -> true,  // AtomicFence (M18)
+        121 -> true,  // RegisterAccess (M18)
+        133 -> true,  // GlobalDescriptorTable (M18)
+        134 -> true,  // ActivateTaskRegister (M18)
+        135 -> true,  // ReadTaskRegister (M18)
+        136 -> true,  // ReloadSegmentDescriptors (M18)
+        137 -> true,  // ReadSegmentSelector (M18)
+        145 -> true,  // BorrowAt (M18)
+        146 -> true,  // UpgradeMutability (M18)
+        153 -> true,  // ModeledHalt (M18)
+        154 -> true,  // ForeignCall (M18)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
         _   -> false
     }
@@ -656,6 +682,12 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         126 -> P_OP_REL_ACT_CLAIM,  // OP_ACT_RELEASE
         133 -> P_OP_REGISTER_OBS,   // OP_DMA_BARRIER
         134 -> P_OP_TRANSFORM_CONTENT, // OP_CONTENT_CHECK
+        76  -> P_OP_ATOMIC_FENCE,   // OP_ATOMIC_FENCE (M18)
+        77  -> P_OP_BORROW_AT,      // OP_NATIVE_BORROW_AT (M18)
+        78  -> P_OP_UPGRADE_MUT,    // OP_NATIVE_UPGRADE_MUT (M18)
+        146 -> P_OP_GDT,            // OP_HW_INSTALL (M18)
+        150 -> P_OP_FOREIGN_CALL,   // OP_FOREIGN_CALL (M18)
+        156 -> P_OP_ASM_HALT,       // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
         _  -> 0
     }
 }
@@ -2763,6 +2795,8 @@ requires st.frame_depth >= 1, st.frame_depth <= 16 {
             tag == P_OP_CALL || tag == P_OP_CALL_UNIT -> do_call(m, st, f, oidx),
             tag == P_OP_CALL_MACHINE -> do_call_machine(m, st, f, oidx),
             tag == P_OP_OWNED_ACT -> do_owned_act(m, st, f, oidx),
+            tag == P_OP_ASM_HALT -> StepRes { status: PSI_OUTCOME_HALTED, exit_code: m.op_imm[oidx] },
+            tag == P_OP_FOREIGN_CALL -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 },
             _ -> do_simple(m, st, f, oidx)
         }
     }
@@ -3074,5 +3108,45 @@ public machine psi_act_resume(
         pool.state[act_id] = ACT_STATE_DONE;
         pool.result_val[act_id] = reply_val;
         true
+    }
+}
+
+// --- M18 Leaf-allocated PsiTargetEnv (fail-closed refusal on unsupported native DLL/table/syscall) ---
+
+public data PsiTargetEnv [copy] {
+    target_id: u8;          // 0 = portable/bare, 1 = Win64, 2 = SysV64, 3 = UEFI
+    supports_native_dll: u8;// 0 = refuse native DLL/table calls (fail-closed)
+    supports_syscall: u8;   // 0 = refuse direct native syscalls (fail-closed)
+    supports_hw_io: u8;     // 0 = refuse privileged port/GDT ops
+    halt_allowed: u8;       // 1 = allow modeled `hlt` -> PSI_OUTCOME_HALTED (5)
+}
+
+public machine psi_env_supports_module(m: @PsiModule, env: PsiTargetEnv) -> bool {
+    walk(m, env, 1)
+    machine walk(m: @PsiModule, env: PsiTargetEnv, i: u64) -> bool {
+        transition i <= m.op_count && i < 2048 {
+            true -> step(m, env, i),
+            _ -> true
+        }
+    }
+    machine step(m: @PsiModule, env: PsiTargetEnv, i: u64) -> bool
+    requires i < 2048 {
+        let tag: u8 = m.op_tag[i];
+        let arg1: u64 = m.op_arg1[i];
+        let fail_dll: bool = tag == P_OP_FOREIGN_CALL && ((arg1 & 1) != 0) && env.supports_native_dll == 0;
+        let fail_sys: bool = tag == P_OP_FOREIGN_CALL && ((arg1 & 2) != 0) && env.supports_syscall == 0;
+        let fail_hw: bool = (tag == P_OP_PORT_WRITE || tag == P_OP_GDT) && env.supports_hw_io == 0;
+        let fail_hlt: bool = tag == P_OP_ASM_HALT && env.halt_allowed == 0;
+        transition fail_dll || fail_sys || fail_hw || fail_hlt {
+            true -> false,
+            _ -> walk(m, env, i + 1)
+        }
+    }
+}
+
+public machine run_psi_module_with_env(m: @PsiModule, env: PsiTargetEnv, budget: u64, st: @mutable PsiExecState) -> PsiExecResult {
+    transition m.ok && psi_env_supports_module(m, env) {
+        true -> run_psi_module(m, budget, st),
+        _ -> PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     }
 }
