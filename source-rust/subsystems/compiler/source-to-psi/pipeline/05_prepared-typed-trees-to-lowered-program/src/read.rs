@@ -478,6 +478,7 @@ pub(crate) struct Program<'t> {
     >,
     /// Machine rows indexed by `SymbolHandle::arena_index()` for O(1) lookup.
     machines_by_symbol: std::collections::BTreeMap<usize, Vec<MachineId>>,
+    closed_machines_by_symbol: std::collections::HashMap<usize, MachineId>,
     /// Structural records indexed by `source.declaration.arena_index()`.
     records_by_declaration: std::collections::BTreeMap<usize, Vec<StructuralTypeId>>,
     /// Structural records indexed by `RecordType::identity`.
@@ -551,7 +552,7 @@ pub(crate) struct Program<'t> {
     )>,
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
-    elided_lifetimes: Vec<(SymbolHandle, usize)>,
+    elided_lifetimes: std::collections::HashMap<usize, usize>,
     /// The type the expression being read is expected to have, handed from
     /// `expression` to the call or literal it dispatches to, which takes it
     /// before reading anything nested (`regions`: a call instantiates its
@@ -791,6 +792,7 @@ impl<'t> Program<'t> {
             record_sources: IdTable::default(),
             record_applications: Default::default(),
             machines_by_symbol: Default::default(),
+            closed_machines_by_symbol: Default::default(),
             records_by_declaration: Default::default(),
             records_by_identity: Default::default(),
             primitive_scalar_records: Vec::new(),
@@ -809,7 +811,7 @@ impl<'t> Program<'t> {
             region_variables: Vec::new(),
             elision: regions::Elision::Declaration,
             elided_member_regions: Vec::new(),
-            elided_lifetimes: Vec::new(),
+            elided_lifetimes: Default::default(),
             expected: None,
             fields_minted: 0,
             cases_minted: 0,

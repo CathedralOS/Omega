@@ -108,9 +108,8 @@ impl<'t> Program<'t> {
         };
         let previous_elisions = self
             .elided_lifetimes
-            .iter_mut()
-            .find(|(owner, _)| *owner == signature.symbol)
-            .map(|(_, count)| std::mem::replace(count, 0));
+            .get_mut(&(signature.symbol.arena_index() as usize))
+            .map(|count| std::mem::replace(count, 0));
         let elision = std::mem::replace(
             &mut self.elision,
             crate::read::regions::Elision::Inputs(signature.symbol),
@@ -131,10 +130,9 @@ impl<'t> Program<'t> {
         self.reading_schema = reading_schema;
         self.scope = outer;
         self.source_scope = outer_source;
-        if let Some((_, count)) = self
+        if let Some(count) = self
             .elided_lifetimes
-            .iter_mut()
-            .find(|(owner, _)| *owner == signature.symbol)
+            .get_mut(&(signature.symbol.arena_index() as usize))
         {
             *count = (*count).max(previous_elisions.unwrap_or(0));
         }
@@ -184,9 +182,8 @@ impl<'t> Program<'t> {
         // them with its own actual regions (`call_of`).
         let previous_elisions = self
             .elided_lifetimes
-            .iter_mut()
-            .find(|(owner, _)| *owner == requirement.symbol)
-            .map(|(_, count)| std::mem::replace(count, 0));
+            .get_mut(&(requirement.symbol.arena_index() as usize))
+            .map(|count| std::mem::replace(count, 0));
         let elision = std::mem::replace(
             &mut self.elision,
             crate::read::regions::Elision::Inputs(requirement.symbol),
@@ -195,10 +192,9 @@ impl<'t> Program<'t> {
         let read = self.read_callable_signature(id, requirement, arguments, declared);
         self.lifetime_owner = owner;
         self.elision = elision;
-        if let Some((_, count)) = self
+        if let Some(count) = self
             .elided_lifetimes
-            .iter_mut()
-            .find(|(owner, _)| *owner == requirement.symbol)
+            .get_mut(&(requirement.symbol.arena_index() as usize))
         {
             *count = (*count).max(previous_elisions.unwrap_or(0));
         }

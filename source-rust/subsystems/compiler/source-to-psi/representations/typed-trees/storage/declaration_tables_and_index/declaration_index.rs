@@ -471,12 +471,15 @@ pub(crate) mod requirement_applications {
     pub(crate) struct RequirementApplicationIndex {
         rows: SymbolRows<Handle<AppliedCallableSignature>>,
         by_template: SymbolRows<Handle<AppliedCallableSignature>>,
+        captured_by_instance:
+            SymbolRows<(Handle<crate::source_state::CapturedMachineApplication>, u32)>,
     }
 
     impl RequirementApplicationIndex {
         pub(crate) fn densify(&mut self) {
             self.rows.densify();
             self.by_template.densify();
+            self.captured_by_instance.densify();
         }
     }
 
@@ -486,7 +489,10 @@ pub(crate) mod requirement_applications {
             run: impl FnOnce(&RequirementApplicationIndex) -> R,
         ) -> R {
             self.declaration_indexes.requirement_applications.with(
-                self.applied_callable_signatures.revision(),
+                (
+                    self.applied_callable_signatures.revision(),
+                    self.captured_machine_applications.revision(),
+                ),
                 || {
                     let mut rows = Vec::new();
                     let mut by_template = Vec::new();
@@ -498,13 +504,34 @@ pub(crate) mod requirement_applications {
                             by_template.push((template, handle));
                         }
                     }
+                    let mut captured_by_instance = Vec::new();
+                    for (handle, application) in self.captured_machine_applications.iter() {
+                        for (position, declaration) in application.declarations.iter().enumerate() {
+                            captured_by_instance
+                                .push((declaration.instance, (handle, position as u32)));
+                        }
+                    }
                     RequirementApplicationIndex {
                         rows: SymbolRows::new(rows),
                         by_template: SymbolRows::new(by_template),
+                        captured_by_instance: SymbolRows::new(captured_by_instance),
                     }
                 },
                 run,
             )
+        }
+
+        pub(crate) fn with_captured_declarations_for_instance<R>(
+            &self,
+            instance: SymbolHandle,
+            run: impl FnOnce(&[(Handle<crate::source_state::CapturedMachineApplication>, u32)]) -> R,
+        ) -> R {
+            if !instance.is_valid() || self.captured_machine_applications.is_empty() {
+                return run(&[]);
+            }
+            self.with_requirement_application_index(|index| {
+                run(index.captured_by_instance.get(instance))
+            })
         }
 
         pub(crate) fn closed_requirement_signature(
@@ -1132,7 +1159,7 @@ pub struct DeclarationIndexes {
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
     domains: OwnedIndex<DomainPositionIndex, DomainDeclarationScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
-    requirement_applications: OwnedIndex<RequirementApplicationIndex>,
+    requirement_applications: OwnedIndex<RequirementApplicationIndex, (u64, u64)>,
     domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
     operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
     isolation: OwnedIndex<IsolationVerdicts>,
