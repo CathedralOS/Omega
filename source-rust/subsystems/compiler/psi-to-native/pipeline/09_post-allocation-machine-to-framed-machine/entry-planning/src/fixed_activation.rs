@@ -7,7 +7,6 @@ use crate::{
 use calling_conventions::{
     CallSignature, CallingPolicy, EntryControl, ValueShape, evaluate_ordinary_boundary_entry_plan,
 };
-use frame_planning::stack_demand::plan_physical_stack_program_for_entry;
 use machine_code::physical_stack::derive_physical_stack_demand;
 pub use wrapper::plan_call;
 
@@ -122,7 +121,11 @@ impl FixedActivationLayout {
         let bridge_bytes = entry.bridge.as_ref().map_or(0, |bridge| {
             u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
         });
-        let program = plan_physical_stack_program_for_entry(frame, entry.context.entry)?;
+        let program = frame_planning::EntryStackProgramPlanning {
+            frame,
+            entry: entry.context.entry,
+        }
+        .plan()?;
         // A callback with independent stack demands needs its own measured
         // physical body. Until that body is supplied, composition refuses it.
         let body = derive_physical_stack_demand(&program, entry.context.entry, vec![])

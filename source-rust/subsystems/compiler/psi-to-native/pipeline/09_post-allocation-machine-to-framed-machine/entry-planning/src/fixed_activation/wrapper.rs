@@ -358,7 +358,11 @@ fn require_stepped_park(
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Result<()> {
     let root = body.instructions.entry;
-    let graph = frame_planning::stack_demand::plan_physical_stack_program_for_entry(body, root)?;
+    let graph = frame_planning::EntryStackProgramPlanning {
+        frame: body,
+        entry: root,
+    }
+    .plan()?;
     let mut pending = vec![root];
     let mut visited = std::collections::BTreeSet::new();
     let calls = graph
