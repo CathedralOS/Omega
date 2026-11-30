@@ -1,7 +1,7 @@
 //! The published Psi and source-issued declarations that belong to one deployment.
 
 use crate::{PublishedPsi, source_state};
-use checked_program_to_psi::provider_supply;
+use checked_program_to_psi::PublishedTargetProviders;
 use diagnostics::Diagnostic;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 pub struct PublishedTargetProgram {
     pub(crate) subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub(crate) artifact: PublishedPsi,
-    pub(crate) providers: provider_supply::PublishedTargetProviders,
+    pub(crate) providers: PublishedTargetProviders,
     pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub(crate) runtime_declarations: RuntimePermissionDeclarations,
 }
@@ -233,7 +233,7 @@ impl PublishedTargetProgram {
         self,
     ) -> (
         PublishedPsi,
-        provider_supply::PublishedTargetProviders,
+        PublishedTargetProviders,
         Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     ) {
         (self.artifact, self.providers, self.exclusions)

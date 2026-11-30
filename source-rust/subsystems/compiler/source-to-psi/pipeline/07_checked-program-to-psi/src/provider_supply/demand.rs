@@ -15,7 +15,7 @@ use super::{SourceNativeBinding, SourceProviderDemand};
 /// A consumer cannot rewrite a checked root roster while retaining its issuer.
 ///
 /// ```compile_fail,E0616
-/// use checked_program_to_psi::provider_supply::{SourceProviderDemand, SourceProviderFacts};
+/// use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 /// fn replace_roots(mut demand: SourceProviderFacts<SourceProviderDemand>) {
 ///     demand.facts = SourceProviderDemand::Unscoped { roots: Vec::new() };
 /// }

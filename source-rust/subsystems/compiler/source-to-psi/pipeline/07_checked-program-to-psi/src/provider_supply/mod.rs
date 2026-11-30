@@ -12,18 +12,15 @@ mod supply;
 mod tests;
 mod validation;
 
-pub use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
+use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
 pub use demand::SourceProviderFacts;
-pub use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
-pub use source_provider_publication::{
-    PublishedTargetProviders, SourceNativeBinding, SourcePackageReviewRequirements,
-    SourceProviderDemand,
-};
+use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
+pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
+use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequirements};
 pub use supply::{
-    DemandedNumericMachine, DemandedRequirement, PreparedTargetSupply, ProviderSupply,
-    SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest, UnchosenSupply,
-    choose_supply,
+    PreparedTargetSupply, ProviderSupply, SupplyAuthority, SupplyPurpose, SupplySelection,
+    TargetSupplyRequest, UnchosenSupply, choose_supply,
 };
-pub use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
-pub use validation::explicit_build_requirements;
+use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
+use validation::explicit_build_requirements;
 pub(crate) use validation::{is_direct_compiler_primitive, is_generated_accessor_boundary};

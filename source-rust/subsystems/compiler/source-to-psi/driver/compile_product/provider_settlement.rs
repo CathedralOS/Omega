@@ -3,8 +3,9 @@
 //! plans or emit code.
 use crate::driver::judge_lowered_source;
 use checked_program_to_psi as production;
-use checked_program_to_psi::provider_supply::{
-    PreparedTargetSupply, ReachedBoundaryRequirement, SupplySelection, TargetSupplyRequest,
+use checked_program_to_psi::{
+    DeclaredBoundaryRequirement as ReachedBoundaryRequirement, PreparedTargetSupply, SupplyPurpose,
+    SupplySelection, TargetSupplyRequest,
 };
 use diagnostics::Diagnostic;
 use lowered_source_publication::source_roster;
@@ -199,7 +200,7 @@ impl<'a> ModuleDemand<'a> {
             roots.dedup();
         }
         let request = TargetSupplyRequest {
-            purpose: checked_program_to_psi::provider_supply::SupplyPurpose::Product,
+            purpose: SupplyPurpose::Product,
             source,
             module,
             declared: &self.declared,

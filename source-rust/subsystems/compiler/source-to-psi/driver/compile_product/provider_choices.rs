@@ -14,9 +14,8 @@ use crate::source_state::provider_declarations::ProviderPlanningContext;
 use crate::source_state::service_declarations::projection;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationEnvironment};
 use crate::source_state::{FrozenTypedTrees, TypedTrees};
-use checked_program_to_psi::provider_supply;
-use checked_program_to_psi::provider_supply::{
-    ProviderSupply, SupplyAuthority, UnchosenSupply, choose_supply,
+use checked_program_to_psi::{
+    ProviderSupply, SupplyAuthority, SupplySelection, UnchosenSupply, choose_supply,
 };
 use diagnostics::Diagnostic;
 use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject, TargetProviderDefaults};
@@ -492,7 +491,7 @@ pub(crate) fn prepare_in_scope(
                 .iter()
                 .map(|(authority, row)| ProviderSupply {
                     authority: *authority,
-                    selection: provider_supply::SupplySelection::Checked(row.source.clone()),
+                    selection: SupplySelection::Checked(row.source.clone()),
                 })
                 .collect::<Vec<_>>();
             let selected = choose_supply(&supplies).map_err(|reason| match reason {

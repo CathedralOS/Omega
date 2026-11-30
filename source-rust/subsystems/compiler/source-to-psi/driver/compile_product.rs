@@ -5,7 +5,7 @@
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
-use checked_program_to_psi::provider_supply;
+use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 
@@ -196,10 +196,7 @@ impl CompletedProductSource {
     pub fn prepare_provider_demand(
         &self,
         target: &str,
-    ) -> Result<
-        provider_supply::SourceProviderFacts<provider_supply::SourceProviderDemand>,
-        Vec<Diagnostic>,
-    > {
+    ) -> Result<SourceProviderFacts<SourceProviderDemand>, Vec<Diagnostic>> {
         if !self
             .deployments
             .iter()
