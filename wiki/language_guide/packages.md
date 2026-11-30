@@ -77,8 +77,6 @@ machine build(build: @mutable BuildPlan) {
 
 The driver selects `system` from the installed toolchain bundle. See
 [selecting a bundled package](../spec/packages/toolchain.md#selecting-a-bundled-package).
-The Rust driver currently accepts path and Git sources. Support for bundled
-selection is tracked under STAGED-PACKAGE-INPUTS in [the task board](../../TASKS.md).
 The console references in the selection are designated product operands. The preparing entry never
 calls the console. Its caller supplies the child's admitted output sink.
 

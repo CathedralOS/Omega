@@ -201,6 +201,7 @@ fn compile_targets(
         snapshot,
         programs,
         network: arguments.network,
+        ..Default::default()
     };
     let subjects: Box<dyn Iterator<Item = (PathBuf, Option<OpenedProduct>)> + '_> =
         if active.is_empty() {
