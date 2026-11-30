@@ -39,7 +39,7 @@ X86Select satisfies SelectedSelect {
     {
         SelectedBodyCheck::require_tag(17u64);
         match envelope {
-            Envelope::Active { message } -> store(@mutable message.body, 41),
+            Envelope::Active { message as active } -> store(@mutable active.body, 41),
             Envelope::Empty -> false
         }
     }
@@ -51,7 +51,7 @@ ArmSelect satisfies SelectedSelect {
     {
         SelectedBodyCheck::require_tag(29u64);
         match envelope {
-            Envelope::Active { message } -> store(@mutable message.body, 41),
+            Envelope::Active { message as active } -> store(@mutable active.body, 41),
             Envelope::Empty -> false
         }
     }

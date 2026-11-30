@@ -16,7 +16,7 @@ machine classify(value: Pair) -> Checked {
 machine accepted(value: Pair) -> bool {
     let wrapped: Holder<Envelope> = wrap(value);
     transition wrapped.value {
-        Envelope::Wrapped { value } -> inspect(value)
+        Envelope::Wrapped { value as checked } -> inspect(checked)
     }
     machine inspect(result: Checked) -> bool {
         transition result {
@@ -37,7 +37,7 @@ machine classify_local(value: Pair) -> Checked {
 machine accepted_local(value: Pair) -> bool {
     let result: Checked = classify_local(value);
     transition result {
-        Checked::Ready { value } -> (true),
+        Checked::Ready { value as _ } -> (true),
         Checked::Rejected -> (false)
     }
 }

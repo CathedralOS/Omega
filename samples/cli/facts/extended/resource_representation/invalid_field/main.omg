@@ -125,7 +125,7 @@ machine compose_and_observe<'buffer>(frame: FirstFrame<'buffer>, value: Pair) ->
             ReadFirst<'buffer>, WriteSecond<'buffer>>(frame);
     transition converted {
         |conversion|::Result::Err { error as failure } -> false,
-        |conversion|::Result::Ok { value as frame } -> inspect_second(frame, value)
+        |conversion|::Result::Ok { value as next_frame } -> inspect_second(next_frame, value)
     }
 }
 machine inspect_second<'buffer>(frame: SecondFrame<'buffer>, value: Pair) -> bool {
