@@ -350,6 +350,7 @@ fn run_artifact(
     } else {
         "other"
     };
+    #[cfg(target_os = "macos")]
     let unit_return_excluded = report.lines().any(|line| line == "unit-return-excluded");
     let termination = match explicit_exit {
         Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
