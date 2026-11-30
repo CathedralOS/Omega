@@ -26,3 +26,20 @@ machine main() crashes Trap {
 ",
     );
 }
+
+#[test]
+fn unproved_exact_thirteen_bit_runtime_shift_is_refused() {
+    let (output, detail) = program::invoke(
+        r"
+machine bad_left(value: u13, count: u64) -> u13 crashes none {
+    value << count
+}
+machine main() crashes none {}
+",
+        &["--check"],
+    );
+    assert!(
+        !output.status.success(),
+        "expected unproved exact u13 shift to be refused:\n{detail}"
+    );
+}
