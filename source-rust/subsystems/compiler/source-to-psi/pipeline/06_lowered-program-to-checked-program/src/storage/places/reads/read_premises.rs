@@ -406,7 +406,179 @@ impl<'a> Storage<'a> {
             (block, before),
             concerns,
         )?);
+        if let Some(cases) = self.fixed_array_runtime_index_cases(
+            references,
+            tables,
+            &leaf,
+            result.id,
+            result.scalar_type,
+            (block, before),
+            concerns,
+        )? {
+            premises.push(cases);
+        }
         Ok(premises)
+    }
+
+    /// A runtime-indexed read of a small fixed-length array selects one of its
+    /// `0..length` elements, since the read's own bounds obligation requires
+    /// `0 <= index < length`. Relating `result` to each element's known value
+    /// or unchanged entry observation lets per-element contracts (such as
+    /// fixed-index `requires` clauses on a data declaration) discharge goals
+    /// on the runtime-indexed result.
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_array_runtime_index_cases(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        result_id: ValueId,
+        result_type: ScalarType,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        const MAX_FIXED_ARRAY_SPLIT: u64 = 32;
+        if matches!(result_type, ScalarType::Callable(_)) {
+            return Ok(None);
+        }
+        let mut runtime_indices =
+            leaf.segments
+                .iter()
+                .enumerate()
+                .filter_map(|(position, segment)| match segment {
+                    Segment::RuntimeIndex { selector } => Some((position, *selector)),
+                    _ => None,
+                });
+        let Some((position, selector)) = runtime_indices.next() else {
+            return Ok(None);
+        };
+        if runtime_indices.next().is_some() {
+            return Ok(None);
+        }
+        let prefix = Lineage {
+            root: leaf.root,
+            segments: leaf.segments[..position].to_vec(),
+        };
+        let Shape::Typed(array_type) = self.shape(&prefix, concerns)? else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        if length == 0 || length > MAX_FIXED_ARRAY_SPLIT {
+            return Ok(None);
+        }
+        let Some(ScalarType::Integer(selector_int)) =
+            tables.values.get(selector).map(|row| row.scalar_type)
+        else {
+            return Ok(None);
+        };
+        if selector_int.bits().is_some_and(|bits| bits < 8) {
+            return Ok(None);
+        }
+        if let Some(at) = self.descriptor_position(point)
+            && self
+                .provider_referent(references, leaf, at, concerns)?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let whole_root = |root: PlaceId, references: &mut DescriptorAnalysis<'a>| {
+            let mut trace = self.budget();
+            trace.observations = Observations::WholeInput;
+            self.reaching(
+                references,
+                tables,
+                Asked::Contents(&Lineage {
+                    root,
+                    segments: Vec::new(),
+                }),
+                point,
+                &mut trace,
+                concerns,
+            )
+        };
+        let reached = whole_root(leaf.root, references)?;
+        let contents = if reached == Reached::Input(leaf.root) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        let rebased_source = match reached {
+            Reached::Input(source) if source != leaf.root => {
+                let source_reached = whole_root(source, references)?;
+                let source_contents = if source_reached == Reached::Input(source) {
+                    EntryContents::Unwritten
+                } else {
+                    EntryContents::MaybeWritten
+                };
+                Some((source, source_contents))
+            }
+            _ => None,
+        };
+        let mut arms = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+        let mut any_element_resolved = false;
+        let result_term = ScalarTerm::value(result_id, result_type);
+        let selector_term = ScalarTerm::value(selector, ScalarType::Integer(selector_int));
+        for index in 0..length {
+            let Ok(index_value) =
+                semantic_vocabulary::IntegerValue::for_sign(selector_int.sign(), i128::from(index))
+            else {
+                return Ok(None);
+            };
+            let selector_eq = Proposition::Equal(
+                selector_term.clone(),
+                ScalarTerm::Integer {
+                    scalar_type: selector_int,
+                    value: index_value,
+                },
+            );
+            let mut fixed_leaf = leaf.clone();
+            fixed_leaf.segments[position] = Segment::FixedIndex(index);
+            let mut element = None;
+            let mut budget = self.snapshot_budget();
+            let slot_reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&fixed_leaf),
+                point,
+                &mut budget,
+                concerns,
+            )?;
+            if let Some((held, held_type)) =
+                self.reached_scalar_term(tables, slot_reached, concerns)?
+                && held_type == result_type
+            {
+                element = Some(held);
+            } else if let Some(term) =
+                self.entry_read(tables, &fixed_leaf, &[], result_type, contents)
+            {
+                element = Some(term);
+            } else if let Some((source, source_contents)) = rebased_source {
+                let rebased = Lineage {
+                    root: source,
+                    segments: fixed_leaf.segments,
+                };
+                element = self.entry_read(tables, &rebased, &[], result_type, source_contents);
+            }
+            if let Some(element_term) = element {
+                any_element_resolved = true;
+                arms.push(Proposition::Conjunction(vec![
+                    selector_eq,
+                    Proposition::Equal(result_term.clone(), element_term),
+                ]));
+            } else {
+                arms.push(selector_eq);
+            }
+        }
+        if !any_element_resolved {
+            return Ok(None);
+        }
+        Ok(Some(Proposition::Disjunction(arms)))
     }
 
     /// A read of scalar storage declared in a domain, such as an element of

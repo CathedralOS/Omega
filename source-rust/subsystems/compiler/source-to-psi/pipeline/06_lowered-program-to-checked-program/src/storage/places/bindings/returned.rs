@@ -344,3 +344,163 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         self.owned_inputs(root)?.case(root, path, case)
     }
 }
+
+impl<'a> Storage<'a> {
+    /// Body-derived facts about a returned record or sum at one normal exit,
+    /// stated on the machine's declared result place `declared_place` and its
+    /// scalar formals. Each fact is later checked by `NormalGuarantee` and
+    /// `formation::contract` before entering the local call summary.
+    pub(crate) fn structural_return_facts(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        exit: EdgeId,
+        declared_place: PlaceId,
+        declared_type: StructuralTypeId,
+        returned: PlaceId,
+    ) -> Checked<Vec<Proposition>> {
+        let concerns = Construct::Edge(exit);
+        let (block, up_to) = self.graph.locate(ProgramPoint::Edge(exit))?;
+        let declaration = self.declaration(declared_type, concerns)?;
+        let resolve_summary_value = |term: ScalarTerm| -> Option<ScalarTerm> {
+            match term {
+                ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) => Some(term),
+                ScalarTerm::Value { id, scalar_type } => {
+                    if self
+                        .lowered
+                        .parameters
+                        .iter()
+                        .any(|formal| formal.id == id && formal.scalar_type == scalar_type)
+                    {
+                        return Some(ScalarTerm::Value { id, scalar_type });
+                    }
+                    let ValueOrigin::Operation(producer) = tables.values.get(id)?.origin else {
+                        return None;
+                    };
+                    let operation = self.lowered.operation(producer)?;
+                    if let ScalarType::Integer(integer) = scalar_type
+                        && let Some((_, literal)) =
+                            terminal_semantics::scalar_operation_literal(operation, id)
+                    {
+                        return Some(ScalarTerm::Integer {
+                            scalar_type: integer,
+                            value: literal,
+                        });
+                    }
+                    if scalar_type == ScalarType::Boolean
+                        && let OperationKind::BooleanConstant { value } = operation.kind
+                    {
+                        return Some(ScalarTerm::Boolean(value));
+                    }
+                    None
+                }
+                _ => None,
+            }
+        };
+        let mut facts = Vec::new();
+        let collect_fields = |storage_prefix: &[Segment],
+                              canonical_prefix: &[CanonicalStructuralPathSegment],
+                              fields: &[terminal_psi::StructuralFieldDeclaration],
+                              references: &mut DescriptorAnalysis<'a>,
+                              facts: &mut Vec<Proposition>|
+         -> Checked<()> {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                let Some(scalar_type) = field.field_type.scalar_type() else {
+                    continue;
+                };
+                if !matches!(scalar_type, ScalarType::Integer(_) | ScalarType::Boolean) {
+                    continue;
+                }
+                let mut segments = storage_prefix.to_vec();
+                segments.push(Segment::Field(field.id));
+                let leaf = Lineage {
+                    root: returned,
+                    segments,
+                };
+                let mut budget = self.snapshot_budget();
+                let reached = self.reaching(
+                    references,
+                    tables,
+                    Asked::Contents(&leaf),
+                    (block, up_to),
+                    &mut budget,
+                    concerns,
+                )?;
+                let Some((held, held_type)) =
+                    self.reached_scalar_term(tables, reached, concerns)?
+                else {
+                    continue;
+                };
+                if held_type != scalar_type {
+                    continue;
+                }
+                let Some(held) = resolve_summary_value(held) else {
+                    continue;
+                };
+                let mut path = canonical_prefix.to_vec();
+                path.push(CanonicalStructuralPathSegment::Field(field.id));
+                let field_term = match scalar_type {
+                    ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: declared_place,
+                        path,
+                        scalar_type,
+                    },
+                    ScalarType::Boolean => ScalarTerm::BooleanField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root: declared_place,
+                        path,
+                    },
+                    _ => continue,
+                };
+                let fact = Proposition::Equal(field_term, held);
+                if !facts.contains(&fact) {
+                    facts.push(fact);
+                }
+            }
+            Ok(())
+        };
+        match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                collect_fields(&[], &[], fields, references, &mut facts)?;
+            }
+            StructuralTypeShape::Sum { cases } => {
+                let root = Lineage {
+                    root: returned,
+                    segments: Vec::new(),
+                };
+                let mut budget = self.snapshot_budget();
+                if let Reached::Case(case_id) = self.reaching(
+                    references,
+                    tables,
+                    Asked::Case(&root, None),
+                    (block, up_to),
+                    &mut budget,
+                    concerns,
+                )? && let Some(case) = cases.iter().find(|case| case.id == case_id)
+                {
+                    let membership = Proposition::StructuralCaseMembership {
+                        subject: semantic_vocabulary::StructuralCaseSubject::new(
+                            declared_place,
+                            Vec::new(),
+                        ),
+                        case: case_id,
+                    };
+                    facts.push(membership);
+                    collect_fields(
+                        &[Segment::Case(case_id)],
+                        &[CanonicalStructuralPathSegment::Case(case_id)],
+                        &case.fields,
+                        references,
+                        &mut facts,
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        Ok(facts)
+    }
+}

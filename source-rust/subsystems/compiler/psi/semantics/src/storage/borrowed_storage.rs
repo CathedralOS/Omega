@@ -386,6 +386,7 @@ impl Projection {
                 !matches!(
                     segment,
                     StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
                         | StructuralPathSegment::FixedIndex(_)
                         | StructuralPathSegment::RepresentationView { .. }
                 )
@@ -962,16 +963,21 @@ impl Projection {
         if self.indirect {
             return None;
         }
-        let length = self
+        let mut length = self
             .path
             .iter()
             .take_while(|segment| {
                 matches!(
                     segment,
-                    StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
                 )
             })
             .count();
+        while length > 0 && matches!(self.path[length - 1], StructuralPathSegment::Case(_)) {
+            length -= 1;
+        }
         Some(Self::new(&self.path[..length]))
     }
 

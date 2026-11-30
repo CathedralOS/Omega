@@ -105,11 +105,13 @@ pub(crate) fn infer(
                 .module
                 .machine(machine)
                 .is_some_and(|lowered| {
-                    let eligible = matches!(
-                        &lowered.result,
-                        TerminalMachineResult::Scalar(declared)
-                            if !matches!(declared.scalar_type, ScalarType::Callable(_))
-                    ) || !lowered.parameters.is_empty();
+                    let eligible =
+                        matches!(
+                            &lowered.result,
+                            TerminalMachineResult::Scalar(declared)
+                                if !matches!(declared.scalar_type, ScalarType::Callable(_))
+                        ) || matches!(&lowered.result, TerminalMachineResult::Structural(_))
+                            || !lowered.parameters.is_empty();
                     eligible
                         && lowered
                             .blocks
@@ -1095,7 +1097,13 @@ fn summarize<'module>(
         }
         _ => None,
     };
-    if result.is_none() && lowered.parameters.is_empty() {
+    let structural_result = match &lowered.result {
+        TerminalMachineResult::Structural(declared) => {
+            Some((declared.place, declared.structural_type))
+        }
+        _ => None,
+    };
+    if result.is_none() && structural_result.is_none() && lowered.parameters.is_empty() {
         return Ok(None);
     }
     let exits: Vec<_> = lowered
@@ -1111,14 +1119,82 @@ fn summarize<'module>(
     let original =
         terminal_check_tables::row(&elaboration.tables.machines, id, id, Construct::Machine)?;
     let mut scratch = original.clone();
-    let (prepared, beyond) = crate::with_prepared_machine(
+    let (prepared, (beyond, structural_candidate)) = crate::with_prepared_machine(
         scope.formed(),
         Some(analyses),
         id,
         &mut scratch,
         inhabitation,
         crate::minted::ClaimRows::Deferred,
-        |mut machine, scratch| machine.replay_joins(scratch, unreached, activity),
+        |mut machine, scratch| {
+            let beyond = machine.replay_joins(scratch, unreached, activity)?;
+            let mut structural_candidate = None;
+            if let Some((declared_place, declared_type)) = structural_result {
+                let mut common_structural: Option<Vec<Proposition>> = None;
+                for (edge, value) in &exits {
+                    let InvocationReturnValue::Structural(returned) = *value else {
+                        common_structural = Some(Vec::new());
+                        break;
+                    };
+                    let facts = machine.storage.structural_return_facts(
+                        machine.references,
+                        scratch,
+                        *edge,
+                        declared_place,
+                        declared_type,
+                        returned,
+                    )?;
+                    common_structural = Some(match common_structural {
+                        None => facts,
+                        Some(mut existing) => {
+                            existing.retain(|fact| facts.contains(fact));
+                            existing
+                        }
+                    });
+                }
+                if let Some(facts) = common_structural
+                    && !facts.is_empty()
+                    && let Ok(canonical_facts) = facts
+                        .into_iter()
+                        .map(|fact| entry_inputs::canonical(fact, id))
+                        .collect::<Checked<Vec<_>>>()
+                {
+                    let summary = joins::connective(canonical_facts, true);
+                    if !matches!(summary, Proposition::Truth | Proposition::Falsehood)
+                        && !lowered
+                            .contract
+                            .ensures
+                            .iter()
+                            .any(|clause| clause.proposition == summary)
+                    {
+                        let mut exit_goals = Vec::with_capacity(exits.len());
+                        let mut all_bound = true;
+                        for (edge, _) in &exits {
+                            let Ok(mut returned) = machine.storage.at_return(
+                                machine.references,
+                                scratch,
+                                *edge,
+                                Construct::Edge(*edge),
+                            ) else {
+                                all_bound = false;
+                                break;
+                            };
+                            match crate::substitute_goal(&summary, &mut returned) {
+                                Ok(goal) => exit_goals.push((*edge, goal)),
+                                Err(_) => {
+                                    all_bound = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if all_bound {
+                            structural_candidate = Some((summary, exit_goals));
+                        }
+                    }
+                }
+            }
+            Ok((beyond, structural_candidate))
+        },
     )?;
     // The identities the summary's rows take once it is added: its published
     // row, then one guarantee per return.
@@ -1127,6 +1203,47 @@ fn summarize<'module>(
         ObligationId::new(first + offset as u64)
             .ok_or_else(|| foreign(id, "a summary obligation identity overflows"))
     };
+    let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
+    if let Some((summary, exit_goals)) = structural_candidate {
+        let mut all_proved = true;
+        for (index, (edge, goal)) in exit_goals.into_iter().enumerate() {
+            if crate::decide_indexed(
+                &prepared.context,
+                &prepared.graph,
+                &scratch,
+                &mut knowledge,
+                id,
+                row_identity(index + 1)?,
+                ProgramPoint::Edge(edge),
+                goal,
+                &beyond,
+                activity,
+                None,
+            )
+            .is_err()
+            {
+                all_proved = false;
+                break;
+            }
+        }
+        if all_proved {
+            let mut proposed = lowered.contract.clone();
+            proposed.ensures.push(ContractClause {
+                obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
+                proposition: summary.clone(),
+            });
+            if crate::formation::contract(module, id, &proposed, activity).is_ok() {
+                return Ok(Some(ResultProposal {
+                    machine: id,
+                    summary,
+                    exits: exits.into_iter().map(|(edge, _)| edge).collect(),
+                }));
+            }
+        }
+    }
+    if result.is_none() && lowered.parameters.is_empty() {
+        return Ok(None);
+    }
     // What every return establishes: a comparison each return's description
     // holds, and the widest of the returns' literal bounds.
     let mut common: Option<Vec<Proposition>> = None;
@@ -1134,7 +1251,6 @@ fn summarize<'module>(
     let mut float_branches = Some(Vec::new());
     let mut lowest = Some(None);
     let mut highest = Some(None);
-    let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
     let mut seed_values: Vec<ValueId> = lowered.parameters.iter().map(|p| p.id).collect();
     let param_len = seed_values.len();
     for (edge, value) in &exits {
