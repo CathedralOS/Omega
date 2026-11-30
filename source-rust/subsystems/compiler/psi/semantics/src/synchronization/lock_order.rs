@@ -5,7 +5,9 @@
 //! stores by intersection. Work is polynomial in the size of the body and the
 //! locks it touches, with no path-count or lock-count cutoff.
 
-use super::composition::{ParticipantProtocol, ProtocolComposition, ProtocolStep, SignalId};
+use super::composition::{
+    CapacityPool, ParticipantProtocol, PoolId, ProtocolComposition, ProtocolStep, SignalId,
+};
 use super::facts::Facts;
 use super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::selected::{SelectedCall, Summaries};
@@ -123,9 +125,16 @@ pub struct LockOrderEdge<R = LockSubject> {
     pub operation: OperationId,
 }
 
-/// One ordered synchronization signal event performed by a machine.
+/// One ordered synchronization event performed by a machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
+    /// Exclusive lock acquisition on `subject` (blocking while `while_value` matches).
+    AcquireLock {
+        subject: R,
+        while_value: SpinCondition,
+        machine: MachineId,
+        operation: OperationId,
+    },
     /// Read-only spin-wait on `subject` while `while_value` matches.
     WaitSignal {
         subject: R,
@@ -133,7 +142,7 @@ pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
         machine: MachineId,
         operation: OperationId,
     },
-    /// Atomic store publishing a literal `value` to `subject`.
+    /// Atomic store publishing a literal `value` to `subject` (signal publish or lock release).
     WriteSignal { subject: R, value: Scalar },
 }
 
@@ -235,7 +244,8 @@ impl LockOrderSummary {
 
         for event in &mut self.protocol_events {
             match event {
-                ProtocolEvent::WaitSignal { subject, .. }
+                ProtocolEvent::AcquireLock { subject, .. }
+                | ProtocolEvent::WaitSignal { subject, .. }
                 | ProtocolEvent::WriteSignal { subject, .. } => map_one(subject)?,
             }
         }
@@ -426,6 +436,17 @@ pub fn check_lock_order(
                 .protocol_events
                 .iter()
                 .filter_map(|event| match event {
+                    ProtocolEvent::AcquireLock {
+                        subject,
+                        while_value,
+                        machine,
+                        operation,
+                    } => Some(ProtocolEvent::AcquireLock {
+                        subject: substitute_in_bindings(subject, &prepared.arguments)?,
+                        while_value: *while_value,
+                        machine: *machine,
+                        operation: *operation,
+                    }),
                     ProtocolEvent::WaitSignal {
                         subject,
                         while_value,
@@ -522,26 +543,37 @@ pub fn check_lock_order(
     None
 }
 
-/// Compose ordered signal waits and writes across concurrently prepared workers
-/// via `ProtocolComposition::check()` so mutual circular completion promises and
-/// reversed wait/release protocols reject automatically.
+/// Compose ordered signal waits, signal writes, and exclusive lock acquisitions
+/// across concurrently prepared workers via `ProtocolComposition::check()` so
+/// mutual circular completion promises, reversed wait/release protocols, and
+/// wait-while-holding-lock deadlocks reject automatically regardless of worker order.
 fn check_worker_protocols(
     worker_protocols: &[Vec<ProtocolEvent<LockResource>>],
     initial_stores: &[(LockResource, Scalar)],
 ) -> Option<PrivateWaitFailure> {
     let mut signals: Vec<(LockResource, SpinCondition)> = Vec::new();
+    let mut locks: Vec<(LockResource, SpinCondition)> = Vec::new();
     for events in worker_protocols {
         for event in events {
-            if let ProtocolEvent::WaitSignal {
-                subject,
-                while_value,
-                ..
-            } = event
-                && !signals
+            match event {
+                ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value,
+                    ..
+                } if !signals
                     .iter()
-                    .any(|(r, c)| r == subject && c == while_value)
-            {
-                signals.push((subject.clone(), *while_value));
+                    .any(|(r, c)| r == subject && c == while_value) =>
+                {
+                    signals.push((subject.clone(), *while_value));
+                }
+                ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value,
+                    ..
+                } if !locks.iter().any(|(r, _)| r == subject) => {
+                    locks.push((subject.clone(), *while_value));
+                }
+                _ => {}
             }
         }
     }
@@ -565,11 +597,42 @@ fn check_worker_protocols(
         }
     }
 
+    let pools: Vec<CapacityPool> = (0..locks.len())
+        .map(|idx| CapacityPool {
+            id: PoolId(idx as u32),
+            capacity: 1,
+        })
+        .collect();
+
     let mut participants = Vec::with_capacity(worker_protocols.len());
-    for events in worker_protocols {
+    // Track `(participant_idx, held_lock_pools)` for every wait that occurs while
+    // holding one or more exclusive locks, to detect scheduler-dependent
+    // wait-while-holding-lock deadlocks regardless of worker ordering.
+    let mut held_lock_waits: Vec<(usize, Vec<usize>, SignalId, MachineId, OperationId)> =
+        Vec::new();
+    for (w_idx, events) in worker_protocols.iter().enumerate() {
         let mut steps = Vec::new();
+        let mut held_pools: Vec<usize> = Vec::new();
         for event in events {
             match event {
+                ProtocolEvent::AcquireLock {
+                    subject,
+                    machine,
+                    operation,
+                    ..
+                } => {
+                    if let Some(pool_idx) = locks.iter().position(|(r, _)| r == subject) {
+                        steps.push(ProtocolStep::AcquireCapacity {
+                            pool: PoolId(pool_idx as u32),
+                            permits: 1,
+                            machine: *machine,
+                            operation: *operation,
+                        });
+                        if !held_pools.contains(&pool_idx) {
+                            held_pools.push(pool_idx);
+                        }
+                    }
+                }
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
@@ -580,8 +643,18 @@ fn check_worker_protocols(
                         .iter()
                         .position(|(r, c)| r == subject && c == while_value)
                     {
+                        let signal = SignalId(idx as u32);
+                        if !held_pools.is_empty() && !initial_signals.contains(&signal) {
+                            held_lock_waits.push((
+                                w_idx,
+                                held_pools.clone(),
+                                signal,
+                                *machine,
+                                *operation,
+                            ));
+                        }
                         steps.push(ProtocolStep::WaitSignal {
-                            signal: SignalId(idx as u32),
+                            signal,
                             machine: *machine,
                             operation: *operation,
                         });
@@ -593,18 +666,62 @@ fn check_worker_protocols(
                             steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
                         }
                     }
+                    for (pool_idx, (res, cond)) in locks.iter().enumerate() {
+                        if res == subject && cond.matches(*value) == Some(false) {
+                            steps.push(ProtocolStep::ReleaseCapacity {
+                                pool: PoolId(pool_idx as u32),
+                                permits: 1,
+                            });
+                            held_pools.retain(|&p| p != pool_idx);
+                        }
+                    }
                 }
             }
         }
         participants.push(ParticipantProtocol { steps });
     }
 
-    ProtocolComposition {
-        initial_signals,
-        pools: Vec::new(),
-        participants,
-    }
+    if let Some(failure) = (ProtocolComposition {
+        initial_signals: initial_signals.clone(),
+        pools: pools.clone(),
+        participants: participants.clone(),
+    })
     .check()
+    {
+        return Some(failure);
+    }
+
+    // Scheduler-adversarial lock-signal check: if participant `w_idx` can reach
+    // `WaitSignal(signal)` while holding locks `held_pools`, simulate those locks
+    // being held (capacity 0) while all other participants try to enable `signal`.
+    // If `signal` cannot become enabled while `held_pools` are held, that
+    // scheduling order deadlocks.
+    for (w_idx, held_pools, signal, machine, operation) in held_lock_waits {
+        let mut restricted_pools = pools.clone();
+        for &p in &held_pools {
+            restricted_pools[p].capacity = 0;
+        }
+        let mut restricted_participants = participants.clone();
+        // Park `w_idx` at `WaitSignal(signal)` (cannot release `held_pools` until `signal` fires).
+        restricted_participants[w_idx] = ParticipantProtocol {
+            steps: vec![ProtocolStep::WaitSignal {
+                signal,
+                machine,
+                operation,
+            }],
+        };
+        if let Some(failure) = (ProtocolComposition {
+            initial_signals: initial_signals.clone(),
+            pools: restricted_pools,
+            participants: restricted_participants,
+        })
+        .check()
+        {
+            return Some(failure);
+        }
+    }
+
+    None
 }
 
 fn find_machine_by_reach_arg(
@@ -895,11 +1012,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 } else {
                     Vec::new()
                 };
+                let protocol_events = first_op
+                    .map(|op_id| {
+                        vec![ProtocolEvent::AcquireLock {
+                            subject: subject.clone(),
+                            while_value: condition,
+                            machine: id,
+                            operation: op_id,
+                        }]
+                    })
+                    .unwrap_or_default();
                 return Some(BodyAnalysis {
                     summary: LockOrderSummary {
                         acquires: vec![subject.clone()],
                         holds_on_return: vec![(subject, condition)],
                         held_while_unmasked,
+                        protocol_events,
                         masks_on_return: entry_mask == MaskState::Masked,
                         ..LockOrderSummary::default()
                     },
@@ -1437,6 +1565,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .filter(|(idx, _)| reachable[*idx])
             .flat_map(|(_, evs)| evs)
             .filter_map(|ev| match ev {
+                ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } => Some(ProtocolEvent::AcquireLock {
+                    subject: subject.as_formal()?.clone(),
+                    while_value,
+                    machine,
+                    operation,
+                }),
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
@@ -1591,7 +1730,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if let Some((subject, condition)) = exclusive_acquisition(&wait) {
                     let summary = LockOrderSummary {
                         acquires: vec![subject.clone()],
-                        holds_on_return: vec![(subject, condition)],
+                        holds_on_return: vec![(subject.clone(), condition)],
+                        protocol_events: vec![ProtocolEvent::AcquireLock {
+                            subject,
+                            while_value: condition,
+                            machine: machine.id,
+                            operation: op.id,
+                        }],
                         ..LockOrderSummary::default()
                     };
                     apply_callee_summary(
@@ -1988,6 +2133,23 @@ fn apply_callee_summary(
             .collect();
         for event in &callee.protocol_events {
             match event {
+                ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } => {
+                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
+                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
+                    {
+                        events.push(ProtocolEvent::AcquireLock {
+                            subject: target,
+                            while_value: *while_value,
+                            machine: *machine,
+                            operation: *operation,
+                        });
+                    }
+                }
                 ProtocolEvent::WaitSignal {
                     subject,
                     while_value,
@@ -2403,5 +2565,120 @@ mod tests {
         let unproved = check_interrupt_preemption(&unknown_work, &[&handler_b])
             .expect("expected unproved progress on unknown call while holding lock");
         assert_eq!(unproved.cause, ProgressFailure::Unproved);
+    }
+
+    #[test]
+    fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order() {
+        use super::super::spin::Comparison;
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let zero = Scalar::Integer {
+            scalar_type: u32_ty,
+            value: IntegerValue::Unsigned(0),
+        };
+        let one = Scalar::Integer {
+            scalar_type: u32_ty,
+            value: IntegerValue::Unsigned(1),
+        };
+        let eq_one = SpinCondition {
+            comparison: Comparison {
+                mask: None,
+                order: std::cmp::Ordering::Equal,
+                pivot: super::super::spin::Operand::Literal(one),
+            },
+            positive: true,
+        };
+        let eq_zero = SpinCondition {
+            comparison: Comparison {
+                mask: None,
+                order: std::cmp::Ordering::Equal,
+                pivot: super::super::spin::Operand::Literal(zero),
+            },
+            positive: true,
+        };
+
+        let lock_a = LockResource::local(1, Vec::new());
+        let lock_b = LockResource::local(2, Vec::new());
+        let signal_done = LockResource::local(3, Vec::new());
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let o1 = OperationId::new(1).unwrap();
+        let o2 = OperationId::new(2).unwrap();
+
+        // Waiter: acquire(lock_a); wait(done == 0); release(lock_a);
+        let waiter = vec![
+            ProtocolEvent::AcquireLock {
+                subject: lock_a.clone(),
+                while_value: eq_one,
+                machine: m1,
+                operation: o1,
+            },
+            ProtocolEvent::WaitSignal {
+                subject: signal_done.clone(),
+                while_value: eq_zero,
+                machine: m1,
+                operation: o2,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: lock_a.clone(),
+                value: zero,
+            },
+        ];
+        // Notifier: acquire(lock_a); publish(done = 1); release(lock_a);
+        let notifier = vec![
+            ProtocolEvent::AcquireLock {
+                subject: lock_a.clone(),
+                while_value: eq_one,
+                machine: m2,
+                operation: o1,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: signal_done.clone(),
+                value: one,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: lock_a.clone(),
+                value: zero,
+            },
+        ];
+
+        // Deadlock must reject in BOTH [waiter, notifier] AND [notifier, waiter] orders!
+        assert!(
+            check_worker_protocols(&[waiter.clone(), notifier.clone()], &[]).is_some(),
+            "[waiter, notifier] lock-signal deadlock must reject"
+        );
+        assert!(
+            check_worker_protocols(&[notifier, waiter.clone()], &[]).is_some(),
+            "[notifier, waiter] scheduler-dependent lock-signal deadlock must also reject"
+        );
+
+        // Safe twin 1: notifier uses a disjoint lock_b -> passes.
+        let notifier_disjoint = vec![
+            ProtocolEvent::AcquireLock {
+                subject: lock_b.clone(),
+                while_value: eq_one,
+                machine: m2,
+                operation: o1,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: signal_done.clone(),
+                value: one,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: lock_b,
+                value: zero,
+            },
+        ];
+        assert_eq!(
+            check_worker_protocols(&[waiter.clone(), notifier_disjoint], &[]),
+            None
+        );
+
+        // Safe twin 2: signal_done is pre-initialized to 1 before workers start -> passes.
+        assert_eq!(
+            check_worker_protocols(&[waiter], &[(signal_done, one)]),
+            None
+        );
     }
 }
