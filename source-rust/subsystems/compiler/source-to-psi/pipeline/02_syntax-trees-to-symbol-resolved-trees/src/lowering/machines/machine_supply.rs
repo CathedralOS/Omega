@@ -1049,4 +1049,58 @@ public PublicSelected satisfies Step {
             "a private helper referenced by a public conformance selection stays private"
         );
     }
+
+    #[test]
+    fn applied_conformance_qualifier_expands_type_alias_argument() {
+        let source = r#"
+public data Box<T> { value: T; }
+public data Word { value: u64; }
+public data BoxedWord = Box<Word>;
+public trait Tag<T> { machine f() -> u64; }
+public Impl<T> satisfies Tag<T> { machine f() -> u64 { 1 } }
+machine entry() -> u64 { Impl::<BoxedWord>::f() }
+"#;
+        let trees = resolved(source, "conformance_alias.omg", SourceOrigin::User)
+            .expect("conformance qualifier alias fixture must resolve");
+        let call = trees
+            .tables
+            .bodies
+            .expressions
+            .iter_expressions()
+            .find_map(|(_, node)| match node {
+                crate::source_resolved::expression::ExpressionNode::Call(call)
+                    if call.requirement_application.is_valid() =>
+                {
+                    Some(call)
+                }
+                _ => None,
+            })
+            .expect("expected applied conformance call with requirement_application");
+        let crate::source_resolved::types::TypeReference::Generic(qualifier) =
+            trees.child_type_reference(call.requirement_application)
+        else {
+            panic!("expected generic qualifier on Impl::<BoxedWord>::f()");
+        };
+        let [arg_ref] = trees
+            .tables
+            .declarations
+            .child_type_references
+            .span(qualifier.arguments)
+            .expect("qualifier arguments")
+        else {
+            panic!("expected one qualifier type argument");
+        };
+        assert!(
+            matches!(
+                arg_ref,
+                crate::source_resolved::types::TypeReference::AliasUse { expansion, .. }
+                    if matches!(
+                        expansion.as_ref(),
+                        crate::source_resolved::types::TypeReference::Generic(inner)
+                            if inner.base_name.as_str() == "Box"
+                    )
+            ),
+            "BoxedWord alias in Impl::<BoxedWord>::f() must expand to AliasUse(Box<Word>), got {arg_ref:?}"
+        );
+    }
 }
