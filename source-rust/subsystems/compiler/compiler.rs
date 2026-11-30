@@ -17,8 +17,9 @@ use psi_authorization::{
 
 pub use native_compiler::SelectedProviderResult;
 pub use native_compiler::{
-    ComponentSourcePublication, NativeApplicationSettings, SavedProgramTarget as NativeTarget,
-    SourceNativeTarget, TargetProviderInstallation, stage_validators,
+    ComponentSourcePublication, NativeApplicationSettings, NativeEmission, NativeProgram,
+    SavedProgramTarget as NativeTarget, SourceNativeTarget, TargetProviderInstallation,
+    stage_validators,
 };
 use source_compiler as source_to_psi;
 pub use source_compiler::{
@@ -263,10 +264,11 @@ pub fn compile_with_timings(
     }
 }
 
-/// A checked Build row carries its advisories and the providers it would need
-/// for deployment.
+/// A checked Build row carries its advisories, its checked native program when
+/// supplies are complete, and any providers it would still need for deployment.
 pub struct CheckedTargetRow {
     pub advisories: Vec<Diagnostic>,
+    program: Option<native_compiler::NativeProgram>,
     missing_supplies: Option<native_compiler::MissingTargetSupplies>,
 }
 
@@ -277,6 +279,24 @@ impl CheckedTargetRow {
             None => Ok(self.advisories),
         }
     }
+
+    pub fn into_complete(
+        self,
+    ) -> Result<(Vec<Diagnostic>, native_compiler::NativeProgram), Vec<Diagnostic>> {
+        if let Some(missing) = self.missing_supplies {
+            return Err(missing.into());
+        }
+        let program = self.program.ok_or_else(|| {
+            vec![Diagnostic::error(
+                "checked Build row lost its prepared native program",
+            )]
+        })?;
+        Ok((self.advisories, program))
+    }
+
+    pub fn program(&self) -> Option<&native_compiler::NativeProgram> {
+        self.program.as_ref()
+    }
 }
 
 impl Program<'_> {
@@ -286,21 +306,22 @@ impl Program<'_> {
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedTargetRow, Vec<Diagnostic>> {
         let mut advisories = Vec::new();
-        let missing_supplies = match self.prepare(Some(&mut advisories), declaration_usage, timings)
-        {
-            Ok(program) => {
-                program.check_target()?;
-                None
-            }
-            Err(native_compiler::TargetPreparationError::IncompleteSupply(missing)) => {
-                Some(missing)
-            }
-            Err(native_compiler::TargetPreparationError::Invalid(diagnostics)) => {
-                return Err(diagnostics);
-            }
-        };
+        let (program, missing_supplies) =
+            match self.prepare(Some(&mut advisories), declaration_usage, timings) {
+                Ok(program) => {
+                    program.check_target()?;
+                    (Some(program), None)
+                }
+                Err(native_compiler::TargetPreparationError::IncompleteSupply(missing)) => {
+                    (None, Some(missing))
+                }
+                Err(native_compiler::TargetPreparationError::Invalid(diagnostics)) => {
+                    return Err(diagnostics);
+                }
+            };
         Ok(CheckedTargetRow {
             advisories,
+            program,
             missing_supplies,
         })
     }

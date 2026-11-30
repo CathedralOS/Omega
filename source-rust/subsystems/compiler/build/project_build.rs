@@ -7,7 +7,11 @@ pub use planning::package_review::{
     CheckedPackagePolicy, ReviewedPreparation, ReviewedUnsafeAdmission, ReviewedUnsafeAuthority,
     ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath, ReviewedUnsafeUse,
 };
-pub use planning::product::{CheckedProduct, ProductStage, PublishedDeployment, PublishedProduct};
+pub use planning::product::{
+    CheckedEntry, CheckedEntryOutgoingOperations, CheckedProduct, CoverageGap,
+    OutgoingBoundaryOperation, OutgoingCoverage, OutgoingOperationAssumption,
+    OutgoingOperationBinding, ProductStage, PublishedDeployment, PublishedProduct,
+};
 pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
 pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,

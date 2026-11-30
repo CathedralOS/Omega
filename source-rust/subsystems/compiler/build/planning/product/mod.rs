@@ -1,7 +1,12 @@
 //! Form compiler inputs from the capture, Build return, and package graph of one opened Product.
 
 mod checked;
+mod outgoing_operations;
 pub use checked::CheckedProduct;
+pub use outgoing_operations::{
+    CheckedEntry, CheckedEntryOutgoingOperations, CoverageGap, OutgoingBoundaryOperation,
+    OutgoingCoverage, OutgoingOperationAssumption, OutgoingOperationBinding,
+};
 
 use super::super::PlannedProduct;
 use build_declarations::BuildDeclaration;

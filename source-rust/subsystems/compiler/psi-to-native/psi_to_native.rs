@@ -67,6 +67,11 @@ impl NativeProgram {
         self.terminal.native_realization_proposal()
     }
 
+    /// The checked Terminal Psi module retained by this prepared native program.
+    pub fn semantic_module(&self) -> &terminal_psi::TerminalModule {
+        self.terminal.artifact().semantic_module()
+    }
+
     /// Portable supplier descriptions proposed to the receiving source Product.
     pub fn component_descriptions(
         &self,
