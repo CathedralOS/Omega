@@ -509,7 +509,7 @@ public machine compile_indexed_to_pe64_prov(
         let next_main: u64 = match main_id == 0 && d.parent_decl == 0 && is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
-            && |chk|::check_machine(prog, ir, cs)
+            && |chk|::check_machine_prov(prog, prov, ir, cs)
             && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
         transition ok {
             true -> emit_all(src, prov, ts, prog, mono, did + 1, init_decls, next_main, ir, cs, out, img),
@@ -535,7 +535,7 @@ public machine compile_indexed_to_pe64_prov(
         let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
         let ok: bool = match st == |mono|::MONO_PENDING {
             true -> (|lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, dep, ts, ir)
-                && |chk|::check_machine(prog, ir, cs)
+                && |chk|::check_machine_prov(prog, prov, ir, cs)
                 && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)),
             _ -> true
         };

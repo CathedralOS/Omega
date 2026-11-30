@@ -41,6 +41,16 @@ public const DECL_TRAIT: u8 = 5;            // `trait Name<...> { ... }`
 public const DECL_BOUNDARY: u8 = 6;         // `boundary trait Name<...> { ... }`
 public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<...> { ... }`
 public const DECL_DOMAIN: u8 = 8;           // `domain Carrier::Name [requires ...] [dropped by ...];`
+public const DECL_MATH_DEF: u8 = 9;         // Top-level `let f(x: A): R = expr;` or `boundary let`
+public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires ... ensures ...;`
+
+// Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
+public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
+public const FLAG_IS_AXIOM: u8 = 32;        // `boundary let` assumption (noncomputable)
+
+// Binding erasure flags (stored in ProgramArena.param_flags[] / member_flags[]):
+public const PARAM_ERASED: u8 = 1;
+public const MEMBER_ERASED: u8 = 1;
 
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
@@ -81,6 +91,7 @@ public const GPARAM_TYPE: u8 = 2;       // `T` or `T [copy]` / `T [linear]`
 public const GPARAM_CONST: u8 = 3;      // `const N: u64`
 public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
 public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
+public const GPARAM_CALLABLE: u8 = 6;   // Universal hypothesis generic param (`Step: CallableAlias`)
 
 public const BOUND_NONE: u8 = 0;
 public const BOUND_COPY: u8 = 1;
@@ -120,6 +131,26 @@ public const CHK_TERM_NONNEGATIVE: u8 = 53;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
+public const CHK_ERASED_FLOW_TO_RUNTIME: u8 = 57;
+public const CHK_MATH_TYPE_IN_RUNTIME: u8 = 58;
+public const CHK_THEOREM_UNPROVED: u8 = 59;
+public const CHK_LEMMA_PRECOND: u8 = 60;
+public const CHK_INDUCTION_STEP_FAIL: u8 = 61;
+public const CHK_QUANTIFIER_FAIL: u8 = 62;
+public const CHK_ATOMIC_INVALID_ORD: u8 = 63;
+public const CHK_ATOMIC_MULTIPLICITY: u8 = 64;
+public const CHK_ACCESS_POLICY_DENIED: u8 = 65;
+public const CHK_UNSAFE_NOT_ADMITTED: u8 = 66;
+public const CHK_EXTENT_CONSERVATION: u8 = 67;
+public const CHK_WCSU_EXCEEDED: u8 = 68;
+public const CHK_WORK_BOUND_EXCEEDED: u8 = 69;
+public const CHK_LAYOUT_PLAN_INVALID: u8 = 70;
+public const CHK_RECAST_GEOMETRY: u8 = 71;
+public const CHK_RECAST_PADDING: u8 = 72;
+public const CHK_RECAST_INVALID_BITS: u8 = 73;
+public const CHK_RECAST_AUTHORITY: u8 = 74;
+public const CHK_BYTE_VIEW_BOUNDS: u8 = 75;
+public const CHK_WIRE_DECODE_TOTALITY: u8 = 76;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -237,8 +268,63 @@ public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks false`
 public const EFF_IS_CLEANUP: u8 = 128; // Automatic cleanup body (forbids crash/exit/suspend/block)
 
 public const BOUNDARY_BIT_PROCESS_EXIT: u8 = 1;
-public const REACH_BIT_PROCESS_EXIT: u64 = 1; // 1u64 << (1 - 1)
+public const BOUNDARY_BIT_UNSAFE: u8 = 2;         // Memberless parent `Unsafe` (mask 1 << 1 = 2)
+public const BOUNDARY_BIT_RAW_MEM_READ: u8 = 3;   // `RawMemoryRead : Unsafe`   (mask 1 << 2 = 4)
+public const BOUNDARY_BIT_RAW_MEM_WRITE: u8 = 4;  // `RawMemoryWrite : Unsafe`  (mask 1 << 3 = 8)
+public const BOUNDARY_BIT_BORROW_UPGRADE: u8 = 5; // `BorrowMutabilityUpgrade : Unsafe` (mask 1 << 4 = 16)
+public const BOUNDARY_BIT_NATIVE_LOAD: u8 = 6;    // `NativeImageLoad : Unsafe` (mask 1 << 5 = 32)
+public const BOUNDARY_BIT_FOREIGN_EXEC: u8 = 7;   // `ForeignCodeExecution : Unsafe` (mask 1 << 6 = 64)
+
+public const REACH_BIT_PROCESS_EXIT: u64 = 1;     // 1u64 << (1 - 1)
+public const REACH_BIT_UNSAFE: u64 = 2;           // 1u64 << (2 - 1)
+public const REACH_BIT_RAW_MEM_READ: u64 = 4;     // 1u64 << (3 - 1)
+public const REACH_BIT_RAW_MEM_WRITE: u64 = 8;    // 1u64 << (4 - 1)
+public const REACH_BIT_BORROW_UPGRADE: u64 = 16;  // 1u64 << (5 - 1)
+public const REACH_BIT_NATIVE_LOAD: u64 = 32;     // 1u64 << (6 - 1)
+public const REACH_BIT_FOREIGN_EXEC: u64 = 64;    // 1u64 << (7 - 1)
+public const REACH_MASK_UNSAFE_CHILDREN: u64 = 124; // bits 3..=7 (excludes parent bit 2)
 public const MAX_BOUNDARY_BITS: u8 = 63;
+
+// --- M12 AccessPolicyTable & WorkTable constants & flat 1D SoA tables ---
+
+public const ISSUANCE_ONLY: u8 = 0;         // ZII default: fail closed (empty routes => nobody)
+public const ISSUANCE_UNRESTRICTED: u8 = 1;
+
+public const OBS_STABLE: u8 = 0;
+public const OBS_INACCESSIBLE: u8 = 1;
+public const OBS_EXTERNAL: u8 = 2;
+public const OBS_ATOMIC: u8 = 3;
+
+public data AccessPolicyTable {
+    dirty: u8;                    // 1 if any domain policy was written (O(1) fast-path skip)
+    has_policy: [u8; 64];         // 1 if domain declares `access Policy;`
+    issuance_kind: [u8; 64];      // ISSUANCE_* (0 = Only, 1 = Unrestricted)
+    issuance_first: [u16; 64];    // 1-based slice start into route_decls[]
+    issuance_count: [u8; 64];
+    reader_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    reader_first: [u16; 64];
+    reader_count: [u8; 64];
+    writer_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    writer_first: [u16; 64];
+    writer_count: [u8; 64];
+    obs_kind: [u8; 64];           // OBS_*
+    policy_start: [u64; 64];      // Raw `access <policy>` span for post-scan resolution
+    policy_len: [u64; 64];
+    route_decls: [u16; 256];      // Authorized DeclIds (1..=route_count; slot 0 sentinel)
+    route_count: u16;             // Always <= 255
+}
+
+public const WORK_UNKNOWN: u8 = 0;
+public const WORK_BOUNDED: u8 = 1;
+public const WORK_NO_FINITE: u8 = 2;
+
+public data WorkTable {
+    dirty: u8;                    // 1 if any work/WCSU slot was written (O(1) fast-path skip)
+    work_status: [u8; 512];       // WORK_*
+    work_bound: [u64; 512];       // Proved Schedule-1 max logical work units
+    work_req_ceiling: [u64; 512]; // Optional requested certificate ceiling (0 = none)
+    wcsu_bytes: [u64; 512];       // Derived worst-case stack demand in bytes
+}
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
 
@@ -252,6 +338,7 @@ public const TYK_SUM: u8 = 6;
 public const TYK_TYPE_ALIAS: u8 = 7;  // Unexpanded alias ref (decl_id = alias DeclId)
 public const TYK_PARAM_REF: u8 = 8;   // Generic param ref (decl_id = owner DeclId, array_len = gparam_idx)
 public const TYK_GENERIC_APP: u8 = 9; // Uninstantiated template app (decl_id = template DeclId, elem_ty = arg_slice_id)
+public const TYK_LAYOUT_STORAGE: u8 = 10; // LayoutStorage<T, Policy>: elem_ty = T, decl_id = plan_id
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -260,18 +347,69 @@ public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;
 public const TYF_NEVER: u8 = 32;
 public const TYF_WRITE: u8 = 64;
+public const TYF_ERASED: u8 = 128; // Zero-runtime proof-only type (Prop, Int, Nat, Rat, Squash)
+
+// Precomputed layout/bit-validity flags (stored in TypeEntry.layout_flags):
+public const TYF_NO_PADDING: u8     = 1; // Every byte in [0, byte_size) is initialized semantic storage
+public const TYF_ALL_BITS_VALID: u8 = 2; // Every bit pattern in [0, byte_size) is a valid T inhabitant
+
+// --- M13 LayoutPlanTable constants & flat 1D SoA table ---
+
+public const BYTE_ORDER_NATIVE: u8 = 0;
+public const BYTE_ORDER_LE: u8     = 1;
+public const BYTE_ORDER_BE: u8     = 2;
+
+public const LPF_VALIDATED: u8      = 1;
+public const LPF_DYNAMIC: u8        = 2;
+public const LPF_NO_PADDING: u8     = 4;
+public const LPF_ALL_BITS_VALID: u8 = 8;
+public const LPF_PACKED: u8         = 16;
+
+public const FPLAN_NONE: u8         = 0;
+public const FPLAN_AT: u8           = 1; // At(offset)
+public const FPLAN_INT_AT: u8       = 2; // IntegerAt(offset, stored_width, Signed=1/Unsigned=0)
+public const FPLAN_BITS: u8         = 3; // Bits(container, container_width, dst_lsb, src_lsb, width)
+public const FPLAN_VARINT: u8       = 4; // Varint(tag)
+public const FPLAN_LEN_PREFIXED: u8 = 5; // LengthPrefixed(tag)
+
+public data LayoutPlanTable {
+    dirty: u8;                    // 1 if any plan/entry/stable_id was written (O(1) fast-path skip)
+    plan_count: u16;              // <= 63 (slot 0 = ZII sentinel)
+    plan_target_decl: [u16; 64];  // Semantic data DeclId
+    plan_policy_decl: [u16; 64];  // Named FixedLayout<T> impl DeclId (or synthetic policy ID: 1=CAbi, 2=Packed)
+    plan_byte_order: [u8; 64];    // BYTE_ORDER_*
+    plan_flags: [u8; 64];         // LPF_* bitmask
+    plan_size_fixed: [u64; 64];   // Validated fixed byte size
+    plan_align: [u64; 64];        // Validated byte alignment (power of 2, >= 1)
+    plan_first_entry: [u16; 64];  // Contiguous slice start in entry_*[]
+    plan_entry_count: [u8; 64];
+
+    entry_count: u16;             // <= 255 (slot 0 = ZII sentinel)
+    entry_field_key: [u16; 256];  // 0-based schema field index
+    entry_kind: [u8; 256];        // FPLAN_*
+    entry_offset: [u64; 256];     // Byte offset (At/IntegerAt) or container offset (Bits)
+    entry_width: [u16; 256];      // stored_width (IntegerAt) or bit width (Bits)
+    entry_aux: [u64; 256];        // Bits: (container_w<<32)|(dst_lsb<<16)|src_lsb; IntAt: signed; Wire: tag
+
+    // Parallel Member/Decl layout metadata (zero bloat on Member/Decl struct literals):
+    member_stable_id: [u64; 512];    // Stable #N identity per MemberId
+    member_has_stable_id: [u8; 512]; // 1 if MemberId declared #N
+    decl_layout_plan: [u16; 512];    // Associated plan_id (0 = home layout)
+    decl_explicit_align: [u64; 512]; // Explicit alignment (0 = natural)
+}
 
 public data TypeEntry [copy] {
-    kind: u8;        // TYK_* constant; 0 = None (ZII).
-    flags: u8;       // TYF_* bitmask.
-    copy_kind: u8;   // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
-    lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
-    elem_ty: u16;    // Element or pointee TypeId.
-    decl_id: u64;    // Owning DeclId for TYK_RECORD / TYK_SUM.
-    array_len: u64;  // Element count N for TYK_ARRAY.
-    bit_width: u64;  // 0/1/8/16/32/64 for scalars.
-    byte_size: u64;  // Packed/aligned byte size.
-    align: u64;      // Required byte alignment (1, 2, 4, 8).
+    kind: u8;         // TYK_* constant; 0 = None (ZII).
+    flags: u8;        // TYF_* bitmask.
+    layout_flags: u8; // TYF_NO_PADDING | TYF_ALL_BITS_VALID bitmask.
+    copy_kind: u8;    // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
+    lifetime_id: u8;  // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
+    elem_ty: u16;     // Element or pointee TypeId.
+    decl_id: u64;     // Owning DeclId for TYK_RECORD / TYK_SUM (or plan_id for TYK_LAYOUT_STORAGE).
+    array_len: u64;   // Element count N for TYK_ARRAY.
+    bit_width: u64;   // 0/1/8/16/32/64 for scalars.
+    byte_size: u64;   // Packed/aligned byte size.
+    align: u64;       // Required byte alignment (1, 2, 4, 8).
 }
 
 public data LifetimeParam [copy] {
@@ -500,8 +638,19 @@ public data ProgramArena {
     qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
     qual_type_count: u64;      // Always <= 127.
     has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
+    proof_import_id: u64;      // Import index of `{omega}/language/core/foundation.omg as <alias>` (0 if none).
+    unsafe_import_id: u64;     // Import index of `{omega}/language/core/unsafe.omg as <alias>` (0 if none).
+    access_import_id: u64;     // Import index of `{omega}/language/core/access/access.omg as <alias>` (0 if none).
+    atomic_import_id: u64;     // Import index of `{omega}/language/core/atomic.omg as <alias>` (0 if none).
+    extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
+    decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
+    param_flags: [u8; 1024];     // Parallel PARAM_ERASED per ParamId.
+    member_flags: [u8; 512];     // Parallel MEMBER_ERASED per MemberId.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
     term: TermTable;           // Flat 1D SoA M10 termination & call-graph table (O(active) reset).
+    access_policies: AccessPolicyTable; // Flat 1D SoA M12 domain access policies (O(active) reset).
+    work: WorkTable;           // Flat 1D SoA M12 Schedule-1 logical_work & WCSU table (O(active) reset).
+    layout_plans: LayoutPlanTable; // Flat 1D SoA M13 layout plans & stable #N identities (O(active) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -522,6 +671,11 @@ public data ProviderTable {
     target_id: [u8; 64];      // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
     prov_kind: [u8; 64];      // PROV_CHECKED / PROV_NATIVE
     prov_decl: [u64; 64];     // Concrete DECL_SATISFIES DeclId (or native leaf ID)
+    admitted_unsafe_mask: u64;// Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
+    edge_unsafe_mask: [u64; 64]; // Per-dependency-edge unsafe reach ceiling (0 = deny all)
+    wcsu_limit_bytes: u64;    // Provisioned root stack ceiling in bytes (0 = report-only)
+    active_edge: u64;         // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
+    edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
     entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
     active_target: u8;        // Current target ABI_WIN64 / ABI_SYSV64
     count: u64;               // Always <= 63
@@ -747,26 +901,36 @@ public machine align_up(offset: u64, align: u64) -> u64 {
 }
 
 public machine seed_builtin_types(prog: @mutable ProgramArena) {
-    // Pre-seeded builtin TypeIds 1..=18 (matching arena/flat_ir.omg TY_* constants):
-    prog.types[1]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_UNIT,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_UNIT
-    prog.types[2]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_BOOL,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 1,  byte_size: 1,  align: 1 }; // TY_BOOL
-    prog.types[3]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_U8
-    prog.types[4]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32
-    prog.types[5]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64
-    prog.types[6]  = TypeEntry { kind: TYK_ARRAY,  flags: 0,          copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_ARRAY
-    prog.types[7]  = TypeEntry { kind: TYK_BORROW, flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW
-    prog.types[8]  = TypeEntry { kind: TYK_BORROW, flags: TYF_MUT,    copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_MUT
-    prog.types[9]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_U16
-    prog.types[10] = TypeEntry { kind: TYK_SLICE,  flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 16, align: 8 }; // TY_SLICE
-    prog.types[11] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32_WRAP
-    prog.types[12] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64_WRAP
-    prog.types[13] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_I8
-    prog.types[14] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_I16
-    prog.types[15] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_I32
-    prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
-    prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
-    prog.types[18] = TypeEntry { kind: TYK_BORROW, flags: TYF_WRITE,  copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_WRITE
-    prog.type_count = 18;
+    let np: u8 = TYF_NO_PADDING;
+    let np_all: u8 = TYF_NO_PADDING | TYF_ALL_BITS_VALID;
+    // Pre-seeded builtin TypeIds 1..=26 (matching arena/flat_ir.omg TY_* constants):
+    prog.types[1]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_UNIT,   layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_UNIT
+    prog.types[2]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_BOOL,   layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 1,  byte_size: 1,  align: 1 }; // TY_BOOL
+    prog.types[3]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_U8
+    prog.types[4]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32
+    prog.types[5]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64
+    prog.types[6]  = TypeEntry { kind: TYK_ARRAY,  flags: 0,          layout_flags: 0,      copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_ARRAY
+    prog.types[7]  = TypeEntry { kind: TYK_BORROW, flags: 0,          layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW
+    prog.types[8]  = TypeEntry { kind: TYK_BORROW, flags: TYF_MUT,    layout_flags: np,     copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_MUT
+    prog.types[9]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_U16
+    prog.types[10] = TypeEntry { kind: TYK_SLICE,  flags: 0,          layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 16, align: 8 }; // TY_SLICE
+    prog.types[11] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32_WRAP
+    prog.types[12] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64_WRAP
+    prog.types[13] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_I8
+    prog.types[14] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_I16
+    prog.types[15] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_I32
+    prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
+    prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  layout_flags: 0,      copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
+    prog.types[18] = TypeEntry { kind: TYK_BORROW, flags: TYF_WRITE,  layout_flags: np,     copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_WRITE
+    prog.types[19] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, layout_flags: 0,      copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_PROP
+    prog.types[20] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED | TYF_SIGNED, layout_flags: 0, copy_kind: COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 0, align: 1 }; // TY_INT
+    prog.types[21] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, layout_flags: 0,      copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NAT
+    prog.types[22] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED | TYF_SIGNED, layout_flags: 0, copy_kind: COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 0, align: 1 }; // TY_RAT
+    prog.types[23] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, layout_flags: 0,      copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_SQUASH
+    prog.types[24] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_ADDRESS
+    prog.types[25] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_F32
+    prog.types[26] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_F64
+    prog.type_count = 26;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -782,7 +946,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 18 {
+    transition prog.type_count < 26 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -820,7 +984,7 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
 
 public machine reset_effects(eff: @mutable EffectTable, prev_decls: u64) {
     let was_dirty: u8 = eff.dirty;
-    eff.next_boundary_bit = 2;
+    eff.next_boundary_bit = 8;
     eff.invoke_name_count = 0;
     eff.dirty = 0;
     match was_dirty != 0 {
@@ -1137,9 +1301,279 @@ public machine push_domain(prog: @mutable ProgramArena, entry: DomainEntry, err_
     }
 }
 
+public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: u64) {
+    let was_dirty: u8 = ap.dirty;
+    ap.dirty = 0;
+    ap.route_count = 0;
+    match was_dirty != 0 {
+        true -> clear_ap(ap, 1, prev_doms),
+        _ -> {}
+    };
+
+    machine clear_ap(ap: @mutable AccessPolicyTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_a(ap, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_a(ap: @mutable AccessPolicyTable, i: u64, lim: u64)
+    requires i < 64 {
+        ap.has_policy[i] = 0;
+        ap.issuance_kind[i] = 0;
+        ap.issuance_first[i] = 0;
+        ap.issuance_count[i] = 0;
+        ap.reader_restricted[i] = 0;
+        ap.reader_first[i] = 0;
+        ap.reader_count[i] = 0;
+        ap.writer_restricted[i] = 0;
+        ap.writer_first[i] = 0;
+        ap.writer_count[i] = 0;
+        ap.obs_kind[i] = 0;
+        ap.policy_start[i] = 0;
+        ap.policy_len[i] = 0;
+        transition { _ -> clear_ap(ap, i + 1, lim) }
+    }
+}
+
+public machine push_access_route(ap: @mutable AccessPolicyTable, did: u64) -> bool {
+    let rc: u64 = ap.route_count as u64;
+    transition rc < 255 && did < 65536 {
+        true -> write_r(ap, did, rc),
+        _ -> false
+    }
+    machine write_r(ap: @mutable AccessPolicyTable, did: u64, rc: u64) -> bool
+    requires rc < 255, did < 65536 {
+        let next: u64 = rc + 1;
+        ap.dirty = 1;
+        ap.route_decls[next] = did as u16;
+        ap.route_count = next as u16;
+        true
+    }
+}
+
+public machine route_list_contains(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64) -> bool {
+    transition first > 0 && cnt > 0 && first < 256 && cnt < 256 {
+        true -> walk(ap, first, cnt, did, 0),
+        _ -> false
+    }
+    machine walk(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64) -> bool {
+        transition k < cnt && first < 256 && k < 256 && first + k < 256 {
+            true -> step(ap, first, cnt, did, k, first + k),
+            _ -> false
+        }
+    }
+    machine step(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64, slot: u64) -> bool
+    requires k < 256, slot < 256 {
+        transition (ap.route_decls[slot] as u64) == did {
+            true -> true,
+            _ -> walk(ap, first, cnt, did, k + 1)
+        }
+    }
+}
+
+public machine reset_work(wk: @mutable WorkTable, prev_decls: u64) {
+    let was_dirty: u8 = wk.dirty;
+    wk.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_wk(wk, 1, prev_decls),
+        _ -> {}
+    };
+
+    machine clear_wk(wk: @mutable WorkTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_w(wk, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_w(wk: @mutable WorkTable, i: u64, lim: u64)
+    requires i < 512 {
+        wk.work_status[i] = 0;
+        wk.work_bound[i] = 0;
+        wk.work_req_ceiling[i] = 0;
+        wk.wcsu_bytes[i] = 0;
+        transition { _ -> clear_wk(wk, i + 1, lim) }
+    }
+}
+
+public machine reset_layout_plans(lp: @mutable LayoutPlanTable, prev_decls: u64, prev_members: u64) {
+    let was_dirty: u8 = lp.dirty;
+    let prev_plans: u64 = lp.plan_count as u64;
+    let prev_entries: u64 = lp.entry_count as u64;
+    lp.dirty = 0;
+    lp.plan_count = 0;
+    lp.entry_count = 0;
+    match was_dirty != 0 {
+        true -> clear_all(lp, prev_plans, prev_entries, prev_decls, prev_members),
+        _ -> {}
+    };
+
+    machine clear_all(lp: @mutable LayoutPlanTable, pp: u64, pe: u64, pd: u64, pm: u64) {
+        clear_plans(lp, 1, pp);
+        clear_entries(lp, 1, pe);
+        clear_decls(lp, 1, pd);
+        clear_members(lp, 1, pm);
+    }
+    machine clear_plans(lp: @mutable LayoutPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_p(lp, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_p(lp: @mutable LayoutPlanTable, i: u64, lim: u64)
+    requires i < 64 {
+        lp.plan_target_decl[i] = 0;
+        lp.plan_policy_decl[i] = 0;
+        lp.plan_byte_order[i] = 0;
+        lp.plan_flags[i] = 0;
+        lp.plan_size_fixed[i] = 0;
+        lp.plan_align[i] = 0;
+        lp.plan_first_entry[i] = 0;
+        lp.plan_entry_count[i] = 0;
+        transition { _ -> clear_plans(lp, i + 1, lim) }
+    }
+    machine clear_entries(lp: @mutable LayoutPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 256 {
+            true -> step_e(lp, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_e(lp: @mutable LayoutPlanTable, i: u64, lim: u64)
+    requires i < 256 {
+        lp.entry_field_key[i] = 0;
+        lp.entry_kind[i] = 0;
+        lp.entry_offset[i] = 0;
+        lp.entry_width[i] = 0;
+        lp.entry_aux[i] = 0;
+        transition { _ -> clear_entries(lp, i + 1, lim) }
+    }
+    machine clear_decls(lp: @mutable LayoutPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_d(lp, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_d(lp: @mutable LayoutPlanTable, i: u64, lim: u64)
+    requires i < 512 {
+        lp.decl_layout_plan[i] = 0;
+        lp.decl_explicit_align[i] = 0;
+        transition { _ -> clear_decls(lp, i + 1, lim) }
+    }
+    machine clear_members(lp: @mutable LayoutPlanTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_m(lp, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_m(lp: @mutable LayoutPlanTable, i: u64, lim: u64)
+    requires i < 512 {
+        lp.member_stable_id[i] = 0;
+        lp.member_has_stable_id[i] = 0;
+        transition { _ -> clear_members(lp, i + 1, lim) }
+    }
+}
+
+public machine push_layout_plan(
+    lp: @mutable LayoutPlanTable,
+    target_decl: u16,
+    policy_decl: u16,
+    byte_order: u8,
+    flags: u8,
+    size_fixed: u64,
+    align: u64,
+    first_entry: u16,
+    entry_count: u8
+) -> u16 {
+    let cur: u64 = lp.plan_count as u64;
+    transition cur < 63 {
+        true -> write_p(lp, cur, target_decl, policy_decl, byte_order, flags, size_fixed, align, first_entry, entry_count),
+        _ -> 0
+    }
+    machine write_p(
+        lp: @mutable LayoutPlanTable,
+        cur: u64,
+        target_decl: u16,
+        policy_decl: u16,
+        byte_order: u8,
+        flags: u8,
+        size_fixed: u64,
+        align: u64,
+        first_entry: u16,
+        entry_count: u8
+    ) -> u16
+    requires cur < 63 {
+        let next: u64 = cur + 1;
+        lp.dirty = 1;
+        lp.plan_target_decl[next] = target_decl;
+        lp.plan_policy_decl[next] = policy_decl;
+        lp.plan_byte_order[next] = byte_order;
+        lp.plan_flags[next] = flags;
+        lp.plan_size_fixed[next] = size_fixed;
+        lp.plan_align[next] = align;
+        lp.plan_first_entry[next] = first_entry;
+        lp.plan_entry_count[next] = entry_count;
+        lp.plan_count = next as u16;
+        next as u16
+    }
+}
+
+public machine push_layout_entry(
+    lp: @mutable LayoutPlanTable,
+    field_key: u16,
+    kind: u8,
+    offset: u64,
+    width: u16,
+    aux: u64
+) -> u16 {
+    let cur: u64 = lp.entry_count as u64;
+    transition cur < 255 {
+        true -> write_e(lp, cur, field_key, kind, offset, width, aux),
+        _ -> 0
+    }
+    machine write_e(
+        lp: @mutable LayoutPlanTable,
+        cur: u64,
+        field_key: u16,
+        kind: u8,
+        offset: u64,
+        width: u16,
+        aux: u64
+    ) -> u16
+    requires cur < 255 {
+        let next: u64 = cur + 1;
+        lp.dirty = 1;
+        lp.entry_field_key[next] = field_key;
+        lp.entry_kind[next] = kind;
+        lp.entry_offset[next] = offset;
+        lp.entry_width[next] = width;
+        lp.entry_aux[next] = aux;
+        lp.entry_count = next as u16;
+        next as u16
+    }
+}
+
+public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy_decl: u16) -> u16 {
+    walk(lp, target_decl, policy_decl, 1)
+    machine walk(lp: @LayoutPlanTable, td: u16, pd: u16, i: u64) -> u16 {
+        let cnt: u64 = lp.plan_count as u64;
+        transition i <= cnt && i < 64 {
+            true -> step(lp, td, pd, i),
+            _ -> 0
+        }
+    }
+    machine step(lp: @LayoutPlanTable, td: u16, pd: u16, i: u64) -> u16
+    requires i < 64 {
+        transition lp.plan_target_decl[i] == td && lp.plan_policy_decl[i] == pd {
+            true -> (i as u16),
+            _ -> walk(lp, td, pd, i + 1)
+        }
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
+    let prev_members: u64 = prog.member_count;
+    let prev_doms: u64 = prog.domain_count;
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
@@ -1155,9 +1589,14 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.sat_row_count = 0;
     prog.qual_type_count = 0;
     prog.has_data_cleanup = 0;
+    prog.proof_import_id = 0;
+    prog.unsafe_import_id = 0;
+    prog.access_import_id = 0;
+    prog.atomic_import_id = 0;
+    prog.extent_granted_bit = 0;
     prog.dirty_bucket_count = 0;
-    match prog.type_count >= 18 {
-        true -> { prog.type_count = 18; },
+    match prog.type_count >= 26 {
+        true -> { prog.type_count = 26; },
         _ -> seed_builtin_types(prog)
     };
     match prog.domain_count >= 3 {
@@ -1169,6 +1608,9 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.ok = false;
     reset_effects(@mutable prog.effects, prev_decls);
     reset_term(@mutable prog.term, prev_decls);
+    reset_access_policies(@mutable prog.access_policies, prev_doms);
+    reset_work(@mutable prog.work, prev_decls);
+    reset_layout_plans(@mutable prog.layout_plans, prev_decls, prev_members);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {
@@ -1235,6 +1677,7 @@ public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -
     requires prog.param_count < 1023 {
         let next: u64 = prog.param_count + 1;
         prog.params[next] = p;
+        prog.param_flags[next] = 0;
         prog.param_count = next;
         true
     }
@@ -1249,6 +1692,7 @@ public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64)
     requires prog.member_count < 511 {
         let next: u64 = prog.member_count + 1;
         prog.members[next] = m;
+        prog.member_flags[next] = 0;
         prog.member_count = next;
         true
     }
@@ -1263,6 +1707,7 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
     requires prog.decl_count < 511 {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
+        prog.decl_proof_flags[next] = 0;
         prog.decl_count = next;
         true
     }
@@ -1399,11 +1844,66 @@ public machine push_sat_row(prog: @mutable ProgramArena, row: SatisfiesRow, err_
 // --- ProviderTable helpers (O(1) reset, flat 2-state lookup) ---
 
 public machine reset_providers(prov: @mutable ProviderTable, active_target: u8) {
+    let was_edge_dirty: u8 = prov.edge_dirty;
     prov.count = 0;
+    prov.admitted_unsafe_mask = 0;
+    prov.wcsu_limit_bytes = 0;
+    prov.active_edge = 0;
+    prov.edge_dirty = 0;
     prov.entry_decl = 0;
     prov.active_target = active_target;
     prov.err_code = 0;
     prov.ok = true;
+    match was_edge_dirty != 0 {
+        true -> clear_edges(prov, 0),
+        _ -> {}
+    };
+
+    machine clear_edges(prov: @mutable ProviderTable, i: u64) {
+        transition i < 64 {
+            true -> step_e(prov, i),
+            _ -> {}
+        }
+    }
+    machine step_e(prov: @mutable ProviderTable, i: u64)
+    requires i < 64 {
+        prov.edge_unsafe_mask[i] = 0;
+        transition { _ -> clear_edges(prov, i + 1) }
+    }
+}
+
+public machine enable_unsafe_atom(prov: @mutable ProviderTable, boundary_bit: u8) -> bool {
+    // Reject parent `Unsafe` (bit 2) and any non-unsafe bit; only child atoms 3..=7 are admissible.
+    transition boundary_bit >= BOUNDARY_BIT_RAW_MEM_READ && boundary_bit <= BOUNDARY_BIT_FOREIGN_EXEC {
+        true -> admit_atom(prov, boundary_bit),
+        _ -> reject_atom(prov)
+    }
+    machine admit_atom(prov: @mutable ProviderTable, bit: u8) -> bool {
+        prov.admitted_unsafe_mask = prov.admitted_unsafe_mask | bit_u64(bit);
+        true
+    }
+    machine reject_atom(prov: @mutable ProviderTable) -> bool {
+        prov.ok = false;
+        prov.err_code = CHK_UNSAFE_NOT_ADMITTED;
+        false
+    }
+}
+
+public machine set_edge_unsafe_mask(prov: @mutable ProviderTable, edge_id: u64, mask: u64) -> bool {
+    transition edge_id > 0 && edge_id < 64 {
+        true -> write_em(prov, edge_id, mask & REACH_MASK_UNSAFE_CHILDREN),
+        _ -> false
+    }
+    machine write_em(prov: @mutable ProviderTable, edge_id: u64, clean_mask: u64) -> bool
+    requires edge_id < 64 {
+        prov.edge_dirty = 1;
+        prov.edge_unsafe_mask[edge_id] = clean_mask;
+        true
+    }
+}
+
+public machine set_wcsu_limit(prov: @mutable ProviderTable, limit_bytes: u64) {
+    prov.wcsu_limit_bytes = limit_bytes;
 }
 
 public machine bind_provider(
