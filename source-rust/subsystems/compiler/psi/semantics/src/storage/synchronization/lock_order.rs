@@ -2012,6 +2012,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_unmasked,
                     events,
                 );
+                if summary.unknown_call.is_some() {
+                    unknown_call.get_or_insert((machine.id, op.id));
+                }
                 bind_returned_guard(&summary, op, call.structural_arguments, places);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {

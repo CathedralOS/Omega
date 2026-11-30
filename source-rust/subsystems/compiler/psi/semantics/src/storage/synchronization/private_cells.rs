@@ -214,13 +214,18 @@ pub fn private_wait_failure<'a>(
             }
         }
     }
-    if unproved.is_none() && paused.is_none() {
-        if let Some(failure) =
-            super::lock_order::check_lock_order(module, entry, &boundary, bailed_out)
-        {
+    if unproved.is_none() {
+        if let Some(failure) = super::lock_order::check_lock_order(
+            module,
+            entry,
+            &boundary,
+            bailed_out || paused.is_some(),
+        ) {
             return Some(failure);
         }
-        if let Some((machine, operation)) = bailed_spin_site {
+        if paused.is_none()
+            && let Some((machine, operation)) = bailed_spin_site
+        {
             return Some(PrivateWaitFailure {
                 machine,
                 operation,

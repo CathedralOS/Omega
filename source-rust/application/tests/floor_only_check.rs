@@ -150,3 +150,85 @@ public machine main() {
         "diagnostic must report source location: {floor_console}"
     );
 }
+
+#[test]
+fn synchronization_floor_passes_and_deadlocks_reject_under_default_and_floor_only() {
+    let base = r#"
+data Lock { word: AtomicU32; }
+data Guard<'s> dropped by unlock { lock: @'s Lock; }
+data LockOp = machine(lock: @Lock) reaches none crashes none;
+
+machine acquire(lock: @Lock) reaches none crashes none {
+    let previous: u32 = lock.word.swap(1, ReceivePublish);
+    transition previous == 1u32 {
+        true -> acquire(lock),
+        _ -> done()
+    }
+    machine done() reaches none crashes none {}
+}
+
+machine release(lock: @Lock) reaches none crashes none {
+    lock.word.store(0, Publish);
+}
+
+machine unlock<'s>(guard: Guard<'s>) reaches none crashes none {
+    let { lock } = move guard;
+    lock.word.store(0, Publish);
+}
+
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none crashes none {
+    acquire(lock);
+    Guard { lock: lock }
+}
+
+machine nested<'s>(first: @'s Lock, second: @'s Lock) reaches none crashes none {
+    let outer: Guard<'s> = lock_guard(first);
+    let inner: Guard<'s> = lock_guard(second);
+    let _keep: Guard<'s> = move outer;
+}
+
+machine sequential<'s>(lock: @'s Lock) reaches none crashes none {
+    let _g1: Guard<'s> = lock_guard(lock);
+    let _g2: Guard<'s> = lock_guard(lock);
+}
+
+public machine main() {
+    let mutable a: Lock;
+    let mutable b: Lock;
+    a.word.store(0, Publish);
+    b.word.store(0, Publish);
+    BODY
+}
+"#;
+
+    // 1. Valid in-fragment synchronization (distinct nested guards + sequential guards)
+    //    must pass under both default `--check` and `--check --floor-only`.
+    let valid = base.replace("BODY", "nested(@a, @b);\n    sequential(@a);");
+    let dir = write_project("sync-floor-pass", &valid);
+    let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
+    let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(default_out.status.success(), "{default_console}");
+    assert!(floor_out.status.success(), "{floor_console}");
+
+    // 2. Aliased guard reentry (`nested(@a, @a)`) must reject under both modes.
+    let aliased = base.replace("BODY", "nested(@a, @a);");
+    let dir = write_project("sync-floor-alias", &aliased);
+    let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
+    let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(default_out.status.code(), Some(1), "{default_console}");
+    assert_eq!(floor_out.status.code(), Some(1), "{floor_console}");
+
+    // 3. Callback reentry (`acquire(@a); cb(@a); release(@a);`) must reject under both modes.
+    let callback_reentry = base.replace(
+        "BODY",
+        "let cb: LockOp = acquire;\n    acquire(@a);\n    cb(@a);\n    release(@a);",
+    );
+    let dir = write_project("sync-floor-callback", &callback_reentry);
+    let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
+    let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(default_out.status.code(), Some(1), "{default_console}");
+    assert_eq!(floor_out.status.code(), Some(1), "{floor_console}");
+}
