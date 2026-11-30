@@ -29,7 +29,7 @@ pub(crate) fn source(
                 region,
                 function.structural_parameter(source.place),
                 backings.homes.get(&source.place),
-                backings.address_joins.contains(&source.place),
+                backings.address_joins.contains(source.place),
             ),
         )
     };

@@ -62,12 +62,12 @@ pub(crate) fn argument(
             types,
         );
     }
-    if live.address_joins.contains(&argument.place)
+    if live.address_joins.contains(argument.place)
         || prepared.parameters.iter().any(|source| {
             source.place == argument.place
                 && (!argument.path.is_empty()
                     || source.access == StructuralAccess::Owned
-                        && live.owned_arrivals.contains(&argument.place))
+                        && live.owned_arrivals.contains(argument.place))
         })
     {
         return storage_argument(
@@ -243,7 +243,7 @@ pub(crate) fn storage_argument(
         StructuralAccess::MutableBorrow => argument.access != StructuralAccess::Owned,
         StructuralAccess::SharedBorrow => argument.access == StructuralAccess::SharedBorrow,
         StructuralAccess::WriteOnlyBorrow => argument.access == StructuralAccess::WriteOnlyBorrow,
-        StructuralAccess::Owned => live.owned_arrivals.contains(&argument.place),
+        StructuralAccess::Owned => live.owned_arrivals.contains(argument.place),
     };
     let (selected, referent, offset, runs) =
         crate::target_lowering::structural_layout::runtime_borrowed_projection(
@@ -297,7 +297,7 @@ pub(crate) fn address_join_window_argument(
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
-    if !live.address_joins.contains(&argument.place) {
+    if !live.address_joins.contains(argument.place) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let root = crate::target_lowering::unit::argument_roots::resolve(
@@ -551,8 +551,8 @@ pub(crate) fn byte_argument(
         established_view_source(argument, function, prepared, live, types)?
     {
         established
-    } else if live.block_views.contains(&argument.place)
-        || live.owned_arrivals.contains(&argument.place)
+    } else if live.block_views.contains(argument.place)
+        || live.owned_arrivals.contains(argument.place)
     {
         let (entry, parameter) = function
             .blocks

@@ -606,7 +606,7 @@ pub(crate) fn bounded_owner_storage(
             .get(structural_type)
             .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
     };
-    (live.address_joins.contains(&source)
+    (live.address_joins.contains(source)
         && super::transfers::address_parameter(function, live, source)
             .is_some_and(|parameter| bounded_owner(parameter.structural_type)))
         || live

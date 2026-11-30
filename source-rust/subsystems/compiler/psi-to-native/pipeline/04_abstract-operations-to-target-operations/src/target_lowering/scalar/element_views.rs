@@ -6,10 +6,11 @@ use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_end
 use crate::target_lowering::structural_layout::{direct_scalar_field_geometry, runtime_projection};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
+use arena::IdSet;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use structural_storage_queries::address_joins::is_address_join;
 use target_operations::{
     TargetElementView, TargetIntegerExpression, TargetStructuralArgumentSource,
@@ -28,7 +29,7 @@ mod establishment;
 pub(crate) struct ElementViewBackings<'a> {
     pub(crate) homes: &'a BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
     views: &'a BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
-    address_joins: &'a BTreeSet<PlaceId>,
+    address_joins: &'a IdSet<PlaceId>,
     pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
 }
 
@@ -36,7 +37,7 @@ impl<'a> ElementViewBackings<'a> {
     pub(crate) fn new(
         homes: &'a BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
         views: &'a BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
-        address_joins: &'a BTreeSet<PlaceId>,
+        address_joins: &'a IdSet<PlaceId>,
         selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
     ) -> Self {
         Self {
@@ -138,7 +139,7 @@ impl<'a> ElementViewBackings<'a> {
         structural_types: &StructuralTypeLookup<'_>,
         source: &StructuralArgument,
     ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
-        if !self.address_joins.contains(&source.place) {
+        if !self.address_joins.contains(source.place) {
             return None;
         }
         let (entry, parameter) = function.blocks.iter().find_map(|entry| {

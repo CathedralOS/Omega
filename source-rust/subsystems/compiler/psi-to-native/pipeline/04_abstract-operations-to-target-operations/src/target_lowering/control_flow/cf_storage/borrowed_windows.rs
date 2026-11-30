@@ -371,7 +371,7 @@ fn root_window_loan(
                             ..
                         } => true,
                     }
-            }) || (live.owned_arrivals.contains(&place)
+            }) || (live.owned_arrivals.contains(place)
                 && function
                     .structural_parameter(place)
                     .is_some_and(|parameter| {
@@ -414,7 +414,7 @@ fn window_root(
                     }))
                     || super::transfers::address_parameter(function, live, root.place)
                         == Some(root)
-                    || (live.block_views.contains(&root.place)
+                    || (live.block_views.contains(root.place)
                         && matches!(root.access, terminal_psi::exclusive_borrow_pair_pattern!())
                         && function.block_structural_parameter(root.place) == Some(root)))
         }

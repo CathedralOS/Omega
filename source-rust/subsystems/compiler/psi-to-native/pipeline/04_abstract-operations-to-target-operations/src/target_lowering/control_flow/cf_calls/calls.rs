@@ -790,8 +790,8 @@ pub(crate) fn structural_argument(
         .is_some_and(|ty| ty.shape.is_view_descriptor())
         && (prepared.parameter(argument.place).is_some()
             || live.structural_homes.contains_key(&argument.place)
-            || live.block_views.contains(&argument.place)
-            || live.address_joins.contains(&argument.place))
+            || live.block_views.contains(argument.place)
+            || live.address_joins.contains(argument.place))
     {
         let root = crate::target_lowering::unit::argument_roots::resolve(
             argument.place,
@@ -881,9 +881,9 @@ pub(crate) fn structural_argument(
             .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ByteSequence(_)))
         && (prepared.parameters.iter().any(|parameter| {
             parameter.place == argument.place && parameter.access != StructuralAccess::Owned
-        }) || live.block_views.contains(&argument.place));
+        }) || live.block_views.contains(argument.place));
     if !view
-        && (live.address_joins.contains(&argument.place) || invocation_projection)
+        && (live.address_joins.contains(argument.place) || invocation_projection)
         && argument.access != StructuralAccess::Owned
     {
         return super::borrowed_calls::storage_argument(
@@ -896,7 +896,7 @@ pub(crate) fn structural_argument(
             types,
         );
     }
-    if live.address_joins.contains(&argument.place) {
+    if live.address_joins.contains(argument.place) {
         return super::borrowed_calls::address_join_window_argument(
             argument,
             declaration,
@@ -906,7 +906,7 @@ pub(crate) fn structural_argument(
             types,
         );
     }
-    if live.block_views.contains(&argument.place)
+    if live.block_views.contains(argument.place)
         || (view
             && (live.views.contains_key(&argument.place)
                 || live.structural_homes.contains_key(&argument.place)))

@@ -19,6 +19,7 @@ use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractStructuralCallResult,
 };
 use aggregate_results::block_home;
+use arena::IdSet;
 use references::{merge_arrivals, merge_borrowed_arrivals};
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,
@@ -108,7 +109,7 @@ pub(crate) struct LiveDefinitions {
     borrowed_reference_sources: references::BorrowedSources,
     stored_reference_effects: references::StoredEffectCatalog,
     reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-    access_formals: BTreeMap<PlaceId, terminal_psi::TerminalAccessViewInput>,
+    access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>,
     pub(super) structural_homes:
         BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
     pub(super) integers: BTreeMap<ValueId, KnownUnitInteger>,
@@ -117,9 +118,9 @@ pub(crate) struct LiveDefinitions {
     ieee_float_constants: BTreeMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
     scalar_block_parameters: BTreeMap<ValueId, target_operations::TargetScalarBlockValue>,
     views: BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
-    pub(super) block_views: BTreeSet<PlaceId>,
-    pub(super) address_joins: BTreeSet<PlaceId>,
-    owned_arrivals: BTreeSet<PlaceId>,
+    pub(super) block_views: IdSet<PlaceId>,
+    pub(super) address_joins: IdSet<PlaceId>,
+    owned_arrivals: IdSet<PlaceId>,
     lengths: BTreeMap<ValueId, terminal_psi::StructuralArgument>,
     trivial_affine_locals: BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
     references: BTreeMap<(PlaceId, Vec<StructuralPathSegment>), references::ReferenceStorage>,
@@ -162,11 +163,11 @@ impl LiveDefinitions {
         &self,
         target: semantic_vocabulary::BlockId,
         function: &AbstractFunction,
-        storage: &BTreeSet<PlaceId>,
+        storage: &IdSet<PlaceId>,
     ) -> Result<ReferenceEdgeStorage, LoweringError> {
         let scoped = |mut exit: ReferenceEdgeStorage| {
             exit.references
-                .retain(|(carrier, _), _| storage.contains(carrier));
+                .retain(|(carrier, _), _| storage.contains(*carrier));
             exit
         };
         if self.reference_edge_exits.is_empty() {
@@ -212,7 +213,7 @@ impl LiveDefinitions {
             .structural_parameters
             .iter()
             .any(|entry| entry.place == place);
-        (entry || self.address_joins.contains(&place) || self.block_views.contains(&place))
+        (entry || self.address_joins.contains(place) || self.block_views.contains(place))
             .then_some(parameter.structural_type)
     }
 }
@@ -274,7 +275,7 @@ pub(crate) fn lower(
         scalar_abis.get(&function.machine),
     )?;
     let parameters_by_place = super::function_signature::parameters_by_place(&prepared.parameters);
-    let mut definitions = BTreeSet::new();
+    let mut definitions = IdSet::new();
     for parameter in &function.parameters {
         if !definitions.insert(parameter.value) {
             return Err(LoweringError::DuplicateValue(parameter.value));
@@ -319,13 +320,11 @@ pub(crate) fn lower(
             return Err(LoweringError::DuplicateValue(result));
         }
     }
-    let mut places = function
-        .structural_parameters
-        .iter()
-        .map(|parameter| parameter.place)
-        .collect::<BTreeSet<_>>();
-    if places.len() != function.structural_parameters.len() {
-        return Err(LoweringError::unsupported_control_flow(function.machine));
+    let mut places = IdSet::new();
+    for parameter in &function.structural_parameters {
+        if !places.insert(parameter.place) {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
+        }
     }
     let entry_references = references::entry(function, structural_types)?;
     for entry in &function.blocks {
@@ -465,35 +464,29 @@ pub(crate) fn lower(
     }
     let schedule = dominance::schedule(&incoming, &outgoing, entry_position)
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-    let mut reference_storage = vec![BTreeSet::new(); entries.len()];
+    let mut reference_storage = vec![IdSet::new(); entries.len()];
     for &(position, dominator) in &schedule {
         let mut storage = match dominator {
             Some(dominator) => {
                 let mut storage = reference_storage[dominator].clone();
-                storage.extend(
-                    entries[dominator]
-                        .operations
-                        .iter()
-                        .filter_map(|operation| {
-                            operation
-                                .structural_result()
-                                .map(|(_, result)| result.place)
-                        }),
-                );
+                for operation in &entries[dominator].operations {
+                    if let Some((_, result)) = operation.structural_result() {
+                        storage.insert(result.place);
+                    }
+                }
                 storage
             }
-            None => function
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.place)
-                .collect(),
+            None => {
+                let mut storage = IdSet::new();
+                for parameter in &function.structural_parameters {
+                    storage.insert(parameter.place);
+                }
+                storage
+            }
         };
-        storage.extend(
-            entries[position]
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.place),
-        );
+        for parameter in &entries[position].structural_parameters {
+            storage.insert(parameter.place);
+        }
         reference_storage[position] = storage;
     }
     let mut live_exits: Vec<Option<LiveDefinitions>> = vec![None; entries.len()];
@@ -514,14 +507,19 @@ pub(crate) fn lower(
         ieee_float_constants: BTreeMap::new(),
         scalar_block_parameters: BTreeMap::new(),
         views: BTreeMap::new(),
-        block_views: BTreeSet::new(),
-        address_joins: BTreeSet::new(),
-        owned_arrivals: function
-            .structural_parameters
-            .iter()
-            .filter(|parameter| parameter.access == StructuralAccess::Owned)
-            .map(|parameter| parameter.place)
-            .collect(),
+        block_views: IdSet::new(),
+        address_joins: IdSet::new(),
+        owned_arrivals: {
+            let mut owned = IdSet::new();
+            for parameter in function
+                .structural_parameters
+                .iter()
+                .filter(|parameter| parameter.access == StructuralAccess::Owned)
+            {
+                owned.insert(parameter.place);
+            }
+            owned
+        },
         lengths: BTreeMap::new(),
         trivial_affine_locals: BTreeMap::new(),
         references: entry_references.clone(),
@@ -636,13 +634,13 @@ pub(crate) fn lower(
                         return Err(LoweringError::unsupported_control_flow(function.machine));
                     }
                 }
-                live.owned_arrivals.extend(
-                    entries[position]
-                        .structural_parameters
-                        .iter()
-                        .filter(|parameter| parameter.access == StructuralAccess::Owned)
-                        .map(|parameter| parameter.place),
-                );
+                for parameter in entries[position]
+                    .structural_parameters
+                    .iter()
+                    .filter(|parameter| parameter.access == StructuralAccess::Owned)
+                {
+                    live.owned_arrivals.insert(parameter.place);
+                }
             }
             let (terminal, body) = entries[position]
                 .operations
