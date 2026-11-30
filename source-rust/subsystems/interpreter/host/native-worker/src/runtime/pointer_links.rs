@@ -117,7 +117,7 @@ impl NativeProviderProcess {
 }
 
 impl Worker {
-    pub(super) fn returned_pointer_matches(&self, mut cursor: Cursor<'_>) -> io::Result<Vec<u8>> {
+    pub(crate) fn returned_pointer_matches(&self, mut cursor: Cursor<'_>) -> io::Result<Vec<u8>> {
         let actual = cursor.bytes()?;
         if actual.len() != 8 {
             return Err(invalid("returned pointer word has invalid width"));
@@ -135,7 +135,7 @@ impl Worker {
         Ok(vec![u8::from(actual == (target as u64).to_le_bytes())])
     }
 
-    pub(super) fn pointer_link(
+    pub(crate) fn pointer_link(
         &mut self,
         mut cursor: Cursor<'_>,
         write: bool,
