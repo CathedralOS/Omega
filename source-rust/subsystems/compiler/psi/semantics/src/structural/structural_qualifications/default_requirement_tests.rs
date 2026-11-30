@@ -717,3 +717,163 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
         "a named default has no complete storage predicate theory"
     );
 }
+
+#[test]
+fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
+    use semantic_vocabulary::{
+        ContentAlgebra, ContentAlgebraKind, ContentDomainId, ContentPlaceVersion,
+        ContentProjectionExpression, ContentProjectionIdentity, ContentProjectionScalar,
+    };
+    use terminal_psi::{RuntimeDomainMembership, StructuralArgument, TerminalModule};
+
+    let carrier_id = StructuralTypeId::new(1).unwrap();
+    let ref_id = StructuralTypeId::new(2).unwrap();
+    let types = vec![
+        ty(
+            1,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+        ),
+        ty(
+            2,
+            StructuralTypeShape::Reference {
+                referent: carrier_id,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+    ];
+    let content_domain = |id: u64| {
+        let mut decl = domain(carrier_id);
+        decl.id = StructuralDomainId::new(id).unwrap();
+        decl.semantic_domain = DomainSemanticId::new(id).unwrap();
+        decl.identity = TerminalIdentityIndex(id as u32);
+        decl.predicate.as_mut().unwrap().proposition = Proposition::Truth;
+        let algebra = ContentAlgebra {
+            kind: ContentAlgebraKind::CountedQuantity,
+            parameter: "Bytes".into(),
+        };
+        let value = ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural(
+            "1".into(),
+        ));
+        decl.content_projection = Some(terminal_psi::StructuralContentProjection {
+            identity: ContentProjectionIdentity {
+                domain: ContentDomainId::new(id).unwrap(),
+                projection_report_fingerprint: value.report_fingerprint(&algebra),
+            },
+            algebra,
+            expression: value,
+        });
+        decl
+    };
+    let granted = content_domain(1);
+    let vacant = content_domain(2);
+    let domains = [granted.clone(), vacant.clone()];
+
+    // Caller holds a lender root with both Granted & Vacant, and passes a
+    // weaker `@mutable` reference displaying only Granted (at `[Referent]`).
+    let lender_place = PlaceId::new(2).unwrap();
+    let weaker_ref_place = PlaceId::new(3).unwrap();
+    let mut caller = machine();
+    caller.structural_parameters = vec![
+        StructuralParameterDeclaration {
+            place: lender_place,
+            position: 0,
+            structural_type: carrier_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::MutableBorrow,
+            qualifications: vec![granted.id, vacant.id],
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        },
+        StructuralParameterDeclaration {
+            place: weaker_ref_place,
+            position: 1,
+            structural_type: ref_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: vec![StructuralPathQualification {
+                path: vec![StructuralPathSegment::Referent],
+                domain: granted.id,
+            }],
+            additional_input_qualifications: Vec::new(),
+        },
+    ];
+    caller.structural_places = vec![
+        StructuralPlaceDeclaration {
+            id: lender_place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        },
+        StructuralPlaceDeclaration {
+            id: weaker_ref_place,
+            kind: StructuralPlaceKind::Parameter { position: 1 },
+        },
+    ];
+
+    let callee_id = MachineId::new(2).unwrap();
+    let callee_formal = PlaceId::new(4).unwrap();
+    let mut callee = machine();
+    callee.id = callee_id;
+    callee.structural_parameters = vec![StructuralParameterDeclaration {
+        place: callee_formal,
+        position: 0,
+        structural_type: carrier_id,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        access: StructuralAccess::MutableBorrow,
+        qualifications: vec![granted.id],
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    }];
+    callee.membership_ensures = vec![RuntimeDomainMembership::Structural {
+        root: callee_formal,
+        path: Vec::new(),
+        version: ContentPlaceVersion::Current,
+        domain: vacant.id,
+    }];
+
+    let call = Operation::unsuspended(
+        OperationId::new(2).unwrap(),
+        OperationResult::Unit,
+        OperationKind::CallUnit {
+            callee: callee_id,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: vec![StructuralArgument {
+                place: weaker_ref_place,
+                path: Vec::new(),
+                access: StructuralAccess::MutableBorrow,
+            }],
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+    );
+
+    let mut module = TerminalModule::for_entry(caller.id);
+    module.machines = vec![caller.clone(), callee];
+
+    // Positive: referent display delivers Granted and callee's checked
+    // `membership_ensures` restores Vacant, so no storage predicate is owed.
+    let defaults = DefaultRequirements::new(&types, &domains, &caller).unwrap();
+    let delivered = defaults.delivered_domains(&module, &call, weaker_ref_place, &[], Some(0));
+    let mut lost = Vec::new();
+    defaults
+        .append_lost_with_delivered(&mut lost, &delivered, lender_place, &[])
+        .unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+
+    // Negative twin: without the callee's `membership_ensures` restoring
+    // Vacant, passing the weaker `@mutable` view must still be rejected.
+    module.machines[1].membership_ensures.clear();
+    let undelivered = defaults.delivered_domains(&module, &call, weaker_ref_place, &[], Some(0));
+    let error = defaults
+        .append_lost_with_delivered(&mut lost, &undelivered, lender_place, &[])
+        .unwrap_err();
+    assert_eq!(
+        error.detail,
+        "a named default has no complete storage predicate theory"
+    );
+}

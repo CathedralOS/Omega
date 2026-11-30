@@ -21,7 +21,7 @@ impl<'a> DefaultRequirements<'a> {
                     displayed_path,
                     root,
                     path,
-                    ..
+                    call_argument,
                 } => {
                     // Moving a whole value into vacant storage brings its checked
                     // qualifications with it. A distinct lender or enclosing value
@@ -37,13 +37,42 @@ impl<'a> DefaultRequirements<'a> {
                     ) && root == displayed_root
                         && path == displayed_path;
                     if !delivers_to_backing {
-                        self.append_lost(&mut result, displayed_root, displayed_path, root, &path)?;
+                        let delivered = self.delivered_domains(
+                            module,
+                            operation,
+                            displayed_root,
+                            displayed_path,
+                            call_argument,
+                        );
+                        self.append_lost_with_delivered(&mut result, &delivered, root, &path)?;
                     }
                 }
             }
             Ok(())
         })?;
         Ok(result)
+    }
+
+    pub(super) fn delivered_domains(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        displayed_root: PlaceId,
+        displayed_path: &[StructuralPathSegment],
+        call_argument: Option<usize>,
+    ) -> Vec<StructuralDomainId> {
+        // A reference shows its referent's domains one step beneath itself, so
+        // both count as displayed. When an exclusive call argument passes a
+        // weaker view, a domain proved restored by the callee's checked
+        // `ensures` contract (`membership_ensures`) is discharged at handback.
+        let mut shown = self.declared.at(displayed_root, displayed_path).whole;
+        let mut referent = displayed_path.to_vec();
+        referent.push(StructuralPathSegment::Referent);
+        shown.extend(self.declared.at(displayed_root, &referent).whole);
+        if let Some(argument_index) = call_argument {
+            shown.extend(call_restored_domains(module, operation, argument_index));
+        }
+        shown
     }
 
     /// The routed domains of every value `operation` changes in part: the
@@ -75,18 +104,13 @@ impl<'a> DefaultRequirements<'a> {
                     path,
                     call_argument,
                 } => {
-                    // A reference shows its referent's domains one step
-                    // beneath itself, so both count as displayed. When an
-                    // exclusive call argument passes a weaker view, a routed
-                    // domain proved restored by the callee's checked `ensures`
-                    // contract (`membership_ensures`) is discharged at handback.
-                    let mut shown = self.declared.at(displayed_root, displayed_path).whole;
-                    let mut referent = displayed_path.to_vec();
-                    referent.push(StructuralPathSegment::Referent);
-                    shown.extend(self.declared.at(displayed_root, &referent).whole);
-                    if let Some(argument_index) = call_argument {
-                        shown.extend(call_restored_domains(module, operation, argument_index));
-                    }
+                    let shown = self.delivered_domains(
+                        module,
+                        operation,
+                        displayed_root,
+                        displayed_path,
+                        call_argument,
+                    );
                     for domain in self.declared.at(root, &path).whole {
                         if self.is_routed(domain) && !shown.contains(&domain) {
                             push_routed(&mut result, root, &path, domain);
@@ -291,6 +315,7 @@ impl<'a> DefaultRequirements<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn append_lost(
         &self,
         result: &mut Vec<DefaultRequirement>,
@@ -300,18 +325,28 @@ impl<'a> DefaultRequirements<'a> {
         path: &[StructuralPathSegment],
     ) -> Judged<()> {
         let displayed = self.declared.at(displayed_root, displayed_path);
+        self.append_lost_with_delivered(result, &displayed.whole, root, path)
+    }
+
+    pub(super) fn append_lost_with_delivered(
+        &self,
+        result: &mut Vec<DefaultRequirement>,
+        delivered: &[StructuralDomainId],
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> Judged<()> {
         let lost = self
             .at_except(
                 root,
                 path,
                 self.carrier(root, path)?,
                 DefaultDemand::Restoration,
-                &displayed.whole,
+                delivered,
             )?
             .into_iter()
             .filter(|required| {
                 matches!(required.origin, DefaultClause::Domain(domain)
-                if !displayed.whole.contains(&domain))
+                if !delivered.contains(&domain))
             })
             .collect();
         self.append_unique(result, lost);
