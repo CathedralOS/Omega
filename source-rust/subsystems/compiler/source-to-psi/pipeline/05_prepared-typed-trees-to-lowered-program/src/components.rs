@@ -237,6 +237,7 @@ pub(crate) fn components<'a>(
     }
     table.forwarded_consts = ForwardedConsts::discover(&calls, &table, signatures, const_scopes)?;
     share_loop_entries(bodies, signatures, &calls, &mut table)?;
+    share_sub_loop_entries(bodies, signatures, &calls, &mut table)?;
     share_rank_preserving_entries(signatures, &calls, &mut table);
     Ok(table)
 }
@@ -407,13 +408,8 @@ fn share_loop_entries(
             // Input loans may stay in this outer invocation. Owned local and
             // returned region-free records carry no loans into or out of this
             // forwarding frame and are never lent to internal callees (checked
-            // by `borrows_inputs`).
-            if !can_forward_loop_entry(body, signature)
-                || !matches!(
-                    signature.result,
-                    None | Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
-                )
-            {
+            // by `call_borrows_inputs`).
+            if !can_exit_loop_frame(body, signature) {
                 continue;
             }
             let mut receivers = Vec::new();
@@ -422,18 +418,7 @@ fn share_loop_entries(
                 if !components.same_component(caller, index(site.callee)) {
                     continue;
                 }
-                let borrows_inputs = site.arguments.iter().all(|argument| match &argument.kind {
-                    ExpressionKind::Borrow { place, .. } => {
-                        static_field_slot(place).is_some_and(|slot| {
-                            inputs.get(slot) == Some(&true) && signature.borrowed(slot).is_some()
-                        })
-                    }
-                    _ => matches!(
-                        argument.result,
-                        Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
-                    ),
-                });
-                if !borrows_inputs
+                if !call_borrows_inputs(site, &inputs, signature)
                     || closes_forwarding_cycle(
                         machine,
                         site.callee,
@@ -458,6 +443,182 @@ fn share_loop_entries(
         components.retain_loop_entry(receiver);
     }
     Ok(())
+}
+
+/// Inner sub-cycles inside a larger component cannot forward away their own
+/// loop, but they do not need a full copy of the enclosing component either.
+/// Retain only the minimal sub-loop whose exiting calls stay acyclic in the
+/// intra-component call graph and obey the same frame-exit rules as forwarding.
+fn share_sub_loop_entries(
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    calls: &CallGraph<'_>,
+    components: &mut Components,
+) -> Checked<()> {
+    let mut scc_members = Vec::new();
+    for component in 0..components.component_count() {
+        let (members, cyclic) = components.component_members(component);
+        if !cyclic || members.len() < 2 {
+            continue;
+        }
+        let full_anchors = members
+            .iter()
+            .filter(|&&member| components.shrunk_members(member).is_none())
+            .count();
+        if full_anchors < 2 {
+            continue;
+        }
+        scc_members.clear();
+        scc_members.extend_from_slice(members);
+        let count = scc_members.len();
+        let mut exit_eligible = vec![false; count];
+        let mut internal_edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
+        for (local, &id) in scc_members.iter().enumerate() {
+            let caller = index(id);
+            let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
+            let signature = terminal_check_tables::row(signatures, id, id, Construct::Machine)?;
+            let eligible = !calls.has_designated[caller] && can_exit_loop_frame(body, signature);
+            exit_eligible[local] = eligible;
+            let inputs = eligible.then(|| unchanged_inputs(body, signature));
+            for site in calls.calls(caller) {
+                if !components.same_component(caller, index(site.callee)) {
+                    continue;
+                }
+                let callee_local = scc_members
+                    .binary_search(&site.callee)
+                    .expect("same-component callee must be in member list");
+                let cuttable = inputs
+                    .as_deref()
+                    .is_some_and(|inputs| call_borrows_inputs(site, inputs, signature));
+                if let Some((_, edge_cuttable)) = internal_edges[local]
+                    .iter_mut()
+                    .find(|(target, _)| *target == callee_local)
+                {
+                    *edge_cuttable &= cuttable;
+                } else {
+                    internal_edges[local].push((callee_local, cuttable));
+                }
+            }
+        }
+        // Reverse edges of the effective intra-component ordinary-call graph:
+        // full-component anchors have no intra-component ordinary calls.
+        let mut eff_rev: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for (local, &id) in scc_members.iter().enumerate() {
+            let Some(sub) = components.shrunk_members(id) else {
+                continue;
+            };
+            if sub.is_empty() {
+                for &(callee_local, _) in &internal_edges[local] {
+                    eff_rev[callee_local].push(local);
+                }
+            } else {
+                for &member in sub {
+                    let member_local = scc_members
+                        .binary_search(&member)
+                        .expect("sub-loop member must be in component");
+                    for &(callee_local, _) in &internal_edges[member_local] {
+                        if sub.binary_search(&scc_members[callee_local]).is_err()
+                            && !eff_rev[callee_local].contains(&local)
+                        {
+                            eff_rev[callee_local].push(local);
+                        }
+                    }
+                }
+            }
+        }
+        let mut reaches = vec![false; count];
+        let mut in_sub = vec![false; count];
+        let mut worklist = Vec::with_capacity(count);
+        let mut sub_members = Vec::with_capacity(count);
+        let mut exiting_targets = Vec::with_capacity(count);
+        for external_entries in [false, true] {
+            for m_idx in 0..count {
+                let machine = scc_members[m_idx];
+                if !components.retains_full_loop(machine) || !exit_eligible[m_idx] {
+                    continue;
+                }
+                let has_external_caller = components
+                    .callers(index(machine))
+                    .any(|source| !components.same_component(source, index(machine)));
+                if has_external_caller != external_entries {
+                    continue;
+                }
+                reaches.fill(false);
+                reaches[m_idx] = true;
+                worklist.clear();
+                worklist.push(m_idx);
+                while let Some(node) = worklist.pop() {
+                    for &pred in &eff_rev[node] {
+                        if !std::mem::replace(&mut reaches[pred], true) {
+                            worklist.push(pred);
+                        }
+                    }
+                }
+                in_sub.fill(false);
+                in_sub[m_idx] = true;
+                worklist.clear();
+                worklist.push(m_idx);
+                let mut sub_count = 1usize;
+                while let Some(node) = worklist.pop() {
+                    for &(callee, cuttable) in &internal_edges[node] {
+                        if (!cuttable || reaches[callee])
+                            && !std::mem::replace(&mut in_sub[callee], true)
+                        {
+                            sub_count += 1;
+                            worklist.push(callee);
+                        }
+                    }
+                }
+                if sub_count == count {
+                    continue;
+                }
+                sub_members.clear();
+                exiting_targets.clear();
+                for (local, &id) in scc_members.iter().enumerate() {
+                    if in_sub[local] {
+                        sub_members.push(id);
+                        for &(callee, _) in &internal_edges[local] {
+                            if !in_sub[callee] && !exiting_targets.contains(&callee) {
+                                exiting_targets.push(callee);
+                            }
+                        }
+                    }
+                }
+                let self_loop = internal_edges[m_idx]
+                    .iter()
+                    .any(|&(callee, _)| callee == m_idx);
+                if sub_members.len() == 1 && !self_loop {
+                    components.force_forward_entry(machine);
+                } else {
+                    components.retain_sub_loop(machine, &sub_members);
+                }
+                for &target in &exiting_targets {
+                    eff_rev[target].push(m_idx);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn can_exit_loop_frame(body: &Body, signature: &Signature) -> bool {
+    can_forward_loop_entry(body, signature)
+        && matches!(
+            signature.result,
+            None | Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
+        )
+}
+
+fn call_borrows_inputs(site: &CallSite<'_>, inputs: &[bool], signature: &Signature) -> bool {
+    site.arguments.iter().all(|argument| match &argument.kind {
+        ExpressionKind::Borrow { place, .. } => static_field_slot(place).is_some_and(|slot| {
+            inputs.get(slot) == Some(&true) && signature.borrowed(slot).is_some()
+        }),
+        _ => matches!(
+            argument.result,
+            Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
+        ),
+    })
 }
 
 /// A receiver with a full loop executes subsequent transfers as block jumps.
