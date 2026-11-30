@@ -56,11 +56,11 @@
   {
     "area": "Core Language",
     "name": "Callable-local generics (`machine<T>`)",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/generics.md",
-    "task": "GENERIC-CALLABLE-FAMILIES",
-    "summary": "Checking callable values whose own signature introduces a type parameter (distinct from an enclosing generic binder)."
+    "task": null,
+    "summary": "Callable values whose own signature introduces a type parameter (distinct from an enclosing generic binder) check cleanly in the Rust compiler."
   },
   {
     "area": "Core Language",
