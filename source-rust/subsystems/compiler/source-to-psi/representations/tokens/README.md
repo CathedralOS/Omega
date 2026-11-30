@@ -1,9 +1,8 @@
 # Tokens
 
-Start at [token_stream.rs](token_stream.rs). `TokenStream` owns ordered token
+Start at [token_stream.rs](token_stream.rs), the crate root. `TokenStream` owns ordered token
 records, source backing and decoded literal bytes. `TokenScratch`, beside it,
-provides optional buffer reuse for stream builders. [lib.rs](lib.rs) only exposes this owner to
-Rust callers; it contains no representation logic.
+provides optional buffer reuse for stream builders.
 
 | Follow the field or type | Definition |
 | --- | --- |

@@ -1,4 +1,4 @@
-use super::DecodedRange;
+use crate::DecodedRange;
 use crate::{
     FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericLiteralKind, PunctuationKind, Span,
     TokenKind,

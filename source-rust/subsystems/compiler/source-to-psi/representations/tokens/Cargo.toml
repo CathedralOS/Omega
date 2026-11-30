@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "tokens"
-path = "lib.rs"
+path = "token_stream.rs"
 
 [dependencies]
 source-files = { path = "../source-files" }
