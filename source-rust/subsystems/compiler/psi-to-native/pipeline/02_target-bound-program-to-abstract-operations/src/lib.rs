@@ -1,4 +1,11 @@
 //! Lower selected, authorized Psi bodies to abstract operations and admit their providers and entry.
+//!
+//! Module layout:
+//! - `admit_providers`: prepare retained provider bindings and admit providers against the authorized artifact.
+//! - `entry_receiver`: admit executable program-entry settlements and receiver custody.
+//! - `operations`: lower machines, operations, terminators, scalar applications, storage, and assembly adjacency into `AbstractOperationPlan`.
+//! - `selected_execution`: single-pass lowering for prepared roots and independently bound callables.
+//! - `selected_input`: retain authorized execution scopes, access-view establishments, and scalar applications.
 #![forbid(unsafe_code)]
 
 mod admit_providers;
