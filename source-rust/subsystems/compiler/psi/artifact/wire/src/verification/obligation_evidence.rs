@@ -323,9 +323,9 @@ fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Optio
 // view resolves only its result and element before checking their relation.
 fn structural_types_by_id<'types, 'index>(
     types: &'types [terminal_psi::StructuralTypeDeclaration],
-    index: &'index mut Option<Vec<&'types terminal_psi::StructuralTypeDeclaration>>,
+    index: &'index std::sync::OnceLock<Vec<&'types terminal_psi::StructuralTypeDeclaration>>,
 ) -> &'index [&'types terminal_psi::StructuralTypeDeclaration] {
-    index.get_or_insert_with(|| {
+    index.get_or_init(|| {
         let mut rows = types.iter().collect::<Vec<_>>();
         rows.sort_unstable_by_key(|row| row.id);
         rows
@@ -400,7 +400,7 @@ impl<'module> MachineEvidenceGoals<'module> {
         machine: &'module terminal_psi::TerminalMachine,
         structural_types: &'module [terminal_psi::StructuralTypeDeclaration],
         scalar_applications: &'module terminal_psi::ScalarApplications,
-        indexed_types: &mut Option<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
     ) -> Self {
         let types = terminal_semantics::SortedValueTypes::new(
             crate::foundation_validation::values(machine)
@@ -629,20 +629,27 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             .map(|&position| seals[position].machine)
             .collect::<Vec<_>>();
         selected.dedup();
-        let mut indexed_types = None;
-        let mut machines = module
+        let indexed_types = std::sync::OnceLock::new();
+        let selected_machines = module
             .machines
             .iter()
             .filter(|machine| selected.binary_search(&machine.id).is_ok())
-            .map(|machine| {
-                MachineEvidenceGoals::new(
-                    machine,
-                    &module.types.structural_types,
-                    &module.scalars.scalar_applications,
-                    &mut indexed_types,
-                )
-            })
             .collect::<Vec<_>>();
+        let build = |machine: &'module terminal_psi::TerminalMachine| {
+            MachineEvidenceGoals::new(
+                machine,
+                &module.types.structural_types,
+                &module.scalars.scalar_applications,
+                &indexed_types,
+            )
+        };
+        let mut machines: Vec<_> =
+            if selected_machines.len() > 1 && worker_budget::current_workers() > 1 {
+                use rayon::prelude::*;
+                selected_machines.into_par_iter().map(build).collect()
+            } else {
+                selected_machines.into_iter().map(build).collect()
+            };
         machines.sort_unstable_by_key(|row| row.machine.id);
         Self {
             seals,
@@ -675,7 +682,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 });
             }
         }
-        for (position, seal) in self.seals.iter().enumerate() {
+        let check_one = |position: usize, seal: &ObligationEvidenceSeal| {
             let site = self
                 .machine(seal.machine)
                 .and_then(|machine| machine.obligation(seal.obligation))
@@ -684,7 +691,22 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                     machine: seal.machine,
                     obligation: seal.obligation,
                 })?;
-            self.validate_at(position, site)?;
+            self.validate_at(position, site).map(|_| ())
+        };
+        if self.seals.len() >= 64 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            if let Some(error) = self
+                .seals
+                .par_iter()
+                .enumerate()
+                .find_map_first(|(position, seal)| check_one(position, seal).err())
+            {
+                return Err(error);
+            }
+        } else {
+            for (position, seal) in self.seals.iter().enumerate() {
+                check_one(position, seal)?;
+            }
         }
         Ok(())
     }

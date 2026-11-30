@@ -52,7 +52,8 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
             ),
         ];
         let empty_applications = terminal_psi::ScalarApplications::default();
-        let goals = MachineEvidenceGoals::new(&body, &[], &empty_applications, &mut None);
+        let goals =
+            MachineEvidenceGoals::new(&body, &[], &empty_applications, &std::sync::OnceLock::new());
         let obligation = ObligationId::new(number).unwrap();
         let goal = goals
             .obligation(obligation)
@@ -323,7 +324,8 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
     // This API checks goal correspondence. Descriptor formation and
     // backing custody are the independent checker's separate obligations.
     let empty_applications = terminal_psi::ScalarApplications::default();
-    let goals = MachineEvidenceGoals::new(&body, &[], &empty_applications, &mut None);
+    let goals =
+        MachineEvidenceGoals::new(&body, &[], &empty_applications, &std::sync::OnceLock::new());
     let seals = (1..=2)
         .map(|raw| {
             let obligation = ObligationId::new(raw).unwrap();
