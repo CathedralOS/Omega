@@ -1,0 +1,582 @@
+use super::*;
+
+/// How a constant of the signature takes part in normalization.
+#[derive(Clone)]
+pub(super) enum Definition {
+    /// No body, a type, or a part of a data's encoding: the constant stays
+    /// as written.
+    Opaque,
+    /// A case of the data at entry `data`. It stays as written, and a
+    /// function by cases computes on it once it has all `arity` fields.
+    Constructor { data: u32, case: u32, arity: u32 },
+    /// A function defined by cases on one argument. It computes only when
+    /// that argument is a case, so everywhere else its application stays
+    /// folded. `induction` is the entry of the data's induction principle.
+    Recursion {
+        cases: FunctionCases,
+        induction: u32,
+    },
+    /// Any other body: an abbreviation, unfolded where it is met.
+    Abbreviation,
+    /// The kernel reduces recursors of generic and mutually recursive data
+    /// on their own constructors, with the supplied universe parameters.
+    KernelEncoding,
+}
+
+pub(crate) fn spine(arena: &TermArena, term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
+    let mut head = term;
+    let mut arguments = Vec::new();
+    while let Term::Apply { function, argument } = arena.get(head) {
+        arguments.push(argument);
+        head = function;
+    }
+    arguments.reverse();
+    (head, arguments)
+}
+
+/// What each declaration of a signature is to the normalizer, and the shape
+/// of each data declaration by its entry.
+pub(crate) struct Definitions(
+    pub(super) Vec<Definition>,
+    pub(super) Vec<(u32, PlainData)>,
+    /// Whether an abbreviation is for now left as its name: the first
+    /// attempt of [`prove_licensed`].
+    pub(super) std::cell::Cell<bool>,
+);
+
+impl Definitions {
+    /// A signature with no data: every body is an abbreviation.
+    pub(crate) fn plain(context: &Context) -> Self {
+        Self(
+            context
+                .signature()
+                .declarations()
+                .iter()
+                .map(|declaration| match declaration.body {
+                    Some(_) => Definition::Abbreviation,
+                    None => Definition::Opaque,
+                })
+                .collect(),
+            Vec::new(),
+            std::cell::Cell::new(false),
+        )
+    }
+
+    /// The compilation's mathematical signature, as stage 05 described each
+    /// entry. Nothing is read off the shape of a term.
+    pub(crate) fn of_signature(entries: &[SignatureEntry]) -> Self {
+        let shape = |data: u32| match entries.get(data as usize).map(|entry| &entry.kind) {
+            Some(SignatureEntryKind::Data { shape, .. }) => Some(shape),
+            _ => None,
+        };
+        Self(
+            entries
+                .iter()
+                .map(|entry| match &entry.kind {
+                    SignatureEntryKind::Encoding { data }
+                        if shape(*data).is_some_and(|shape| shape.is_mutual())
+                            || matches!(
+                                entries.get(*data as usize).map(|entry| &entry.kind),
+                                Some(SignatureEntryKind::GenericData { .. })
+                            ) =>
+                    {
+                        Definition::KernelEncoding
+                    }
+                    SignatureEntryKind::Data { .. }
+                    | SignatureEntryKind::Record { .. }
+                    | SignatureEntryKind::Boolean
+                    | SignatureEntryKind::TypeParameter { .. }
+                    | SignatureEntryKind::FunctionType
+                    | SignatureEntryKind::Encoding { .. }
+                    | SignatureEntryKind::Scheme
+                    | SignatureEntryKind::GenericData { .. }
+                    | SignatureEntryKind::Quotient { .. }
+                    | SignatureEntryKind::Statement { .. }
+                    | SignatureEntryKind::Proof { .. } => Definition::Opaque,
+                    SignatureEntryKind::Constructor { data, case } => match shape(*data) {
+                        Some(shape) => Definition::Constructor {
+                            data: *data,
+                            case: *case,
+                            arity: shape.arity(*case as usize),
+                        },
+                        None => Definition::Opaque,
+                    },
+                    SignatureEntryKind::Function {
+                        cases: Some(cases), ..
+                    } => match shape(cases.data) {
+                        Some(shape) => Definition::Recursion {
+                            cases: cases.clone(),
+                            induction: shape.induction_entry(cases.data),
+                        },
+                        None => Definition::Opaque,
+                    },
+                    SignatureEntryKind::Function { cases: None, .. } => Definition::Abbreviation,
+                })
+                .collect(),
+            entries
+                .iter()
+                .enumerate()
+                .filter_map(|(entry, described)| match &described.kind {
+                    SignatureEntryKind::Data { shape, .. } => Some((entry as u32, shape.clone())),
+                    _ => None,
+                })
+                .collect(),
+            std::cell::Cell::new(false),
+        )
+    }
+
+    pub(super) fn get(&self, declaration: u32) -> &Definition {
+        match self.0.get(declaration as usize) {
+            Some(Definition::Abbreviation) if self.2.get() => &Definition::Opaque,
+            Some(definition) => definition,
+            None => &Definition::Opaque,
+        }
+    }
+
+    pub(super) fn abbreviates(&self) -> bool {
+        self.0
+            .iter()
+            .any(|definition| matches!(definition, Definition::Abbreviation))
+    }
+
+    /// The case and fields of a term that is a case of `data` applied to
+    /// all of its fields.
+    pub(super) fn constructed(
+        &self,
+        arena: &TermArena,
+        data: u32,
+        term: TermHandle,
+    ) -> Option<(usize, Vec<TermHandle>)> {
+        let (head, arguments) = spine(arena, term);
+        let Term::Constant { declaration, .. } = arena.get(head) else {
+            return None;
+        };
+        match self.get(declaration) {
+            Definition::Constructor {
+                data: of,
+                case,
+                arity,
+            } if *of == data && *arity as usize == arguments.len() => {
+                Some((*case as usize, arguments))
+            }
+            _ => None,
+        }
+    }
+
+    /// Both sides of an equality as cases of one data declaration, each
+    /// applied to all of its fields.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn cases(
+        &self,
+        arena: &TermArena,
+        equality: Equality,
+    ) -> Option<(
+        u32,
+        &PlainData,
+        (usize, Vec<TermHandle>),
+        (usize, Vec<TermHandle>),
+    )> {
+        let (head, _) = spine(arena, equality.from);
+        let Term::Constant { declaration, .. } = arena.get(head) else {
+            return None;
+        };
+        let Definition::Constructor { data, .. } = self.get(declaration) else {
+            return None;
+        };
+        let data = *data;
+        let (_, shape) = self.1.iter().find(|(entry, _)| *entry == data)?;
+        Some((
+            data,
+            shape,
+            self.constructed(arena, data, equality.from)?,
+            self.constructed(arena, data, equality.to)?,
+        ))
+    }
+
+    /// A proof of `goal` from an equality of two different cases, which no
+    /// value satisfies. A function sends the left side's case to one element
+    /// of `Two` and every other case to the other, so the equality becomes
+    /// an equality of those two elements, and a family of types that is
+    /// inhabited at the first and is `goal` at the second carries a proof
+    /// across it. `None` when the two sides are not different cases.
+    pub(super) fn absurd(
+        &self,
+        arena: &mut TermArena,
+        equality: Equality,
+        goal: TermHandle,
+    ) -> Option<TermHandle> {
+        let (data, shape, (case, _), (other, _)) = self.cases(arena, equality)?;
+        if case == other {
+            return None;
+        }
+        let shape = shape.clone();
+        let ty = arena.insert(Term::Constant {
+            declaration: data,
+            levels: Vec::new(),
+        });
+        let two = arena.insert(Term::Two);
+        let (zero, one) = (arena.insert(Term::TwoZero), arena.insert(Term::TwoOne));
+        let motive = arena.insert(Term::Lambda {
+            domain: ty,
+            body: two,
+        });
+        let branches: Vec<_> = (0..shape.cases())
+            .map(|each| {
+                let body = if each == case { zero } else { one };
+                shape.branch(arena, data, motive, each, body)
+            })
+            .collect();
+        let subject = arena.insert(Term::Variable(0));
+        let selected = shape.induct(arena, data, motive, &branches, subject);
+        let discriminator = arena.insert(Term::Lambda {
+            domain: ty,
+            body: selected,
+        });
+        let apply = |arena: &mut TermArena, function, argument| {
+            arena.insert(Term::Apply { function, argument })
+        };
+        // The equality of the two sides' elements of `Two`.
+        let from = shift(arena, equality.from, 0, 2);
+        let left = apply(arena, discriminator, from);
+        let destination = arena.insert(Term::Variable(1));
+        let right = apply(arena, discriminator, destination);
+        let conclusion = arena.insert(Term::Id {
+            ty: two,
+            left,
+            right,
+        });
+        let value = apply(arena, discriminator, equality.from);
+        let base = arena.insert(Term::Refl { ty: two, value });
+        let distinct = Equality {
+            carrier: two,
+            from: value,
+            to: apply(arena, discriminator, equality.to),
+            proof: equality.eliminate(arena, conclusion, base),
+        };
+        // The family: an inhabited type at the first element, the goal at
+        // the second.
+        let universe = arena.insert(Term::Sort(proof_admission::Sort::Type(
+            proof_admission::Level::Constant(0),
+        )));
+        let family_motive = arena.insert(Term::Lambda {
+            domain: two,
+            body: universe,
+        });
+        let inhabited = arena.insert(Term::Id {
+            ty: two,
+            left: zero,
+            right: zero,
+        });
+        let goal_under = shift(arena, goal, 0, 2);
+        let scrutinee = arena.insert(Term::Variable(1));
+        let conclusion = arena.insert(Term::CaseTwo {
+            motive: family_motive,
+            zero_branch: inhabited,
+            one_branch: goal_under,
+            scrutinee,
+        });
+        let base = arena.insert(Term::Refl {
+            ty: two,
+            value: zero,
+        });
+        Some(distinct.eliminate(arena, conclusion, base))
+    }
+
+    /// What a constructor's injectivity gives from an equality of two values
+    /// of one case: the equality of each pair of fields. The proof applies
+    /// to both sides a function that returns that field of the case and
+    /// leaves every other case as it is, so it computes to the field on
+    /// each; the kernel checks that computation where the result is used.
+    pub(super) fn injective(&self, arena: &mut TermArena, equality: Equality) -> Vec<Equality> {
+        let Some((data, shape, (case, left), (right_case, right))) = self.cases(arena, equality)
+        else {
+            return Vec::new();
+        };
+        if right_case != case {
+            return Vec::new();
+        }
+        let ty = arena.insert(Term::Constant {
+            declaration: data,
+            levels: Vec::new(),
+        });
+        let motive = arena.insert(Term::Lambda {
+            domain: ty,
+            body: ty,
+        });
+        let mut derived = Vec::with_capacity(left.len());
+        for field in 0..shape.arity(case) {
+            let branches: Vec<_> = (0..shape.cases())
+                .map(|other| {
+                    let body = if other == case {
+                        shape.field(arena, other, field, 0)
+                    } else {
+                        shape.case_value(arena, data, other, 0)
+                    };
+                    shape.branch(arena, data, motive, other, body)
+                })
+                .collect();
+            let subject = arena.insert(Term::Variable(0));
+            let selected = shape.induct(arena, data, motive, &branches, subject);
+            let projection = arena.insert(Term::Lambda {
+                domain: ty,
+                body: selected,
+            });
+            let apply = |arena: &mut TermArena, argument| {
+                arena.insert(Term::Apply {
+                    function: projection,
+                    argument,
+                })
+            };
+            let from = shift(arena, equality.from, 0, 2);
+            let left_side = apply(arena, from);
+            let destination = arena.insert(Term::Variable(1));
+            let right_side = apply(arena, destination);
+            let conclusion = arena.insert(Term::Id {
+                ty,
+                left: left_side,
+                right: right_side,
+            });
+            let value = apply(arena, equality.from);
+            let base = arena.insert(Term::Refl { ty, value });
+            derived.push(Equality {
+                carrier: ty,
+                from: left[field as usize],
+                to: right[field as usize],
+                proof: equality.eliminate(arena, conclusion, base),
+            });
+        }
+        derived
+    }
+
+    /// The definition by cases an induction's arguments start with: the
+    /// induction applied to exactly the motive and branches stage 05 built
+    /// that definition from, and then at least a subject.
+    pub(super) fn recursion(
+        &self,
+        arena: &TermArena,
+        induction: u32,
+        arguments: &[TermHandle],
+    ) -> Option<(u32, &FunctionCases)> {
+        self.0.iter().enumerate().find_map(|(index, definition)| {
+            let Definition::Recursion {
+                cases,
+                induction: of,
+            } = definition
+            else {
+                return None;
+            };
+            let count = cases.branches.len();
+            (*of == induction
+                && arguments.len() >= count + 2
+                && arena.structurally_equal(arguments[0], cases.motive)
+                && cases
+                    .branches
+                    .iter()
+                    .zip(&arguments[1..=count])
+                    .all(|(&known, &given)| arena.structurally_equal(known, given)))
+            .then_some((index as u32, cases))
+        })
+    }
+}
+
+/// The term after every computation the kernel can carry out, with each
+/// function defined by cases left as an application wherever its argument is
+/// not a case. Over a case the function computes one step: the case's branch
+/// over its fields, the function itself at each field, and the other
+/// arguments. Two terms the kernel converts by computation alone get one
+/// normal form, and that form still shows which operations are applied to
+/// what, which the search and the reordering below read. The kernel checks
+/// the proof built from these forms against the original goal, so a step the
+/// kernel would not take cannot make a goal provable.
+pub(crate) fn normal(
+    arena: &mut TermArena,
+    context: &Context,
+    definitions: &Definitions,
+    term: TermHandle,
+    conversion: &mut Budget,
+) -> Result<TermHandle, SearchError> {
+    let signature = context.signature();
+    let head = proof_admission::weak_head_normalize_retaining(
+        arena,
+        signature,
+        term,
+        conversion,
+        &|declaration| {
+            !matches!(
+                definitions.get(declaration),
+                Definition::Abbreviation | Definition::KernelEncoding
+            )
+        },
+    )?;
+    let (function, arguments) = spine(arena, head);
+    // An induction applied to the motive, branches and subject of a
+    // definition by cases is that definition: its entry, and the arguments
+    // with the subject back in its place. With too few arguments for that it
+    // stays an induction, and its motive and branches stay as written, so
+    // that it is still recognized once the rest are supplied.
+    let recursion = match arena.get(function) {
+        Term::Constant { declaration, .. } => definitions
+            .recursion(arena, declaration, &arguments)
+            .map(|(entry, cases)| (entry, cases.branches.len(), cases.subject, cases.arity)),
+        _ => None,
+    };
+    let (function, arguments) = match recursion {
+        Some((entry, count, subject, arity)) if arguments.len() - count > arity as usize => {
+            let constant = arena.insert(Term::Constant {
+                declaration: entry,
+                levels: Vec::new(),
+            });
+            let mut restored = arguments[count + 2..].to_vec();
+            restored.insert(subject as usize, arguments[count + 1]);
+            (constant, restored)
+        }
+        Some((_, count, ..)) => {
+            let mut operands = arguments[..=count].to_vec();
+            for &argument in &arguments[count + 1..] {
+                operands.push(normal(arena, context, definitions, argument, conversion)?);
+            }
+            return Ok(arena.apply_arguments(function, &operands));
+        }
+        None => (function, arguments),
+    };
+    if let Term::Constant { declaration, .. } = arena.get(function)
+        && let Definition::Recursion { cases, induction } = definitions.get(declaration)
+        && arguments.len() >= cases.arity as usize
+    {
+        let mut operands = Vec::with_capacity(arguments.len());
+        for &argument in &arguments {
+            operands.push(normal(arena, context, definitions, argument, conversion)?);
+        }
+        let subject = cases.subject as usize;
+        let Some((case, fields)) = definitions.constructed(arena, cases.data, operands[subject])
+        else {
+            return Ok(arena.apply_arguments(function, &operands));
+        };
+        let recursor = arena.insert(Term::Constant {
+            declaration: *induction,
+            levels: vec![proof_admission::Level::Constant(0)],
+        });
+        let mut recursor = arena.insert(Term::Apply {
+            function: recursor,
+            argument: cases.motive,
+        });
+        for &branch in &cases.branches {
+            recursor = arena.insert(Term::Apply {
+                function: recursor,
+                argument: branch,
+            });
+        }
+        let mut applied = arena.apply_arguments(cases.branches[case], &fields);
+        // The branch takes the recursion at each field that holds the data
+        // itself, after all of the case's fields: at a field holding a
+        // function to the data, the recursion at every child, `λx. rec (f x)`.
+        let Some((_, shape)) = definitions.1.iter().find(|(entry, _)| *entry == cases.data) else {
+            return Ok(arena.apply_arguments(function, &operands));
+        };
+        let recursive: Vec<(TermHandle, proof_admission::PlainField)> = fields
+            .iter()
+            .zip(shape.fields(case))
+            .filter(|(_, kind)| kind.is_recursive())
+            .map(|(&field, &kind)| (field, kind))
+            .collect();
+        for &(field, kind) in &recursive {
+            let at_field = match kind {
+                proof_admission::PlainField::Function { argument, .. } => {
+                    let function = shift(arena, field, 0, 1);
+                    let bound = arena.insert(Term::Variable(0));
+                    let child = arena.insert(Term::Apply {
+                        function,
+                        argument: bound,
+                    });
+                    let recursor = shift(arena, recursor, 0, 1);
+                    let body = arena.insert(Term::Apply {
+                        function: recursor,
+                        argument: child,
+                    });
+                    arena.insert(Term::Lambda {
+                        domain: argument,
+                        body,
+                    })
+                }
+                _ => arena.insert(Term::Apply {
+                    function: recursor,
+                    argument: field,
+                }),
+            };
+            applied = arena.insert(Term::Apply {
+                function: applied,
+                argument: at_field,
+            });
+        }
+        operands.remove(subject);
+        let applied = arena.apply_arguments(applied, &operands);
+        let stepped = proof_admission::weak_head_normalize_retaining(
+            arena,
+            signature,
+            applied,
+            conversion,
+            &|_| true,
+        )?;
+        return normal(arena, context, definitions, stepped, conversion);
+    }
+    if !arguments.is_empty() {
+        let function = match arena.get(function) {
+            Term::Constant { .. } | Term::Variable(_) => function,
+            _ => normal_children(arena, context, definitions, function, conversion)?,
+        };
+        let mut operands = Vec::with_capacity(arguments.len());
+        for &argument in &arguments {
+            operands.push(normal(arena, context, definitions, argument, conversion)?);
+        }
+        return Ok(arena.apply_arguments(function, &operands));
+    }
+    normal_children(arena, context, definitions, function, conversion)
+}
+
+pub(super) fn normal_children(
+    arena: &mut TermArena,
+    context: &Context,
+    definitions: &Definitions,
+    term: TermHandle,
+    conversion: &mut Budget,
+) -> Result<TermHandle, SearchError> {
+    let node = arena.get(term);
+    let mut children = Vec::with_capacity(4);
+    let mut changed = false;
+    for child in node.children() {
+        let normal = normal(arena, context, definitions, child, conversion)?;
+        changed |= normal != child;
+        children.push(normal);
+    }
+    // A projection of a pair is that component. The pair is often what a
+    // definition with a record result computes to once its subject is a
+    // case, such as `divide_step(Zero, k, q, c).quotient`, and the head was
+    // normalized before its child unfolded.
+    match (&node, children.as_slice()) {
+        (Term::Fst { .. }, [pair]) => {
+            if let Term::Pair { first, .. } = arena.get(*pair) {
+                return Ok(first);
+            }
+        }
+        (Term::Snd { .. }, [pair]) => {
+            if let Term::Pair { second, .. } = arena.get(*pair) {
+                return Ok(second);
+            }
+        }
+        _ => {}
+    }
+    // A pair of both projections of one value is that value: the kernel
+    // converts the two, and the search compares terms by their spelling.
+    if let (Term::Pair { .. }, [first, second]) = (&node, children.as_slice())
+        && let (Term::Fst { pair: left }, Term::Snd { pair: right }) =
+            (arena.get(*first), arena.get(*second))
+        && arena.structurally_equal(left, right)
+    {
+        return Ok(left);
+    }
+    Ok(if changed {
+        arena.insert(node.rebuilt(&children))
+    } else {
+        term
+    })
+}
