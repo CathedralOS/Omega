@@ -1494,12 +1494,14 @@ fn conjuncts(proposition: &Proposition) -> &[Proposition] {
 /// every real call. Existing clauses retain their obligation identities when
 /// canonical ordering moves their positions.
 /// The part of an inferred condition whose arithmetic forms in the callee's
-/// contract. Nobody wrote the condition, so a conjunct that cannot form (a
-/// product like `pi == e * 26` that arrived without the bound on `e` that
-/// keeps it total) is not the program's error: leave it out. Keeping fewer
-/// conjuncts only gives the body fewer premises, and every arrival still
-/// proves what is kept. Conjuncts are retried while any joins, so a bound
-/// that sorts after the term it protects still admits that term.
+/// contract and fits within the proof kernel's predicate evaluation budget.
+/// Nobody wrote the condition, so a conjunct that cannot form (a product like
+/// `pi == e * 26` that arrived without the bound on `e` that keeps it total) or
+/// a disjunction across many arrivals that exceeds the kernel's size limit is
+/// not the program's error: leave it out. Keeping fewer conjuncts only gives
+/// the body fewer premises, and every arrival still proves what is kept.
+/// Conjuncts are retried while any joins, so a bound that sorts after the term
+/// it protects still admits that term.
 fn formed(
     elaboration: &Elaboration,
     callee: MachineId,
@@ -1533,6 +1535,9 @@ fn formed(
     let forms = |clause: &Proposition, activity: &mut crate::ProofSearchActivity| {
         let mut proposed = contract.clone();
         proposed.requires.push(clause.clone());
+        if proof_admission::check_predicate_evaluation_size(proposed.requires.iter()).is_err() {
+            return Ok(false);
+        }
         match crate::formation::contract(&elaboration.module, callee, &proposed, activity) {
             Ok(_) => Ok(true),
             Err(refusal) if refusal.reason == RefusalReason::ForeignIdentity => Err(refusal),
