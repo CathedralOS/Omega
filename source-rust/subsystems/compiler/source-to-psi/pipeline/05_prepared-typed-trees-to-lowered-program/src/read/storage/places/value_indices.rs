@@ -1,0 +1,572 @@
+use super::*;
+
+impl Program<'_> {
+    pub(in crate::read) fn record_value_indices(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+    ) -> Checked<Vec<(SymbolHandle, StructuralFieldId, ScalarType)>> {
+        let data = self.data_type(id, record)?;
+        let source = self.source(id, record)?;
+        let mut found = Vec::new();
+        for (symbol, erased) in source.erased.iter().zip(&data.erased) {
+            if erased.value_index {
+                let scalar = erased.value_type.scalar().ok_or_else(|| {
+                    refuse_at(id, Unserved::Type("value index without a scalar carrier"))
+                })?;
+                found.push((*symbol, erased.id, scalar));
+            }
+        }
+        Ok(found)
+    }
+
+    pub(super) fn value_index_argument_references(
+        &self,
+        id: MachineId,
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<
+        Vec<(
+            StructuralFieldId,
+            ScalarType,
+            crate::source_state::types::TypeReferenceHandle,
+            std::sync::Arc<crate::source_state::SourceTypeScope>,
+        )>,
+    > {
+        let indices = self.record_value_indices(id, record)?;
+        if indices.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let mut supplied = self
+            .source_scope
+            .supplied_type_reference(self.typed, reference)
+            .map_err(unserved)?;
+        loop {
+            let unconstrained = self
+                .typed
+                .type_reference_table
+                .unconstrained_type_reference(supplied.reference);
+            let semantic = self.semantic_reference(unconstrained, id)?;
+            let next = supplied
+                .scope
+                .supplied_type_reference(self.typed, semantic)
+                .map_err(unserved)?;
+            match self
+                .typed
+                .type_reference_table
+                .type_reference(next.reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(origin) = self
+                        .typed
+                        .data_definition_by_symbol(*symbol)
+                        .and_then(|data| data.generic_instance)
+                    {
+                        supplied = crate::source_state::SourceTypeApplication {
+                            reference: origin,
+                            scope: next.scope,
+                            substitutions: Vec::new(),
+                        };
+                        continue;
+                    }
+                    return Err(unserved(
+                        "value-indexed record application lost its generic arguments",
+                    ));
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } => {
+                    let template = self
+                        .typed
+                        .unique_data_definition_by_symbol(*base_symbol)
+                        .ok_or_else(|| {
+                            unserved("value-indexed record application lost its template")
+                        })?;
+                    let parameters = self.typed.data_type_parameters(template);
+                    let args = self
+                        .typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments);
+                    if parameters.len() != args.len() {
+                        return Err(unserved(
+                            "value-indexed record application has an incomplete argument tuple",
+                        ));
+                    }
+                    let mut out = Vec::with_capacity(indices.len());
+                    for (param_symbol, field_id, scalar_type) in indices {
+                        let (_, &arg) = parameters
+                            .iter()
+                            .zip(args)
+                            .find(|(parameter, _)| parameter.symbol == param_symbol)
+                            .ok_or_else(|| {
+                                unserved("value-indexed record application missed a value binder")
+                            })?;
+                        out.push((field_id, scalar_type, arg, next.scope.clone()));
+                    }
+                    return Ok(out);
+                }
+                _ => {
+                    return Err(unserved(
+                        "value-indexed record application is not a generic record type",
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(in crate::read) fn value_index_expressions(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+        source: SourceOrigin,
+    ) -> Checked<Vec<(StructuralFieldId, Expression)>> {
+        let arguments = self.value_index_argument_references(id, record, reference)?;
+        let mut out = Vec::with_capacity(arguments.len());
+        for (field_id, scalar_type, arg, arg_scope) in arguments {
+            let outer = std::mem::replace(&mut self.source_scope, arg_scope);
+            let read = self.read_value_index_expression(id, slots, arg, scalar_type, source);
+            self.source_scope = outer;
+            out.push((field_id, read?));
+        }
+        Ok(out)
+    }
+
+    pub(in crate::read) fn require_value_indices(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        operand: Expression,
+        destination_reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<Expression> {
+        let Some(ValueType::Record(record, _, _)) = operand.result else {
+            return Ok(operand);
+        };
+        if self.record_value_indices(id, record)?.is_empty() {
+            return Ok(operand);
+        }
+        let source = operand.source;
+        let indices = self
+            .value_index_expressions(id, slots, record, destination_reference, source)?
+            .into_iter()
+            .map(|(field, expr)| (field, crate::body::ValueIndexExpectation::Expression(expr)))
+            .collect::<Vec<_>>();
+        if indices.is_empty() {
+            return Ok(operand);
+        }
+        let result = operand.result;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::RequireValueIndices {
+                operand: Box::new(operand),
+                indices,
+            },
+            result,
+            source,
+        })
+    }
+
+    pub(super) fn read_value_index_expression(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        argument: crate::source_state::types::TypeReferenceHandle,
+        expected: ScalarType,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let supplied = self
+            .source_scope
+            .supplied_type_reference(self.typed, argument)
+            .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+        let reference = supplied.reference;
+        match self.typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                if let Some(slot_index) = slots.iter().rposition(|slot| slot.symbol == *symbol) {
+                    let slot = &slots[slot_index];
+                    let Some(actual) = slot.value_type.scalar() else {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument must have its binder's scalar type",
+                        ));
+                    };
+                    if actual != expected {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument has another scalar carrier than its binder",
+                        ));
+                    }
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot_index),
+                        result: Some(ValueType::plain(expected)),
+                        source,
+                    });
+                }
+            }
+            TypeReferenceNode::ConstExpression(expr) => {
+                if let Ok(term) = self.erased_term(id, slots, *expr, Some(expected)) {
+                    if term.result.and_then(ValueType::scalar) != Some(expected) {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "value index argument has another scalar carrier than its binder",
+                        ));
+                    }
+                    return Ok(term);
+                }
+            }
+            _ => {}
+        }
+        let term = self.bound_scalar_value(id, expected, reference, true)?;
+        match term {
+            semantic_vocabulary::ScalarTerm::Integer { value, .. } => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(value),
+                result: Some(ValueType::plain(expected)),
+                source,
+            }),
+            semantic_vocabulary::ScalarTerm::Boolean(value) => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(value),
+                result: Some(ValueType::plain(expected)),
+                source,
+            }),
+            semantic_vocabulary::ScalarTerm::Value { .. } => {
+                if let TypeReferenceNode::Named { symbol, .. } =
+                    self.typed.type_reference_table.type_reference(reference)
+                    && let Some(slot_index) = slots.iter().rposition(|slot| slot.symbol == *symbol)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(slot_index),
+                        result: Some(ValueType::plain(expected)),
+                        source,
+                    });
+                }
+                Err(refuse_at(
+                    id,
+                    Unserved::Type("value index references an unavailable scalar input"),
+                ))
+            }
+            _ => Err(refuse_at(
+                id,
+                Unserved::Type("value index did not resolve to a scalar term"),
+            )),
+        }
+    }
+
+    pub(in crate::read) fn field_value_index_clauses(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        root: semantic_vocabulary::PlaceId,
+        prefix: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+        record: StructuralTypeId,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        let arguments = self.value_index_argument_references(id, record, reference)?;
+        let mut clauses = Vec::with_capacity(arguments.len());
+        for (field_id, scalar_type, arg, arg_scope) in arguments {
+            let outer = std::mem::replace(&mut self.source_scope, arg_scope);
+            let expected = (|| -> Checked<semantic_vocabulary::ScalarTerm> {
+                let supplied = self
+                    .source_scope
+                    .supplied_type_reference(self.typed, arg)
+                    .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                let reference = supplied.reference;
+                match self.typed.type_reference_table.type_reference(reference) {
+                    TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                        if let Some((_, term)) =
+                            scope.bound.iter().find(|(bound, _)| bound == symbol)
+                        {
+                            if term.scalar_type() != scalar_type {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            return Ok(term.clone());
+                        }
+                        if let Some(position) =
+                            scope.slots.iter().rposition(|slot| slot.symbol == *symbol)
+                        {
+                            let slot = &scope.slots[position];
+                            if slot.value_type.scalar() != Some(scalar_type) {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            if let Some(value) = scope.values.get(position).copied().flatten() {
+                                return Ok(semantic_vocabulary::ScalarTerm::value(
+                                    value,
+                                    scalar_type,
+                                ));
+                            }
+                        }
+                    }
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        if let Ok(term) = self.clause_term(
+                            id,
+                            scope,
+                            *expr,
+                            crate::read::clause_terms::ClauseUse::Scalar(Some(scalar_type)),
+                        ) && let Ok((term, _)) = term.scalar(id)
+                        {
+                            if term.scalar_type() != scalar_type {
+                                return Err(crate::reject(
+                                    id,
+                                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                    "value index argument has another scalar carrier than its binder",
+                                ));
+                            }
+                            return Ok(term);
+                        }
+                    }
+                    _ => {}
+                }
+                self.bound_scalar_value(id, scalar_type, reference, true)
+            })();
+            self.source_scope = outer;
+            let expected = expected?;
+            let mut path = prefix.to_vec();
+            path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                field_id,
+            ));
+            let actual = match scalar_type {
+                ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root,
+                    path,
+                },
+                _ => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("value index has an unsupported scalar carrier"),
+                    ));
+                }
+            };
+            clauses.push(canonical::equal(actual, expected, id)?);
+        }
+        Ok(clauses)
+    }
+
+    /// A literal in an executable body and a record returned to a predicate
+    /// name the same constructed record, including its selected application.
+    pub(in crate::read) fn record_literal_type(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        literal: &TableStructLiteral,
+        expected: Option<ValueType>,
+    ) -> Checked<(ValueType, StructuralTypeId)> {
+        let unserved = |what| refuse_at(id, Unserved::Expression(what));
+        let typing = |what| refuse_at(id, Unserved::Typing(what));
+        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
+        let applications = [
+            literal.application_type,
+            self.typed
+                .expression_table
+                .constructed_value_type_reference(expression),
+            self.typed
+                .expression_const_declaration(expression)
+                .map_err(spelling)?
+                .map_or_else(
+                    crate::source_state::types::TypeReferenceHandle::invalid,
+                    |constant| constant.declared_type,
+                ),
+        ];
+        let result = match applications
+            .iter()
+            .copied()
+            .find(|reference| reference.is_valid())
+        {
+            Some(reference) => {
+                // A layout storage application holds its semantic record's
+                // fields; the literal names that record and builds the
+                // storage representation.
+                let semantic = self.semantic_reference(reference, id)?;
+                let selected = self
+                    .typed
+                    .data_application_definition(semantic)
+                    .or_else(|| self.typed.closed_data_definition(semantic))
+                    .ok_or_else(|| {
+                        unserved("literal without its exact retained record application")
+                    })?;
+                if self
+                    .typed
+                    .data_constructor_definition(semantic, literal.type_symbol)
+                    != Some(selected)
+                {
+                    return Err(typing("literal application changed its declared owner"));
+                }
+                self.record_at(id, reference)?
+            }
+            None => self.record(id, literal.type_symbol)?,
+        };
+        // A literal constructs the bare carrier: "Constructing a fresh valid
+        // carrier precedes establishing its qualification" (domains.md).
+        let ValueType::Record(record, Qualification::NONE, _) = result else {
+            return Err(typing("record literal of a scalar or a qualified type"));
+        };
+        if matches!(
+            self.data_type(id, record)?.shape,
+            crate::StorageShape::Opaque | crate::StorageShape::BorrowingOpaque { .. }
+        ) {
+            return Err(typing(
+                "opaque literal requires its checked representation and supplied contents",
+            ));
+        }
+        let result = literal_value_type(result, expected);
+        for (position, &reference) in applications.iter().enumerate() {
+            if reference.is_valid() && !applications[..position].contains(&reference) {
+                self.record_application(id, record, reference)?;
+            }
+        }
+        // Stage 03 also records the literal's type as a type reference; it
+        // must be this same record, or the literal applies a generic.
+        if literal.application_type.is_valid()
+            && self.value_type(id, literal.application_type)?.erased() != result.erased()
+        {
+            return Err(unserved("record literal of an applied type"));
+        }
+        Ok((result, record))
+    }
+
+    /// The term a literal supplies for the erased field at `position` of
+    /// `record`, read by the erased-term reader of an erased local's
+    /// initializer: a literal, a binding or a denotational call, whose
+    /// formation that reader checks. Scalar erased fields keep their term for
+    /// clause checking while still contributing no runtime storage. Evidence
+    /// is not read here: the mathematical signature checks that a literal
+    /// supplies evidence at the field's index (`families::evidence_uses`).
+    pub(super) fn erased_field_term(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        record: StructuralTypeId,
+        position: usize,
+        value: crate::source_state::expression::ExpressionHandle,
+    ) -> Checked<Option<(StructuralFieldId, Expression)>> {
+        let erased = self
+            .data_type(id, record)?
+            .erased
+            .get(position)
+            .ok_or_else(|| refuse_at(id, Unserved::Typing("erased field position")))?;
+        if erased.evidence {
+            return Ok(None);
+        }
+        let field_id = erased.id;
+        let value_type = erased.value_type;
+        let term = self.erased_term(id, slots, value, value_type.scalar())?;
+        if term.result != Some(value_type) {
+            return Err(refuse_at(id, Unserved::Typing("record literal field type")));
+        }
+        Ok(Some((field_id, term)))
+    }
+
+    /// Construct zero using the existing initialization logic, then check each
+    /// declared qualification as an explicit cast would. Zero bits alone do not
+    /// prove domain membership, issuer permission, or required backing storage.
+    /// `omitted` names the field of a literal that `..` zeroes, for the
+    /// diagnostic when its zero cannot exist (`zero_established`).
+    pub(in crate::read) fn zero_value(
+        &mut self,
+        id: MachineId,
+        result: ValueType,
+        omitted: Option<&str>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let plain = result
+            .qualified(crate::body::Qualification::NONE)
+            .ok_or_else(|| refuse_at(id, Unserved::Expression("zero of a rigid type")))?;
+        // Ordinary field construction retains each field's qualification
+        // evidence. An opaque zero operation cannot establish issuer permissions.
+        let kind = match plain {
+            ValueType::Record(record, _, regions) => {
+                let selected = match &self.data_type(id, record)?.shape {
+                    StorageShape::Record(fields) => Some((None, fields.clone())),
+                    StorageShape::Sum(cases) => {
+                        cases.first().map(|case| (Some(0), case.fields.clone()))
+                    }
+                    _ => None,
+                };
+                match selected {
+                    Some((case, declared)) => {
+                        let substitution = self.field_regions(id, record, regions)?;
+                        let mut fields = Vec::with_capacity(declared.len());
+                        for (position, field) in declared.into_iter().enumerate() {
+                            let field_type = self.substitute(field.value_type, &substitution);
+                            fields.push((
+                                position,
+                                self.zero_value(id, field_type, omitted, source)?,
+                            ));
+                        }
+                        match case {
+                            None => ExpressionKind::Record {
+                                package_witnesses: Vec::new(),
+                                fields,
+                                erased: Vec::new(),
+                            },
+                            Some(case) => ExpressionKind::Case {
+                                case,
+                                fields,
+                                erased: Vec::new(),
+                            },
+                        }
+                    }
+                    None => {
+                        self.zero_established(id, plain, omitted, source)?;
+                        ExpressionKind::Zero
+                    }
+                }
+            }
+            _ => {
+                self.zero_established(id, plain, omitted, source)?;
+                ExpressionKind::Zero
+            }
+        };
+        let mut operand = Expression {
+            call_context: None,
+            kind,
+            result: Some(plain),
+            source,
+        };
+        let mut qualification = crate::body::Qualification::NONE;
+        for domain in result.qualification().domains.members() {
+            qualification.domains = qualification.domains.with(domain).ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Expression("zero qualification set is too large"),
+                )
+            })?;
+            let qualified = plain
+                .qualified(qualification)
+                .expect("plain value has a carrier");
+            operand = self.add_domain(id, operand, qualified, domain, source)?;
+        }
+        if operand.result != Some(result) {
+            operand = Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result: Some(result),
+                source,
+            };
+        }
+        Ok(operand)
+    }
+}
