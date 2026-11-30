@@ -8,14 +8,14 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from `4d475e4a79130f45886f3d004d3f971d417c4360` read 51 source files and published this fixture under semantic format marker 312 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `e7fff58e173742e0706de7b6c86ba0c339431b2d1b5ed52651ad38c17a398bb8`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `8509b98b77d94fd3fa042f25a6915065406987cc`, tree `3da442745dc853b9310f2a6fbd991359ae5e04ed`.
+The compiler built from `c13252ec5fa7f60d8a41537afed3cb4fe7a32c5d` read 52 source files and published this fixture under semantic format marker 314 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `e04fea3342497f6619e9b89a458705ac2f09a1c8184d2a1b29ae5818d1447b38`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `c13252ec5fa7f60d8a41537afed3cb4fe7a32c5d`, tree `da30fbbdf7307e4736571bc411d8520a957381de`.
 
-Format 312 records whether the caller or a scheduled task owns an activation. It also records opaque activation claims that retain loans from their inputs.
+Format 314 records unified static binder contract dependencies (`reach_dependency`, `crash_dependencies`, and `termination_dependency`) on closed reach applications and captures alongside the activation ownership and claim records from format 312.
 
 | Input or receipt | Digest |
 | --- | --- |
-| Canonical artifact manifest | `e9229b491b74b29b237be9929e5269f153b3e88e90249df98baaaf41a60f2246` |
-| Saved file SHA-256, 227206 bytes | `22ee22e8acb08d565082928ac26f5c83c3c5195853d4b265b3953c156a680c1e` |
+| Canonical artifact manifest | `61d149e72ce3bcb07262a639d5718a2f943c1f5554ca5095b7169e03630b3242` |
+| Saved file SHA-256, 219071 bytes | `b6bd7221aefbb194d9e2ca9167edee68ec8e38ec08702cf2a634ccb127f9e0fc` |
 | main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
 | build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
 | `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `da744cd48323520484545a412be9d6334b81d3b55806e056dcf920cda444ac2b` |
