@@ -75,7 +75,8 @@ impl LegalizedScalarCall {
         {
             if argument.placement() != placement
                 || matches!(argument, LegalizedScalarArgument::Scalar { source, .. }
-                    if !direct_scalar_placement(placement) || ValueShape::for_internal_scalar(source.scalar_type) != Some(placement.shape))
+                    if (!direct_scalar_placement(placement) && !wide_scalar_argument_placement(placement))
+                        || ValueShape::for_internal_scalar(source.scalar_type) != Some(placement.shape))
             {
                 return Err(Error::ArgumentPlacement { argument: index });
             }
@@ -128,6 +129,8 @@ impl LegalizedScalarCall {
                         && !indirect_aggregate_result(placement)
                 } else if self.structural_result.is_some() {
                     !direct_aggregate_registers(placement) && !indirect_aggregate_result(placement)
+                } else if placement.shape.byte_size > 8 {
+                    !wide_scalar_result_placement(placement)
                 } else {
                     !direct_scalar_register(placement)
                 }
@@ -176,9 +179,7 @@ fn validate_call_source(
             completion_claim_sources: claim_sources,
             completion_receipts: receipts,
         } => {
-            if provider.boundary != *boundary
-                || call.target.machine() != Some(provider.candidate)
-            {
+            if provider.boundary != *boundary || call.target.machine() != Some(provider.candidate) {
                 return Err(LegalizedCallSourceError::ProviderIdentityMismatch);
             }
             let structural_arguments = call
@@ -327,6 +328,74 @@ fn direct_scalar_register(placement: &ValuePlacement) -> bool {
                 ..
             }] if *byte_size == width
         )
+}
+
+fn wide_scalar_argument_placement(placement: &ValuePlacement) -> bool {
+    let width = placement.shape.byte_size;
+    if width <= 8 || !width.is_multiple_of(8) || placement.shape != ValueShape::integer(width, 8) {
+        return false;
+    }
+    if matches!(
+        placement.locations.as_slice(),
+        [ValueLocation::Indirect {
+            byte_size,
+            alignment,
+            ..
+        }] if *byte_size == width && *alignment == 8
+    ) {
+        return true;
+    }
+    if placement.locations.is_empty() {
+        return false;
+    }
+    let mut offset = 0u32;
+    for location in &placement.locations {
+        match location {
+            ValueLocation::Register {
+                value_byte_offset,
+                byte_size,
+                ..
+            } => {
+                if *value_byte_offset != offset || *byte_size == 0 || *byte_size > 8 {
+                    return false;
+                }
+                let Some(end) = offset.checked_add(*byte_size) else {
+                    return false;
+                };
+                offset = end;
+            }
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset,
+                byte_size,
+                alignment,
+            } => {
+                if *value_byte_offset != offset
+                    || *byte_size == 0
+                    || !byte_size.is_multiple_of(8)
+                    || *alignment < 8
+                    || !alignment.is_power_of_two()
+                    || !stack_byte_offset.is_multiple_of(u32::from(*alignment))
+                {
+                    return false;
+                }
+                let Some(end) = offset.checked_add(*byte_size) else {
+                    return false;
+                };
+                offset = end;
+            }
+            ValueLocation::Indirect { .. } => return false,
+        }
+    }
+    offset == width
+}
+
+fn wide_scalar_result_placement(placement: &ValuePlacement) -> bool {
+    let width = placement.shape.byte_size;
+    width > 8
+        && width.is_multiple_of(8)
+        && placement.shape == ValueShape::integer(width, 8)
+        && (direct_aggregate_registers(placement) || indirect_aggregate_result(placement))
 }
 
 fn indirect_aggregate_result(placement: &ValuePlacement) -> bool {

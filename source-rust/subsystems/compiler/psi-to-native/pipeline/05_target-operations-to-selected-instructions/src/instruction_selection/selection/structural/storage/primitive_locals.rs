@@ -67,6 +67,14 @@ pub(crate) fn write(
             .map(|(_, pointer)| *pointer)
             .ok_or_else(|| invalid())?
     };
+    if let Some((src_slot, integer)) = builder.resolve_wide(value.value) {
+        if semantic_vocabulary::ClosedScalarType::Integer(integer).as_checking() != scalar {
+            return Err(invalid());
+        }
+        return crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
+            builder, row, src_slot, integer, pointer, 0,
+        );
+    }
     let (_, value_register, _, actual) = builder.resolve(value.value).ok_or_else(|| invalid())?;
     if actual.as_checking() != scalar {
         return Err(invalid());

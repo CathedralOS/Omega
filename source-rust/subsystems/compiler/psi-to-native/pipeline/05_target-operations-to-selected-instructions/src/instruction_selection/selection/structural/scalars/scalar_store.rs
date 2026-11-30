@@ -169,6 +169,34 @@ pub(crate) fn emit(
         pointer_slots,
     )?;
     let leaf_indices = &indices[leaf_index..];
+    if let Some((src_slot, integer)) = builder.resolve_wide(value.value) {
+        if semantic_vocabulary::ClosedScalarType::Integer(integer).as_checking()
+            != value.scalar_type
+        {
+            return Err(invalid());
+        }
+        let address = super::super::runtime_address::scale(
+            builder,
+            row,
+            destination.place(),
+            byte_offset,
+            pointer,
+            leaf_indices,
+        )?;
+        let base_offset = if leaf_indices.is_empty() {
+            byte_offset
+        } else {
+            0
+        };
+        return crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
+            builder,
+            row,
+            src_slot,
+            integer,
+            address,
+            base_offset,
+        );
+    }
     let (_, register, _, scalar) = builder.resolve(value.value).ok_or_else(|| invalid())?;
     if scalar.as_checking() != value.scalar_type {
         return Err(invalid());

@@ -301,7 +301,11 @@ pub(crate) fn read_geometry(
                 return None;
             }
 
-            calling_conventions::terminal_layout::register_storage_shape(scalar)?;
+            if calling_conventions::terminal_layout::register_storage_shape(scalar).is_none()
+                && target_vocabulary::arithmetic::wide_fixed_integer(scalar).is_none()
+            {
+                return None;
+            }
             if let Some((_, _, actual, _)) = local(source, *place) {
                 return (path.is_empty() && indices.is_empty() && actual == *storage_scalar)
                     .then_some((*place, 0, Vec::new()));

@@ -84,6 +84,7 @@ pub(crate) fn with_builder(
         block_body_end: None,
         edge_work: vec![],
         definitions: vec![],
+        wide_definitions: vec![],
     };
     let row = LegalizedScalarInstruction {
         operation: OperationId::new(71).unwrap(),

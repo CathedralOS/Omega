@@ -29,6 +29,19 @@ pub fn fixed_integer_word(scalar: impl TryInto<ClosedScalarType>) -> Option<Clos
     (integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64).then_some(integer)
 }
 
+/// Any closed fixed-width integer carrier (`1..=4096` bits), including multiword
+/// widths above 64 bits.
+pub fn fixed_integer_carrier(scalar: impl TryInto<ClosedScalarType>) -> Option<ClosedIntegerType> {
+    let integer = scalar.try_into().ok()?.as_integer()?;
+    (integer.carrier() == IntegerCarrier::Fixed).then_some(integer)
+}
+
+/// A multiword fixed-width integer carrier (`65..=4096` bits).
+pub fn wide_fixed_integer(scalar: impl TryInto<ClosedScalarType>) -> Option<ClosedIntegerType> {
+    let integer = scalar.try_into().ok()?.as_integer()?;
+    (integer.carrier() == IntegerCarrier::Fixed && integer.bits() > 64).then_some(integer)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SaturatingCarrier {
     I8,

@@ -193,6 +193,7 @@ fn invocation_key(
     for index in &order {
         let placement = call.arguments[*index].placement();
         if matches!(&call.arguments[*index], LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)
+            || placement.shape.byte_size > 8
         {
             for location in &placement.locations {
                 let Some(register) = location.direct_register() else {
@@ -218,8 +219,12 @@ fn invocation_key(
         }
     }
     let keys = environment.selected_keys();
-    let structural_result =
-        declared_no_normal_structural.unwrap_or(call.structural_result.is_some());
+    let wide_scalar_result = call
+        .result_placement
+        .as_ref()
+        .is_some_and(|placement| placement.shape.byte_size > 8);
+    let structural_result = declared_no_normal_structural
+        .unwrap_or(call.structural_result.is_some() || wide_scalar_result);
     let empty_result = structural_result
         && call
             .result_placement
@@ -423,8 +428,12 @@ pub(crate) fn validate(
         .and_then(indirect_result)
         .is_some()
     {
-        crate::instruction_selection::selection::aggregate_result_input::call_result(source, call)
+        if call.structural_result.is_some() {
+            crate::instruction_selection::selection::aggregate_result_input::call_result(
+                source, call,
+            )
             .ok_or_else(invalid)?;
+        }
         if unit_key(call, environment) != Some(key)
             || environment.constraint(key) != Some(row)
             || row.key != key
@@ -469,6 +478,7 @@ pub(crate) fn validate(
             continue;
         }
         if matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Structural { semantic, .. }) if semantic.access == StructuralAccess::Owned)
+            || (index < count && placement.shape.byte_size > 8)
         {
             let start = order
                 .iter()
@@ -495,7 +505,7 @@ pub(crate) fn validate(
             }
             continue;
         }
-        if index == count && aggregate.is_some() {
+        if index == count && (aggregate.is_some() || placement.shape.byte_size > 8) {
             for (fragment, location) in placement.locations.iter().enumerate() {
                 let ValueLocation::Register { register, .. } = location else {
                     return Err(invalid());

@@ -152,7 +152,17 @@ pub(crate) fn field_shape(
                     )?;
                     Some(ValueShape::integer(u32::from(codec.byte_size()), 1))
                 }
-                None => calling_conventions::terminal_layout::register_storage_shape(scalar),
+                None => calling_conventions::terminal_layout::register_storage_shape(scalar)
+                    .or_else(|| {
+                        let closed =
+                            semantic_vocabulary::ClosedScalarType::try_from(scalar).ok()?;
+                        let semantic_vocabulary::ClosedScalarType::Integer(int) = closed else {
+                            return None;
+                        };
+                        (int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+                            && int.bits() > 64)
+                            .then(|| ValueShape::field_integer(int))
+                    }),
             }
         }
         RecordFieldValue::Structural(argument) => {

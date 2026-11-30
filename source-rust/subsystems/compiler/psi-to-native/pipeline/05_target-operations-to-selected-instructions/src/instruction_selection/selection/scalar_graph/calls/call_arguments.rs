@@ -192,6 +192,20 @@ pub(crate) fn marshal(
                 placement,
             } => (value.value, placement),
         };
+        if builder.resolve_wide(value).is_some() {
+            operands.extend(
+                super::super::wide_integer::abi::marshal_call_argument(
+                    operation.invocation_site(),
+                    argument_index,
+                    value,
+                    placement,
+                    builder,
+                )?
+                .into_iter()
+                .map(|register| (argument_index, register)),
+            );
+            continue;
+        }
         if let Some(output) = scalar_argument(
             operation.invocation_site(),
             argument_index,
