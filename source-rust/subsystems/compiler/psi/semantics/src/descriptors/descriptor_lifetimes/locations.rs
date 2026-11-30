@@ -42,6 +42,14 @@ impl TypeSlot {
 
 /// Pre-indexed view over a module's structural type declarations so descriptor
 /// replay resolves types, inline carriers, leaf carriers and representation
+/// Lifetime-free structural type lookup tables detached from a module slice.
+pub(crate) struct ReusableStructuralTypeIndex {
+    len: usize,
+    dense: Option<Vec<TypeSlot>>,
+    sparse: Vec<(StructuralTypeId, TypeSlot)>,
+    leaf_indices: Vec<usize>,
+}
+
 /// views in O(1) instead of scanning the full declaration slice on every step.
 pub struct StructuralTypeIndex<'a> {
     types: &'a [StructuralTypeDeclaration],
@@ -52,6 +60,30 @@ pub struct StructuralTypeIndex<'a> {
 }
 
 impl<'a> StructuralTypeIndex<'a> {
+    pub(crate) fn into_reusable(self) -> ReusableStructuralTypeIndex {
+        ReusableStructuralTypeIndex {
+            len: self.types.len(),
+            dense: self.dense,
+            sparse: self.sparse,
+            leaf_indices: self.leaf_indices,
+        }
+    }
+
+    pub(crate) fn from_reusable(
+        types: &'a [StructuralTypeDeclaration],
+        carried: ReusableStructuralTypeIndex,
+    ) -> Self {
+        if types.len() != carried.len {
+            return Self::new(types);
+        }
+        Self {
+            types,
+            dense: carried.dense,
+            sparse: carried.sparse,
+            leaf_indices: carried.leaf_indices,
+        }
+    }
+
     pub fn new(types: &'a [StructuralTypeDeclaration]) -> Self {
         let mut max_id = 0u64;
         let mut leaf_indices = Vec::new();

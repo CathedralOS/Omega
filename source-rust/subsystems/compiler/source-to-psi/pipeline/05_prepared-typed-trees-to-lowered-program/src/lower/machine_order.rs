@@ -180,13 +180,96 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     )
 }
 
+/// Speculatively plan every machine in one parallel pass against the starting
+/// module, then apply in topological order and re-plan only machines whose
+/// read set actually mutated. Best for passes where mutations are rare (e.g.
+/// claim publication), avoiding dozens of wave barriers.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
+pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
     mut carried: Option<ReusableModuleAnalyses>,
     dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let count = module.machines.len();
+    let advance: Vec<Option<Plan>> =
+        if parallel && count >= 2 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            let (planned, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
+                let module = &*module;
+                let walks =
+                    ModuleWalks::from_reusable(module, nominal_calls, carried.take(), dirty);
+                let mut jobs: Vec<usize> = (0..count).collect();
+                jobs.sort_unstable_by(|&a, &b| {
+                    (module.machines[b].blocks.len(), a).cmp(&(module.machines[a].blocks.len(), b))
+                });
+                let planned: Vec<(usize, Plan)> = jobs
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|index| (index, plan(&walks, &module.machines[index])))
+                    .collect();
+                (planned, walks.into_reusable())
+            };
+            carried = next_carried;
+            let mut advance: Vec<Option<Plan>> = (0..count).map(|_| None).collect();
+            for (index, item) in planned {
+                advance[index] = Some(item);
+            }
+            advance
+        } else {
+            (0..count).map(|_| None).collect()
+        };
+    plan_then_apply_from_advance(
+        module,
+        nominal_calls,
+        advance,
+        carried,
+        plan,
+        reads,
+        |machine, _, planned| apply(machine, planned),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    parallel: bool,
+    carried: Option<ReusableModuleAnalyses>,
+    dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    apply: impl FnMut(
+        &mut TerminalMachine,
+        &[terminal_psi::StructuralTypeDeclaration],
+        Plan,
+    ) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    plan_then_apply_filtered_with_reusable_and_types(
+        module,
+        nominal_calls,
+        parallel,
+        carried,
+        dirty,
+        |_| true,
+        plan,
+        reads,
+        apply,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    parallel: bool,
+    mut carried: Option<ReusableModuleAnalyses>,
+    dirty: &[usize],
+    active: impl Fn(&TerminalMachine) -> bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     apply: impl FnMut(
@@ -202,6 +285,7 @@ pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
             nominal_calls,
             carried.take(),
             dirty,
+            active,
             plan,
             reads,
             apply,
@@ -217,11 +301,13 @@ pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
 /// read set mentions an unapplied machine (e.g. indirect/cleanup callees or
 /// call cycles) or returns `None` is deferred and finished after the static
 /// waves with exact staleness checks.
+#[allow(clippy::too_many_arguments)]
 fn plan_then_apply_static_waves<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut carried: Option<ReusableModuleAnalyses>,
     initial_dirty: &[usize],
+    active: impl Fn(&TerminalMachine) -> bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -231,6 +317,10 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     ) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
+    let is_active: Vec<bool> = module.machines.iter().map(active).collect();
+    if !is_active.iter().any(|&flag| flag) {
+        return Ok((carried, initial_dirty.to_vec()));
+    }
     let max_id = module
         .machines
         .iter()
@@ -353,14 +443,19 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
                 }
             }
         }
-        wave_slots.sort_unstable();
-        waves.push(wave_slots);
+        wave_slots.retain(|&slot| is_active[slot]);
+        if !wave_slots.is_empty() {
+            wave_slots.sort_unstable();
+            waves.push(wave_slots);
+        }
         frontier = next;
     }
 
     let mut unapplied = arena::IdSet::new();
-    for machine in &module.machines {
-        unapplied.insert(machine.id);
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if is_active[slot] {
+            unapplied.insert(machine.id);
+        }
     }
     let mut mutated = arena::IdSet::new();
     let mut any_mutated = false;
