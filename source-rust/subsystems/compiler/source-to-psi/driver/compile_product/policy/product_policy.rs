@@ -1,5 +1,6 @@
 //! Bind Build's authored and executed requests against a Product's typed declarations.
-use super::{ProductPolicyInputs, provider_requests};
+use super::super::ProductPolicyInputs;
+use super::super::providers::provider_requests;
 use crate::compile_product::declarations::AdmittedProductDeclarations;
 use crate::compile_product::native_binding_declarations::NativeBindingSelection;
 use crate::compile_product::provider_declarations::ProviderSelection;
@@ -51,7 +52,7 @@ pub(crate) fn capture_package_native_bindings(
     )
 }
 
-pub(super) fn admit_product_policy(
+pub(in super::super) fn admit_product_policy(
     typed: &mut TypedTrees,
     activation: Option<SymbolHandle>,
     request: &ProductPolicyInputs<'_>,
@@ -65,7 +66,7 @@ pub(super) fn admit_product_policy(
                 BuildOperation::NativeBinding
                     | BuildOperation::ServiceAudit
                     | BuildOperation::TestGroupRegistration
-            ) || super::provider_requests::has_product_application(request)
+            ) || provider_requests::has_product_application(request)
         })?;
     // A test product obtains its provider events from the exact registered group.
     // Its groups must therefore close their own applications before that choice.
@@ -108,8 +109,8 @@ pub(super) fn admit_product_policy(
         provider_events,
         &formations,
     )?;
-    let exports = super::provider_declarations::collect_provider_records(
-        super::provider_declarations::ProviderPlanningContext::new(
+    let exports = super::super::providers::provider_declarations::collect_provider_records(
+        super::super::providers::provider_declarations::ProviderPlanningContext::new(
             typed,
             source_provenance::DependencyScope::Product,
         ),

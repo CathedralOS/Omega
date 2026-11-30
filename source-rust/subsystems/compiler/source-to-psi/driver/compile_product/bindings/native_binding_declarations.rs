@@ -31,7 +31,7 @@ use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
 use symbols::SymbolHandle;
 
-use super::retained_application;
+use super::super::policy::retained_application;
 pub use provider_choice_inputs::NativeBindingSelection;
 use retained_product_selections::CapturedNativeDeclaration;
 
@@ -549,5 +549,4 @@ pub fn collect_captured(
 }
 
 #[cfg(test)]
-#[path = "native_bindings_tests.rs"]
 mod tests;

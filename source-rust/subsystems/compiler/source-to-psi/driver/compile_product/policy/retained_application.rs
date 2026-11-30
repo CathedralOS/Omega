@@ -10,7 +10,7 @@ use std::sync::Arc;
 use symbols::SymbolHandle;
 
 /// Save the prepared arguments and the identity the compiler gave this application.
-pub(super) fn capture(
+pub(in super::super) fn capture(
     typed: &TypedTrees,
     application_handle: Handle<ProductOperandApplication>,
     identity: String,
@@ -46,7 +46,7 @@ pub(super) fn capture(
 /// its own files, which it reads in its Build scope, and its consumer's Product
 /// receives that choice over the same files in Product scope. Keep its owner,
 /// bytes, origin and location fixed across either transition.
-pub(super) fn receiving_file<'a>(
+pub(in super::super) fn receiving_file<'a>(
     files: &'a crate::source_inputs::SourceMap,
     original: &source_admission::SourceFile,
     scope: source_provenance::DependencyScope,
@@ -68,7 +68,7 @@ pub(super) fn receiving_file<'a>(
 
 /// Use the receiving program's declaration locations to rebuild the application
 /// and check its identity.
-pub(super) fn prepare(
+pub(in super::super) fn prepare(
     retained: &RetainedProductApplication,
     program: &mut TypedTrees,
     role: ProductOperandRole,

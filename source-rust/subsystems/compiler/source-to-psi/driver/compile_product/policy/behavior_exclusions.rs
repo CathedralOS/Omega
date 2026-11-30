@@ -18,7 +18,7 @@ use typed_trees::product_operand::{
     ProductDeclarationLookup, ProductRequestAuthors, visit_build_selection_occurrences,
 };
 
-pub(super) fn admit(
+pub(in super::super) fn admit(
     typed: &TypedTrees,
     activation: Option<SymbolHandle>,
     declared: &[Arc<ProductDeclarationRequest>],

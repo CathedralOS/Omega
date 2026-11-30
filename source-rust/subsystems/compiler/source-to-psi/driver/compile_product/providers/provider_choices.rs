@@ -3,10 +3,8 @@
 //! ordinary lowered judgment. No native/ABI ProviderPlan is fabricated here.
 
 #[cfg(test)]
-#[path = "provider_choices/tests.rs"]
 mod tests;
 
-#[path = "provider_choices/authored_defaults.rs"]
 mod authored_defaults;
 pub use authored_defaults::retain_provider_defaults;
 
@@ -54,7 +52,7 @@ pub struct PreparedProviderChoices {
 
 /// A runtime-selected record and a Build-selected record need the same
 /// signatures. Only schemas with a Calling policy have a calling plan.
-pub(super) fn include_calling_application(
+pub(in super::super) fn include_calling_application(
     source: &FrozenTypedTrees,
     schema: &TraitApplicationEnvironment,
     applications: &mut Vec<TraitApplicationEnvironment>,
@@ -76,7 +74,7 @@ pub(super) fn include_calling_application(
 
 /// A supplier names its implementation directly. No target precedence or
 /// search through the other implementations of this requirement is involved.
-pub(super) fn prepare_export(
+pub(in super::super) fn prepare_export(
     typed: &TypedTrees,
     export: &ProviderSelection,
 ) -> Result<ProviderSelectionInput, Vec<Diagnostic>> {

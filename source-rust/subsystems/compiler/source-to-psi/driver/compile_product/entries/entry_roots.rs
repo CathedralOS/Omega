@@ -15,7 +15,7 @@ pub(crate) enum ProductRoots {
 
 impl ProductRoots {
     /// An applied entry has no executable declaration until stage 04 closes it.
-    pub(super) fn direct(&self) -> &[RootBinding] {
+    pub(in super::super) fn direct(&self) -> &[RootBinding] {
         match self {
             Self::Direct(bindings) => bindings,
             Self::Applied { .. } => &[],
@@ -23,7 +23,7 @@ impl ProductRoots {
     }
 
     /// Both authored bodies can demand target layouts before specialization.
-    pub(super) fn layout_origins<'a>(
+    pub(in super::super) fn layout_origins<'a>(
         &'a self,
         typed: &TypedTrees,
     ) -> Result<Cow<'a, [RootBinding]>, Vec<Diagnostic>> {
@@ -47,14 +47,14 @@ impl ProductRoots {
         }
     }
 
-    pub(super) fn applications(&self) -> &[EntryApplication] {
+    pub(in super::super) fn applications(&self) -> &[EntryApplication] {
         match self {
             Self::Direct(_) => &[],
             Self::Applied { application, .. } => std::slice::from_ref(application),
         }
     }
 
-    pub(super) fn specialized(
+    pub(in super::super) fn specialized(
         &self,
         prepared: &PreparedTypedTrees,
     ) -> Result<Option<RootBinding>, Vec<Diagnostic>> {
@@ -87,7 +87,7 @@ fn binding_for(
 
 /// Attribute a normal return to the selected satisfier only when the checked
 /// entry invokes that exact machine on every path that can return normally.
-pub(super) fn check_test_invocation(
+pub(in super::super) fn check_test_invocation(
     publication: &crate::driver::judge_lowered_source::SourcePublication,
     test: &RootBinding,
     application: EntryApplication,

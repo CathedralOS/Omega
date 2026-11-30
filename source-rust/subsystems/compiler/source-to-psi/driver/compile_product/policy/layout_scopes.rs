@@ -1,6 +1,6 @@
-use super::native_binding_declarations::NativeBindingSelection;
-use super::provider_settlement::ChosenDefaultLayout;
-use super::source_targets::{SourceTarget, target_named, target_owner};
+use super::super::bindings::native_binding_declarations::NativeBindingSelection;
+use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
+use super::super::providers::provider_settlement::ChosenDefaultLayout;
 use crate::RootBinding;
 use crate::compile_time_invocations::FixedLayoutTargetScope;
 use diagnostics::Diagnostic;
