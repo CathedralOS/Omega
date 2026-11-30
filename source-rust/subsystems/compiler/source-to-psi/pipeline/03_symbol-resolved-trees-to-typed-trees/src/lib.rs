@@ -36,7 +36,7 @@ use source_parser as parsing;
 use source_symbol_table::{source_inputs, source_symbols, source_tables};
 use symbol_resolved_trees::source_resolved;
 #[cfg(test)]
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 use typed_trees::source_state;
 #[cfg(test)]
 #[path = "../../../../../../../tests/support/frontend_operations.rs"]
@@ -55,7 +55,7 @@ fn try_resolve_fixture(
     let source = files.add("test/main.omg".into(), text.to_owned()).source_id;
     let tokens = frontend_fixture::Lexer::new(text).tokenize().unwrap();
     let syntax = frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-    resolution::resolve(resolution::ResolutionRequest {
+    resolution::test_support::resolve_complete(resolution::ResolutionRequest {
         syntax,
         sources: Some(std::sync::Arc::new(files)),
         top_level_bindings: Vec::new(),

@@ -128,7 +128,7 @@ pub fn prepare(east: bool, initializer: Initializer) -> Prepared {
         }
     }
     let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
-    request.top_level_bindings = resolution::fixture_file_bindings(
+    request.top_level_bindings = resolution::test_support::fixture_file_bindings(
         &sources,
         &[
             ("product/main.omg", "product/east/value.omg", "east"),
@@ -136,7 +136,7 @@ pub fn prepare(east: bool, initializer: Initializer) -> Prepared {
         ],
     );
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     let typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let entries: Vec<_> = MACHINES
         .iter()

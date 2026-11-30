@@ -38,12 +38,13 @@ fn typed_at(
         .expect("catalog source tokenizes");
     let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
         .expect("catalog source parses");
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: vec![],
-        retained_base: None,
-    })?;
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: vec![],
+            retained_base: None,
+        })?;
     crate::typing::lower_symbol_resolved_trees(&resolved).map_err(|error| vec![error])
 }
 

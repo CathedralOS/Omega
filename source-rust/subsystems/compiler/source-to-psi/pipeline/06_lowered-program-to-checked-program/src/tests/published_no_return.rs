@@ -179,7 +179,7 @@ fn a_dependency_body_does_not_silently_publish_nonreturn() {
             source_ids[0],
             "stop",
         ));
-    let resolved = crate::resolution::resolve(request).unwrap();
+    let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
     let typed =
         crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
     let entry = super::build_purpose::symbol(typed.trees(), "entry");

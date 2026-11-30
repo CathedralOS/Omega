@@ -5,7 +5,7 @@ pub use prepared_typed_trees_to_lowered_program as lowering;
 pub use source_lexer as lexing;
 pub use source_parser as parsing;
 pub use symbol_resolved_trees_to_typed_trees as typing;
-pub use syntax_trees_to_symbol_resolved_trees::resolution;
+pub use syntax_trees_to_symbol_resolved_trees as resolution;
 pub use typed_trees_to_prepared_typed_trees as preparation;
 
 pub use crate::compile_product::layout_scopes::layout_target_scopes;

@@ -302,14 +302,17 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .tokenize()
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, core, &tokens).unwrap();
-    let bindings = crate::resolution::fixture_local_and_core_imports(&syntax, &sources, &core_root);
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: bindings,
-        retained_base: None,
-    })
-    .unwrap();
+    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+        &syntax, &sources, &core_root,
+    );
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: bindings,
+            retained_base: None,
+        })
+        .unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 

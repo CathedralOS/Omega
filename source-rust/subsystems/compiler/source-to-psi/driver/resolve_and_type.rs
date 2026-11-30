@@ -7,7 +7,7 @@ use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 
 mod activation;
 use activation::SourceContext;
@@ -527,9 +527,12 @@ fn resolve_eager_bodies(
     let mut frontier = timings
         .record_result(stages::RESOLVE, || match body_demand {
             BodyDemandRequest::DeclarationEntryFiles(files) => {
-                resolution::resolve_deferred_with_entry_files(request, files)
+                resolution::resolve(resolution::EntryFileResolution {
+                    request,
+                    entry_files: files,
+                })
             }
-            _ => resolution::resolve_deferred(request),
+            _ => resolution::resolve(request),
         })
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     if matches!(body_demand, BodyDemandRequest::Default) {
@@ -685,9 +688,7 @@ fn extend_declarations(
     Vec<Diagnostic>,
 > {
     let extension = timings
-        .record_result(stages::RESOLVE, || {
-            resolution::resolve_deferred_extension(request)
-        })
+        .record_result(stages::RESOLVE, || resolution::resolve(request))
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     timings
         .record_result(stages::TYPE, || {

@@ -2629,7 +2629,7 @@ mod tests {
             let mut request = crate::resolution::ResolutionRequest::new(syntax);
             request.sources = Some(std::sync::Arc::new(sources));
             request.top_level_bindings = bindings;
-            let resolved = crate::resolution::resolve(request).unwrap();
+            let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
             crate::lower_symbol_resolved_trees(&resolved).unwrap()
         }
 

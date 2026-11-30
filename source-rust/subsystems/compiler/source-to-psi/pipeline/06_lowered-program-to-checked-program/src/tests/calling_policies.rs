@@ -154,18 +154,19 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
     let abi = add_system("calling.omg", VOCABULARY);
     let shapes = add_system("entry_shapes.omg", SHAPES);
     let entry = add_system("entry.omg", policy);
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: vec![
-            SourceScopedTopLevelBinding::file_import(abi, observations, "bytes"),
-            SourceScopedTopLevelBinding::file_import(shapes, abi, "abi"),
-            SourceScopedTopLevelBinding::file_import(entry, abi, "abi"),
-            SourceScopedTopLevelBinding::file_import(entry, shapes, "shapes"),
-        ],
-        retained_base: None,
-    })
-    .unwrap();
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: vec![
+                SourceScopedTopLevelBinding::file_import(abi, observations, "bytes"),
+                SourceScopedTopLevelBinding::file_import(shapes, abi, "abi"),
+                SourceScopedTopLevelBinding::file_import(entry, abi, "abi"),
+                SourceScopedTopLevelBinding::file_import(entry, shapes, "shapes"),
+            ],
+            retained_base: None,
+        })
+        .unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 

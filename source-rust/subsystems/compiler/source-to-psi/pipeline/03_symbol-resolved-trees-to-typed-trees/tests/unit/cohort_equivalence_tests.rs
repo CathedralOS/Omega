@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::expressions::operand_owners::CohortOperandOwners;
 use crate::lowerer::TypingCohort;
 use crate::resolution::{
-    DeferredResolvedFrontier, ExtensionRequest, ResolutionRequest, resolve, resolve_deferred,
-    resolve_deferred_extension,
+    DeferredResolvedFrontier, ExtensionRequest, ResolutionRequest, resolve,
+    test_support::resolve_complete,
 };
 use crate::source_inputs::SourceMap;
 use crate::source_resolved::SymbolResolvedTrees;
@@ -31,7 +31,7 @@ fn parse_single_source(path: &str, text: &str) -> (Arc<SourceMap>, SyntaxTrees) 
 
 fn resolve_fresh(text: &str) -> SymbolResolvedTrees {
     let (sources, syntax) = parse_single_source("cohort_equiv/main.omg", text);
-    resolve(ResolutionRequest {
+    resolve_complete(ResolutionRequest {
         syntax,
         sources: Some(sources),
         top_level_bindings: Vec::new(),
@@ -42,7 +42,7 @@ fn resolve_fresh(text: &str) -> SymbolResolvedTrees {
 
 fn begin_deferred(text: &str) -> (SeededTypingBase, DeferredResolvedFrontier, Arc<SourceMap>) {
     let (sources, syntax) = parse_single_source("cohort_equiv/main.omg", text);
-    let frontier = resolve_deferred(ResolutionRequest {
+    let frontier = resolve(ResolutionRequest {
         syntax,
         sources: Some(Arc::clone(&sources)),
         top_level_bindings: Vec::new(),
@@ -545,7 +545,7 @@ machine ext_array() {
 
     let mut combined_syntax = base_syntax.clone();
     combined_syntax.extend_from(&ext_syntax);
-    let fresh_resolved = resolve(ResolutionRequest {
+    let fresh_resolved = resolve_complete(ResolutionRequest {
         syntax: combined_syntax,
         sources: Some(Arc::new(ext_sources.clone())),
         top_level_bindings: bindings.clone(),
@@ -557,7 +557,7 @@ machine ext_array() {
     // Seed incremental pipeline from base_text (completed cleanly).
     let base_sources = Arc::new(base_sources);
     let ext_sources = Arc::new(ext_sources);
-    let base_resolved = resolve(ResolutionRequest {
+    let base_resolved = resolve_complete(ResolutionRequest {
         syntax: base_syntax,
         sources: Some(base_sources),
         top_level_bindings: Vec::new(),
@@ -566,7 +566,7 @@ machine ext_array() {
     .unwrap();
     let mut base_typing = lower_symbol_resolved_trees_to_seeded_base(base_resolved).unwrap();
     let base_for_ext = base_typing.resolved_base_for_extension().unwrap();
-    let ext = resolve_deferred_extension(ExtensionRequest {
+    let ext = resolve(ExtensionRequest {
         base: Arc::clone(&base_for_ext),
         syntax: ext_syntax,
         sources: Arc::clone(&ext_sources),
@@ -690,7 +690,7 @@ fn activate_sources_handles_matching_and_narrowed_source_maps() {
         crate::frontend_fixture::parse_syntax_trees_with_id(keep_id, &keep_tokens).unwrap();
 
     // Case 1: equal SourceMap (`sources == current_sources` across distinct Arcs) uses the fast path.
-    let frontier = resolve_deferred(ResolutionRequest {
+    let frontier = resolve(ResolutionRequest {
         syntax: keep_syntax,
         sources: Some(Arc::clone(&both_sources)),
         top_level_bindings: Vec::new(),

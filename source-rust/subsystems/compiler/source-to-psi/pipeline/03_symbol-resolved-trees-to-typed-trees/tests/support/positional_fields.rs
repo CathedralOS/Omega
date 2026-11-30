@@ -71,7 +71,7 @@ pub fn typed(text: &'static str) -> Result<(SourceMap, TypedTrees), (String, &'s
     let mut request = resolution::ResolutionRequest::new(syntax);
     let shared = std::sync::Arc::new(sources);
     request.sources = Some(shared.clone());
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     match typing::lower_symbol_resolved_trees(&resolved) {
         Ok(typed) => Ok((std::sync::Arc::unwrap_or_clone(shared), typed)),
         Err(diagnostic) => {

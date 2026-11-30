@@ -88,7 +88,8 @@ fn produce(build: &str) -> source_compiler::publication::ProducedTerminalProgram
             }
         }
     }
-    let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax.unwrap());
+    let mut request =
+        source_compiler::test_support::resolution::ResolutionRequest::new(syntax.unwrap());
     request.sources = Some(Arc::new(sources));
     request.top_level_bindings = vec![
         source_compiler::representations::source_symbols::SourceScopedTopLevelBinding::new(ids[0], ids[1], "Build"),
@@ -96,15 +97,18 @@ fn produce(build: &str) -> source_compiler::publication::ProducedTerminalProgram
             ids[0], ids[2], "entries",
         ),
     ];
-    let resolved = source_compiler::test_support::resolution::resolve(request).unwrap();
-    let typed = source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap();
+    let resolved =
+        source_compiler::test_support::resolution::test_support::resolve_complete(request).unwrap();
+    let typed =
+        source_compiler::test_support::typing::lower_symbol_resolved_trees(&resolved).unwrap();
     let entry = typed
         .machines()
         .iter()
         .find(|machine| machine.name.as_str() == "build")
         .unwrap()
         .symbol;
-    let prepared = source_compiler::test_support::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let prepared =
+        source_compiler::test_support::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
     let accepted = source_compiler::test_support::judge_terminal_source(
         prepared,
         source_compiler::test_support::TerminalSourceCompilation {

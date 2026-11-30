@@ -152,7 +152,7 @@ pub fn typed_source(text: &'static str) -> TypedTrees {
     let syntax = frontend::parse_syntax_trees_with_id(id, &tokens).unwrap();
     let mut request = resolution::ResolutionRequest::new(syntax);
     request.sources = Some(std::sync::Arc::new(sources));
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 

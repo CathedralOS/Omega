@@ -143,7 +143,7 @@ mod tests {
         let syntax =
             crate::test_support::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
                 .expect("source parses");
-        let resolved = crate::test_support::resolution::resolve(
+        let resolved = crate::test_support::resolution::test_support::resolve_complete(
             crate::test_support::resolution::ResolutionRequest {
                 syntax,
                 sources: Some(std::sync::Arc::new(sources)),

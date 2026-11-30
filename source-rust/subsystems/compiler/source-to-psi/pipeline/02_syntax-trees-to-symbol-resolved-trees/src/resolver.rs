@@ -25,11 +25,10 @@ pub use deferred_bodies::{DeferredBodyScope, DeferredResolvedFrontier, ResolvedB
 use diagnostics::Diagnostic;
 #[cfg(any(test, feature = "test-support"))]
 pub use fixtures::{fixture_file_bindings, fixture_local_and_core_imports};
-#[cfg(any(test, feature = "test-support"))]
-pub use generated_source::DeferredResolvedExtension;
-#[cfg(any(test, feature = "test-support"))]
-pub use generated_source::resolve_extension;
-pub use generated_source::{ExtensionRequest, resolve_deferred_extension};
+pub(super) use generated_source::resolve_deferred_extension;
+#[cfg(test)]
+pub(crate) use generated_source::resolve_extension;
+pub use generated_source::{DeferredResolvedExtension, ExtensionRequest};
 use lowering::lowerer::Lowerer;
 use lowering::mathematical::lower_mathematical_definitions;
 use names::domain_attachments::resolve_machine_domain_homes;
@@ -41,11 +40,16 @@ use std::sync::Arc;
 use symbols::SymbolHandle;
 use syntax_trees::SyntaxTrees;
 
-/* Resolve every name in the forest to its exact declaration. */
+/// Resolve every name and complete every machine body in the forest.
 #[cfg(any(test, feature = "test-support"))]
-pub fn resolve(request: ResolutionRequest) -> Result<SymbolResolvedTrees, Vec<Diagnostic>> {
+pub fn resolve_complete(
+    request: ResolutionRequest,
+) -> Result<SymbolResolvedTrees, Vec<Diagnostic>> {
     resolve_deferred(request)?.into_complete_trees()
 }
+
+#[cfg(test)]
+pub(crate) use resolve_complete as resolve;
 
 /*
     One syntax forest and the custody it resolves under.
@@ -85,11 +89,20 @@ impl ResolutionRequest {
         }
     }
 }
+
+/// Resolve declarations and eagerly complete bodies owned by the selected
+/// entry files into the first resolved frontier, before any consumer retains
+/// it as a predecessor.
+pub struct EntryFileResolution<'a> {
+    pub request: ResolutionRequest,
+    pub entry_files: &'a [source_text::SourceId],
+}
+
 /*
     Index declarations without granting their implementations execution. The
     returned owner retains the exact prepared source for subsequent body demand.
 */
-pub fn resolve_deferred(
+pub(super) fn resolve_deferred(
     request: ResolutionRequest,
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
     resolve_deferred_with_entry_files(request, &[])
@@ -98,7 +111,7 @@ pub fn resolve_deferred(
 /// Resolve declarations and the bodies whose authors are already known to
 /// the handoff. Both enter the first resolved frontier, before any consumer
 /// can retain it as a predecessor.
-pub fn resolve_deferred_with_entry_files(
+pub(super) fn resolve_deferred_with_entry_files(
     request: ResolutionRequest,
     entry_files: &[source_text::SourceId],
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {

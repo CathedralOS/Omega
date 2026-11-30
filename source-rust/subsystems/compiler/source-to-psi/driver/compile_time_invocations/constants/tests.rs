@@ -12,7 +12,7 @@ use source_completion_accounting::{PureEvaluationRecord, PureTerminalEvaluationO
 use source_provenance::DependencyScope;
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
-use syntax_trees_to_symbol_resolved_trees::resolution;
+use syntax_trees_to_symbol_resolved_trees as resolution;
 use typed_trees_to_prepared_typed_trees::prepare_typed_trees;
 
 fn typed_source(text: &str) -> TypedTrees {
@@ -41,7 +41,7 @@ fn typed_source_in(
     let syntax = frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
     let mut request = resolution::ResolutionRequest::new(syntax);
     request.sources = Some(Arc::new(sources));
-    let resolved = resolution::resolve(request).unwrap();
+    let resolved = resolution::test_support::resolve_complete(request).unwrap();
     let mut typed = typing::lower_symbol_resolved_trees(&resolved).unwrap();
     PreCheckEvaluation::defer_declared_requests(&mut typed).unwrap();
     typed

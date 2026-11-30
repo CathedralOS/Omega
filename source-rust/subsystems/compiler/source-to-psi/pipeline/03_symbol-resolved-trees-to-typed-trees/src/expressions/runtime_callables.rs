@@ -1762,17 +1762,19 @@ machine entry(scale: @Scale) -> u64 {
                     .unwrap();
                 crate::frontend_fixture::parse(&mut syntax, source, &tokens).unwrap();
             }
-            let bindings = crate::resolution::fixture_local_and_core_imports(
+            let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
                 &syntax,
                 &sources,
                 std::path::Path::new("core"),
             );
-            let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-                syntax,
-                sources: Some(std::sync::Arc::new(sources)),
-                top_level_bindings: bindings,
-                retained_base: None,
-            })
+            let resolved = crate::resolution::test_support::resolve_complete(
+                crate::resolution::ResolutionRequest {
+                    syntax,
+                    sources: Some(std::sync::Arc::new(sources)),
+                    top_level_bindings: bindings,
+                    retained_base: None,
+                },
+            )
             .unwrap();
             let named_members = resolved
                 .tables

@@ -884,12 +884,14 @@ mod reuse_tests {
             .tokenize()
             .unwrap();
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(file, &tokens).unwrap();
-        let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(std::sync::Arc::new(sources)),
-            top_level_bindings: Vec::new(),
-            retained_base: None,
-        })
+        let resolved = crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(std::sync::Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        )
         .unwrap();
         let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
         let entry = typed

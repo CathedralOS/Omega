@@ -121,11 +121,12 @@ pub(super) fn frontier_with_product_files(
             core_scope,
         );
     }
-    let bindings = crate::resolution::fixture_local_and_core_imports(&syntax, &sources, &root);
+    let bindings =
+        crate::resolution::test_support::fixture_local_and_core_imports(&syntax, &sources, &root);
     let mut request = crate::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(Arc::new(sources));
     request.top_level_bindings = bindings;
-    let resolved = crate::resolution::resolve(request).unwrap();
+    let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
     crate::typing::lower_symbol_resolved_trees(&resolved).unwrap()
 }
 
