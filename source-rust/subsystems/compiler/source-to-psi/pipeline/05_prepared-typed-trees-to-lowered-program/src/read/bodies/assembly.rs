@@ -822,11 +822,29 @@ impl Program<'_> {
     ) -> Checked<(Vec<Statement>, bool)> {
         let typed = self.typed;
         let blocks = typed.statement_table.assembly_blocks(graph.blocks);
-        if !blocks
-            .iter()
-            .any(|block| matches!(block.exit, AssemblyExit::Return))
-        {
-            return self.assembly_graph(id, owner, slots, graph, statements);
+        let straight_line_scalar_return = result.is_some()
+            && !blocks.is_empty()
+            && blocks[..blocks.len() - 1]
+                .iter()
+                .all(|block| matches!(block.exit, AssemblyExit::Adjacent))
+            && matches!(blocks.last().unwrap().exit, AssemblyExit::Return)
+            && graph
+                .scratch
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| value.is_valid())
+                .all(|(position, _)| AsmRegisterView::from_scratch_slot(position).is_some())
+            && !statements.iter().any(|row| {
+                matches!(
+                    row,
+                    StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Ensures
+                )
+            })
+            && !slots
+                .iter()
+                .any(|slot| typed.symbols.name(slot.symbol).starts_with("asm#reg_init#"));
+        if !straight_line_scalar_return {
+            return self.assembly_graph(id, owner, slots, graph, statements, result);
         }
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let mut registers = Vec::new();
@@ -1085,6 +1103,7 @@ impl Program<'_> {
         slots: &[Slot],
         graph: &AssemblyControlFlow,
         statements: &[StatementNode],
+        result: Option<ValueType>,
     ) -> Checked<(Vec<Statement>, bool)> {
         let typed = self.typed;
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
@@ -1335,7 +1354,7 @@ impl Program<'_> {
                         "assembly transition to an enclosing Omega state",
                     ));
                 }
-                AssemblyExit::Return => unreachable!(),
+                AssemblyExit::Return => AssemblyGraphExit::Return,
             };
             lowered_blocks.push(AssemblyGraphBlock {
                 label: block.label.as_str().to_owned(),
@@ -1346,15 +1365,20 @@ impl Program<'_> {
                 source: block_source,
             });
         }
+        let returns = lowered_blocks
+            .iter()
+            .any(|block| matches!(block.exit, AssemblyGraphExit::Return));
         Ok((
             vec![Statement::AssemblyGraph {
                 scratch_slots,
+                hardware_registers,
                 scalar_clause_slots,
                 structural_clause_slots,
+                result_type: result,
                 blocks: lowered_blocks,
                 source: default_site,
             }],
-            false,
+            returns,
         ))
     }
 }

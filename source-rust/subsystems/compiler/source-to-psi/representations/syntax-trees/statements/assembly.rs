@@ -19,6 +19,7 @@ pub struct AuthoredAssembly {
     pub requires: Box<[ExpressionHandle]>,
     pub ensures: Box<[ExpressionHandle]>,
     pub clobbers: Option<Box<[Identifier]>>,
+    pub registers: Box<[(Identifier, ExpressionHandle)]>,
     pub blocks: Box<[AuthoredAssemblyBlock]>,
 }
 
@@ -28,7 +29,12 @@ impl AuthoredAssembly {
         trees: &crate::SyntaxTrees,
         mut visit: impl FnMut(ExpressionHandle),
     ) {
-        for &operand in self.requires.iter().chain(&self.ensures) {
+        for &operand in self
+            .requires
+            .iter()
+            .chain(&self.ensures)
+            .chain(self.registers.iter().map(|(_, value)| value))
+        {
             visit(operand);
         }
         for block in &self.blocks {

@@ -73,10 +73,21 @@ pub(crate) fn addition(
     modular_binary(trees, destination, source, BinaryOperator::Add)
 }
 
+pub(crate) fn bitwise_and(
+    trees: &mut SyntaxTrees,
+    destination: ExpressionHandle,
+    source: ExpressionHandle,
+) -> ExpressionHandle {
+    let left = cast(trees, destination, ArithmeticDomain::Exact);
+    let right = cast(trees, source, ArithmeticDomain::Exact);
+    binary(trees, left, BinaryOperator::BitwiseAnd, right)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArithmeticFlagProducer {
     Subtract,
     Add,
+    BitwiseAnd,
 }
 
 fn modular_binary(
@@ -296,6 +307,7 @@ pub(crate) fn arithmetic_flags(
             let count = wide_literal(trees, 32);
             binary(trees, sum, ShiftRight, count)
         }
+        ArithmeticFlagProducer::BitwiseAnd => wide_literal(trees, 0),
     };
     let of = match producer {
         ArithmeticFlagProducer::Subtract => {
@@ -313,6 +325,7 @@ pub(crate) fn arithmetic_flags(
             let overflow = binary(trees, left_difference, BitwiseAnd, right_difference);
             masked_shift(trees, overflow, 0x80000000, 20)
         }
+        ArithmeticFlagProducer::BitwiseAnd => literal(trees, 0),
     };
     let operands = reg_binary(trees, "asm#sub_left", BitwiseXor, "asm#sub_right");
     let af = binary(trees, operands, BitwiseXor, destination);

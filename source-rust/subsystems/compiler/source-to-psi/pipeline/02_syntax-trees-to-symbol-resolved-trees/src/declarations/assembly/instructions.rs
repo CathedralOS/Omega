@@ -144,6 +144,7 @@ fn arithmetic_flag_producer(
             Some(generated_statements::ArithmeticFlagProducer::Subtract)
         }
         AsmInstructionShape::Add => Some(generated_statements::ArithmeticFlagProducer::Add),
+        AsmInstructionShape::Test => Some(generated_statements::ArithmeticFlagProducer::BitwiseAnd),
         _ => None,
     }
 }
@@ -285,6 +286,7 @@ pub(super) fn prepare_instruction(
         | AsmInstructionShape::SubtractThreeOperand
         | AsmInstructionShape::Add
         | AsmInstructionShape::Compare
+        | AsmInstructionShape::Test
         | AsmInstructionShape::RegisterMove => {
             let destination = next_operand()?;
 
@@ -432,11 +434,45 @@ pub(super) fn prepare_instruction(
                     generated_statements::ArithmeticFlagProducer::Add => {
                         generated_statements::addition(syntax_trees, left, source)
                     }
+                    generated_statements::ArithmeticFlagProducer::BitwiseAnd => {
+                        let same_register = match (
+                            syntax_trees.expressions.expression(left),
+                            syntax_trees.expressions.expression(source),
+                        ) {
+                            (
+                                ExpressionNode::Name {
+                                    members: left_path,
+                                    application: None,
+                                },
+                                ExpressionNode::Name {
+                                    members: right_path,
+                                    application: None,
+                                },
+                            ) => {
+                                let left_members = syntax_trees
+                                    .expressions
+                                    .identifier_path_members(left_path.to_owned());
+                                let right_members = syntax_trees
+                                    .expressions
+                                    .identifier_path_members(right_path.to_owned());
+                                matches!((left_members, right_members), ([l], [r]) if l.as_str(syntax_trees) == r.as_str(syntax_trees))
+                            }
+                            _ => false,
+                        };
+                        if same_register {
+                            left
+                        } else {
+                            generated_statements::bitwise_and(syntax_trees, left, source)
+                        }
+                    }
                 }
             } else {
                 source
             };
-            let result = if contract.shape == AsmInstructionShape::Compare {
+            let result = if matches!(
+                contract.shape,
+                AsmInstructionShape::Compare | AsmInstructionShape::Test
+            ) {
                 generated_statements::name(syntax_trees, "asm#comparison_result")
             } else {
                 destination

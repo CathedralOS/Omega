@@ -421,9 +421,9 @@ fn an_unrelated_service_cannot_authorize_a_port_write() {
     let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
     assert!(!output.status.success(), "{report}");
     assert!(
-        report
-            .contains("port write reaches PortIo outside this machine's authored service ceiling")
-            && !report.contains("defect of the checker"),
+        report.contains(
+            "assembly operation reaches PortIo outside this machine's authored service ceiling"
+        ) && !report.contains("defect of the checker"),
         "{report}"
     );
 }
@@ -551,4 +551,190 @@ machine main() crashes Trap {
             && bad_fact_report.contains("done"),
         "{bad_fact_report}"
     );
+}
+
+#[test]
+fn asm_machine_serves_entry_register_bindings_branches_backedges_and_ensures() {
+    let drain = r#"
+asm machine drain(count: u32)
+registers ecx = count
+{
+    transition -> check;
+
+    asm machine check {
+        test ecx, ecx;
+        jz done;
+        transition -> step;
+
+        asm machine step
+        requires ecx > 0
+        {
+            sub ecx, 1;
+            jmp check;
+        }
+    }
+
+    asm machine done
+    requires ecx == 0
+    ensures ecx == 0
+    {
+        ret;
+    }
+}
+
+asm machine sum_pair(a: u32, b: u32) -> u32
+requires a == 10u32 && b == 32u32
+ensures result == 42u32
+registers eax = a, edx = b
+{
+    transition -> add_them;
+
+    asm machine add_them
+    requires eax == 10u32 && edx == 32u32
+    ensures eax == 42u32
+    {
+        add eax, edx;
+        transition -> finish;
+
+        asm machine finish
+        requires eax == 42u32
+        {
+            ret;
+        }
+    }
+}
+
+public machine main() crashes Trap {
+    drain(3u32);
+    let total: u32 = sum_pair(10u32, 32u32);
+    transition total == 42u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    let (run, report) = observations::run(
+        &stage_source(drain),
+        &["run", "--target", "linux_x86_64"],
+        &["main.omg"],
+    );
+    assert!(
+        run.status.success() && report.contains("Psi exit 0"),
+        "{report}"
+    );
+
+    // Negative twin 1: conditional branch without explicit adjacent `transition -> next;`.
+    let missing_not_taken = drain.replace("transition -> step;", "");
+    let (bad_term, bad_term_report) = check_x86_source(&missing_not_taken);
+    assert!(
+        !bad_term.status.success() && bad_term_report.contains("complete explicit terminator"),
+        "{bad_term_report}"
+    );
+
+    // Negative twin 2: false block `ensures` guarantee on a nested `asm machine`.
+    let bad_ensures = drain.replace("ensures eax == 42u32", "ensures eax == 99u32");
+    let (bad_ensures_out, bad_ensures_report) = check_x86_source(&bad_ensures);
+    assert!(
+        !bad_ensures_out.status.success() && bad_ensures_report.contains("add_them"),
+        "{bad_ensures_report}"
+    );
+
+    // Negative twin 3: duplicate register in `registers` clause.
+    let dup_reg = drain.replace("registers eax = a, edx = b", "registers eax = a, eax = b");
+    let (dup_out, dup_report) = check_x86_source(&dup_reg);
+    assert!(
+        !dup_out.status.success() && dup_report.contains("binds `eax` more than once"),
+        "{dup_report}"
+    );
+
+    // Negative twin 4: `registers` clause on a nested `asm machine` block.
+    let nested_reg = drain.replace(
+        "asm machine check {",
+        "asm machine check registers eax = 1 {",
+    );
+    let (nested_out, nested_report) = check_x86_source(&nested_reg);
+    assert!(
+        !nested_out.status.success()
+            && nested_report.contains("only permitted on an independently entered `asm machine`"),
+        "{nested_report}"
+    );
+}
+
+#[test]
+fn asm_machine_conditional_branch_executes_natively_and_in_psi() {
+    let source = if cfg!(target_arch = "aarch64") {
+        r#"
+asm machine countdown(seed: u32) -> u32
+requires seed == 2u32
+ensures result == 0u32
+registers w0 = seed
+{
+    transition -> loop_head;
+
+    asm machine loop_head
+    requires w0 > 0u32
+    {
+        subs w0, w0, 1;
+        b.eq done;
+        transition -> repeat;
+
+        asm machine repeat
+        requires w0 > 0u32
+        {
+            b loop_head;
+        }
+    }
+
+    asm machine done
+    requires w0 == 0u32
+    ensures w0 == 0u32
+    {
+        ret;
+    }
+}
+
+public machine main() crashes Trap {
+    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#
+    } else {
+        r#"
+asm machine countdown(seed: u32) -> u32
+requires seed == 2u32
+ensures result == 0u32
+registers eax = seed
+{
+    transition -> loop_head;
+
+    asm machine loop_head
+    requires eax > 0u32
+    {
+        sub eax, 1;
+        jz done;
+        transition -> repeat;
+
+        asm machine repeat
+        requires eax > 0u32
+        {
+            jmp loop_head;
+        }
+    }
+
+    asm machine done
+    requires eax == 0u32
+    ensures eax == 0u32
+    {
+        ret;
+    }
+}
+
+public machine main() crashes Trap {
+    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() { crash Trap; }
+}
+"#
+    };
+    observations::assert_silent_return(|| stage_source(source), &["main.omg"]);
 }

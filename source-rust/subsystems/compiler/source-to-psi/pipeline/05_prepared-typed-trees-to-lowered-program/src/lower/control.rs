@@ -559,14 +559,18 @@ impl Lowering<'_> {
             }
             Statement::AssemblyGraph {
                 scratch_slots,
+                hardware_registers,
                 scalar_clause_slots,
                 structural_clause_slots,
+                result_type,
                 blocks,
                 source,
             } => self.lower_assembly_graph(
                 scratch_slots,
+                hardware_registers,
                 scalar_clause_slots,
                 structural_clause_slots,
+                *result_type,
                 blocks,
                 *source,
             ),
