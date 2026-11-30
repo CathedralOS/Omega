@@ -448,3 +448,285 @@ fn narrow_signed_register_arguments_extend_without_changing_request_tags() {
         }
     }
 }
+
+#[test]
+fn independently_authored_x86_64_r10_and_stack_policy_and_duplicate_r10_refusal() {
+    use calling_conventions::{
+        BoundaryEntryPlan, CallPlan, EntryControl, EntryStack, MachineRegime, MachineRegister,
+        MachineState, MachineStateSet, Preemption, RegisterSet, StatePlan, ValueLocation,
+        ValuePlacement, validate_boundary_entry_plan,
+    };
+    use post_allocation_machine::adapters::AdapterOperation;
+
+    let target = NativeTarget::linux_x64();
+    let word = ValueShape::integer(8, 8);
+    let signature = CallSignature {
+        parameters: vec![word, word],
+        result: Some(word),
+    };
+    let state = StatePlan {
+        initial_regime: MachineRegime::X86Long64,
+        interrupted_state: MachineStateSet::empty(),
+        saved_state: MachineStateSet::empty(),
+        restored_state: MachineStateSet::empty(),
+        permitted_transitive_use: MachineStateSet::new([
+            MachineState::GeneralRegisters,
+            MachineState::Flags,
+        ]),
+        stack: EntryStack::ProviderSelected,
+        preemption: Preemption::NotApplicable,
+    };
+    let clobbers = RegisterSet::new([
+        MachineRegister::X86Rax,
+        MachineRegister::X86Rcx,
+        MachineRegister::X86Rdx,
+        MachineRegister::X86Rsi,
+        MachineRegister::X86Rdi,
+        MachineRegister::X86R8,
+        MachineRegister::X86R9,
+        MachineRegister::X86R10,
+        MachineRegister::X86R11,
+    ]);
+    let r10_location = ValueLocation::Register {
+        register: MachineRegister::X86R10,
+        value_byte_offset: 0,
+        byte_size: 8,
+    };
+    let stack_location = ValueLocation::Stack {
+        stack_byte_offset: 0,
+        value_byte_offset: 0,
+        byte_size: 8,
+        alignment: 8,
+    };
+    let rax_location = ValueLocation::Register {
+        register: MachineRegister::X86Rax,
+        value_byte_offset: 0,
+        byte_size: 8,
+    };
+
+    // Assigning both live arguments to r10 must reject.
+    let duplicate_plan = BoundaryEntryPlan {
+        call: CallPlan {
+            policy: CallingPolicy::native_for_target(target),
+            parameters: vec![
+                ValuePlacement {
+                    shape: word,
+                    locations: vec![r10_location],
+                },
+                ValuePlacement {
+                    shape: word,
+                    locations: vec![r10_location],
+                },
+            ],
+            result: Some(ValuePlacement {
+                shape: word,
+                locations: vec![rax_location],
+            }),
+            callback_materializations: Vec::new(),
+            ordinary_clobbers: clobbers.clone(),
+            stack_alignment: 16,
+            shadow_bytes: 0,
+            entry_control: EntryControl::CallReturn,
+        },
+        state: state.clone(),
+    };
+    let refusal = validate_boundary_entry_plan(duplicate_plan, &signature)
+        .expect_err("assigning both live arguments to r10 must reject");
+    assert!(
+        refusal
+            .to_string()
+            .contains("reuses a register occupied by another parameter"),
+        "{refusal}"
+    );
+
+    // Passing arg 0 in r10 and arg 1 on the stack must validate, plan, and encode
+    // with the outgoing stack store emitted before r10 is loaded for the call.
+    let valid_plan = BoundaryEntryPlan {
+        call: CallPlan {
+            policy: CallingPolicy::native_for_target(target),
+            parameters: vec![
+                ValuePlacement {
+                    shape: word,
+                    locations: vec![r10_location],
+                },
+                ValuePlacement {
+                    shape: word,
+                    locations: vec![stack_location],
+                },
+            ],
+            result: Some(ValuePlacement {
+                shape: word,
+                locations: vec![rax_location],
+            }),
+            callback_materializations: Vec::new(),
+            ordinary_clobbers: clobbers,
+            stack_alignment: 16,
+            shadow_bytes: 0,
+            entry_control: EntryControl::CallReturn,
+        },
+        state,
+    };
+    let validated =
+        validate_boundary_entry_plan(valid_plan, &signature).expect("authored r10 + stack plan");
+    let signed64 = Some(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+    ));
+    let request = NativeForeignBridgeRequest {
+        target,
+        foreign: validated,
+        scalar_parameters: vec![signed64, signed64],
+    };
+    let planned = plan_native_foreign_bridge(request).expect("plan authored r10 + stack bridge");
+    let ops = &planned.instructions().operations;
+    let call_index = ops
+        .iter()
+        .position(|op| matches!(op, AdapterOperation::Call))
+        .expect("call instruction");
+    let stack_store_index = ops[..call_index]
+        .iter()
+        .rposition(|op| {
+            matches!(
+                op,
+                AdapterOperation::FrameMemory {
+                    offset: 0,
+                    size: 8,
+                    load: false,
+                    ..
+                }
+            )
+        })
+        .expect("outgoing stack argument store at offset 0");
+    let r10_load_index = ops[..call_index]
+        .iter()
+        .rposition(|op| {
+            matches!(
+                op,
+                AdapterOperation::FrameMemory {
+                    register: MachineRegister::X86R10,
+                    size: 8,
+                    load: true,
+                    ..
+                }
+            )
+        })
+        .expect("outgoing r10 argument load");
+    assert!(
+        stack_store_index < r10_load_index,
+        "stack store ({stack_store_index}) must precede final r10 load ({r10_load_index}) so r10 is not clobbered before call"
+    );
+    let encoded =
+        encode_native_foreign_bridge(planned).expect("encode authored r10 + stack bridge");
+    assert!(!encoded.bytes().is_empty());
+
+    if NativeTarget::host().architecture == Architecture::X86_64 {
+        let host = NativeTarget::host();
+        let mut assembly = String::from(".text\n");
+        let prefix = if host.object_format == ObjectFormat::MachO {
+            "_"
+        } else {
+            ""
+        };
+        writeln!(
+            assembly,
+            ".p2align 4\n.globl {prefix}sub_r10_stack\n{prefix}sub_r10_stack:\n\
+             movq 8(%rsp), %rax\n\
+             subq %rax, %r10\n\
+             movq %r10, %rax\n\
+             ret\n"
+        )
+        .unwrap();
+        let host_bridge = emit_native_foreign_bridge(NativeForeignBridgeRequest {
+            target: host,
+            foreign: validate_boundary_entry_plan(
+                BoundaryEntryPlan {
+                    call: CallPlan {
+                        policy: CallingPolicy::native_for_target(host),
+                        ..encoded.request().foreign.plan().call.clone()
+                    },
+                    state: encoded.request().foreign.plan().state.clone(),
+                },
+                &signature,
+            )
+            .expect("host x86-64 r10 + stack plan"),
+            scalar_parameters: vec![signed64, signed64],
+        })
+        .expect("host x86-64 bridge");
+        append_encoded_call(
+            &mut assembly,
+            host,
+            "sub_r10_stack",
+            host_bridge.bytes(),
+            host_bridge.call_field_offset(),
+        );
+        if host.object_format == ObjectFormat::Elf {
+            assembly.push_str(".section .note.GNU-stack,\"\",@progbits\n");
+        }
+        let driver = r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct {
+    const void *const *arguments;
+    void *result;
+} ForeignFrame;
+
+extern void bridge_sub_r10_stack(ForeignFrame *frame);
+
+int main(void) {
+    int64_t a = 37;
+    int64_t b = 5;
+    int64_t out = 0;
+    const void *args[2] = { &a, &b };
+    ForeignFrame frame = { args, &out };
+    bridge_sub_r10_stack(&frame);
+    if (out != 32) {
+        fprintf(stderr, "expected 32, got %lld\n", (long long)out);
+        return 1;
+    }
+    return 0;
+}
+"#;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "omega-authored-r10-stack-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("bridge.S"), assembly).unwrap();
+        std::fs::write(directory.join("driver.c"), driver).unwrap();
+        let executable = directory.join(if cfg!(windows) { "probe.exe" } else { "probe" });
+        let build = Command::new(std::env::var_os("CC").unwrap_or_else(|| {
+            if cfg!(windows) {
+                "clang".into()
+            } else {
+                "cc".into()
+            }
+        }))
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(directory.join("driver.c"))
+        .arg(directory.join("bridge.S"))
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("host C compiler");
+        assert!(
+            build.status.success(),
+            "build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new(&executable)
+            .output()
+            .expect("run r10 + stack probe");
+        assert!(
+            run.status.success(),
+            "probe failed: {:?}\n{}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

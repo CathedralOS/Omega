@@ -388,3 +388,316 @@ public CheckedPolicy satisfies |abi|::CallingPolicy {{
         "{rejected}"
     );
 }
+
+#[test]
+fn linux_openat_calling_policy_missing_policy_refusal_unannotated_boundary_and_foreign_import() {
+    let library_root = support::repository_root().join("source/library");
+    let run_build = |dir: &std::path::Path, target: &str| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(dir)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .args(["build", "--target", target, "build.omg"])
+            .output()
+            .unwrap()
+    };
+
+    // 1. Real {system} Linux filesystem (`openat`) and clock policies on linux_x86_64 and linux_arm64.
+    let system_case = TemporaryDirectory::create("linux-system-calling-policies", false).unwrap();
+    fs::write(
+        system_case.path().join("main.omg"),
+        r#"use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/clock.omg as clock;
+use {system}/posix_filesystem_host.omg as raw_fs;
+
+public machine main()
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |clock|::Clock
+blocks
+{
+    let path: [u8; 4] = [47, 116, 109, 112];
+    let fd: i32 = |raw_fs|::PosixFilesystemHost::open_at(-100, @path[..], 0);
+    let _closed: i32 = |raw_fs|::PosixFilesystemHost::close(fd);
+    block |clock|::Clock::sleep(0);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        system_case.path().join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(plan, system);
+    plan.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        system_case.path().join("product.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/clock.omg as clock;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "linux_system_probe" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 5] = [
+        Build::service::<|authority|::FilesystemContentRead>(plan),
+        Build::service::<|authority|::FilesystemContentWrite>(plan),
+        Build::service::<|authority|::FilesystemMetadataMutation>(plan),
+        Build::service::<|authority|::FilesystemNamespaceMutation>(plan),
+        Build::service::<|clock|::Clock>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @allowed[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let output = run_build(system_case.path(), target);
+        assert!(
+            output.status.success(),
+            "system openat + clock build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // 2. Direct openat with authored Linux syscall policies on x86-64 and arm64,
+    //    ordinary unannotated boundary, and explicit foreign import.
+    let positive = TemporaryDirectory::create("linux-openat-positive", false).unwrap();
+    fs::write(
+        positive.path().join("main.omg"),
+        r#"use {system}/calling.omg as abi;
+use {system}/posix_byte_view_calling.omg as byte_views;
+
+boundary trait LinuxX86OpenAt: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+}
+
+boundary trait LinuxArm64OpenAt: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+}
+
+// Ordinary unannotated boundary backed by an Omega provider.
+boundary trait OrdinaryBoundary {
+    machine compute(value: i32) -> i32 reaches none crashes none;
+}
+OrdinaryImpl satisfies OrdinaryBoundary {
+    machine compute(value: i32) -> i32 { value }
+}
+
+// Explicit foreign import with an authored System V calling policy.
+boundary trait ForeignImportBoundary: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine c_probe(value: i32) -> i32 reaches none crashes none;
+}
+
+public machine main_x86() {
+    let path: [u8; 8] = [47, 0, 0, 0, 0, 0, 0, 0];
+    let _fd: i32 = LinuxX86OpenAt::openat(-100, @path, 0, 0);
+    let _ordinary: i32 = OrdinaryBoundary::compute(7);
+    let _imported: i32 = ForeignImportBoundary::c_probe(9);
+}
+
+public machine main_arm64() {
+    let path: [u8; 8] = [47, 0, 0, 0, 0, 0, 0, 0];
+    let _fd: i32 = LinuxArm64OpenAt::openat(-100, @path, 0, 0);
+    let _ordinary: i32 = OrdinaryBoundary::compute(7);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        positive.path().join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "openat_probe" };
+    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main_x86);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main_arm64);
+    Build::select_provider::<|app|::OrdinaryBoundary, |app|::OrdinaryImpl>(plan, linux_x86_64);
+    Build::select_provider::<|app|::OrdinaryBoundary, |app|::OrdinaryImpl>(plan, linux_arm64);
+    Build::bind_native::<|app|::LinuxX86OpenAt::openat>(plan, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|app|::LinuxArm64OpenAt::openat>(plan, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|app|::ForeignImportBoundary::c_probe>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "abs", version: "GLIBC_2.2.5"
+        } });
+}
+"#,
+    )
+    .unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let output = run_build(positive.path(), target);
+        assert!(
+            output.status.success(),
+            "positive openat + ordinary + import build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // 3. Missing-policy refusal: openat bound to Syscall without Calling<Policy> must reject.
+    let missing_policy = TemporaryDirectory::create("linux-openat-missing-policy", false).unwrap();
+    fs::write(
+        missing_policy.path().join("main.omg"),
+        r#"boundary trait UnannotatedOpenAt {
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+}
+
+public machine main() {
+    let path: [u8; 8] = [47, 0, 0, 0, 0, 0, 0, 0];
+    let _fd: i32 = UnannotatedOpenAt::openat(-100, @path, 0, 0);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        missing_policy.path().join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "openat_missing_policy" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::UnannotatedOpenAt::openat>(plan, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 257 });
+}
+"#,
+    )
+    .unwrap();
+    let refused = run_build(missing_policy.path(), "linux_x86_64");
+    assert!(
+        !refused.status.success(),
+        "unannotated syscall openat must be refused"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("SupervisorCall"),
+        "expected SupervisorCall refusal for unannotated openat syscall, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn independently_authored_x86_64_r10_stack_policy_accepts_and_duplicate_r10_rejects() {
+    let library_root = support::repository_root().join("source/library");
+    let make_program = |second_location: &str| {
+        format!(
+            r#"use {{system}}/calling.omg as abi;
+
+public R10StackPolicy satisfies |abi|::CallingPolicy {{
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
+        let mutable plan: |abi|::BoundaryEntryPlan;
+        plan.call.parameter_count = 2;
+        plan.call.parameters[0].shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.parameters[0].location_count = 1;
+        plan.call.parameters[0].locations[0] = |abi|::ValueLocation::Register {{
+            register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8
+        }};
+        plan.call.parameters[1].shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.parameters[1].location_count = 1;
+        plan.call.parameters[1].locations[0] = {second_location};
+        plan.call.has_result = true;
+        plan.call.result.shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.result.location_count = 1;
+        plan.call.result.locations[0] = |abi|::ValueLocation::Register {{
+            register: |abi|::MachineRegister::X86Rax, value_byte_offset: 0, byte_size: 8
+        }};
+        plan.call.stack_alignment = 16;
+        plan.call.shadow_bytes = 0;
+        plan.call.entry_control = |abi|::EntryControl::CallReturn;
+        plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::X86Rax;
+        plan.call.ordinary_clobbers.registers[1] = |abi|::MachineRegister::X86R10;
+        plan.call.ordinary_clobbers.registers[2] = |abi|::MachineRegister::X86R11;
+        plan.call.ordinary_clobbers.register_count = 3;
+        plan.state.initial_regime = |abi|::MachineRegime::X86Long64;
+        plan.state.permitted_transitive_use.general_registers = true;
+        plan.state.permitted_transitive_use.flags = true;
+        plan.state.stack = |abi|::EntryStack::ProviderSelected;
+        plan.state.preemption = |abi|::Preemption::NotApplicable;
+        |abi|::BoundaryPlanResult::Accepted {{ plan: plan }}
+    }}
+}}
+
+boundary trait CustomSub: |abi|::Calling<R10StackPolicy> {{
+    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none crashes none;
+}}
+
+public machine main() {{
+    let _result: i64 = CustomSub::sub_r10_stack(37, 5);
+}}
+"#
+        )
+    };
+    let build_omg = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "r10_stack_probe" };
+    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::CustomSub::sub_r10_stack>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libcustom.so", symbol: "sub_r10_stack", version: "CUSTOM_1.0"
+        } });
+}
+"#;
+
+    let valid = TemporaryDirectory::create("authored-r10-stack-valid", false).unwrap();
+    fs::write(
+        valid.path().join("main.omg"),
+        make_program(
+            "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
+        ),
+    )
+    .unwrap();
+    fs::write(valid.path().join("build.omg"), build_omg).unwrap();
+    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(valid.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args(["build", "--target", "linux_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "independently authored r10 + stack policy build failed:\n{}\n{}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let duplicate = TemporaryDirectory::create("authored-r10-stack-duplicate", false).unwrap();
+    fs::write(
+        duplicate.path().join("main.omg"),
+        make_program(
+            "|abi|::ValueLocation::Register { register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8 }",
+        ),
+    )
+    .unwrap();
+    fs::write(duplicate.path().join("build.omg"), build_omg).unwrap();
+    let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(duplicate.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args(["build", "--target", "linux_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !rejected.status.success(),
+        "assigning both live arguments to r10 must reject"
+    );
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        stderr.contains("reuses a register occupied by another parameter"),
+        "expected duplicate r10 rejection, got:\n{stderr}"
+    );
+}
