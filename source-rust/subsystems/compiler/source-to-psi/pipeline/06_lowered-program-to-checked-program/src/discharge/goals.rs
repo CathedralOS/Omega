@@ -380,6 +380,7 @@ pub(crate) fn decide_indexed_with_arrivals(
     slot: usize,
     activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    diagnose: bool,
 ) -> Checked<Evidence> {
     if goal == Proposition::Truth {
         return decide_indexed(
@@ -470,7 +471,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 unreached,
                 activity,
                 counterexamples,
-                true,
+                diagnose,
             )?;
             let goal_copy = goal.clone();
             let full_copy = full.clone();
@@ -493,7 +494,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 unreached,
                 activity,
                 counterexamples,
-                true,
+                diagnose,
             )?;
             let goal_copy = goal.clone();
             let hypotheses_copy = hypotheses.clone();
