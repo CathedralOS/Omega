@@ -652,6 +652,70 @@ impl<'a> DefaultRequirements<'a> {
         )
     }
 
+    /// The default clauses at one exact storage place for snapshot naming.
+    /// Returns both type `requires` and declared domain predicates at `(root, path)`.
+    pub fn snapshot_at(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        carrier: StructuralTypeId,
+    ) -> Judged<Vec<DefaultRequirement>> {
+        self.at(
+            root,
+            path,
+            carrier,
+            DefaultDemand::Snapshot(&|_, _, _| None),
+        )
+    }
+
+    /// Declared roots and concrete projected qualification paths that carry
+    /// default clauses directly, validating every declared inline qualification's
+    /// predicate theory without expanding fixed arrays.
+    pub fn declared_snapshot_seeds(
+        &self,
+    ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>, StructuralTypeId)>> {
+        let demand = DefaultDemand::Snapshot(&|_, _, _| None);
+        let mut seeds = Vec::new();
+        for (place, ty, memberships) in &self.declared.declared {
+            if self
+                .machine
+                .result
+                .structural()
+                .is_some_and(|r| r.place == *place)
+            {
+                continue;
+            }
+            if !self.declaration(*ty)?.requires.is_empty() || !memberships.whole.is_empty() {
+                seeds.push((*place, Vec::new(), *ty));
+            }
+            for qualified in &memberships.projected {
+                // Reference displays are independent storage, not inline lender defaults.
+                if qualified
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::Referent))
+                {
+                    continue;
+                }
+                let leaf =
+                    crate::qualification_path_carrier(self.types.iter(), *ty, &qualified.path)
+                        .ok_or_else(|| {
+                            self.error("a default inventory names an absent element path")
+                        })?;
+                let _ =
+                    self.domain_clauses(qualified.domain, leaf, &qualified.path, demand, &[])?;
+                if !qualified
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::AllElements))
+                {
+                    seeds.push((*place, qualified.path.clone(), leaf));
+                }
+            }
+        }
+        Ok(seeds)
+    }
+
     /// Name the held storage visible to the machine. At each fixed array the
     /// caller can select the observed indices, or request the full extent.
     /// Explicit projected qualifications and restoration have independent demands.
@@ -884,17 +948,90 @@ impl<'a> DefaultRequirements<'a> {
                     .structural_parameters
                     .iter()
                     .any(|parameter| parameter.access != terminal_psi::StructuralAccess::Owned)
-            }) || self.declared.declared.iter().any(|(_, ty, _)| {
-                terminal_psi::structural_type_has_borrowed_storage_by(
-                    |id| {
-                        self.types
-                            .binary_search_by_key(&id, |row| row.id)
-                            .ok()
-                            .map(|position| &self.types[position])
-                    },
-                    *ty,
-                )
-            }))
+            }) || self
+                .declared
+                .declared
+                .iter()
+                .any(|(_, ty, _)| self.type_has_borrowed_storage(*ty)))
+    }
+
+    /// True when this machine calls an operation whose structural result can
+    /// carry a reference back into caller storage.
+    pub fn has_borrowed_call_result(&self) -> bool {
+        self.machine.operations().any(|operation| {
+            (operation.kind.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some())
+                && operation
+                    .result
+                    .structural()
+                    .is_some_and(|result| self.type_has_borrowed_storage(result.structural_type))
+        })
+    }
+
+    fn type_has_borrowed_storage(&self, ty: StructuralTypeId) -> bool {
+        terminal_psi::structural_type_has_borrowed_storage_by(
+            |id| {
+                self.types
+                    .binary_search_by_key(&id, |row| row.id)
+                    .ok()
+                    .map(|position| &self.types[position])
+            },
+            ty,
+        )
+    }
+
+    /// Resolve concrete guest backing locations for a read path that crosses a
+    /// reference descriptor. Returns empty when no concrete guest path applies
+    /// (such as a provider referent, window, or native address).
+    pub fn resolved_read_backings(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Vec<(PlaceId, Vec<StructuralPathSegment>)> {
+        use crate::descriptor_results::DescriptorCallOrigin;
+        let Some(last_ref) = path
+            .iter()
+            .rposition(|step| *step == StructuralPathSegment::Referent)
+        else {
+            return Vec::new();
+        };
+        let Some((_, ty, _)) = self.declared.row(root) else {
+            return Vec::new();
+        };
+        let (prefix, suffix) = path.split_at(last_ref + 1);
+        if prefix.iter().any(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::FixedRange { .. }
+            )
+        }) {
+            return Vec::new();
+        }
+        let Some(location) =
+            crate::descriptor_lifetimes::descriptor_location(self.types, root, *ty, prefix, None)
+        else {
+            return Vec::new();
+        };
+        let Ok(Some(captured)) =
+            references.observed_storage_family(self.machine, before, &location)
+        else {
+            return Vec::new();
+        };
+        let mut backings = Vec::new();
+        for origin in captured {
+            let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                continue;
+            };
+            let Some(mut selected) = projection.captured_storage_path() else {
+                continue;
+            };
+            selected.extend_from_slice(suffix);
+            backings.push((source, selected));
+        }
+        backings
     }
 
     /// Reconstruct each operation's required clauses from its declared type

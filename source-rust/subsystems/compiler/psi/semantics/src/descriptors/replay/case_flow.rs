@@ -328,6 +328,53 @@ pub(crate) fn select(
     Some(true)
 }
 
+/// Apply the arm's syntactic case guard without intersecting against prior
+/// `cases.facts`, used only after the reachable fixpoint to populate snapshots
+/// for case-pruned exhaustive arms so borrow checks still see live outer loans.
+pub(crate) fn assume(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicate: &DescriptorCasePredicate,
+    truth: bool,
+) -> Option<()> {
+    let ty = valid_subject(replay, machine, predicate)?;
+    let Some(subject) = predicate.subject.exact_location() else {
+        return Some(());
+    };
+    let Some(storage) = replay.canonical_storage(machine, state, subject, None) else {
+        return Some(());
+    };
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
+        &replay.type_index.find(ty)?.shape
+    else {
+        return None;
+    };
+    let mut possible = cases
+        .iter()
+        .map(|case| case.id)
+        .filter(|case| (*case == predicate.case) == truth)
+        .collect::<Vec<_>>();
+    possible.sort_unstable();
+    possible.dedup();
+    let facts = &mut Arc::make_mut(&mut state.cases).facts;
+    if possible.is_empty() {
+        for subject in subjects {
+            facts.remove(&subject);
+        }
+    } else {
+        let possible = CaseSet::from_sorted_unique(possible);
+        for subject in subjects {
+            facts.insert(subject, possible.clone());
+        }
+    }
+    Some(())
+}
+
 pub(crate) fn established_case(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
