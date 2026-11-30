@@ -1263,3 +1263,155 @@ crashes Trap
         "mismatched nominal callback trait must refuse in Stage 05, got: {mismatched_provider:?}"
     );
 }
+
+#[test]
+fn installation_bound_boundary_callback_contract_is_accepted_on_provider_methods() {
+    use crate::RouteVerdict;
+    use crate::tests::build_purpose::{frontier_with_core, symbol};
+    use source_provenance::DependencyScope;
+
+    macro_rules! core {
+        ($path:literal) => {
+            (
+                $path,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $path
+                )),
+            )
+        };
+    }
+
+    let core = [
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("assembly_model.omg"),
+        core!("interrupt.omg"),
+    ];
+    let fixture = |impl_timer_trait: &str| {
+        format!(
+            r#"use {{omega}}/language/core/assembly.omg;
+use {{omega}}/language/core/interrupt.omg;
+
+public boundary trait TimerRoot: |interrupt|::InterruptEntry {{}}
+public trait OrdinaryTimer {{
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    ) reaches none crashes none;
+}}
+
+public boundary trait Registrar {{
+    machine install<const Timer: TimerRoot::enter>() -> bool
+    reaches none
+    crashes none;
+}}
+
+public CheckedRegistrar satisfies Registrar {{
+    machine install<const Timer: {impl_timer_trait}::enter>() -> bool
+    reaches none
+    crashes none
+    {{
+        true
+    }}
+}}
+
+public TimerHandler satisfies TimerRoot {{
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches none
+    crashes Trap
+    {{
+        crash Trap;
+    }}
+}}
+
+machine main() -> bool
+reaches Registrar
+invokes Registrar
+crashes none
+{{
+    Registrar::install::<TimerHandler::enter>()
+}}
+"#
+        )
+    };
+
+    let lower_and_judge =
+        |text: &str| -> Result<Vec<Result<RouteVerdict, crate::CompilationRefusal>>, String> {
+            let program = frontier_with_core(text, "", DependencyScope::Product, &core);
+            let slot = program
+                .traits
+                .iter()
+                .find(|(_, t)| program.symbols.name(t.symbol) == "Registrar")
+                .unwrap()
+                .1
+                .symbol;
+            let provider = program
+                .conformances
+                .iter()
+                .find(|(_, c)| program.symbols.name(c.symbol) == "CheckedRegistrar")
+                .unwrap()
+                .1
+                .symbol;
+            let prepared = crate::preparation::prepare_typed_trees(
+                program,
+                &[],
+                &[crate::preparation::SelectedDeclaration::Provider(
+                    crate::preparation::SelectedProvider {
+                        declaration: provider,
+                        application: None,
+                    },
+                )],
+            )
+            .map_err(|error| format!("prepare: {error:?}"))?;
+            let entry = symbol(prepared.trees(), "main");
+            let lowered = crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[],
+                    purpose: DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[crate::lowering::Supply { slot, provider }],
+                },
+                terminal_codec::TerminalPublication::Portable,
+            )
+            .map_err(|error| format!("lower: {error:?}"))?;
+            Ok(crate::judge_compilation(lowered.program))
+        };
+
+    // Positive: `TimerRoot` inherits `InterruptEntry`, whose `enter` reach is
+    // installation-bound; Stage 05 reads both boundary envelopes cleanly.
+    let positive = lower_and_judge(&fixture("TimerRoot"))
+        .expect("installation-bound boundary callback on provider method must lower");
+    assert!(
+        positive
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "installation-bound boundary callback provider must accept: {positive:?}"
+    );
+
+    // Negative twin: replacing the provider's boundary callback contract with
+    // an ordinary trait must still be refused by Stage 05 `provider_methods`.
+    let mismatched_source =
+        fixture("OrdinaryTimer").replace("Registrar::install::<TimerHandler::enter>()", "false");
+    let mismatched = lower_and_judge(&mismatched_source)
+        .expect("mismatched callback trait reaches Stage 05 provider check");
+    assert!(
+        mismatched.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::FallBack(refusal))
+                if refusal.detail.contains(
+                    "the method and its requirement need the same nominal callback selection"
+                )
+        )),
+        "ordinary trait replacing boundary callback must refuse: {mismatched:?}"
+    );
+}

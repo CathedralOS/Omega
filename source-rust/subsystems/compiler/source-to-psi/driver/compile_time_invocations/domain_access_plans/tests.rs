@@ -2415,3 +2415,125 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
     );
     accounting.validate_charges().unwrap();
 }
+
+#[test]
+fn access_view_accessor_passes_static_reach_during_stage_05_declaration() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+
+public data Cell { value: u32; }
+public domain Cell::Mapped access CellPolicy;
+public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
+public data CellView = CellStorage in Cell::Mapped;
+
+public CellLayout satisfies |layout|::FixedLayout<Cell> {
+    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 4, size_is_dynamic: false, align: 4 }
+    }
+}
+
+public CellPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflection|::field(Cell::value),
+            |layout|::FieldAccess::External {
+                read: |layout|::ExternalRead::Read,
+                write: true,
+                exposure: |layout|::Exposure::Exported,
+            },
+        );
+        plan
+    }
+}
+
+data HookFn = machine(value: u32) -> u32;
+
+machine read_with_callback<const Hook: HookFn>(view: @CellView) -> u32 {
+    Hook(view.value)
+}
+
+machine passthrough(x: u32) -> u32 { x }
+
+machine main(view: @CellView) -> u32 {
+    read_with_callback::<passthrough>(view)
+}
+"#;
+    let mut typed = typed_source(source);
+    let entry = typed.realized_machine_named("main").unwrap().symbol;
+    let mut accounting = SourceCompletionAccounting::default();
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[entry],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    let target_facts = facts();
+    let scopes = [crate::compile_time_invocations::FixedLayoutTargetScope {
+        checks_subject: false,
+        target: target_facts.profile.clone(),
+        facts: Some(target_facts),
+        entry_declarations: vec![entry],
+        provider_declarations: Vec::new(),
+    }];
+    crate::compile_time_invocations::evaluate_demanded_values(
+        &mut typed,
+        &crate::compile_time_invocations::ValueDemand {
+            compilation: request,
+            constant_providers: Default::default(),
+            layout_scopes: &scopes,
+            authority: None,
+            source_consent: None,
+        },
+        &mut accounting,
+    )
+    .expect("fixed layout and access policy plans evaluate");
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[])
+        .expect("access view with callback prepares");
+    let entry = prepared
+        .trees()
+        .realized_machine_named("main")
+        .unwrap()
+        .symbol;
+    let lowered = prepared_typed_trees_to_lowered_program::prepare_compilation(
+        &prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("generated accessor boundary must pass Stage 05 static reach derivation");
+    let verdicts = lowered_program_to_checked_program::judge_compilation(lowered.program);
+    assert!(
+        verdicts.iter().all(|v| matches!(
+            v,
+            Ok(lowered_program_to_checked_program::RouteVerdict::Accepted(
+                _
+            ))
+        )),
+        "generated accessor boundary inside static-reach caller must accept: {verdicts:?}"
+    );
+}

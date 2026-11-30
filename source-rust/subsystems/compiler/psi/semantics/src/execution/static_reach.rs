@@ -329,7 +329,10 @@ fn direct_service_reach(
     Ok(direct)
 }
 
-fn is_generated_accessor_boundary(
+/// Generated access-view field accessors carry no source boundary declaration
+/// or callable envelope; they execute directly without suspending, blocking, or
+/// diverging, and their own `crash_routes` cover any crash behavior.
+pub fn is_generated_accessor_boundary(
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> bool {
@@ -365,7 +368,9 @@ fn direct_operational(
                 envelope.termination,
                 TerminalCallableTermination::Terminates { .. }
             );
-        } else if !is_generated_accessor_boundary(module, invocation.boundary) {
+        } else if is_generated_accessor_boundary(module, invocation.boundary) {
+            flags[4] |= !boundary.unconditional_termination;
+        } else {
             return Err("static reach call has no exact boundary operational contract");
         }
         flags[2] |= crashes[0];
@@ -1013,7 +1018,7 @@ mod tests {
                 role: BoundaryDeclarationRole::Callable,
                 kind: BoundaryRequirementKind::Machine,
                 completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
-                unconditional_termination: false,
+                unconditional_termination: register_accessor_plan,
                 identity: TerminalIdentityIndex(0),
                 owner: NominalDeclarationIdentity::new(TerminalIdentityIndex(0)),
                 attachment: None,
