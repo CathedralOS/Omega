@@ -1,0 +1,280 @@
+use super::{BoundaryStorageInputs, TerminalBoundaryStorageBuffer};
+use crate::boundary::effects::TerminalEffectRejection;
+use crate::boundary::effects::original_storage::TerminalOriginalStorageLoan;
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte;
+use crate::boundary::values::TerminalStructuralValue;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+use crate::storage::byte_sequences::storage::ByteSequenceStorage;
+use crate::storage::byte_sequences::{ByteSequenceView, OriginalByteArrayWindow};
+use crate::storage::primitive_storage::{PrimitiveStorage, PrimitiveStorageEndpoint};
+use std::sync::Arc;
+use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
+use terminal_semantics::descriptor_parameter_access;
+
+#[derive(Debug)]
+pub struct TerminalBoundaryByteViewBuffer {
+    pub(crate) identity: Arc<()>,
+    pub(crate) argument_index: usize,
+    pub(crate) access: StructuralAccess,
+    length: u64,
+    pub(crate) original_storage: Option<TerminalOriginalStorageLoan>,
+    acknowledged: bool,
+}
+
+impl TerminalBoundaryByteViewBuffer {
+    pub fn argument_index(&self) -> usize {
+        self.argument_index
+    }
+    pub fn access(&self) -> StructuralAccess {
+        self.access
+    }
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+    pub fn original_storage(&self) -> Option<&TerminalOriginalStorageLoan> {
+        self.original_storage.as_ref()
+    }
+    pub fn acknowledge_original_write(&mut self) -> Result<(), TerminalEffectRejection> {
+        if self.access != StructuralAccess::MutableBorrow
+            || self.original_storage.is_none()
+            || self.acknowledged
+        {
+            return Err(TerminalEffectRejection::new(
+                "byte-view completion is not an unacknowledged original mutable loan",
+            ));
+        }
+        self.acknowledged = true;
+        Ok(())
+    }
+}
+
+pub(crate) struct BoundaryByteViewBinding {
+    identity: Arc<()>,
+    pub(crate) argument_index: usize,
+    pub(crate) access: StructuralAccess,
+    pub(crate) source: ByteSequenceBinding,
+    referent: TerminalStructuralValue,
+    original: ByteSequenceStorage,
+    pub(crate) residents: Vec<std::rc::Rc<dyn crate::TerminalScalarBacking>>,
+}
+
+impl BoundaryStorageInputs {
+    pub(crate) fn capture_byte_view(
+        &mut self,
+        execution: &TerminalExecution,
+        parameter: &StructuralParameterDeclaration,
+        referent: &TerminalStructuralValue,
+        source: &ByteSequenceBinding,
+        argument_index: usize,
+    ) -> Result<(), TerminalInterpretError> {
+        let access = descriptor_parameter_access(parameter, execution.structural_types().values())
+            .ok_or(malformed())?;
+        if parameter.structural_type != referent.structural_type
+            || !matches!(
+                access,
+                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+            )
+            || access != source.access()
+            || !parameter.projected_qualifications.is_empty()
+            || (access == StructuralAccess::MutableBorrow
+                && (!parameter.qualifications.is_empty()
+                    || !referent.qualifications.is_empty()
+                    || !referent.projected_qualifications.is_empty()))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "original byte-view capture requires its exact readable access and qualification scope",
+            ));
+        }
+        let length = execution.byte_descriptor_length(source, referent)?;
+        let bytes = match source {
+            ByteSequenceBinding::Immutable(bytes) => {
+                ByteSequenceStorage::copy(bytes.bytes(), execution.account.as_ref())?
+            }
+            ByteSequenceBinding::MutableArray {
+                array,
+                offset,
+                length,
+                ..
+            } => {
+                let start = usize::try_from(*offset).map_err(|_| malformed())?;
+                let end = usize::try_from(offset.checked_add(*length).ok_or(malformed())?)
+                    .map_err(|_| malformed())?;
+                let view = execution.stored_byte_array_read_view(array, start, end)?;
+                ByteSequenceStorage::from_values(
+                    view.len(),
+                    (0..view.len()).map(|index| view.read(index)),
+                    execution.account.as_ref(),
+                )?
+            }
+            _ => {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "original byte-view capture does not support a replaceable bounded byte owner",
+                ));
+            }
+        };
+        if u64::try_from(bytes.bytes().len()).ok() != Some(length) {
+            return Err(malformed());
+        }
+        let identity = Arc::new(());
+        self.buffers.push(TerminalBoundaryStorageBuffer::ByteView(
+            TerminalBoundaryByteViewBuffer {
+                identity: Arc::clone(&identity),
+                argument_index,
+                access,
+                length,
+                original_storage: None,
+                acknowledged: false,
+            },
+        ));
+        self.byte_views.push(BoundaryByteViewBinding {
+            identity,
+            argument_index,
+            access,
+            source: source.clone(),
+            referent: referent.clone(),
+            original: bytes,
+            residents: Vec::new(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn validate_byte_views(
+        &self,
+        execution: &TerminalExecution,
+    ) -> Result<(), TerminalInterpretError> {
+        let buffers = self
+            .buffers
+            .iter()
+            .filter_map(|buffer| match buffer {
+                TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if buffers.len() != self.byte_views.len() {
+            return Err(malformed());
+        }
+        for (buffer, binding) in buffers.into_iter().zip(&self.byte_views) {
+            if !Arc::ptr_eq(&buffer.identity, &binding.identity)
+                || buffer.argument_index != binding.argument_index
+                || buffer.access != binding.access
+                || buffer.original_storage.is_none()
+                || buffer.length
+                    != execution.byte_descriptor_length(&binding.source, &binding.referent)?
+                || (buffer.access == StructuralAccess::MutableBorrow && !buffer.acknowledged)
+            {
+                return Err(malformed());
+            }
+            if let Some(array) = binding.array_window()? {
+                let end = array.offset.checked_add(array.length).ok_or(malformed())?;
+                for (relative, index) in (array.offset..end).enumerate() {
+                    let current = execution.stored_byte_array_read(&array.array, index)?;
+                    if buffer.access == StructuralAccess::SharedBorrow
+                        && current != binding.original.bytes()[relative]
+                    {
+                        return Err(malformed());
+                    }
+                    if buffer.access == StructuralAccess::MutableBorrow {
+                        let storage = PrimitiveStorage {
+                            endpoint: PrimitiveStorageEndpoint::ArrayElement {
+                                array: array.array.clone(),
+                                index,
+                            },
+                            encoding: None,
+                        };
+                        execution.validate_scalar_loan_qualifications(&storage)?;
+                    }
+                }
+            } else {
+                if buffer.access != StructuralAccess::SharedBorrow
+                    || binding.residents.len() != binding.original.bytes().len()
+                {
+                    return Err(malformed());
+                }
+                for (resident, expected) in binding.residents.iter().zip(binding.original.bytes()) {
+                    let current = resident
+                        .read()
+                        .map_err(TerminalInterpretError::ResidentStorage)?;
+                    if scalar_byte(&current)? != *expected {
+                        return Err(malformed());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit_byte_views(
+        &mut self,
+        execution: &mut TerminalExecution,
+    ) -> Result<(), TerminalInterpretError> {
+        for binding in &self.byte_views {
+            let buffer = self
+                .buffers
+                .iter()
+                .find_map(|buffer| match buffer {
+                    TerminalBoundaryStorageBuffer::ByteView(buffer)
+                        if Arc::ptr_eq(&buffer.identity, &binding.identity) =>
+                    {
+                        Some(buffer)
+                    }
+                    _ => None,
+                })
+                .ok_or(malformed())?;
+            if binding.access != StructuralAccess::MutableBorrow {
+                continue;
+            }
+            let array = binding.array_window()?.ok_or(malformed())?;
+            if !buffer.acknowledged {
+                return Err(malformed());
+            }
+            for index in array.offset..array.offset.checked_add(array.length).ok_or(malformed())? {
+                execution.record_original_scalar_write(&PrimitiveStorage {
+                    endpoint: PrimitiveStorageEndpoint::ArrayElement {
+                        array: array.array.clone(),
+                        index,
+                    },
+                    encoding: None,
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BoundaryByteViewBinding {
+    pub(crate) fn entry_bytes(&self) -> &[u8] {
+        self.original.bytes()
+    }
+    pub(crate) fn view_type(&self) -> semantic_vocabulary::StructuralTypeId {
+        self.referent.structural_type
+    }
+    pub(crate) fn array_window(
+        &self,
+    ) -> Result<Option<OriginalByteArrayWindow>, TerminalInterpretError> {
+        Ok(match &self.source {
+            ByteSequenceBinding::Immutable(bytes) => bytes.original_array().cloned(),
+            ByteSequenceBinding::MutableArray {
+                array,
+                array_type,
+                offset,
+                length,
+                ..
+            } => Some(OriginalByteArrayWindow {
+                array: array.clone(),
+                array_type: *array_type,
+                offset: usize::try_from(*offset).map_err(|_| malformed())?,
+                length: usize::try_from(*length).map_err(|_| malformed())?,
+            }),
+            _ => return Err(malformed()),
+        })
+    }
+
+    pub(crate) fn raw_bytes(&self) -> Result<&ByteSequenceView, TerminalInterpretError> {
+        match &self.source {
+            ByteSequenceBinding::Immutable(bytes) if bytes.original_array().is_none() => Ok(bytes),
+            _ => Err(malformed()),
+        }
+    }
+}

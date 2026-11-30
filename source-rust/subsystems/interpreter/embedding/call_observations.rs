@@ -198,7 +198,8 @@ impl TerminalExecution<'_> {
                     || self
                         .program
                         .catalogs
-                        .types.opaque_representations
+                        .types
+                        .opaque_representations
                         .iter()
                         .any(|r| {
                             r.opaque == formal.structural_type
@@ -288,5 +289,4 @@ impl TerminalExecution<'_> {
 }
 
 #[cfg(test)]
-#[path = "call_observations_tests.rs"]
 mod tests;
