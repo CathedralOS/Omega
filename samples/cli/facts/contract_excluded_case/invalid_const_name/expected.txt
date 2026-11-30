@@ -1,0 +1,1 @@
+a dispatch selects no arm for a declared case
