@@ -1,0 +1,1132 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Judgment {
+    pub goal: ClauseIdentity,
+    pub citations: Vec<KnowledgeId>,
+    pub decision: MathematicalCoreDecision,
+    pub certificate: Vec<u8>,
+}
+
+/// Whether the same-type integer identity bridge applies to builtin
+/// `left == right`: both operands have exactly the comparison's integer
+/// type, which is not an address. Mixed carriers keep numerical equality.
+pub(super) fn bridged_integer(
+    scalar_type: IntegerType,
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+) -> bool {
+    !scalar_type.is_address()
+        && left.scalar_type() == ScalarType::Integer(scalar_type)
+        && right.scalar_type() == ScalarType::Integer(scalar_type)
+}
+
+/// What one declaration of an obligation's kernel signature stands for.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Named {
+    Carrier(FieldCarrier),
+    Input(PlaceId),
+    /// A field of an input whose entry value no clause observed: one opaque
+    /// value of its carrier.
+    Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
+    Scalar(ScalarTerm),
+    Operation(ClauseDeclaration),
+    Law(MachineId, u32),
+    /// The quotient's soundness at the two representatives of one
+    /// `QuotientSoundness` row, by its position.
+    Soundness(usize),
+    /// Builtin `==` of one computational integer type, `T -> T -> bool`.
+    IntegerEquality(IntegerType),
+    /// The [same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+    /// bridge at one type: `Π x y : T. Id bool (x == y) true -> Id T x y`.
+    IntegerIdentity(IntegerType),
+    /// Its converse, stated at one subject: `Π x : T. Id bool (x == x) true`.
+    /// Rewriting with an identity of `x` and `y` gives `x == y` true.
+    IntegerReflexivity(IntegerType),
+}
+
+/// The kernel carrier of a record field: either a `ClauseCarrier` that clauses
+/// can name directly, or an opaque field carrier (atomic, byte-sequence, or
+/// erased) that still contributes to its enclosing record's product identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FieldCarrier {
+    Clause(ClauseCarrier),
+    Atomic(semantic_vocabulary::ScalarType),
+    ByteSequence(StructuralTypeId, StructuralFieldId),
+    Erased(TerminalIdentityIndex),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum LawInput {
+    Structural(PlaceId),
+    Scalar(semantic_vocabulary::ValueId),
+    /// Formal `k` of a law in a machine's Identity table, written
+    /// `ClauseOperand::Formal(k)`.
+    Formal(u32),
+}
+
+/// One field of a record denoted as the product of its fields.
+#[derive(Clone, Copy)]
+pub(super) struct Field {
+    pub(super) id: StructuralFieldId,
+    pub(super) identity: TerminalIdentityIndex,
+    pub(super) carrier: FieldCarrier,
+}
+
+/// A record whose value is the tuple of its fields, in declaration order.
+#[derive(Clone)]
+pub(super) struct Product {
+    pub(super) record: StructuralTypeId,
+    pub(super) fields: Vec<Field>,
+}
+
+/// Why no proof was found: the search failed, and for an Identity of two
+/// records, the first field whose identity nothing proves, outermost first.
+pub(super) struct Unproved {
+    pub(super) error: SearchError,
+    pub(super) field: Vec<TerminalIdentityIndex>,
+}
+
+impl From<SearchError> for Unproved {
+    fn from(error: SearchError) -> Self {
+        Self {
+            error,
+            field: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct FiniteSum {
+    pub(super) record: StructuralTypeId,
+    pub(super) cases: Vec<semantic_vocabulary::StructuralCaseId>,
+    pub(super) reconstruction: finite_sum::Reconstruction,
+}
+
+pub(super) struct Declarations<'a> {
+    pub(super) module: &'a TerminalModule,
+    pub(super) machine: &'a TerminalMachine,
+    /// What each field of an input held at the goal point. A machine's
+    /// Identity table names no input, so it is read without one.
+    pub(super) entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
+    /// The values the inputs' fields held at the goal point, as their terms
+    /// state them. An equality of one of them can rebuild an input.
+    pub(super) contents: Vec<ScalarTerm>,
+    /// Each builtin same-type integer comparison a term names, with its
+    /// type and subjects, for the identity bridge.
+    pub(super) integer_comparisons: Vec<(IntegerType, TermHandle, TermHandle, TermHandle)>,
+    pub(super) arena: TermArena,
+    pub(super) entries: Vec<(Named, TermHandle)>,
+    pub(super) signature: Vec<Declaration>,
+    pub(super) products: Vec<Product>,
+    pub(super) sums: Vec<FiniteSum>,
+    /// The storage observation and the case test it denotes on its sum value.
+    pub(super) case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
+    /// Records whose carrier is being declared, so a record that contained
+    /// itself would be refused rather than declared forever.
+    pub(super) declaring: Vec<StructuralTypeId>,
+    /// The const record parameters of the generic check form whose Identity
+    /// table the obligation starts from. The table holds every operation of
+    /// theirs and every law, so an obligation that names another is refused.
+    pub(super) suppliers: Option<Vec<(u32, u32)>>,
+}
+
+/// A generic check form's Identity table, declared and checked by the kernel
+/// once (`check_identity_table`). Each Identity obligation of the form starts
+/// from a copy and adds only what it names of its own inputs.
+pub(crate) struct CheckedIdentityTable {
+    pub(super) suppliers: Vec<(u32, u32)>,
+    pub(super) arena: TermArena,
+    /// The declarations the kernel checked together, including each finite
+    /// sum's inductive declaration, constructors and recursor.
+    pub(super) declarations: Vec<Declaration>,
+    pub(super) all_ordinary: bool,
+    pub(super) entries: Vec<(Named, TermHandle)>,
+    pub(super) products: Vec<Product>,
+    pub(super) sums: Vec<FiniteSum>,
+}
+
+/// A generic check form's Identity table, checked, or the reason it could
+/// not be.
+pub(crate) type IdentityTables = Result<CheckedIdentityTable, String>;
+
+/// The law instances of a module and, for a generic check form, its
+/// machines' Identity tables: what an Identity obligation may cite and start
+/// from.
+#[derive(Clone, Copy)]
+pub(crate) struct LawScope<'t> {
+    pub(crate) instances: &'t [MachineId],
+    pub(crate) identities: Option<&'t IdentityTables>,
+}
+
+/// Declares and checks `table` in `module`, the module of its check form,
+/// once.
+pub(crate) fn check_identity_table(
+    module: &TerminalModule,
+    table: &IdentityTable,
+) -> IdentityTables {
+    let machine = module
+        .machines
+        .first()
+        .ok_or("an Identity table for a module with no machine")?;
+    let mut declarations = Declarations::new(module, machine, None);
+    let read = (|| {
+        for &carrier in &table.carriers {
+            declarations.carrier(carrier)?;
+        }
+        for operation in &table.operations {
+            let result = declarations.carrier(operation.result)?;
+            declarations.operation(operation.declaration, result, &operation.domains)?;
+        }
+        for law in &table.laws {
+            let count = u32::try_from(law.formals.len()).map_err(|_| "too many law formals")?;
+            let binders: Vec<_> = (0..count).map(LawInput::Formal).collect();
+            let mut statement = declarations.identity(&law.statement, &binders)?;
+            for &carrier in law.formals.iter().rev() {
+                let domain = declarations.carrier(carrier)?;
+                statement = declarations.arena.insert(Term::Pi {
+                    domain,
+                    codomain: statement,
+                });
+            }
+            declarations.entry(Named::Law(law.instance, law.clause), statement)?;
+        }
+        Ok::<_, &'static str>(())
+    })();
+    read.map_err(|why| format!("the machine's Identity table cannot be declared: {why}"))?;
+    check_signature(
+        &mut declarations.arena,
+        &declarations.signature,
+        &mut Budget::default(),
+    )
+    .map_err(|error| {
+        format!("mathematical kernel refused the machine's Identity table: {error:?}")
+    })?;
+    Ok(CheckedIdentityTable {
+        suppliers: table
+            .suppliers
+            .iter()
+            .map(|supplier| (supplier.arena_index(), supplier.generation()))
+            .collect(),
+        arena: declarations.arena,
+        all_ordinary: declarations
+            .signature
+            .iter()
+            .all(|entry| matches!(entry.kind, DeclarationKind::Ordinary)),
+        declarations: declarations.signature,
+        entries: declarations.entries,
+        products: declarations.products,
+        sums: declarations.sums,
+    })
+}
+
+impl<'a> Declarations<'a> {
+    pub(super) fn new(
+        module: &'a TerminalModule,
+        machine: &'a TerminalMachine,
+        entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
+    ) -> Self {
+        Self {
+            module,
+            machine,
+            entry,
+            contents: Vec::new(),
+            integer_comparisons: Vec::new(),
+            arena: TermArena::default(),
+            entries: Vec::new(),
+            signature: Vec::new(),
+            products: Vec::new(),
+            sums: Vec::new(),
+            case_values: Vec::new(),
+            declaring: Vec::new(),
+            suppliers: None,
+        }
+    }
+
+    /// An obligation of `machine` starting from its checked Identity table.
+    pub(super) fn from_table(
+        module: &'a TerminalModule,
+        machine: &'a TerminalMachine,
+        table: &CheckedIdentityTable,
+        entry: &'a mut dyn crate::Bindings<Error = crate::Unbound>,
+    ) -> Self {
+        Self {
+            module,
+            machine,
+            entry: Some(entry),
+            contents: Vec::new(),
+            integer_comparisons: Vec::new(),
+            arena: table.arena.clone(),
+            entries: table
+                .entries
+                .iter()
+                .map(|(key, term)| (key.clone(), *term))
+                .collect(),
+            signature: table.declarations.clone(),
+            products: table.products.clone(),
+            sums: table.sums.clone(),
+            case_values: Vec::new(),
+            declaring: Vec::new(),
+            suppliers: Some(table.suppliers.clone()),
+        }
+    }
+
+    pub(super) fn known(&self, key: &Named) -> Option<usize> {
+        self.entries.iter().position(|(known, _)| known == key)
+    }
+
+    pub(super) fn entry(&mut self, key: Named, ty: TermHandle) -> Result<TermHandle, &'static str> {
+        if let Some(index) = self.known(&key) {
+            let Term::Constant { declaration, .. } = self.arena.get(self.entries[index].1) else {
+                return Err("a named signature entry has no declaration");
+            };
+            if !self
+                .arena
+                .structurally_equal(self.signature[declaration as usize].ty, ty)
+            {
+                return Err("the same signature entry has two different types");
+            }
+            return Ok(self.entries[index].1);
+        }
+        self.declare(key, Declaration::assumption(0, ty))
+    }
+
+    pub(super) fn declare(
+        &mut self,
+        key: Named,
+        declaration: Declaration,
+    ) -> Result<TermHandle, &'static str> {
+        // What the table holds is the same in every obligation, so an
+        // obligation that names another is refused, never given a
+        // declaration of its own.
+        if let Some(suppliers) = &self.suppliers {
+            match &key {
+                Named::Operation(semantic_vocabulary::ClauseDeclaration::Source {
+                    supplier: Some(supplier),
+                    ..
+                }) if suppliers.contains(supplier) => {
+                    return Err("a trait operation that is not in the form's Identity table");
+                }
+                Named::Law(..) => {
+                    return Err("a cited law that is not in the form's Identity table");
+                }
+                _ => {}
+            }
+        }
+        let index =
+            u32::try_from(self.signature.len()).map_err(|_| "signature exceeds its index width")?;
+        let term = self.arena.insert(Term::Constant {
+            declaration: index,
+            levels: vec![],
+        });
+        self.signature.push(declaration);
+        self.entries.push((key, term));
+        Ok(term)
+    }
+
+    /// The fields of a concrete record whose value is the product of all its
+    /// fields (including erased, atomic, bounded, view, reference, sum, and
+    /// array components). A quotient or restricted scalar stays one opaque
+    /// carrier; every field of an ordinary record contributes a component so
+    /// an unproved field is refused by name
+    /// ([record identity](wiki/spec/proofs/contracts.md#record-identity-from-field-identities)).
+    pub(super) fn product_fields(&self, record: StructuralTypeId) -> Option<Vec<Field>> {
+        use semantic_vocabulary::ScalarType;
+        use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+        let declaration = self.module.structural_type(record)?;
+        if declaration.quotient_carrier.is_some() || declaration.scalar_restriction.is_some() {
+            return None;
+        }
+        let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+            return None;
+        };
+        if fields.is_empty() {
+            return None;
+        }
+        Some(
+            fields
+                .iter()
+                .map(|field| {
+                    let carrier = match &field.field_type {
+                        StructuralFieldType::Scalar(scalar) => {
+                            FieldCarrier::Clause(ClauseCarrier::Scalar(*scalar))
+                        }
+                        StructuralFieldType::IeeeFloat(format) => FieldCarrier::Clause(
+                            ClauseCarrier::Scalar(ScalarType::IeeeFloat(*format)),
+                        ),
+                        StructuralFieldType::BoundedInteger(integer) => FieldCarrier::Clause(
+                            ClauseCarrier::Scalar(ScalarType::Integer(integer.integer_type())),
+                        ),
+                        StructuralFieldType::RefinedScalar(refinement) => {
+                            FieldCarrier::Clause(ClauseCarrier::Scalar(refinement.carrier()))
+                        }
+                        StructuralFieldType::Structural(inner) => {
+                            FieldCarrier::Clause(ClauseCarrier::Structural(*inner))
+                        }
+                        StructuralFieldType::Atomic(scalar) => FieldCarrier::Atomic(*scalar),
+                        StructuralFieldType::AtomicBoundedInteger(integer) => {
+                            FieldCarrier::Atomic(ScalarType::Integer(integer.integer_type()))
+                        }
+                        StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. } => {
+                            FieldCarrier::ByteSequence(record, field.id)
+                        }
+                        StructuralFieldType::Erased { type_identity, .. } => {
+                            FieldCarrier::Erased(*type_identity)
+                        }
+                    };
+                    Field {
+                        id: field.id,
+                        identity: field.identity,
+                        carrier,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub(super) fn carrier(&mut self, carrier: ClauseCarrier) -> Result<TermHandle, &'static str> {
+        self.field_carrier(FieldCarrier::Clause(carrier))
+    }
+
+    /// A record is the product of its fields. A sum with only nullary
+    /// constructors has its own nominal inductive type. Other structural
+    /// carriers, including sums with payloads, stay opaque here.
+    pub(super) fn field_carrier(
+        &mut self,
+        carrier: FieldCarrier,
+    ) -> Result<TermHandle, &'static str> {
+        let key = Named::Carrier(carrier);
+        if let Some(index) = self.known(&key) {
+            return Ok(self.entries[index].1);
+        }
+        let universe = self
+            .arena
+            .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        if carrier == FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::Boolean)) {
+            let two = self.arena.insert(Term::Two);
+            return self.declare(key, Declaration::definition(0, universe, two));
+        }
+        let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier else {
+            return self.entry(key, universe);
+        };
+        if let Some(cases) = self.module.structural_type(record).and_then(|declaration| {
+            let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
+                return None;
+            };
+            (declaration.quotient_carrier.is_none()
+                && declaration.scalar_restriction.is_none()
+                && !cases.is_empty()
+                && cases.iter().all(|case| case.fields.is_empty()))
+            .then_some(cases)
+        }) {
+            let first = u32::try_from(self.signature.len())
+                .map_err(|_| "sum declaration exceeds the signature")?;
+            let data = PlainData::new(vec![Vec::new(); cases.len()])
+                .ok_or("the sum has no constructors")?;
+            self.signature
+                .extend(data.declarations(&mut self.arena, first));
+            let ty = self.arena.insert(Term::Constant {
+                declaration: first,
+                levels: Vec::new(),
+            });
+            self.entries.push((key, ty));
+            let reconstruction = finite_sum::Reconstruction::of(&mut self.arena, data, first, ty)
+                .ok_or("the finite sum has a constructor with fields")?;
+            self.sums.push(FiniteSum {
+                record,
+                cases: cases.iter().map(|case| case.id).collect(),
+                reconstruction,
+            });
+            return Ok(ty);
+        }
+        let Some(fields) = self.product_fields(record) else {
+            return self.entry(key, universe);
+        };
+        if self.declaring.contains(&record) {
+            return Err("a record that contains itself");
+        }
+        self.declaring.push(record);
+        let mut components = Vec::with_capacity(fields.len());
+        for field in &fields {
+            components.push(self.field_carrier(field.carrier)?);
+        }
+        self.declaring.pop();
+        let body = self
+            .arena
+            .product_type(&components)
+            .ok_or("a product of no fields")?;
+        self.products.push(Product { record, fields });
+        self.declare(key, Declaration::definition(0, universe, body))
+    }
+
+    pub(super) fn product(
+        &mut self,
+        carrier: FieldCarrier,
+    ) -> Result<Option<&Product>, &'static str> {
+        let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier else {
+            return Ok(None);
+        };
+        self.field_carrier(carrier)?;
+        Ok(self
+            .products
+            .iter()
+            .find(|product| product.record == record))
+    }
+
+    /// The value at a field path of a record: a projection of the term of
+    /// the whole record for each field on the path. A path through anything
+    /// that is not a record of fields has no such term.
+    pub(super) fn field_path(
+        &mut self,
+        mut term: TermHandle,
+        mut carrier: ClauseCarrier,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<(TermHandle, ClauseCarrier), &'static str> {
+        for segment in path {
+            let CanonicalStructuralPathSegment::Field(field) = segment else {
+                return Err("a path step other than a field has no kernel term");
+            };
+            let product = self
+                .product(FieldCarrier::Clause(carrier))?
+                .ok_or("a field of a value that is not the product of its fields")?;
+            let count = product.fields.len();
+            let position = product
+                .fields
+                .iter()
+                .position(|known| known.id == *field)
+                .ok_or("a field outside its record")?;
+            let FieldCarrier::Clause(next_carrier) = product.fields[position].carrier else {
+                return Err("a path step entered a field with no clause carrier");
+            };
+            carrier = next_carrier;
+            term = self.arena.tuple_component(term, position, count);
+        }
+        Ok((term, carrier))
+    }
+
+    /// An input an Identity names at `written`. An immutable input of a
+    /// record of fields is the tuple of what its fields held at entry, the
+    /// values the entry requirements were stated over; any other input is
+    /// one opaque value. A law's formal is its binder. A field path projects
+    /// the root, whose carrier is its declared record.
+    pub(super) fn input(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        written: ClauseCarrier,
+        binders: &[LawInput],
+    ) -> Result<TermHandle, &'static str> {
+        let carrier = if path.is_empty() {
+            written
+        } else {
+            ClauseCarrier::Structural(
+                self.machine
+                    .structural_place_type(root)
+                    .ok_or("an input whose root has no declared record")?,
+            )
+        };
+        let ty = self.carrier(carrier)?;
+        let whole = if let Some(position) = binders
+            .iter()
+            .position(|known| *known == LawInput::Structural(root))
+        {
+            self.arena.insert(Term::Variable(
+                u32::try_from(binders.len() - position - 1).map_err(|_| "too many law formals")?,
+            ))
+        } else if !binders.is_empty() {
+            return Err("law names storage outside its telescope");
+        } else if (self.product(FieldCarrier::Clause(carrier))?.is_some()
+            || matches!(carrier, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
+            && let Some(contents) =
+                self.contents_of(root, &mut Vec::new(), FieldCarrier::Clause(carrier))?
+        {
+            contents
+        } else {
+            self.entry(Named::Input(root), ty)?
+        };
+        let (term, carrier) = self.field_path(whole, carrier, path)?;
+        if carrier != written {
+            return Err("an Identity operand differs from its written carrier");
+        }
+        Ok(term)
+    }
+
+    /// What the field at `path` beneath `root` held at the goal point, at
+    /// `carrier`: the observed value of a scalar field, the tuple of a record
+    /// of fields, and otherwise one opaque value of the field.
+    pub(super) fn contents_of(
+        &mut self,
+        root: PlaceId,
+        path: &mut Vec<CanonicalStructuralPathSegment>,
+        carrier: FieldCarrier,
+    ) -> Result<Option<TermHandle>, &'static str> {
+        if let FieldCarrier::Clause(ClauseCarrier::Scalar(scalar)) = carrier {
+            let entry = self
+                .entry
+                .as_deref_mut()
+                .ok_or("an Identity table names no input")?;
+            let Ok(held) = entry.field(
+                semantic_vocabulary::ContentPlaceVersion::Current,
+                root,
+                path,
+                scalar,
+            ) else {
+                let ty = self.field_carrier(carrier)?;
+                return self.entry(Named::Field(root, path.clone()), ty).map(Some);
+            };
+            let term = self.scalar(&held, &[])?;
+            self.contents.push(held);
+            return Ok(Some(term));
+        }
+        let ty = self.field_carrier(carrier)?;
+        if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
+            && let Some(position) = self.sums.iter().position(|sum| sum.record == record)
+        {
+            let key = if path.is_empty() {
+                Named::Input(root)
+            } else {
+                Named::Field(root, path.clone())
+            };
+            let sum = &self.sums[position];
+            let mut named = Vec::new();
+            if let Some(entry) = self.entry.as_deref_mut() {
+                for (position, &case) in sum.cases.iter().enumerate() {
+                    match entry.case(root, path, case) {
+                        Ok(crate::CaseAnswer::Holds(true)) => {
+                            return Ok(Some(sum.reconstruction.constructor(position)));
+                        }
+                        Ok(crate::CaseAnswer::Named(id)) => {
+                            named.push((id, sum.reconstruction.tests[position]))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let value = self.entry(key, ty)?;
+            for (id, test) in named {
+                let tested = self.arena.apply_arguments(test, &[value]);
+                if !self.case_values.iter().any(|&(seen, observation)| {
+                    seen == id && self.arena.structurally_equal(observation, tested)
+                }) {
+                    self.case_values.push((id, tested));
+                    self.contents
+                        .push(ScalarTerm::value(id, ScalarType::Boolean));
+                }
+            }
+            return Ok(Some(value));
+        }
+        let Some(fields) = self.product(carrier)?.map(|product| product.fields.clone()) else {
+            let ty = self.field_carrier(carrier)?;
+            return self.entry(Named::Field(root, path.clone()), ty).map(Some);
+        };
+        let mut components = Vec::with_capacity(fields.len());
+        for field in fields {
+            path.push(CanonicalStructuralPathSegment::Field(field.id));
+            let component = self.contents_of(root, path, field.carrier)?;
+            path.pop();
+            let Some(component) = component else {
+                return Ok(None);
+            };
+            components.push(component);
+        }
+        Ok(self.arena.tuple(&components))
+    }
+
+    /// The entry of an applied declaration, a function from `domains` to
+    /// `result`.
+    pub(super) fn operation(
+        &mut self,
+        declaration: ClauseDeclaration,
+        result: TermHandle,
+        domains: &[ClauseCarrier],
+    ) -> Result<TermHandle, &'static str> {
+        let mut function_type = result;
+        for &carrier in domains.iter().rev() {
+            let domain = self.carrier(carrier)?;
+            function_type = self.arena.insert(Term::Pi {
+                domain,
+                codomain: function_type,
+            });
+        }
+        self.entry(Named::Operation(declaration), function_type)
+    }
+
+    pub(super) fn application(
+        &mut self,
+        declaration: ClauseDeclaration,
+        result: TermHandle,
+        domains: &[ClauseCarrier],
+        arguments: &[TermHandle],
+    ) -> Result<TermHandle, &'static str> {
+        let operation = self.operation(declaration, result, domains)?;
+        Ok(self.arena.apply_arguments(operation, arguments))
+    }
+
+    pub(super) fn scalar(
+        &mut self,
+        term: &ScalarTerm,
+        binders: &[LawInput],
+    ) -> Result<TermHandle, &'static str> {
+        let ty = self.carrier(ClauseCarrier::Scalar(term.scalar_type()))?;
+        match term {
+            ScalarTerm::DeclarationApplication {
+                declaration,
+                arguments,
+                ..
+            } => {
+                let mut terms = Vec::with_capacity(arguments.len());
+                let mut domains = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    domains.push(ClauseCarrier::Scalar(argument.scalar_type()));
+                    terms.push(self.scalar(argument, binders)?);
+                }
+                self.application(*declaration, ty, &domains, &terms)
+            }
+            ScalarTerm::IntegerEqual {
+                scalar_type,
+                left,
+                right,
+            } if bridged_integer(*scalar_type, left, right) => {
+                let left = self.scalar(left, binders)?;
+                let right = self.scalar(right, binders)?;
+                let equality = self.integer_equality(*scalar_type)?;
+                let applied = self.arena.apply_arguments(equality, &[left, right]);
+                let compared = (*scalar_type, left, right, applied);
+                if !self.integer_comparisons.contains(&compared) {
+                    self.integer_comparisons.push(compared);
+                }
+                Ok(applied)
+            }
+            ScalarTerm::Value { id, .. } if !binders.is_empty() => {
+                let position = binders
+                    .iter()
+                    .position(|binder| *binder == LawInput::Scalar(*id))
+                    .ok_or("law scalar names a foreign input")?;
+                Ok(self.arena.insert(Term::Variable(
+                    u32::try_from(binders.len() - position - 1)
+                        .map_err(|_| "too many law formals")?,
+                )))
+            }
+            ScalarTerm::Boolean(value) => {
+                Ok(self
+                    .arena
+                    .insert(if *value { Term::TwoZero } else { Term::TwoOne }))
+            }
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Boolean,
+            } => {
+                let mut observations = self.case_values.iter().filter(|(known, _)| known == id);
+                match (observations.next(), observations.next()) {
+                    (Some((_, test)), None) => Ok(*test),
+                    (None, _) => self.entry(Named::Scalar(term.clone()), ty),
+                    _ => Err("a Boolean observation names more than one sum case test"),
+                }
+            }
+            semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
+                self.entry(Named::Scalar(term.clone()), ty)
+            }
+            _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), ty),
+            _ => Err("no whole-value mathematical input for this scalar operand"),
+        }
+    }
+
+    /// Builtin `==` at one computational integer type, as an operation of
+    /// the signature.
+    pub(super) fn integer_equality(
+        &mut self,
+        scalar_type: IntegerType,
+    ) -> Result<TermHandle, &'static str> {
+        let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let function = self.arena.insert(Term::Pi {
+            domain: subject,
+            codomain: boolean,
+        });
+        let function = self.arena.insert(Term::Pi {
+            domain: subject,
+            codomain: function,
+        });
+        self.entry(Named::IntegerEquality(scalar_type), function)
+    }
+
+    /// Evidence of each same-type identity and true comparison the bridge
+    /// gives from what `context` and `citations` already prove
+    /// ([same-type integer identity](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)):
+    /// for every comparison a premise or the goal names, its true outcome
+    /// at the same subject twice, and, where the premises prove it true at
+    /// two subjects, their typed identity.
+    pub(super) fn integer_bridges(
+        &mut self,
+        context: &Context,
+        citations: &[TermHandle],
+        budget: &mut Budget,
+    ) -> Result<Vec<TermHandle>, &'static str> {
+        let mut bridged = Vec::new();
+        for (scalar_type, left, right, applied) in self.integer_comparisons.clone() {
+            let reflexivity = self.integer_reflexivity(scalar_type)?;
+            for subject in [left, right] {
+                let evidence = self.arena.apply_arguments(reflexivity, &[subject]);
+                if !bridged.contains(&evidence) {
+                    bridged.push(evidence);
+                }
+            }
+            let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+            let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
+            let outcome = self.arena.insert(Term::Id {
+                ty: boolean,
+                left: applied,
+                right: truth,
+            });
+            let Ok(proof) = prove(&mut self.arena, context, outcome, citations, 4_096, budget)
+            else {
+                continue;
+            };
+            let identity = self.integer_identity(scalar_type)?;
+            bridged.push(self.arena.apply_arguments(identity, &[left, right, proof]));
+        }
+        Ok(bridged)
+    }
+
+    /// The bridge at each integer type a comparison names, declared before
+    /// the signature is checked.
+    pub(super) fn declare_integer_bridges(&mut self) -> Result<(), &'static str> {
+        let mut types = self
+            .integer_comparisons
+            .iter()
+            .map(|(scalar_type, ..)| *scalar_type)
+            .collect::<Vec<_>>();
+        types.dedup();
+        for scalar_type in types {
+            self.integer_identity(scalar_type)?;
+            self.integer_reflexivity(scalar_type)?;
+        }
+        Ok(())
+    }
+
+    /// `Π x y : T. Id bool (x == y) true -> Id T x y`.
+    pub(super) fn integer_identity(
+        &mut self,
+        scalar_type: IntegerType,
+    ) -> Result<TermHandle, &'static str> {
+        let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let equality = self.integer_equality(scalar_type)?;
+        let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
+        // Under the binders `x` (1) and `y` (0), then the premise (0).
+        let x = self.arena.insert(Term::Variable(1));
+        let y = self.arena.insert(Term::Variable(0));
+        let compared = self.arena.apply_arguments(equality, &[x, y]);
+        let premise = self.arena.insert(Term::Id {
+            ty: boolean,
+            left: compared,
+            right: truth,
+        });
+        let x = self.arena.insert(Term::Variable(2));
+        let y = self.arena.insert(Term::Variable(1));
+        let conclusion = self.arena.insert(Term::Id {
+            ty: subject,
+            left: x,
+            right: y,
+        });
+        let implication = self.arena.insert(Term::Pi {
+            domain: premise,
+            codomain: conclusion,
+        });
+        let over_y = self.arena.insert(Term::Pi {
+            domain: subject,
+            codomain: implication,
+        });
+        let statement = self.arena.insert(Term::Pi {
+            domain: subject,
+            codomain: over_y,
+        });
+        self.entry(Named::IntegerIdentity(scalar_type), statement)
+    }
+
+    /// `Π x : T. Id bool (x == x) true`.
+    pub(super) fn integer_reflexivity(
+        &mut self,
+        scalar_type: IntegerType,
+    ) -> Result<TermHandle, &'static str> {
+        let subject = self.carrier(ClauseCarrier::Scalar(ScalarType::Integer(scalar_type)))?;
+        let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
+        let equality = self.integer_equality(scalar_type)?;
+        let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
+        let x = self.arena.insert(Term::Variable(0));
+        let compared = self.arena.apply_arguments(equality, &[x, x]);
+        let outcome = self.arena.insert(Term::Id {
+            ty: boolean,
+            left: compared,
+            right: truth,
+        });
+        let statement = self.arena.insert(Term::Pi {
+            domain: subject,
+            codomain: outcome,
+        });
+        self.entry(Named::IntegerReflexivity(scalar_type), statement)
+    }
+
+    /// `left = right` between two scalar terms, as a kernel Identity at
+    /// their scalar carrier.
+    pub(super) fn scalar_identity(
+        &mut self,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+    ) -> Result<TermHandle, &'static str> {
+        if left.scalar_type() != right.scalar_type() {
+            return Err("an equality between two scalar types");
+        }
+        let ty = self.carrier(ClauseCarrier::Scalar(left.scalar_type()))?;
+        let left = self.scalar(left, &[])?;
+        let right = self.scalar(right, &[])?;
+        Ok(self.arena.insert(Term::Id { ty, left, right }))
+    }
+
+    /// A closed law quantifies over its formals. An instantiated clause
+    /// names the invocation inputs to which the storage analysis traced it.
+    pub(super) fn identity(
+        &mut self,
+        clause: &ClauseIdentity,
+        binders: &[LawInput],
+    ) -> Result<TermHandle, &'static str> {
+        clause
+            .validate()
+            .map_err(|_| "malformed declaration Identity")?;
+        let mut terms = Vec::<TermHandle>::with_capacity(clause.values.len());
+        for value in &clause.values {
+            let ty = self.carrier(value.carrier)?;
+            let term = match &value.operand {
+                ClauseOperand::Input(input) => {
+                    self.input(input.root(), input.path(), value.carrier, binders)?
+                }
+                ClauseOperand::Scalar(term) => self.scalar(term, binders)?,
+                ClauseOperand::MathematicalApplication { .. } => {
+                    return Err("mathematical machine outside its signature");
+                }
+                ClauseOperand::Application {
+                    declaration,
+                    arguments,
+                } => {
+                    let domains = arguments
+                        .iter()
+                        .map(|&arg| clause.values[arg as usize].carrier)
+                        .collect::<Vec<_>>();
+                    let operands = arguments
+                        .iter()
+                        .map(|&arg| terms[arg as usize])
+                        .collect::<Vec<_>>();
+                    self.application(*declaration, ty, &domains, &operands)?
+                }
+                ClauseOperand::Formal(formal)
+                    if let Some(position) = binders
+                        .iter()
+                        .position(|binder| *binder == LawInput::Formal(*formal)) =>
+                {
+                    self.arena.insert(Term::Variable(
+                        u32::try_from(binders.len() - position - 1)
+                            .map_err(|_| "too many law formals")?,
+                    ))
+                }
+                ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+                    return Err("no whole-value mathematical input for this clause operand");
+                }
+            };
+            terms.push(term);
+        }
+        let ty = self.carrier(clause.values[clause.left as usize].carrier)?;
+        Ok(self.arena.insert(Term::Id {
+            ty,
+            left: terms[clause.left as usize],
+            right: terms[clause.right as usize],
+        }))
+    }
+
+    pub(super) fn cite(
+        &mut self,
+        machine: MachineId,
+        ordinal: u32,
+        original: &ClauseIdentity,
+        actual: &ClauseIdentity,
+        contract: &call_contracts::PublicContract<'_>,
+    ) -> Result<TermHandle, &'static str> {
+        if original.left != actual.left
+            || original.right != actual.right
+            || original.values.len() != actual.values.len()
+        {
+            return Err("citation changed the law's endpoints or term table");
+        }
+        let call_contracts::ScalarParameters::Values(scalars) = contract.scalar_parameters else {
+            return Err("law has no declaration identities for its scalar inputs");
+        };
+        let binders: Vec<_> = contract
+            .structural_parameters
+            .iter()
+            .map(|formal| LawInput::Structural(formal.place))
+            .chain(scalars.iter().map(|formal| LawInput::Scalar(formal.id)))
+            .collect();
+        let mut actuals = vec![None; binders.len()];
+        for (formal, supplied) in original.values.iter().zip(&actual.values) {
+            if formal.carrier != supplied.carrier {
+                return Err("citation changed a carrier");
+            }
+            // The supplied value has the same term it has anywhere else in
+            // this obligation, so a cited field is the projection the goal
+            // names.
+            let (binder, operand) = match (&formal.operand, &supplied.operand) {
+                (ClauseOperand::Input(input), ClauseOperand::Input(actual))
+                    if input.path().is_empty() =>
+                {
+                    let term = self.input(actual.root(), actual.path(), supplied.carrier, &[])?;
+                    (LawInput::Structural(input.root()), term)
+                }
+                (
+                    ClauseOperand::Scalar(ScalarTerm::Value { id, .. }),
+                    ClauseOperand::Scalar(actual),
+                ) => (LawInput::Scalar(*id), self.scalar(actual, &[])?),
+                (left, right) if left == right => continue,
+                _ => return Err("citation changed the selected law operation"),
+            };
+            let position = binders
+                .iter()
+                .position(|&known| known == binder)
+                .ok_or("law has a foreign formal")?;
+            let ty = self.carrier(formal.carrier)?;
+            if actuals[position]
+                .replace((ty, operand))
+                .is_some_and(|previous| previous != (ty, operand))
+            {
+                return Err("one formal received different values at a single citation");
+            }
+        }
+        let mut statement = self.identity(original, &binders)?;
+        let actuals: Vec<_> = actuals
+            .into_iter()
+            .collect::<Option<_>>()
+            .ok_or("law needs a supplied term for each formal")?;
+        for &(domain, _) in actuals.iter().rev() {
+            statement = self.arena.insert(Term::Pi {
+                domain,
+                codomain: statement,
+            });
+        }
+        let law = self.entry(Named::Law(machine, ordinal), statement)?;
+        Ok(self.arena.apply_arguments(
+            law,
+            &actuals.iter().map(|&(_, term)| term).collect::<Vec<_>>(),
+        ))
+    }
+
+    /// `left = right` at `carrier`. Two records of fields are identical when
+    /// every corresponding field is: when no available equality proves the
+    /// whole values, each side is rebuilt from its fields and the field
+    /// identities are carried into the rebuilt tuple one at a time. The
+    /// kernel converts a tuple of a value's projections back into the value.
+    /// The quotient's soundness at the representatives of row `row`:
+    /// `related → expected`, where `related` is the quotient's relation at
+    /// them and `expected` the Identity of their classes. It is declared
+    /// before the signature is checked; the proof applies it.
+    pub(super) fn soundness(
+        &mut self,
+        row: usize,
+        related: &ClauseIdentity,
+        expected: TermHandle,
+    ) -> Result<(TermHandle, TermHandle), &'static str> {
+        let statement = self.identity(related, &[])?;
+        let codomain = shift(&mut self.arena, expected, 0, 1);
+        let soundness = self.arena.insert(Term::Pi {
+            domain: statement,
+            codomain,
+        });
+        let sound = self.entry(Named::Soundness(row), soundness)?;
+        Ok((statement, sound))
+    }
+
+    pub(super) fn prove_identity(
+        &mut self,
+        context: &Context,
+        carrier: FieldCarrier,
+        left: TermHandle,
+        right: TermHandle,
+        citations: &[TermHandle],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, Unproved> {
+        let ty = self
+            .field_carrier(carrier)
+            .map_err(|_| SearchError::NoProof)?;
+        let goal = self.arena.insert(Term::Id { ty, left, right });
+        let whole = prove(&mut self.arena, context, goal, citations, 65_536, budget);
+        let Err(SearchError::NoProof) = whole else {
+            return whole.map_err(Unproved::from);
+        };
+        if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
+            && let Some(sum) = self.sums.iter().find(|sum| sum.record == record)
+        {
+            return sum
+                .reconstruction
+                .prove_from_case_tests(&mut self.arena, context, left, right, citations, budget)
+                .map_err(Unproved::from);
+        }
+        let Some(product) = self.product(carrier).map_err(|_| SearchError::NoProof)? else {
+            return Err(SearchError::NoProof.into());
+        };
+        let fields = product.fields.clone();
+        let count = fields.len();
+        let mut lefts = Vec::with_capacity(count);
+        let mut rights = Vec::with_capacity(count);
+        for position in 0..count {
+            lefts.push(self.arena.tuple_component(left, position, count));
+            rights.push(self.arena.tuple_component(right, position, count));
+        }
+        let rebuilt = self.arena.tuple(&lefts).ok_or(SearchError::NoProof)?;
+        // `rebuilt = rebuilt`, then one field at a time from its left
+        // projection to its right one.
+        let mut proof = self.arena.insert(Term::Refl { ty, value: rebuilt });
+        let mut reached = lefts.clone();
+        for (position, field) in fields.iter().enumerate() {
+            let component = self
+                .prove_identity(
+                    context,
+                    field.carrier,
+                    lefts[position],
+                    rights[position],
+                    citations,
+                    budget,
+                )
+                .map_err(|mut unproved| {
+                    unproved.field.insert(0, field.identity);
+                    unproved
+                })?;
+            let component_type = self
+                .field_carrier(field.carrier)
+                .map_err(|_| SearchError::NoProof)?;
+            // `rebuilt = (.., z, ..)` under `z` and its proof: the fields
+            // before this one already at their right projections.
+            let mut at = Vec::with_capacity(count);
+            for (other, &term) in reached.iter().enumerate() {
+                at.push(if other == position {
+                    self.arena.insert(Term::Variable(1))
+                } else {
+                    shift(&mut self.arena, term, 0, 2)
+                });
+            }
+            let target = self.arena.tuple(&at).ok_or(SearchError::NoProof)?;
+            let conclusion = Term::Id {
+                ty: shift(&mut self.arena, ty, 0, 2),
+                left: shift(&mut self.arena, rebuilt, 0, 2),
+                right: target,
+            };
+            let conclusion = self.arena.insert(conclusion);
+            proof = Equality {
+                carrier: component_type,
+                from: lefts[position],
+                to: rights[position],
+                proof: component,
+            }
+            .eliminate(&mut self.arena, conclusion, proof);
+            reached[position] = rights[position];
+        }
+        Ok(proof)
+    }
+}
