@@ -2790,14 +2790,6 @@ fn dce_and_copy_prop(
         .iter()
         .map(|r| (r.id, r.class))
         .collect();
-    let protected_origin_insts: HashSet<SelectedInstructionId> = function
-        .virtual_registers
-        .iter()
-        .filter_map(|r| match r.origin {
-            VirtualRegisterOrigin::AbiTransport { instruction, .. } => Some(instruction),
-            _ => None,
-        })
-        .collect();
     let mut fixed_entry_vregs: HashSet<VirtualRegisterId> = function
         .virtual_registers
         .iter()
@@ -2847,7 +2839,7 @@ fn dce_and_copy_prop(
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
-                    && is_pure_provenance(&inst.provenance)
+                    && is_pure_scalar_provenance(&inst.provenance)
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -2884,6 +2876,24 @@ fn dce_and_copy_prop(
 
         // Compute global Use set across all instructions, terminators, and successor transports.
         let used = collect_used_vregs(function);
+        // Protect origin instructions of still-used virtual registers so
+        // `prune_dead_metadata` never drops a live register whose origin
+        // instruction was removed. Once a register is unused, its defining
+        // CopyI64/Load/Store is free to be eliminated.
+        let protected_origin_insts: HashSet<SelectedInstructionId> = function
+            .virtual_registers
+            .iter()
+            .filter(|r| used.contains(&r.id))
+            .filter_map(|r| match r.origin {
+                VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+                | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+                | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+                | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
+                _ => None,
+            })
+            .collect();
 
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
             let local_slots = non_escaping_by_block.get(&b_idx);

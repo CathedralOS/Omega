@@ -831,6 +831,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
                 crate::form_effects::MAX_STORE64_BYTES + crate::form_effects::MAX_ADDRESS_BYTES + 8,
             ),
         },
+        MachineSemanticKind::CopyI64 => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 0,
+            maximum_bytes: Some(4),
+        },
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(60),
         MachineSemanticKind::PackedAddI16x8

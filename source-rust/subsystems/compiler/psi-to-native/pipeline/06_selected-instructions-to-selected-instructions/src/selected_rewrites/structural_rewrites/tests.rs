@@ -122,31 +122,17 @@ fn both_rewrites_run_in_catalog_order_and_validate() {
 }
 
 #[test]
-fn promotion_is_refused_by_name_on_aarch64() {
+fn promotion_is_supported_on_x86_and_aarch64() {
     let x86 = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
     assert!(StructuralRewrite::PackedVectorPromotion.supports(&x86));
-    let selected = selections(&[Optimization::SelectedPackedVectorPromotionV1]);
-    let (_, program) = caller_and_callee_program();
     for target in [
         NativeTarget::linux_arm64(),
         NativeTarget::macos_arm64(),
         NativeTarget::windows_arm64(),
     ] {
         let environment = baseline_target_register_environment(target).unwrap();
-        assert!(!StructuralRewrite::PackedVectorPromotion.supports(&environment));
+        assert!(StructuralRewrite::PackedVectorPromotion.supports(&environment));
         assert!(StructuralRewrite::AcyclicCallInlining.supports(&environment));
-        assert_eq!(
-            run_structural_rewrites(
-                &program,
-                custody(&environment, &program),
-                &environment,
-                &selected
-            )
-            .unwrap_err(),
-            StructuralRewriteError::UnsupportedTarget {
-                optimization: Optimization::SelectedPackedVectorPromotionV1
-            }
-        );
     }
 }
 

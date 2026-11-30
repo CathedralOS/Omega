@@ -45,7 +45,8 @@ pub fn select_instructions(
     bound.scaled_loads = program
         .target_rules
         .selections()
-        .contains(optimization_core::Optimization::X86ScaledIndexedLoad);
+        .contains(optimization_core::Optimization::X86ScaledIndexedLoad)
+        || target.target.architecture == target::Architecture::Aarch64;
     let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);

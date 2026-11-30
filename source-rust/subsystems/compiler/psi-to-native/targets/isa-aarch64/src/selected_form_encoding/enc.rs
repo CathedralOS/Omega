@@ -113,7 +113,7 @@ pub(super) fn to_bytes(words: &[u32]) -> Vec<u8> {
 }
 
 pub(super) fn check_bytes(actual: &[u8], expected: &[u8]) -> Result<(), Error> {
-    if actual.is_empty() || !actual.len().is_multiple_of(4) || actual.len() != expected.len() {
+    if !actual.len().is_multiple_of(4) || actual.len() != expected.len() {
         return Err(Error::MalformedEncoding);
     }
     if actual != expected {
