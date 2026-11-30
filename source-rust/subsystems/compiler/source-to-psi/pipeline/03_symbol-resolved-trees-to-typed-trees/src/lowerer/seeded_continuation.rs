@@ -1,0 +1,645 @@
+use super::{
+    Lowerer, TypingCohort, append_authored_service_reach_rows, close_typed_cohort,
+    lower_evidence_forwarding, lower_symbol_resolved_trees, type_resolved_cohort,
+};
+use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
+use crate::source_inputs::SourceMap;
+use crate::source_resolved::SymbolResolvedTrees;
+use crate::source_resolved::machine::MachineBodyStatus;
+use crate::source_state::TypedTrees;
+use crate::source_symbols::SourceScopedTopLevelBinding;
+use crate::source_tables::SemanticDomainTable;
+use diagnostics::Diagnostic;
+use semantic_vocabulary::SemanticDomainId;
+use std::sync::Arc;
+use symbols::SymbolHandle;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SeededContinuationError {
+    RetainedResolvedRootsChanged,
+    CrossPairedResolvedBase,
+    AuthoredSelectionPrefixChanged,
+    Lowering(Diagnostic),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct SeededTypingBase {
+    resolved: Arc<SymbolResolvedTrees>,
+    typed: Arc<TypedTrees>,
+}
+
+impl SeededTypingBase {
+    pub fn resolved(&self) -> &SymbolResolvedTrees {
+        &self.resolved
+    }
+
+    pub fn shared_resolved(&self) -> Arc<SymbolResolvedTrees> {
+        Arc::clone(&self.resolved)
+    }
+
+    pub fn activate_body_completion(
+        mut self,
+        activation: crate::source_resolved::continuations::ResolvedSourceActivation,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let (predecessor, successor) = activation.into_parts();
+        if predecessor != self.resolved {
+            return Err(vec![Diagnostic::error(
+                "source activation does not match the exact retained resolved predecessor",
+            )]);
+        }
+        self.resolved = successor;
+        self.typed = self
+            .typed
+            .with_replaced_symbols(self.resolved.symbols.clone());
+        Ok(self)
+    }
+
+    pub fn append_resolved(
+        self,
+        source: crate::source_resolved::continuations::RebasedSeededSymbolResolvedTrees,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        lower_seeded_extension(source, self).map_err(|reason| match reason {
+            SeededContinuationError::Lowering(diagnostic) => vec![diagnostic],
+            reason => vec![Diagnostic::error(format!(
+                "authored declaration typing could not extend its retained source: {reason:?}"
+            ))],
+        })
+    }
+
+    /// Narrow this retained typing to the program written in `sources`'
+    /// selected files, then give its symbols `current_sources`.
+    ///
+    /// The retained base was typed once for every source it holds. The
+    /// program being compiled keeps the declarations of its selected
+    /// files and the declarations the compiler derived for them; the
+    /// resolved roots, service rows and evidence forwardings follow the
+    /// typed declarations that remain, so a later continuation extends
+    /// exactly this program. A selection that still names a declaration
+    /// of an unselected file is the caller's to reject.
+    pub fn activate_sources(
+        mut self,
+        sources: Arc<SourceMap>,
+        current_sources: Arc<SourceMap>,
+        bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut resolved = Arc::unwrap_or_clone(self.resolved_base_for_extension()?);
+        if resolved
+            .symbols
+            .source_map()
+            .is_none_or(|previous| !sources.retains_source_storage(&previous))
+        {
+            return Err(vec![Diagnostic::error(
+                "source activation does not retain its paired source coordinates",
+            )]);
+        }
+        // A selected continuation owns its typed program by now, so the
+        // projection narrows it in place. A base still shared with a
+        // retained source is copied here, once, and left unchanged.
+        let mut typed = crate::source_state::declaration_projection::project_source_declarations(
+            Arc::unwrap_or_clone(self.typed),
+            &sources,
+        );
+        let selection = crate::source_state::references::DeclarationSelection::from_program(&typed);
+        macro_rules! select_roots {
+            ($($field:ident),+ $(,)?) => {
+                $(resolved.roots.$field.retain(|root| selection.contains(root.symbol));)+
+            };
+        }
+        select_roots!(
+            const_declarations,
+            data_definitions,
+            type_aliases,
+            domain_definitions,
+            machines,
+            measures,
+            operators,
+            propositions,
+            mathematical_definitions,
+            traits,
+            conformances,
+            wire_schemas,
+        );
+        let retained_owner = |mut owner: SymbolHandle| {
+            while owner.is_valid() {
+                if selection.contains(owner) {
+                    return true;
+                }
+                owner = resolved.symbols.get(owner).parent;
+            }
+            false
+        };
+        resolved
+            .authored_service_reach_rows
+            .retain(|row| retained_owner(row.owner));
+        resolved
+            .evidence_forwardings
+            .retain(|row| selection.contains(row.machine_symbol));
+        resolved
+            .generic_binding_overlaps
+            .retain(|row| selection.contains(row.machine));
+        let previous_symbols = std::mem::take(&mut typed.symbols);
+        let symbols = if Arc::ptr_eq(&sources, &current_sources) || sources == current_sources {
+            previous_symbols
+                .begin_source_activation(current_sources, bindings)
+                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .finish()
+        } else {
+            previous_symbols
+                .begin_source_activation(sources, bindings.clone())
+                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .finish()
+                .begin_source_activation(current_sources, bindings)
+                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .finish()
+        };
+        resolved.symbols = symbols.clone();
+        typed.symbols = symbols;
+        resolved.resolution_indexes = Default::default();
+        Ok(Self {
+            resolved: Arc::new(resolved),
+            typed: Arc::new(typed),
+        })
+    }
+
+    pub fn complete_bodies(
+        self,
+        source: crate::source_resolved::continuations::RebasedResolvedBodyCompletion,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        lower_body_completion(source, self).map_err(|error| vec![error])
+    }
+
+    pub fn prepare_allocations(
+        &mut self,
+    ) -> Result<crate::source_resolved::continuations::ResolvedAllocationExtension, Vec<Diagnostic>>
+    {
+        let update = crate::source_resolved::continuations::ResolvedAllocationExtension::new(
+            Arc::clone(&self.resolved),
+            &self.typed.symbols,
+            &self.typed.semantic_domains,
+            &self.typed.service_reach_rows,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        self.resolved = update.successor();
+        Ok(update)
+    }
+
+    pub fn resolved_base_for_extension(
+        &mut self,
+    ) -> Result<Arc<SymbolResolvedTrees>, Vec<Diagnostic>> {
+        self.prepare_allocations()?;
+        Ok(Arc::clone(&self.resolved))
+    }
+
+    pub fn typed(&self) -> &TypedTrees {
+        &self.typed
+    }
+
+    pub fn shared_typed(&self) -> Arc<TypedTrees> {
+        Arc::clone(&self.typed)
+    }
+
+    pub fn typed_mut(&mut self) -> &mut TypedTrees {
+        Arc::make_mut(&mut self.typed)
+    }
+
+    pub fn into_typed(self) -> TypedTrees {
+        Arc::unwrap_or_clone(self.typed)
+    }
+}
+
+pub fn lower_symbol_resolved_trees_to_seeded_base(
+    resolved: impl Into<Arc<SymbolResolvedTrees>>,
+) -> Result<SeededTypingBase, Diagnostic> {
+    let resolved = resolved.into();
+    let typed = lower_symbol_resolved_trees(&resolved)?;
+    Ok(SeededTypingBase {
+        resolved,
+        typed: Arc::new(typed),
+    })
+}
+
+fn lower_seeded_extension(
+    source: crate::source_resolved::continuations::RebasedSeededSymbolResolvedTrees,
+    retained: SeededTypingBase,
+) -> Result<SeededTypingBase, SeededContinuationError> {
+    let (source, resolved_base) = source.into_typing_continuation_parts();
+    if resolved_base != retained.resolved {
+        return Err(SeededContinuationError::CrossPairedResolvedBase);
+    }
+    if !resolved_root_prefix_is_retained(&source, &resolved_base) {
+        return Err(SeededContinuationError::RetainedResolvedRootsChanged);
+    }
+    let destination_ledger = retained.typed.authored_declaration_selections();
+    if !source
+        .authored_declaration_selections()
+        .rows()
+        .starts_with(destination_ledger.rows())
+    {
+        return Err(SeededContinuationError::AuthoredSelectionPrefixChanged);
+    }
+
+    let cohort = TypingCohort::continuing(&resolved_base, &retained.typed);
+    if let Err(error) = super::validate_resolved_semantics_in(&source, &cohort) {
+        return Err(SeededContinuationError::Lowering(error));
+    }
+    let mut candidate = Arc::unwrap_or_clone(retained.typed);
+    if let Err(error) = join_resolved_semantics(&source, &resolved_base, &mut candidate) {
+        return Err(SeededContinuationError::Lowering(error));
+    }
+    let mut lowerer = Lowerer {
+        typed_trees: candidate,
+        source_trees: &source,
+        source_owner: SymbolHandle::invalid(),
+        type_reference_exposure: Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
+        admits_contract_policy_operators: false,
+        local_types: Default::default(),
+        pending_blocks: Vec::new(),
+        block_captures: Vec::new(),
+    };
+    if let Err(error) = type_resolved_cohort(&mut lowerer, &cohort) {
+        return Err(SeededContinuationError::Lowering(error));
+    }
+    for forwarding in source
+        .evidence_forwardings
+        .iter()
+        .skip(resolved_base.evidence_forwardings.len())
+    {
+        lowerer
+            .typed_trees
+            .evidence_forwardings
+            .push(lower_evidence_forwarding(
+                forwarding,
+                &lowerer.typed_trees.proof_output_calls,
+            ));
+    }
+    if let Err(error) = close_typed_cohort(&mut lowerer, &cohort) {
+        return Err(SeededContinuationError::Lowering(error));
+    }
+    let typed = lowerer.typed_trees;
+    Ok(SeededTypingBase {
+        resolved: Arc::new(source),
+        typed: Arc::new(typed),
+    })
+}
+
+fn lower_body_completion(
+    source: crate::source_resolved::continuations::RebasedResolvedBodyCompletion,
+    retained: SeededTypingBase,
+) -> Result<SeededTypingBase, Diagnostic> {
+    let crate::source_resolved::continuations::RebasedResolvedBodyCompletion {
+        successor: source,
+        predecessor,
+        selected,
+    } = source;
+    if predecessor != retained.resolved {
+        return Err(Diagnostic::error(
+            "authored-body completion does not match the exact retained resolved predecessor",
+        ));
+    }
+    if retained.typed.symbols != predecessor.symbols {
+        return Err(Diagnostic::error(
+            "authored-body completion found changed typed predecessor symbols",
+        ));
+    }
+    if !source
+        .authored_declaration_selections()
+        .rows()
+        .starts_with(retained.typed.authored_declaration_selections().rows())
+    {
+        return Err(Diagnostic::error(
+            "authored-body completion did not retain the typed selection ledger prefix",
+        ));
+    }
+    if !resolved_completion_retains_declarations(&predecessor, &source, &selected) {
+        return Err(Diagnostic::error(
+            "authored-body completion changed retained resolved declaration or unselected body storage",
+        ));
+    }
+    if !resolved_normalized_prefix_is_retained(&predecessor, &source) {
+        return Err(Diagnostic::error(
+            "authored-body completion changed retained normalized statement, transition target or type storage",
+        ));
+    }
+    let cohort = TypingCohort::continuing(&predecessor, &retained.typed).completing(&selected);
+    super::validate_resolved_semantics_in(&source, &cohort)?;
+    let mut candidate = Arc::unwrap_or_clone(retained.typed);
+    join_resolved_semantics(&source, &predecessor, &mut candidate)?;
+    let mut lowerer = Lowerer {
+        typed_trees: candidate,
+        source_trees: &source,
+        source_owner: SymbolHandle::invalid(),
+        type_reference_exposure: Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
+        admits_contract_policy_operators: false,
+        local_types: Default::default(),
+        pending_blocks: Vec::new(),
+        block_captures: Vec::new(),
+    };
+    type_resolved_cohort(&mut lowerer, &cohort)?;
+    for forwarding in source
+        .evidence_forwardings
+        .iter()
+        .skip(predecessor.evidence_forwardings.len())
+    {
+        lowerer
+            .typed_trees
+            .evidence_forwardings
+            .push(lower_evidence_forwarding(
+                forwarding,
+                &lowerer.typed_trees.proof_output_calls,
+            ));
+    }
+    close_typed_cohort(&mut lowerer, &cohort)?;
+    let typed = lowerer.typed_trees;
+    Ok(SeededTypingBase {
+        resolved: source,
+        typed: Arc::new(typed),
+    })
+}
+
+fn resolved_normalized_prefix_is_retained(
+    base: &SymbolResolvedTrees,
+    candidate: &SymbolResolvedTrees,
+) -> bool {
+    let old_statements = &base.tables.bodies.statements;
+    let new_statements = &candidate.tables.bodies.statements;
+    let old_types = &base.tables.types.references;
+    let new_types = &candidate.tables.types.references;
+    new_statements.statement_count() >= old_statements.statement_count()
+        && new_statements.transition_target_count() >= old_statements.transition_target_count()
+        && new_types.type_reference_count() >= old_types.type_reference_count()
+        && (1..=old_statements.statement_count()).all(|ordinal| {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                return false;
+            };
+            let handle =
+                crate::source_resolved::statement::StatementHandle::from_arena_index(ordinal);
+            old_statements.statement(handle) == new_statements.statement(handle)
+        })
+        && (1..=old_statements.transition_target_count()).all(|ordinal| {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                return false;
+            };
+            let handle =
+                crate::source_resolved::statement::TransitionTargetHandle::from_arena_index(
+                    ordinal,
+                );
+            old_statements.transition_target(handle) == new_statements.transition_target(handle)
+        })
+        && (1..=old_types.type_reference_count()).all(|ordinal| {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                return false;
+            };
+            let handle =
+                crate::source_resolved::types::TypeReferenceHandle::from_arena_index(ordinal);
+            old_types.type_reference(handle) == new_types.type_reference(handle)
+        })
+}
+
+fn domain_table_retains(base: &SemanticDomainTable, candidate: &SemanticDomainTable) -> bool {
+    candidate.len() >= base.len()
+        && (1..=base.len()).all(|ordinal| {
+            let identity = SemanticDomainId(ordinal as u32);
+            candidate.name(identity) == base.name(identity)
+        })
+}
+
+fn resolved_completion_retains_declarations(
+    base: &SymbolResolvedTrees,
+    candidate: &SymbolResolvedTrees,
+    selected: &[SymbolHandle],
+) -> bool {
+    if candidate.machines.len() < base.machines.len()
+        || selected
+            .iter()
+            .enumerate()
+            .any(|(ordinal, symbol)| selected[..ordinal].contains(symbol))
+        || selected.iter().any(|symbol| {
+            !base
+                .machines
+                .iter()
+                .any(|machine| machine.symbol == *symbol)
+        })
+    {
+        return false;
+    }
+    for (old, new) in base.machines.iter().zip(candidate.machines.iter()) {
+        if !selected.contains(&old.symbol) {
+            if old != new {
+                return false;
+            }
+            if base
+                .machine_state_handles(old.states)
+                .iter()
+                .any(|state| base.machine_state(*state) != candidate.machine_state(*state))
+                || base.machine_owned_data(old.owned_data)
+                    != candidate.machine_owned_data(new.owned_data)
+                || base.machine_trait_conformances(old.satisfies)
+                    != candidate.machine_trait_conformances(new.satisfies)
+            {
+                return false;
+            }
+            continue;
+        }
+        if old.body_status != MachineBodyStatus::Deferred
+            || new.body_status != MachineBodyStatus::Complete
+        {
+            return false;
+        }
+        let mut header = new.clone();
+        header.body_status = old.body_status;
+        header.termination_plan.implementation_witness =
+            old.termination_plan.implementation_witness.clone();
+        header.ranking_subjects = old.ranking_subjects;
+        header.ranking_view = old.ranking_view;
+        header.selected_ranking_view = old.selected_ranking_view;
+        header.ranking_view_arguments = old.ranking_view_arguments;
+        header.ranking_range = old.ranking_range;
+        header.states = old.states;
+        header.owned_data = old.owned_data;
+        header.satisfies = old.satisfies;
+        if header != *old {
+            return false;
+        }
+        let old_states = base.machine_state_handles(old.states);
+        let new_states = candidate.machine_state_handles(new.states);
+        if !new_states.starts_with(old_states) {
+            return false;
+        }
+        for &state in old_states {
+            let old_state = base.machine_state(state);
+            if !candidate.machine_state(state).has_same_header_as(old_state) {
+                return false;
+            }
+        }
+        let old_owned = base.machine_owned_data(old.owned_data);
+        let new_owned = candidate.machine_owned_data(new.owned_data);
+        if old_owned.len() != new_owned.len() {
+            return false;
+        }
+        for (old, new) in old_owned.iter().zip(new_owned) {
+            let mut header = new.clone();
+            header.initial_value = old.initial_value;
+            if header != *old {
+                return false;
+            }
+        }
+        let old_conformances = base.machine_trait_conformances(old.satisfies);
+        let new_conformances = candidate.machine_trait_conformances(new.satisfies);
+        if old_conformances.len() != new_conformances.len() {
+            return false;
+        }
+        for (old, new) in old_conformances.iter().zip(new_conformances) {
+            let mut header = new.clone();
+            header.via_expression = old.via_expression;
+            if header != *old {
+                return false;
+            }
+        }
+    }
+    candidate.const_declarations.len() >= base.const_declarations.len()
+        && candidate
+            .const_declarations
+            .iter()
+            .take(base.const_declarations.len())
+            .eq(base.const_declarations.iter())
+        && candidate.data_definitions.len() >= base.data_definitions.len()
+        && candidate
+            .data_definitions
+            .iter()
+            .take(base.data_definitions.len())
+            .eq(base.data_definitions.iter())
+        && candidate.traits.len() >= base.traits.len()
+        && candidate
+            .traits
+            .iter()
+            .take(base.traits.len())
+            .eq(base.traits.iter())
+        && retained_declaration_families_are_exact(base, candidate)
+}
+
+fn join_resolved_semantics(
+    source: &SymbolResolvedTrees,
+    base: &SymbolResolvedTrees,
+    candidate: &mut TypedTrees,
+) -> Result<(), Diagnostic> {
+    if !source
+        .service_reaches
+        .definitions()
+        .starts_with(base.service_reaches.definitions())
+        || candidate.service_reaches.definitions().len() != base.service_reaches.definitions().len()
+    {
+        return Err(Diagnostic::error(
+            "source continuation changed retained service definitions",
+        ));
+    }
+    if !source
+        .service_reach_rows
+        .starts_with(&base.service_reach_rows)
+        || !source
+            .service_reach_rows
+            .starts_with(&candidate.service_reach_rows)
+    {
+        return Err(Diagnostic::error(
+            "source continuation changed retained service-row identities",
+        ));
+    }
+    if !domain_table_retains(&base.semantic_domains, &source.semantic_domains) {
+        return Err(Diagnostic::error(
+            "source continuation changed retained semantic domains",
+        ));
+    }
+    if !source
+        .external_bindings
+        .identities()
+        .take(base.external_bindings.identities().len())
+        .eq(base.external_bindings.identities())
+        || !source
+            .external_bindings
+            .identities()
+            .take(candidate.external_bindings.identities().len())
+            .eq(candidate.external_bindings.identities())
+    {
+        return Err(Diagnostic::error(
+            "source continuation changed retained external-binding identities",
+        ));
+    }
+    if !source
+        .evidence_forwardings
+        .starts_with(&base.evidence_forwardings)
+    {
+        return Err(Diagnostic::error(
+            "source continuation changed retained evidence forwardings",
+        ));
+    }
+    for row in &base.authored_service_reach_rows {
+        if source
+            .authored_service_reach_rows
+            .owned_by(row.owner)
+            .next()
+            != Some(row)
+        {
+            return Err(Diagnostic::error(
+                "source continuation changed a retained authored service ceiling",
+            ));
+        }
+    }
+    for ordinal in 1..=source.semantic_domains.len() {
+        let identity = SemanticDomainId(ordinal as u32);
+        let Some(name) = source.semantic_domains.name(identity) else {
+            return Err(Diagnostic::error(
+                "source continuation lost a semantic domain identity",
+            ));
+        };
+        if candidate.semantic_domains.intern(name) != identity {
+            return Err(Diagnostic::error(
+                "source continuation conflicts with a prepared semantic domain identity",
+            ));
+        }
+    }
+    candidate.symbols = source.symbols.clone();
+    candidate.service_reach_rows = source.service_reach_rows.clone();
+    candidate.external_bindings = source.external_bindings.clone();
+    candidate
+        .retain_authored_declaration_selections(source.authored_declaration_selections().clone());
+    append_authored_service_reach_rows(candidate, source, &base.authored_service_reach_rows);
+    Ok(())
+}
+
+fn resolved_root_prefix_is_retained(
+    source: &SymbolResolvedTrees,
+    base: &SymbolResolvedTrees,
+) -> bool {
+    macro_rules! retains {
+    ($($family:ident),* $(,)?) => {
+        $(source.$family.iter().take(base.$family.len()).eq(base.$family.iter()))&&*
+    };
+}
+    retains!(
+        const_declarations,
+        data_definitions,
+        type_aliases,
+        domain_definitions,
+        machines,
+        measures,
+        operators,
+        propositions,
+        mathematical_definitions,
+        traits,
+        conformances,
+        wire_schemas,
+    )
+}
+
+fn retained_declaration_families_are_exact(
+    base: &SymbolResolvedTrees,
+    candidate: &SymbolResolvedTrees,
+) -> bool {
+    candidate.type_aliases == base.type_aliases
+        && candidate.domain_definitions == base.domain_definitions
+        && candidate.measures == base.measures
+        && candidate.operators == base.operators
+        && candidate.propositions == base.propositions
+        && candidate.mathematical_definitions == base.mathematical_definitions
+        && candidate.conformances == base.conformances
+        && candidate.wire_schemas == base.wire_schemas
+}

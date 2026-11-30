@@ -1,0 +1,208 @@
+use crate::source_resolved as resolved;
+use crate::source_state as typed;
+use diagnostics::Diagnostic;
+use source_text::SourceSpan;
+
+pub(crate) fn check_declaration(
+    source: &resolved::SymbolResolvedTrees,
+    declaration: symbols::SymbolHandle,
+    declaration_source: SourceSpan,
+    reference: SourceSpan,
+) -> Result<(), Diagnostic> {
+    if !source.symbols.symbols().nodes().is_valid(declaration) {
+        return Err(
+            Diagnostic::error("type alias application has a stale declaration")
+                .with_source_span(reference),
+        );
+    }
+    let selected_source = source.symbols.symbol_source_span(declaration).or_else(|| {
+        if source.symbols.source_map().is_some() {
+            return None;
+        }
+        source
+            .type_aliases
+            .retained_records()
+            .find(|alias| alias.symbol == declaration)
+            .map(|alias| alias.name.source_span())
+    });
+    if source.symbols.get(declaration).kind != symbols::SymbolKind::TypeAlias
+        || selected_source != Some(declaration_source)
+    {
+        return Err(Diagnostic::error(
+            "type alias application does not rejoin its selected source declaration",
+        )
+        .with_source_span(reference));
+    }
+    Ok(())
+}
+
+pub(crate) fn retain_application(
+    source: &resolved::SymbolResolvedTrees,
+    target: &mut typed::TypedTrees,
+    expansion: typed::types::TypeReferenceHandle,
+    application: typed::types::TypeReferenceHandle,
+    declaration_source: SourceSpan,
+    reference: SourceSpan,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    use typed::types::TypeReferenceNode;
+    let (declaration, arguments, lifetime_arguments) =
+        match target.type_reference_table.type_reference(application) {
+            TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                lifetime_arguments,
+                ..
+            } => (*base_symbol, *arguments, lifetime_arguments.clone()),
+            TypeReferenceNode::Named { symbol, .. } => {
+                (*symbol, arena::HandleSpan::empty(), Vec::new())
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                    "type alias application lost its declaration head",
+                ));
+            }
+        };
+    check_declaration(source, declaration, declaration_source, reference)?;
+    let supplied_operand_owner = target
+        .type_reference_table
+        .operand_lifetime_owner(application);
+    let instance = target.type_reference_table.fresh_occurrence(expansion);
+    target.type_reference_table.retain_type_alias_application(
+        typed::type_aliases::TypeAliasApplication {
+            instance,
+            application,
+            declaration,
+            declaration_source,
+            reference,
+            arguments,
+            lifetime_arguments,
+            supplied_operand_owner,
+        },
+    );
+    Ok(instance)
+}
+
+/// Substitution may erase an argument from the result entirely. Judge the
+/// retained application once the cohort has complete type declarations.
+pub(crate) fn check_applications(
+    program: &mut typed::TypedTrees,
+    completed_references: usize,
+) -> Result<(), Diagnostic> {
+    use typed_trees::static_operand_binding::{Stop, type_argument_meets_bounds};
+    let mut pending = Vec::new();
+    let aliases = program.type_aliases();
+    for application in program
+        .type_reference_table
+        .type_alias_applications_after(completed_references)
+    {
+        let site = application.reference;
+        let alias = aliases
+            .iter()
+            .find(|alias| alias.symbol == application.declaration)
+            .ok_or_else(|| {
+                crate::unavailable_judgment("selected type alias declaration")
+                    .with_source_span(site)
+            })?;
+        let formals = program
+            .data_type_parameters
+            .span(alias.type_parameters)
+            .ok_or_else(|| {
+                crate::unavailable_judgment("declared type alias parameters").with_source_span(site)
+            })?;
+        let actuals = program
+            .type_reference_table
+            .type_reference_handles(application.arguments);
+        if actuals.len() != formals.len()
+            || application.lifetime_arguments.len() != alias.lifetime_parameters.len()
+        {
+            return Err(Diagnostic::error(
+                "type alias application does not supply its declared arguments",
+            )
+            .with_source_span(site));
+        }
+        // An argument copied across a substitution retains its supplier.
+        // Other authored occurrences acquire their owning header when typing finishes it.
+        let supplying_owner = if application.supplied_operand_owner.is_valid() {
+            application.supplied_operand_owner
+        } else {
+            program
+                .type_reference_table
+                .operand_lifetime_owner(application.application)
+        };
+        typed_trees::data_applications::check_supplied_lifetimes(
+            program,
+            application.application,
+            supplying_owner,
+            &application.lifetime_arguments,
+        )
+        .map_err(|reason| {
+            Diagnostic::error(format!("type alias {reason}")).with_source_span(site)
+        })?;
+        let mut const_parameters = None;
+        for (position, (formal, actual)) in formals.iter().zip(actuals).enumerate() {
+            if matches!(formal.kind, typed::data::TypeParameterKind::Const { .. }) {
+                let parameters = const_parameters.get_or_insert_with(|| formals.to_vec());
+                if let Some(request) =
+                    super::const_arguments::closed_applications::alias_const_argument_request(
+                        program,
+                        alias.symbol,
+                        formal,
+                        *actual,
+                        parameters,
+                        actuals,
+                    )
+                    .map_err(|error| error.with_source_span(site))?
+                {
+                    pending.push((supplying_owner, *actual, site, request));
+                }
+                continue;
+            }
+            if formal.kind != typed::data::TypeParameterKind::Type {
+                continue;
+            }
+            if program.type_argument_names_value(*actual) {
+                return Err(Diagnostic::error(format!(
+                    "type alias argument {} requires a type but was supplied a value",
+                    position + 1
+                ))
+                .with_source_span(site));
+            }
+            if let typed::types::TypeReferenceNode::Named { symbol, name } =
+                program.type_reference_table.type_reference(*actual)
+                && !program.symbols.symbols().nodes().is_valid(*symbol)
+            {
+                return Err(Diagnostic::error(format!(
+                    "type alias argument {} requires a type declaration for `{}`",
+                    position + 1,
+                    name.as_str(),
+                ))
+                .with_source_span(site));
+            }
+            typed_trees::data_applications::check_type_argument(program, *actual, supplying_owner)
+                .map_err(|reason| Diagnostic::error(reason).with_source_span(site))?;
+            type_argument_meets_bounds(program, formal, *actual).map_err(|stop| {
+                match stop {
+                    Stop::Rejected(reason) => Diagnostic::error(reason),
+                    Stop::Unserved(reason) => crate::unavailable_judgment(&reason),
+                    Stop::Defect(reason) => crate::unavailable_judgment(reason),
+                }
+                .with_source_span(site)
+            })?;
+        }
+    }
+    let mut owners = None;
+    let cohort = crate::lowerer::TypingCohort::with_type_references(completed_references);
+    for (owner, argument, site, request) in pending {
+        super::const_arguments::closed_applications::defer_to_holders(
+            program,
+            &cohort,
+            &mut owners,
+            owner,
+            &[argument],
+            request,
+            crate::unavailable_judgment("evaluated const argument for a transparent type alias")
+                .with_source_span(site),
+        )?;
+    }
+    Ok(())
+}

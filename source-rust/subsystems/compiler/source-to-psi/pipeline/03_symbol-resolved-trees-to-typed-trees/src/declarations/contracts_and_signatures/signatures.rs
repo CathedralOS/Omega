@@ -1,0 +1,444 @@
+pub(crate) mod callable_signature {
+    use crate::lowerer::Lowerer;
+    use crate::lowerer::name::lower_names;
+    use crate::signatures::type_parameters::lower_type_parameters;
+    use crate::source_resolved as resolved;
+    use crate::source_state as typed;
+    use diagnostics::Diagnostic;
+
+    use crate::contracts::invocations::lower_authored_invocations;
+
+    pub(crate) fn lower_state_signature(
+        lowerer: &mut Lowerer,
+        signature: &resolved::signature::StateSignature,
+    ) -> Result<typed::signature::StateSignature, Diagnostic> {
+        let mut typed_signature = typed::signature::StateSignature {
+            symbol: signature.symbol,
+            name: crate::lowerer::name::lower_name(&signature.name),
+            spelling: signature.spelling,
+            lifetime_parameters: lower_names(&signature.lifetime_parameters),
+            type_parameters: Default::default(),
+            conformance_bounds: crate::signatures::evidence::lower_conformance_bounds(
+                lowerer,
+                &signature.conformance_bounds,
+            )?,
+            is_default: signature.is_default,
+            parameters: Default::default(),
+            native_callback_parameters: signature
+                .native_callback_parameters
+                .iter()
+                .map(|parameter| typed::signature::NativeCallbackParameter {
+                    name: crate::lowerer::name::lower_name(&parameter.name),
+                    binder: crate::lowerer::name::lower_name(&parameter.binder),
+                    native_ordinal: parameter.native_ordinal,
+                })
+                .collect(),
+            return_type: crate::types::type_reference::lower_return_type(
+                lowerer,
+                &signature.return_type,
+            )?,
+            invokes: Default::default(),
+            service_reach_row: signature.service_reach_row,
+            service_reach_is_installation_bound: signature.service_reach_is_installation_bound,
+            suspends_keyword_source_spans: signature.suspends_keyword_source_spans.clone(),
+            blocks_keyword_source_spans: signature.blocks_keyword_source_spans.clone(),
+            suspends: signature.suspends,
+            blocks: signature.blocks,
+            admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
+            contracts: Default::default(),
+            termination_guarantee: if signature.terminates_guarantee {
+                source_declarations::TerminationGuarantee::Terminates {
+                    premises: Vec::new(),
+                }
+            } else {
+                source_declarations::TerminationGuarantee::NoGuarantee
+            },
+            declares_no_crash_route: signature.declares_no_crash_route,
+        };
+
+        typed_signature.type_parameters =
+            lower_type_parameters(lowerer, signature.type_parameters)?;
+
+        let domain_constrained_parameters =
+    crate::contracts::parameter_domains::lower_state_parameters_collecting_domain_constraints(
+        lowerer,
+        signature.parameters,
+        |typed_trees, parameter| {
+            typed_trees.push_state_signature_parameter(&mut typed_signature, parameter)
+        },
+    )?;
+
+        let invocations = lower_authored_invocations(
+            lowerer.source_trees,
+            lowerer.source_trees.signature_invokes(signature.invokes),
+            lowerer.source_trees.state_parameters(signature.parameters),
+            signature.name.as_str(),
+        )?;
+        for invocation in invocations {
+            lowerer
+                .typed_trees
+                .push_state_signature_invoke(&mut typed_signature, invocation);
+        }
+
+        for contract in lowerer
+            .source_trees
+            .signature_contracts(signature.contracts)
+        {
+            let contract =
+                crate::contracts::proof_facts::lower_signature_contract(lowerer, contract)?;
+            lowerer
+                .typed_trees
+                .push_state_signature_contract(&mut typed_signature, contract);
+        }
+
+        crate::contracts::parameter_domains::push_domain_membership_contracts(
+            lowerer,
+            domain_constrained_parameters,
+            |typed_trees, contract| {
+                typed_trees.push_state_signature_contract(&mut typed_signature, contract)
+            },
+        );
+
+        Ok(typed_signature)
+    }
+}
+pub(crate) mod evidence {
+    use crate::lowerer::Lowerer;
+    use crate::lowerer::name::lower_name;
+    use diagnostics::Diagnostic;
+
+    pub(crate) fn lower_conformance_bounds<'source>(
+        lowerer: &mut Lowerer,
+        bounds: impl IntoIterator<
+            Item = &'source crate::source_resolved::machine::GenericConformanceBound,
+        >,
+    ) -> Result<Vec<crate::source_state::machine::GenericConformanceBound>, Diagnostic> {
+        bounds
+            .into_iter()
+            .map(|bound| {
+                let arguments = crate::types::type_reference::lower_trait_arguments(
+                    lowerer,
+                    bound.trait_symbol,
+                    bound.arguments,
+                )?;
+                Ok(crate::source_state::machine::GenericConformanceBound {
+                    binder: bound.binder,
+                    binder_name: lower_name(&bound.binder_name),
+                    trait_symbol: bound.trait_symbol,
+                    trait_name: lower_name(&bound.trait_name),
+                    lifetime_arguments: bound.lifetime_arguments.iter().map(lower_name).collect(),
+                    arguments,
+                })
+            })
+            .collect()
+    }
+}
+pub(crate) mod lexical_context {
+    use crate::declaration_selection::AuthoredDeclarationSelectionExposure as SelectionExposure;
+    use crate::source_resolved as resolved;
+    use crate::source_state as typed;
+    use diagnostics::Diagnostic;
+    use symbols::{SymbolHandle, SymbolKind};
+
+    fn enclosing_declarations<'program>(
+        program: &'program resolved::SymbolResolvedTrees,
+        machine: &resolved::machine::Machine,
+    ) -> impl Iterator<Item = &'program resolved::machine::Machine> {
+        let mut owners = Vec::new();
+        let mut parent = machine.lexical_parent;
+        while parent.is_valid() {
+            let owner = program.machines.get(parent);
+            owners.push(owner);
+            parent = owner.lexical_parent;
+        }
+        owners.into_iter().rev()
+    }
+
+    pub(crate) fn enclosing_parameters<'program>(
+        program: &'program resolved::SymbolResolvedTrees,
+        machine: &resolved::machine::Machine,
+    ) -> Vec<&'program resolved::data::TypeParameter> {
+        enclosing_declarations(program, machine)
+            .flat_map(|owner| program.machine_type_parameters(owner))
+            .collect()
+    }
+
+    pub(crate) fn enclosing_bounds<'program>(
+        program: &'program resolved::SymbolResolvedTrees,
+        machine: &resolved::machine::Machine,
+    ) -> impl Iterator<Item = &'program resolved::machine::GenericConformanceBound> {
+        enclosing_declarations(program, machine).flat_map(|owner| &owner.conformance_bounds)
+    }
+
+    pub(crate) fn call_arguments(
+        program: Option<&resolved::SymbolResolvedTrees>,
+        target: &mut typed::TypedTrees,
+        exposure: Option<SelectionExposure>,
+        callee: SymbolHandle,
+        authored: &[resolved::expression::StaticMachineArgument],
+        occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
+    ) -> Result<Box<[typed::expression::StaticMachineArgument]>, Diagnostic> {
+        let mut arguments = captured_arguments(program, callee);
+        for argument in authored {
+            arguments.push(
+                crate::expressions::expression::lower_static_machine_argument_with_occurrences(
+                    program,
+                    target,
+                    exposure,
+                    argument,
+                    occurrences,
+                )?,
+            );
+        }
+        Ok(arguments.into_boxed_slice())
+    }
+
+    pub(crate) fn captured_arguments(
+        program: Option<&resolved::SymbolResolvedTrees>,
+        callee: SymbolHandle,
+    ) -> Vec<typed::expression::StaticMachineArgument> {
+        let Some(program) = program.filter(|_| callee.is_valid()) else {
+            return Vec::new();
+        };
+        let owner = match program.symbols.get(callee).kind {
+            SymbolKind::Machine => callee,
+            SymbolKind::State => program.symbols.get(callee).parent,
+            _ => return Vec::new(),
+        };
+        if !owner.is_valid() {
+            return Vec::new();
+        }
+        let enclosing = program.symbols.get(owner).parent;
+        if !enclosing.is_valid() || program.symbols.get(enclosing).kind != SymbolKind::Machine {
+            return Vec::new();
+        }
+        let machine = program.machine(owner);
+        machine.map_or_else(Vec::new, |machine| {
+            enclosing_parameters(program, machine)
+                .into_iter()
+                .map(|parameter| typed::expression::StaticMachineArgument {
+                    symbol: parameter.symbol,
+                    path: vec![crate::lowerer::name::lower_name(&parameter.name)]
+                        .into_boxed_slice(),
+                    ..Default::default()
+                })
+                .chain(enclosing_bounds(program, machine).map(|bound| {
+                    typed::expression::StaticMachineArgument {
+                        symbol: bound.binder,
+                        path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
+                            .into_boxed_slice(),
+                        ..Default::default()
+                    }
+                }))
+                .collect()
+        })
+    }
+}
+pub(crate) mod parameters {
+    use crate::lowerer::Lowerer;
+    use crate::source_resolved as resolved;
+    use crate::source_state as typed;
+    use crate::types::type_reference::lower_type_reference_into_table;
+    use diagnostics::Diagnostic;
+
+    pub(crate) fn lower_state_parameter(
+        lowerer: &mut Lowerer,
+        parameter: &resolved::signature::StateParameter,
+    ) -> Result<typed::signature::StateParameter, Diagnostic> {
+        let type_reference = lower_type_reference_into_table(lowerer, &parameter.type_reference)?;
+        crate::types::type_reference::domain_constraints::normalize_domain_constraints_for_type(
+            lowerer.source_trees,
+            &mut lowerer.typed_trees,
+            type_reference,
+        )?;
+        Ok(state_parameter(parameter, type_reference))
+    }
+
+    pub(crate) fn state_parameter(
+        parameter: &resolved::signature::StateParameter,
+        type_reference: typed::types::TypeReferenceHandle,
+    ) -> typed::signature::StateParameter {
+        typed::signature::StateParameter {
+            symbol: parameter.symbol,
+            name: crate::lowerer::name::lower_name(&parameter.name),
+            type_reference,
+            is_const: parameter.is_const,
+            is_mutable: parameter.is_mutable,
+            relevance: parameter.relevance,
+        }
+    }
+}
+pub(crate) mod type_parameters {
+    use crate::lowerer::Lowerer;
+    use crate::signatures::callable_signature::lower_state_signature;
+    use crate::source_resolved as resolved;
+    use crate::source_state as typed;
+    use crate::types::type_reference::lower_type_reference_into_table;
+    use diagnostics::Diagnostic;
+
+    pub(crate) fn lower_type_parameters(
+        lowerer: &mut Lowerer,
+        parameters: arena::HandleSpan<resolved::data::TypeParameter>,
+    ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
+        let parameters = lowerer
+            .source_trees
+            .data_type_parameters(parameters)
+            .iter()
+            .map(|parameter| lower_type_parameter(lowerer, parameter))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(lowerer
+            .typed_trees
+            .data_type_parameters
+            .insert_many(parameters))
+    }
+
+    pub(crate) fn lower_type_parameter(
+        lowerer: &mut Lowerer,
+        parameter: &resolved::data::TypeParameter,
+    ) -> Result<typed::data::TypeParameter, Diagnostic> {
+        Ok(typed::data::TypeParameter {
+            symbol: parameter.symbol,
+            name: crate::lowerer::name::lower_name(&parameter.name),
+            kind: lower_type_parameter_kind(lowerer, &parameter.kind)?,
+            bounds: typed::data::DataProperties {
+                multiplicity: parameter.bounds.multiplicity,
+            },
+        })
+    }
+
+    pub(crate) fn lower_type_parameter_kind(
+        lowerer: &mut Lowerer,
+        kind: &resolved::data::TypeParameterKind,
+    ) -> Result<typed::data::TypeParameterKind, Diagnostic> {
+        match kind {
+            resolved::data::TypeParameterKind::Type
+            | resolved::data::TypeParameterKind::SomeType => {
+                Ok(typed::data::TypeParameterKind::Type)
+            }
+            resolved::data::TypeParameterKind::Implementation => {
+                Ok(typed::data::TypeParameterKind::Implementation)
+            }
+            resolved::data::TypeParameterKind::Const { type_reference } => {
+                Ok(typed::data::TypeParameterKind::Const {
+                    type_reference: lower_type_reference_into_table(lowerer, type_reference)?,
+                })
+            }
+            resolved::data::TypeParameterKind::Value { type_reference } => {
+                Ok(typed::data::TypeParameterKind::Value {
+                    type_reference: lower_type_reference_into_table(lowerer, type_reference)?,
+                })
+            }
+            resolved::data::TypeParameterKind::Proof { contract } => {
+                Ok(typed::data::TypeParameterKind::Proof {
+                    contract: lower_state_signature(lowerer, contract)?,
+                })
+            }
+            resolved::data::TypeParameterKind::Machine { contract } => {
+                let contract = match contract {
+                    resolved::data::MachineParameterContract::Inferred => {
+                        return Err(Diagnostic::error(
+                            "an inferred callable parameter reached typed lowering without an exact originating type",
+                        ));
+                    }
+                    resolved::data::MachineParameterContract::RequirementIdentity => {
+                        typed::data::MachineParameterContract::RequirementIdentity
+                    }
+                    resolved::data::MachineParameterContract::Structural(signature) => {
+                        typed::data::MachineParameterContract::Structural(lower_state_signature(
+                            lowerer, signature,
+                        )?)
+                    }
+                    resolved::data::MachineParameterContract::AuthoredNominal { .. } => {
+                        return Err(Diagnostic::error(
+                            "an unresolved nominal machine-parameter requirement reached typed lowering",
+                        ));
+                    }
+                    resolved::data::MachineParameterContract::Nominal {
+                        trait_definition,
+                        requirement,
+                        authored_path,
+                        trait_arguments,
+                    } => {
+                        let [trait_path @ .., requirement_name] = authored_path.as_slice() else {
+                            return Err(Diagnostic::error(
+                                "a nominal machine-parameter requirement lost its authored `Trait::requirement` path before typed lowering",
+                            ));
+                        };
+                        if trait_path.is_empty() {
+                            return Err(Diagnostic::error(
+                                "a nominal machine-parameter requirement lost its authored trait path before typed lowering",
+                            ));
+                        }
+                        crate::types::type_reference::retain_path_selection(
+                    &mut lowerer.typed_trees,
+                    trait_path,
+                    *trait_definition,
+                    lowerer.type_reference_exposure,
+                    crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
+                    "nominal machine-parameter trait requirement",
+                )?;
+                        crate::types::type_reference::retain_static_path_selection(
+                            &mut lowerer.typed_trees,
+                            std::slice::from_ref(requirement_name),
+                            *requirement,
+                            lowerer.type_reference_exposure,
+                            "nominal machine-parameter requirement",
+                        )?;
+                        let lowered_arguments =
+                            crate::types::type_reference::lower_trait_arguments(
+                                lowerer,
+                                *trait_definition,
+                                *trait_arguments,
+                            )?;
+                        typed::data::MachineParameterContract::Nominal {
+                            receiving_trait: *trait_definition,
+                            receiving_arguments: lowered_arguments.clone(),
+                            trait_definition: *trait_definition,
+                            requirement: *requirement,
+                            trait_arguments: lowered_arguments,
+                            instantiated: None,
+                        }
+                    }
+                };
+                Ok(typed::data::TypeParameterKind::Machine { contract })
+            }
+            resolved::data::TypeParameterKind::Proposition { contract } => {
+                // The kernel reads every relation family as a family of
+                // types at the lowest universe, so its written result
+                // must select the foundation Type declaration.
+                let resolved::types::TypeReference::Named { symbol, .. } = &contract.result else {
+                    return Err(Diagnostic::error(format!(
+                        "relation family `{}` must end in the foundation type `Type`, with its universe level elided",
+                        contract.name.as_str()
+                    )));
+                };
+                if lowerer
+                    .source_trees
+                    .symbols
+                    .fixed_core_declaration_for_symbol(*symbol)
+                    != Some(symbols::FixedCoreDeclaration::Type)
+                {
+                    return Err(Diagnostic::error(format!(
+                        "relation family `{}` must end in the foundation type `Type`, a family of types",
+                        contract.name.as_str()
+                    )));
+                }
+                let mut parameters = arena::HandleSpan::empty();
+                for parameter in lowerer.source_trees.state_parameters(contract.parameters) {
+                    let parameter =
+                        crate::signatures::parameters::lower_state_parameter(lowerer, parameter)?;
+                    lowerer
+                        .typed_trees
+                        .state_parameters
+                        .append_to_span(&mut parameters, parameter);
+                }
+                Ok(typed::data::TypeParameterKind::Proposition {
+                    contract: typed::data::PropositionParameterSignature {
+                        name: crate::lowerer::name::lower_name(&contract.name),
+                        parameters,
+                    },
+                })
+            }
+        }
+    }
+}
