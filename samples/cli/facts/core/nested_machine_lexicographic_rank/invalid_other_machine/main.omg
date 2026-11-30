@@ -36,11 +36,10 @@ requires progress.outer <= 1 && progress.inner <= 2
     machine finish() {}
     machine bad() crashes Trap { crash Trap; }
 }
-data Runner {}
-machine Runner::invoke(counter: @mutable u64, progress: Progress) crashes Trap
+machine invoke(counter: @mutable u64, progress: Progress) crashes Trap
 requires progress.outer <= 1 && progress.inner <= 2
 { count(counter, progress); }
-machine perform(counter: @mutable u64, active: bool) crashes Trap { Runner::invoke(counter, match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }); }
+machine perform(counter: @mutable u64, active: bool) crashes Trap { invoke(counter, match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }); }
 machine main() crashes Trap {
     let mutable counter: u64 = 3;
     perform(@mutable counter, true);

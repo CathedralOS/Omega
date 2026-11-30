@@ -1353,6 +1353,12 @@ impl Records<'_> {
             .any(|(_, _, primitive)| *primitive == record)
     }
 
+    pub(super) fn primitive_value_type(&self, record: StructuralTypeId) -> Option<ValueType> {
+        self.primitives
+            .iter()
+            .find_map(|(value_type, _, primitive)| (*primitive == record).then_some(*value_type))
+    }
+
     pub(in crate::lower) fn multiplicity(
         &self,
         record: StructuralTypeId,

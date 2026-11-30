@@ -1327,6 +1327,11 @@ impl Lowering<'_> {
                 let (root, exact) = self.produce(operation, value_type, kind)?;
                 self.unknown_contents(exact, operation)?;
                 self.name_contents(exact, value_type)?;
+                if let Some(result_place) = signature.structural_result_place() {
+                    for clause in signature.observing_clauses() {
+                        self.name_result_clause_contents(clause, result_place, exact)?;
+                    }
+                }
                 Value::Record(root)
             }
             None => self.emit(operation, None, kind)?,

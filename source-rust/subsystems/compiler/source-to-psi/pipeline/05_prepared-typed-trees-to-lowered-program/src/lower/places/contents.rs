@@ -72,20 +72,55 @@ impl Observation {
     /// needs neither substitutions nor evidence about the current owner.
     fn in_clause(clause: &Proposition) -> Vec<Self> {
         let mut leaves = Vec::new();
-        clause.visit_scalar_terms(|term| {
-            let (root, path) = match term {
-                ScalarTerm::BooleanField { root, path, .. }
-                | ScalarTerm::IntegerField { root, path, .. }
-                | ScalarTerm::IeeeFloatField { root, path, .. }
-                | ScalarTerm::ViewExtent { root, path, .. } => (*root, path),
-                _ => return,
-            };
-            leaves.push(Self {
+        clause.visit_scalar_terms(|term| match term {
+            ScalarTerm::BooleanField { root, path, .. }
+            | ScalarTerm::IntegerField { root, path, .. }
+            | ScalarTerm::IeeeFloatField { root, path, .. }
+            | ScalarTerm::ViewExtent { root, path, .. } => {
+                leaves.push(Self {
+                    root: *root,
+                    path: path.clone(),
+                    extent: matches!(term, ScalarTerm::ViewExtent { .. }),
+                    scalar_type: term.scalar_type(),
+                });
+            }
+            ScalarTerm::StructuralRead {
                 root,
-                path: path.clone(),
-                extent: matches!(term, ScalarTerm::ViewExtent { .. }),
-                scalar_type: term.scalar_type(),
-            });
+                path,
+                scalar_type,
+            } => {
+                use semantic_vocabulary::{IntegerValue, ScalarReadProjection as Read};
+                let mut canonical = Vec::with_capacity(path.len());
+                let mut extent = false;
+                for (position, step) in path.iter().enumerate() {
+                    match step {
+                        Read::Static(segment) => canonical.push(*segment),
+                        Read::Referent => {
+                            canonical.push(CanonicalStructuralPathSegment::Referent);
+                        }
+                        Read::Index(index) => {
+                            let Some(i) =
+                                index.integer_value().and_then(|(_, value)| match value {
+                                    IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
+                                    IntegerValue::Signed(v) => u64::try_from(v).ok(),
+                                })
+                            else {
+                                return;
+                            };
+                            canonical.push(CanonicalStructuralPathSegment::FixedIndex(i));
+                        }
+                        Read::Extent if position + 1 == path.len() => extent = true,
+                        Read::Extent | Read::Alignment => return,
+                    }
+                }
+                leaves.push(Self {
+                    root: *root,
+                    path: canonical,
+                    extent,
+                    scalar_type: *scalar_type,
+                });
+            }
+            _ => {}
         });
         leaves
     }
@@ -115,6 +150,24 @@ impl Lowering<'_> {
             argument_types,
         )?;
         self.name_tested_cases(clause, bindings, result, argument_types)
+    }
+
+    /// Name any scalar leaves (including fixed-index array elements) of a
+    /// structural call result observed by the callee's postconditions.
+    pub(in crate::lower) fn name_result_clause_contents(
+        &mut self,
+        clause: &Proposition,
+        result_place: PlaceId,
+        actual: ExactPlaceId,
+    ) -> Checked<()> {
+        let observations: Vec<Observation> = Observation::in_clause(clause)
+            .into_iter()
+            .filter(|observation| observation.root == result_place)
+            .collect();
+        if observations.is_empty() {
+            return Ok(());
+        }
+        self.name_observations(&observations, &[(result_place, actual)], None, &[])
     }
 
     /// A clause observes the tag at its exact projected place, including when
