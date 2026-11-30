@@ -1,0 +1,629 @@
+//! Obligation goal formation, proof/identity/case dispatch and verified arrival reuse.
+
+use super::knowledge_index::{KnowledgeIndex, NarrowedKnowledge, connected, search_certificate};
+use super::substitution::{at_call_actuals, substitute_goal};
+use super::verification::{Hypotheses, hypotheses, verify, verify_compacted};
+use super::{Discharged, Evidence, refusal};
+use crate::ProofSearchActivity;
+use crate::calls::call_contracts;
+use crate::control_flow::{graph::Graph, joins, rankings};
+use crate::effects::crashes;
+use crate::proofs::{prove, theorems};
+use crate::storage::places;
+use arena::IdTable;
+use proof_admission::{AcceptedFact, CertificateEnvelope};
+use semantic_vocabulary::{
+    ClauseIdentity, MachineId, ObligationId, Proposition, PropositionContext, ScalarTerm,
+    ScalarType, ValueId,
+};
+use terminal_check_tables::obligations::ObligationKind;
+use terminal_check_tables::{
+    Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason, UnprovedCause,
+};
+use terminal_psi::{TerminalMachine, TerminalModule};
+
+/// The goal of one obligation, over this machine's values.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn goal<'a>(
+    module: &TerminalModule,
+    lowered: &TerminalMachine,
+    (storage, references): (
+        &places::Storage<'a>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    ),
+    id: MachineId,
+    obligation: ObligationId,
+    kind: &ObligationKind,
+    tables: &MachineTables,
+    types: &IdTable<ValueId, ScalarType>,
+    ranking_bindings: &rankings::Bindings,
+) -> Checked<Proposition> {
+    let goal = stated_goal(
+        module,
+        lowered,
+        (storage, references),
+        id,
+        obligation,
+        kind,
+        tables,
+        types,
+        ranking_bindings,
+    )?;
+    concrete(tables, id, Construct::Obligation(obligation), &goal)?;
+    Ok(goal)
+}
+
+pub(crate) fn unproved_conservation(
+    machine: MachineId,
+    obligation: ObligationId,
+    detail: &str,
+) -> Refusal {
+    refusal(
+        RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+        machine,
+        Construct::Obligation(obligation),
+        detail,
+    )
+}
+
+/// Refuses a proposition that names a value of a type parameter.
+///
+/// A generic check form declares such a value with a stand-in type
+/// (`RigidType::DECLARED_AS`), because the lowered form has no other way to
+/// declare one. Nothing may be proved about it from that declaration, and no
+/// proof rule is yet marked as holding at every type, so a goal or a
+/// hypothesis over such a value is refused as outside the route: every goal
+/// passes here from `goal`, and every hypothesis from `hypotheses`.
+pub(super) fn concrete(
+    tables: &MachineTables,
+    id: MachineId,
+    concerns: Construct,
+    proposition: &Proposition,
+) -> Checked<()> {
+    let rigid = proposition.any_value_id(|value| {
+        tables
+            .values
+            .get(value)
+            .is_some_and(|row| row.rigid.is_some())
+    });
+    if rigid {
+        return Err(refusal(
+            RefusalReason::Unsupported,
+            id,
+            concerns,
+            "a proposition names a value of a type parameter",
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stated_goal<'a>(
+    module: &TerminalModule,
+    lowered: &TerminalMachine,
+    (storage, references): (
+        &places::Storage<'a>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    ),
+    id: MachineId,
+    obligation: ObligationId,
+    kind: &ObligationKind,
+    tables: &MachineTables,
+    types: &IdTable<ValueId, ScalarType>,
+    ranking_bindings: &rankings::Bindings,
+) -> Checked<Proposition> {
+    let concerns = Construct::Obligation(obligation);
+    match *kind {
+        ObligationKind::IntegerWidthPositive { parameter } => {
+            let integer = semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is a supported carrier");
+            Ok(Proposition::LessThan(
+                ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(0))
+                    .expect("zero is a u64 value"),
+                ScalarTerm::value(parameter, ScalarType::Integer(integer)),
+            ))
+        }
+        ObligationKind::OperationSafety { site } => storage.safety_goal(site, obligation, types),
+        ObligationKind::TheoremRequirement { edge, clause } => theorems::goal(
+            module,
+            id,
+            (storage, &mut *references),
+            tables,
+            edge,
+            clause,
+        ),
+        ObligationKind::CallRequirement { invocation, clause } => {
+            let row = terminal_check_tables::row(
+                &tables.invocations,
+                invocation,
+                id,
+                Construct::Invocation(invocation),
+            )?;
+            let call = call_contracts::invocation(module, lowered, tables, invocation, row)?;
+            let clause = usize::try_from(clause)
+                .ok()
+                .and_then(|clause| call.contract.requires.get(clause))
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "callee has no such requires clause",
+                    )
+                })?;
+            at_call_actuals(
+                (storage, references),
+                tables,
+                (invocation, row, &call),
+                id,
+                concerns,
+                |bindings| substitute_goal(clause, bindings),
+            )
+        }
+        ObligationKind::DataDomain { operation, clause } => {
+            storage.domain_goal(references, tables, operation, clause, concerns)
+        }
+        ObligationKind::NormalGuarantee { exit, clause, .. } => {
+            let clause = usize::try_from(clause)
+                .ok()
+                .and_then(|clause| lowered.contract.ensures.get(clause))
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "machine has no such ensures clause",
+                    )
+                })?;
+            substitute_goal(
+                &clause.proposition,
+                &mut storage.at_return(references, tables, exit, concerns)?,
+            )
+            .map_err(|unbound| unbound.refusal(id, concerns))
+        }
+        ObligationKind::PublishedGuarantee { .. } => Err(refusal(
+            RefusalReason::Unsupported,
+            id,
+            concerns,
+            "a published clause is decided from its exits, not proved",
+        )),
+        ObligationKind::ArrivalInvariant { edge } => joins::arrival_goal(
+            lowered,
+            id,
+            obligation,
+            edge,
+            tables,
+            storage,
+            &module.proofs.scalar_block_invariants,
+            references,
+        ),
+        ObligationKind::CrashCoverage { site, cause } => crashes::coverage_goal(
+            module,
+            lowered,
+            (storage, references),
+            tables,
+            types,
+            id,
+            obligation,
+            site,
+            cause,
+        ),
+        ObligationKind::RankComparison { component, edge } => rankings::goal(
+            lowered,
+            ranking_bindings,
+            obligation,
+            component,
+            edge,
+            rankings::Comparison::Claimed,
+        ),
+        ObligationKind::Claim { .. }
+        | ObligationKind::Loan { .. }
+        | ObligationKind::RestorationWindow { .. }
+        | ObligationKind::DomainDebt { .. }
+        | ObligationKind::EstablishmentDebt { .. }
+        | ObligationKind::ExecutableMembership { .. }
+        | ObligationKind::WellFoundedness { .. } => Err(refusal(
+            RefusalReason::Unsupported,
+            id,
+            concerns,
+            "obligation kind outside this route",
+        )),
+    }
+}
+
+/// Proves `goal` from the knowledge available at `point` and has the kernel
+/// decide the certificate.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+) -> Checked<Evidence> {
+    let hypotheses = hypotheses(graph, tables, id, obligation, point)?;
+    // Search and the kernel first see only the facts connected to the goal
+    // (`connected`); the full set is tried only when that search fails, so
+    // the narrowing never refuses an obligation the full set proves.
+    let narrowed = connected(&goal, &hypotheses);
+    if let Some(narrowed) = narrowed
+        && let Ok(certificate) = search_certificate(
+            context,
+            &tables.values,
+            id,
+            obligation,
+            &goal,
+            &narrowed.assumptions,
+            &narrowed.axioms_for(&goal),
+            unreached,
+            activity,
+            None,
+            false,
+        )
+    {
+        return verify(context, id, obligation, goal, narrowed, certificate);
+    }
+    let certificate = search_certificate(
+        context,
+        &tables.values,
+        id,
+        obligation,
+        &goal,
+        &hypotheses.assumptions,
+        &hypotheses.axioms_for(&goal),
+        unreached,
+        activity,
+        None,
+        true,
+    )?;
+    verify(context, id, obligation, goal, hypotheses, certificate)
+}
+
+/// A portable identity over scalar values may follow from the alternatives
+/// in a premise. The bounded prover checks that inference against the exact
+/// obligation. Place-dependent identities still need the storage checks in
+/// the mathematical equality prover.
+pub(crate) fn decide_identity(
+    clause: &ClauseIdentity,
+    mut certify: impl FnMut(Proposition) -> Checked<Discharged>,
+    derive: impl FnOnce() -> Checked<Discharged>,
+) -> Checked<Discharged> {
+    if clause.integer_subjects().is_some() {
+        return match certify(Proposition::DeclarationIdentity(clause.clone())) {
+            Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_)) => derive(),
+            verdict => verdict,
+        };
+    }
+    let refused = match derive() {
+        Ok(proof) => return Ok(proof),
+        Err(refused) => refused,
+    };
+    if !matches!(
+        refused.reason,
+        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+    ) || !clause.is_portable()
+    {
+        return Err(refused);
+    }
+    let goal = Proposition::DeclarationIdentity(clause.clone());
+    // The value walk is incomplete if any operand depends directly on storage.
+    if !goal.visit_value_ids(|_| {}) {
+        return Err(refused);
+    }
+    match certify(goal) {
+        Err(error)
+            if matches!(
+                error.reason,
+                RefusalReason::Unproved(
+                    UnprovedCause::NoDerivation | UnprovedCause::NoRuleForGoalForm
+                )
+            ) =>
+        {
+            Err(refused)
+        }
+        verdict => verdict,
+    }
+}
+
+pub(crate) struct VerifiedArrivalEvidence {
+    goal: Proposition,
+    used_assumptions: Vec<Proposition>,
+    used_axioms: Vec<Proposition>,
+    certificate: CertificateEnvelope,
+    fact: AcceptedFact,
+}
+
+impl VerifiedArrivalEvidence {
+    fn resolve(&self, goal: &Proposition, hypotheses: &Hypotheses) -> Option<Evidence> {
+        if self.goal != *goal {
+            return None;
+        }
+        let mut assumption_rows = Vec::with_capacity(self.used_assumptions.len());
+        for needed in &self.used_assumptions {
+            let pos = hypotheses.assumptions.iter().position(|p| p == needed)?;
+            assumption_rows.push(hypotheses.assumption_rows[pos]);
+        }
+        let mut axiom_rows = Vec::with_capacity(self.used_axioms.len());
+        for needed in &self.used_axioms {
+            let pos = hypotheses.axioms.iter().position(|p| p == needed)?;
+            axiom_rows.push(hypotheses.axiom_rows[pos]);
+        }
+        Some(Evidence {
+            goal: goal.clone(),
+            assumptions: assumption_rows,
+            axioms: axiom_rows,
+            certificate: self.certificate.clone(),
+            fact: self.fact.clone(),
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_indexed_with_arrivals(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    verified_arrivals: &std::sync::Mutex<Vec<Option<VerifiedArrivalEvidence>>>,
+    slot: usize,
+    activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+) -> Checked<Evidence> {
+    if goal == Proposition::Truth {
+        return decide_indexed(
+            context,
+            graph,
+            tables,
+            knowledge,
+            id,
+            obligation,
+            point,
+            goal,
+            unreached,
+            activity,
+            counterexamples,
+        );
+    }
+    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
+        let guard = verified_arrivals.lock().expect("verified arrivals");
+        guard
+            .get(slot)
+            .and_then(|entry| entry.as_ref())
+            .and_then(|entry| entry.resolve(goal, hypotheses))
+    };
+    let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
+        let mut used_assumptions = Vec::with_capacity(evidence.assumptions.len());
+        for row in &evidence.assumptions {
+            let Some(pos) = hypotheses.assumption_rows.iter().position(|r| r == row) else {
+                return;
+            };
+            used_assumptions.push(hypotheses.assumptions[pos].clone());
+        }
+        let mut used_axioms = Vec::with_capacity(evidence.axioms.len());
+        for row in &evidence.axioms {
+            let Some(pos) = hypotheses.axiom_rows.iter().position(|r| r == row) else {
+                return;
+            };
+            used_axioms.push(hypotheses.axioms[pos].clone());
+        }
+        let mut guard = verified_arrivals.lock().expect("verified arrivals");
+        if let Some(cell) = guard.get_mut(slot) {
+            *cell = Some(VerifiedArrivalEvidence {
+                goal: goal.clone(),
+                used_assumptions,
+                used_axioms,
+                certificate: evidence.certificate.clone(),
+                fact: evidence.fact.clone(),
+            });
+        }
+    };
+    let concerns = Construct::Obligation(obligation);
+    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+        NarrowedKnowledge::Narrowed(narrowed) => {
+            if let Some(evidence) = lookup(&goal, &narrowed) {
+                return Ok(evidence);
+            }
+            if let Ok(certificate) = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &narrowed.assumptions,
+                &narrowed.axioms_for(&goal),
+                unreached,
+                activity,
+                None,
+                false,
+            ) {
+                let goal_copy = goal.clone();
+                let narrowed_copy = narrowed.clone();
+                let evidence =
+                    verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
+                store(&goal_copy, &narrowed_copy, &evidence);
+                return Ok(evidence);
+            }
+            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            if let Some(evidence) = lookup(&goal, &full) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &full.assumptions,
+                &full.axioms_for(&goal),
+                unreached,
+                activity,
+                counterexamples,
+                true,
+            )?;
+            let goal_copy = goal.clone();
+            let full_copy = full.clone();
+            let evidence = verify_compacted(context, id, obligation, goal, full, certificate)?;
+            store(&goal_copy, &full_copy, &evidence);
+            Ok(evidence)
+        }
+        NarrowedKnowledge::All(hypotheses) => {
+            if let Some(evidence) = lookup(&goal, &hypotheses) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &hypotheses.assumptions,
+                &hypotheses.axioms_for(&goal),
+                unreached,
+                activity,
+                counterexamples,
+                true,
+            )?;
+            let goal_copy = goal.clone();
+            let hypotheses_copy = hypotheses.clone();
+            let evidence =
+                verify_compacted(context, id, obligation, goal, hypotheses, certificate)?;
+            store(&goal_copy, &hypotheses_copy, &evidence);
+            Ok(evidence)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_indexed(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+) -> Checked<Evidence> {
+    let concerns = Construct::Obligation(obligation);
+    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+        NarrowedKnowledge::Narrowed(narrowed) => {
+            if let Ok(certificate) = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &narrowed.assumptions,
+                &narrowed.axioms_for(&goal),
+                unreached,
+                activity,
+                None,
+                false,
+            ) {
+                return verify(context, id, obligation, goal, narrowed, certificate);
+            }
+            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &full.assumptions,
+                &full.axioms_for(&goal),
+                unreached,
+                activity,
+                counterexamples,
+                true,
+            )?;
+            verify(context, id, obligation, goal, full, certificate)
+        }
+        NarrowedKnowledge::All(hypotheses) => {
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &hypotheses.assumptions,
+                &hypotheses.axioms_for(&goal),
+                unreached,
+                activity,
+                counterexamples,
+                true,
+            )?;
+            verify(context, id, obligation, goal, hypotheses, certificate)
+        }
+    }
+}
+
+/// Whether every case name a payload access rests on is proved true where
+/// the access stands (`places::CaseGoal`). The proof is searched and
+/// accepted by the kernel from the knowledge available there, as an
+/// obligation's is; the access is a storage use, not an obligation row, so
+/// no certificate is kept. `Err` is a defect of the tables, not the program.
+pub(crate) fn decide_case_goal(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    goal: &places::CaseGoal,
+    activity: &mut ProofSearchActivity,
+) -> Checked<bool> {
+    let mut accepted = |hypotheses: &Hypotheses, statement: &Proposition| {
+        prove::Prover::new(
+            context,
+            &hypotheses.assumptions,
+            &hypotheses.axioms,
+            &tables.values,
+            activity,
+        )
+        .prove(statement)
+        .is_ok_and(|proof| {
+            proof_admission::accept_certificate(
+                context,
+                statement,
+                &hypotheses.assumptions,
+                &hypotheses.axioms,
+                &proof,
+            )
+            .is_ok()
+        })
+    };
+    for name in &goal.names {
+        let statement = Proposition::Equal(
+            ScalarTerm::value(*name, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let proved =
+            match knowledge.narrowed_or_full(graph, tables, id, goal.at, goal.point, &statement)? {
+                NarrowedKnowledge::Narrowed(narrowed) => {
+                    accepted(&narrowed, &statement) || {
+                        let full = knowledge.full(graph, tables, id, goal.at, goal.point)?;
+                        accepted(&full, &statement)
+                    }
+                }
+                NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, &statement),
+            };
+        if !proved {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

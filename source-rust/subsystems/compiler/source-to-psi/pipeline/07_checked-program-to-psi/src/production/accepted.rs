@@ -183,7 +183,7 @@ impl AcceptedTerminalSource {
     /// }
     /// fn splice(input: LoweredSourcePublication, other: TerminalCompilation) {
     ///     let (_, source) = input.into_program_and_source();
-    ///     let (replaced, _) = judge_publication(Replacement(other, source), Default::default()).unwrap();
+    ///     let (replaced, _) = judge_publication(Replacement(other, source), Default::default(), Default::default()).unwrap();
     ///     let _ = AcceptedTerminalSource::from_judgment(replaced);
     /// }
     /// ```

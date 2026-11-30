@@ -8,7 +8,6 @@ use checked_program_to_psi::{AcceptedTerminalSource, TerminalSourceCompilation};
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
-    judge_publication_with_policy,
 };
 use optimization::PsiOptimizationSelections;
 use prepared_typed_trees_to_lowered_program::source_roster::{
@@ -159,7 +158,9 @@ fn judge_selected_source(
         })
         .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
     timings
-        .record_result(stages::CHECK, || judge_publication(lowered, optimizations))
+        .record_result(stages::CHECK, || {
+            judge_publication(lowered, optimizations, ProofWorkPolicy::default())
+        })
         .map_err(|rows| DiagnosticStage::Checking.attribute(rows))
 }
 
@@ -249,14 +250,14 @@ impl SourcePublication {
             .filter(|_| source.correspondence.used_mutable_stubs)
             .map(|roster| (source.owner.clone(), roster.clone(), optimizations.clone()));
         let mut result = timings.record_result(stages::CHECK, || {
-            judge_publication_with_policy(lowered, optimizations, policy)
+            judge_publication(lowered, optimizations, policy)
         });
         if result.is_err()
             && let Some((source, roster, selections)) = retry
         {
             let precise = Self::lower_product(source, roster, timings)?;
             result = timings.record_result(stages::CHECK, || {
-                judge_publication_with_policy(precise, selections, policy)
+                judge_publication(precise, selections, policy)
             });
         }
         let (judgment, advisories) =

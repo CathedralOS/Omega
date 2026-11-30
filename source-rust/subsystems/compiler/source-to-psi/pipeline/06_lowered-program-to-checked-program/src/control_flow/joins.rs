@@ -77,7 +77,7 @@ pub(crate) struct JoinPlan {
     /// Per-obligation kernel-verified arrival evidence that survives
     /// `discard_checked()`. When a caller is re-checked after a callee
     /// contract change, unchanged arrivals reuse their verified certificate.
-    verified_arrivals: std::sync::Mutex<Vec<Option<crate::CachedArrivalEvidence>>>,
+    verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
     candidates: Vec<Candidate>,
     incoming: Vec<(EdgeId, usize)>,
     obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
@@ -1888,7 +1888,7 @@ pub(crate) fn check<'a>(
                             knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
                         }
                     };
-                    crate::decide_indexed_cached(
+                    crate::decide_indexed_with_arrivals(
                         machine.context,
                         machine.graph,
                         tables,
