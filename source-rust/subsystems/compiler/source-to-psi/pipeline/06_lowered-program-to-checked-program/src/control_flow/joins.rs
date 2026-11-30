@@ -73,9 +73,9 @@ use terminal_check_tables::{
 use terminal_psi::TerminalMachine;
 
 pub(crate) use checking::check;
-pub(crate) use inference::arrival_goal;
+pub(crate) use inference::{arrival_goal, fit_inferred_predicate};
 use scope::arrival;
-pub(crate) use scope::{connective, project};
+pub(crate) use scope::{connective, joined_predicate, project};
 
 use crate::graph::Graph;
 use crate::{Discharged, refusal};

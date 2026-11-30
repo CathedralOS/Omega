@@ -1,6 +1,6 @@
 //! Fixed-point arrival checking and weakening for inferred and declared join predicates.
 
-use semantic_vocabulary::{BlockId, EdgeId, ObligationId, Proposition};
+use semantic_vocabulary::{BlockId, ObligationId, Proposition};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
@@ -178,332 +178,86 @@ pub(crate) fn check<'a>(
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
+        // Outer machine waves (`entry_inputs`, `recursive`, `result_summaries`,
+        // `machine_batch`) already run machines in parallel across the Rayon pool,
+        // so checking one machine's joins runs sequentially here and reuses a
+        // single `KnowledgeIndex` for the wave.
         let mut knowledge = None;
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
-        let try_parallel = worker_budget::current_workers() > 1
-            && activity.has_constant_search_budget()
-            && machine.plan.obligations.len() >= 4;
-        let mut parallel_groups: Vec<(
-            BlockId,
-            bool,
-            Vec<(
-                usize,
-                usize,
-                ObligationId,
-                EdgeId,
-                ProgramPoint,
-                Proposition,
-            )>,
-        )> = Vec::new();
-        let mut parallel_count = 0usize;
-        let mut sequential_slots = Vec::new();
-        if try_parallel {
-            for (slot, &(index, obligation, edge, point)) in
-                machine.plan.obligations.iter().enumerate()
-            {
-                let (target, _, _) = machine
-                    .storage
-                    .arrival(edge, Construct::Obligation(obligation))?;
-                if !changes.is_empty() {
-                    let mut affected = changes.contains(&target);
-                    for &block in changes {
-                        if affected {
-                            break;
-                        }
-                        affected = machine
-                            .graph
-                            .dominates(ProgramPoint::BlockEntry(block), point)?;
-                    }
-                    if !affected {
-                        continue;
-                    }
-                }
-                let kind = ObligationKind::ArrivalInvariant { edge };
-                let formed = goal(
-                    machine.module,
-                    machine.lowered,
-                    (machine.storage, references),
-                    machine.id,
-                    obligation,
-                    &kind,
-                    tables,
-                    machine.types,
-                    machine.ranking_bindings,
-                );
-                match formed {
-                    Ok(prop) if !matches!(prop, Proposition::DeclarationIdentity(ref clause) if !clause.is_float_meaning()) =>
-                    {
-                        parallel_count += 1;
-                        if let Some(group) =
-                            parallel_groups.iter_mut().find(|(t, _, _)| *t == target)
-                        {
-                            group.2.push((slot, index, obligation, edge, point, prop));
-                        } else {
-                            let can_weaken = predicate_row(tables, target).is_some_and(|row| {
-                                let required = declared
-                                    .iter()
-                                    .find(|(block, _)| *block == target)
-                                    .map_or(&Proposition::Truth, |(_, predicate)| predicate);
-                                tables
-                                    .knowledge
-                                    .get(row)
-                                    .and_then(|entry| tables.propositions.get(entry.proposition))
-                                    .is_some_and(|current| current != *required)
-                            });
-                            parallel_groups.push((
-                                target,
-                                can_weaken,
-                                vec![(slot, index, obligation, edge, point, prop)],
-                            ));
-                        }
-                    }
-                    other => {
-                        sequential_slots.push((slot, index, obligation, edge, point, Some(other)));
-                    }
-                }
-            }
-            if parallel_count < 4 {
-                // Below parallel threshold: hand all collected items to sequential path.
-                for (_, _, items) in parallel_groups.drain(..) {
-                    for (slot, index, obligation, edge, point, prop) in items {
-                        sequential_slots.push((
-                            slot,
-                            index,
-                            obligation,
-                            edge,
-                            point,
-                            Some(Ok(prop)),
-                        ));
-                    }
-                }
-                sequential_slots.sort_unstable_by_key(|(slot, ..)| *slot);
-            }
+        let want_diagnose = decided.is_some();
+        let can_weaken_target = |tables: &MachineTables, target: BlockId| {
+            predicate_row(tables, target).is_some_and(|row| {
+                let required = declared
+                    .iter()
+                    .find(|(block, _)| *block == target)
+                    .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                tables
+                    .knowledge
+                    .get(row)
+                    .and_then(|entry| tables.propositions.get(entry.proposition))
+                    .is_some_and(|current| current != *required)
+            })
+        };
+        let any_weakenable = want_diagnose
+            && machine
+                .plan
+                .obligations
+                .iter()
+                .any(|&(_, obligation, edge, _)| {
+                    machine
+                        .storage
+                        .arrival(edge, Construct::Obligation(obligation))
+                        .map(|(target, _, _)| can_weaken_target(tables, target))
+                        .unwrap_or(true)
+                });
+        let disposition = if !want_diagnose {
+            crate::ArrivalDisposition::CacheOnly
+        } else if any_weakenable {
+            crate::ArrivalDisposition::ReturnAndCache
         } else {
-            for (slot, &(index, obligation, edge, point)) in
-                machine.plan.obligations.iter().enumerate()
-            {
-                sequential_slots.push((slot, index, obligation, edge, point, None));
+            crate::ArrivalDisposition::ReturnOnce
+        };
+        for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
+        {
+            let (target, _, _) = machine
+                .storage
+                .arrival(edge, Construct::Obligation(obligation))?;
+            // Another arrival to `target` already failed and will weaken
+            // `target`'s predicate before the next wave re-checks all of
+            // its arrivals, so proving more arrivals to `target` now is
+            // discarded work.
+            if will_weaken.contains(&target) {
+                continue;
             }
-        }
-        if !parallel_groups.is_empty() {
-            use rayon::prelude::*;
-            use std::sync::atomic::{AtomicBool, Ordering};
-            let record_counterexamples = counterexamples.is_some();
-            let want_diagnose = decided.is_some();
-            let any_weakenable = parallel_groups.iter().any(|(_, can_weaken, _)| *can_weaken);
-            let disposition = if !want_diagnose {
-                crate::ArrivalDisposition::CacheOnly
-            } else if any_weakenable {
-                crate::ArrivalDisposition::ReturnAndCache
-            } else {
-                crate::ArrivalDisposition::ReturnOnce
-            };
-            let context = machine.context;
-            let graph = machine.graph;
-            let id = machine.id;
-            let unreached = machine.unreached;
-            let verified_arrivals = &machine.plan.verified_arrivals;
-            let tables_ref: &MachineTables = tables;
-            let group_count = parallel_groups.len();
-            let group_failed: Vec<AtomicBool> =
-                (0..group_count).map(|_| AtomicBool::new(false)).collect();
-            let mut flat_items = Vec::with_capacity(parallel_count);
-            for (group_idx, (target, can_weaken, items)) in parallel_groups.into_iter().enumerate()
-            {
-                for (slot, index, obligation, edge, point, prop) in items {
-                    flat_items.push((
-                        group_idx, target, can_weaken, slot, index, obligation, edge, point, prop,
-                    ));
-                }
-            }
-            let group_failed_ref = &group_failed;
-            let mut item_results: Vec<_> = flat_items
-                .into_par_iter()
-                .with_max_len(1)
-                .map_init(
-                    || crate::KnowledgeIndex::new(graph, tables_ref),
-                    |knowledge,
-                     (
-                        group_idx,
-                        target,
-                        can_weaken,
-                        slot,
-                        index,
-                        obligation,
-                        edge,
-                        point,
-                        prop,
-                    )| {
-                        if can_weaken && group_failed_ref[group_idx].load(Ordering::Relaxed) {
-                            return None;
-                        }
-                        let mut local_activity = activity.continuation();
-                        let mut local_ce = Vec::new();
-                        let verdict = match knowledge {
-                            Ok(knowledge) => crate::decide_indexed_with_arrivals(
-                                context,
-                                graph,
-                                tables_ref,
-                                knowledge,
-                                id,
-                                obligation,
-                                point,
-                                prop,
-                                unreached,
-                                verified_arrivals,
-                                slot,
-                                disposition,
-                                &mut local_activity,
-                                record_counterexamples.then_some(&mut local_ce),
-                                want_diagnose && !can_weaken,
-                            )
-                            .map(from_outcome),
-                            Err(refused) => Err(refused.clone()),
-                        };
-                        if verdict.is_err() && can_weaken {
-                            group_failed_ref[group_idx].store(true, Ordering::Relaxed);
-                        }
-                        Some((
-                            group_idx,
-                            target,
-                            can_weaken,
-                            slot,
-                            index,
-                            obligation,
-                            edge,
-                            verdict,
-                            local_activity,
-                            local_ce,
-                        ))
-                    },
-                )
-                .collect();
-            for item in item_results.iter_mut().flatten() {
-                activity.record_continuation_work(&mut item.8);
-            }
-            let mut group_seen_err = vec![false; group_count];
-            for item in item_results.into_iter().flatten() {
-                let (
-                    group_idx,
-                    target,
-                    can_weaken,
-                    slot,
-                    index,
-                    obligation,
-                    _edge,
-                    verdict,
-                    local_activity,
-                    local_ce,
-                ) = item;
-                activity.finish_continuation(local_activity);
-                if can_weaken && group_seen_err[group_idx] {
-                    continue;
-                }
-                if let Some(ce_out) = counterexamples.as_deref_mut() {
-                    ce_out.extend(local_ce);
-                }
-                let refuse = |detail: &str| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        machine.id,
-                        Construct::Obligation(obligation),
-                        detail,
-                    )
-                };
-                slot_proved[slot] = verdict.is_ok();
-                if verdict.is_err() {
-                    if can_weaken {
-                        group_seen_err[group_idx] = true;
+            if !changes.is_empty() {
+                let mut affected = changes.contains(&target);
+                for &block in changes {
+                    if affected {
+                        break;
                     }
-                    if let Some(row) = predicate_row(tables, target)
-                        && !failed.contains(&(target, row))
-                    {
-                        let required = declared
-                            .iter()
-                            .find(|(block, _)| *block == target)
-                            .map_or(&Proposition::Truth, |(_, predicate)| predicate);
-                        if tables
-                            .knowledge
-                            .get(row)
-                            .and_then(|entry| tables.propositions.get(entry.proposition))
-                            .is_some_and(|current| current != *required)
-                        {
-                            will_weaken.push(target);
-                        }
-                        failed.push((target, row));
-                    }
+                    affected = machine
+                        .graph
+                        .dominates(ProgramPoint::BlockEntry(block), point)?;
                 }
-                if let Some(verdicts_out) = decided.as_deref_mut() {
-                    let verdict = verdict.map(|v| match v {
-                        JoinVerdict::Discharged(discharged) => discharged,
-                        JoinVerdict::Cached { .. } => {
-                            unreachable!("CacheOnly is not used when decided is Some")
-                        }
-                    });
-                    *verdicts_out.get_mut(index).ok_or_else(|| {
-                        refuse("the obligation is past the end of the verdicts")
-                    })? = Some(verdict);
-                } else {
-                    save_verdict(slot, index, verdict, &mut saved_verdicts);
-                }
-            }
-        }
-        for (slot, index, obligation, edge, point, precomputed_goal) in sequential_slots {
-            if precomputed_goal.is_none() && (!changes.is_empty() || !will_weaken.is_empty()) {
-                let (target, _, _) = machine
-                    .storage
-                    .arrival(edge, Construct::Obligation(obligation))?;
-                // Another arrival to `target` already failed and will weaken
-                // `target`'s predicate before the next wave re-checks all of
-                // its arrivals, so proving more arrivals to `target` now is
-                // discarded work.
-                if will_weaken.contains(&target) {
-                    continue;
-                }
-                if !changes.is_empty() {
-                    let mut affected = changes.contains(&target);
-                    for &block in changes {
-                        if affected {
-                            break;
-                        }
-                        affected = machine
-                            .graph
-                            .dominates(ProgramPoint::BlockEntry(block), point)?;
-                    }
-                    if !affected {
-                        continue;
-                    }
-                }
-            } else if precomputed_goal.is_some() && !will_weaken.is_empty() {
-                let (target, _, _) = machine
-                    .storage
-                    .arrival(edge, Construct::Obligation(obligation))?;
-                if will_weaken.contains(&target) {
+                if !affected {
                     continue;
                 }
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
-            let formed = match precomputed_goal {
-                Some(formed) => formed,
-                None => goal(
-                    machine.module,
-                    machine.lowered,
-                    (machine.storage, references),
-                    machine.id,
-                    obligation,
-                    &kind,
-                    tables,
-                    machine.types,
-                    machine.ranking_bindings,
-                ),
-            };
-            let seq_disposition = if decided.is_none() {
-                crate::ArrivalDisposition::CacheOnly
-            } else {
-                crate::ArrivalDisposition::ReturnAndCache
-            };
+            let formed = goal(
+                machine.module,
+                machine.lowered,
+                (machine.storage, references),
+                machine.id,
+                obligation,
+                &kind,
+                tables,
+                machine.types,
+                machine.ranking_bindings,
+            );
+            let target_can_weaken = can_weaken_target(tables, target);
             let verdict = formed.and_then(|goal| {
                 let mut certify = |goal| {
                     let knowledge = match &mut knowledge {
@@ -524,10 +278,10 @@ pub(crate) fn check<'a>(
                         machine.unreached,
                         &machine.plan.verified_arrivals,
                         slot,
-                        seq_disposition,
+                        disposition,
                         activity,
                         counterexamples.as_deref_mut(),
-                        decided.is_some(),
+                        want_diagnose && !target_can_weaken,
                     )
                     .map(from_outcome)
                 };
@@ -562,27 +316,14 @@ pub(crate) fn check<'a>(
                 )
             };
             slot_proved[slot] = verdict.is_ok();
-            if verdict.is_err() {
-                let (target, _, _) = machine
-                    .storage
-                    .arrival(edge, Construct::Obligation(obligation))?;
-                if let Some(row) = predicate_row(tables, target)
-                    && !failed.contains(&(target, row))
-                {
-                    let required = declared
-                        .iter()
-                        .find(|(block, _)| *block == target)
-                        .map_or(&Proposition::Truth, |(_, predicate)| predicate);
-                    if tables
-                        .knowledge
-                        .get(row)
-                        .and_then(|entry| tables.propositions.get(entry.proposition))
-                        .is_some_and(|current| current != *required)
-                    {
-                        will_weaken.push(target);
-                    }
-                    failed.push((target, row));
+            if verdict.is_err()
+                && let Some(row) = predicate_row(tables, target)
+                && !failed.contains(&(target, row))
+            {
+                if target_can_weaken {
+                    will_weaken.push(target);
                 }
+                failed.push((target, row));
             }
             if let Some(verdicts) = decided.as_deref_mut() {
                 let verdict = verdict.map(|v| match v {

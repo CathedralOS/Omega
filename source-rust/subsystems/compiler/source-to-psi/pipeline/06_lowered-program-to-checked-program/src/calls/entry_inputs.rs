@@ -156,6 +156,17 @@ pub(crate) fn infer(
     Ok(())
 }
 
+/// Factor common facts across a helper's arrivals and trim any oversized
+/// disjunction to the proof kernel's predicate evaluation budget before
+/// allocating canonical wire order keys.
+pub(crate) fn join_arrivals(arrivals: Vec<Proposition>, id: MachineId) -> Checked<Proposition> {
+    let joined = joins::fit_inferred_predicate(None, joins::joined_predicate(arrivals));
+    if joined == Proposition::Truth {
+        return Ok(Proposition::Truth);
+    }
+    canonical(joined, id)
+}
+
 fn input_requirement(
     sites: &CallSites,
     incoming: &mut IdTable<MachineId, Vec<Proposition>>,
@@ -168,7 +179,7 @@ fn input_requirement(
     if arrivals.is_empty() {
         return Ok(None);
     }
-    let predicate = canonical(joins::connective(std::mem::take(arrivals), false), id)?;
+    let predicate = join_arrivals(std::mem::take(arrivals), id)?;
     Ok((predicate != Proposition::Truth).then_some(predicate))
 }
 

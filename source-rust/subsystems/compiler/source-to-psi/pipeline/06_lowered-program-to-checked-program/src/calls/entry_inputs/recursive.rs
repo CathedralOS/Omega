@@ -215,7 +215,7 @@ pub(super) fn infer(
         if !arrivals.is_empty() {
             *available.get_mut(callee).expect("member indexed") =
                 arrivals.iter().map(ArrivalFacts::new).collect();
-            let predicate = canonical(joins::connective(arrivals.clone(), false), callee)?;
+            let predicate = super::join_arrivals(arrivals.clone(), callee)?;
             if predicate != Proposition::Truth {
                 offered
                     .get_mut(callee)

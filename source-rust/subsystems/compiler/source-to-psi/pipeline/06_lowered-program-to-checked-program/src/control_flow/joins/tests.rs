@@ -330,3 +330,94 @@ fn fit_inferred_predicate_drops_oversized_disjunction_and_keeps_common_facts() {
         proof_admission::check_predicate_evaluation_size(std::iter::once(&strengthened)).is_ok()
     );
 }
+
+#[test]
+fn connective_flattens_nested_connectives_and_bounds_chained_joins() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let value = |n| ScalarTerm::value(ValueId::new(n).unwrap(), u64_ty);
+    let lit = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+
+    // Deeply nested same-kind connectives flatten into one level and deduplicate
+    // identical operands across levels.
+    let mut chained = Proposition::Equal(value(1), lit(0));
+    for step in 1..=60u64 {
+        let prev = chained.clone();
+        let next_fact = Proposition::LessOrEqual(lit(0), value(step));
+        chained = connective(vec![prev.clone(), chained, next_fact], true);
+    }
+    match &chained {
+        Proposition::Conjunction(parts) => {
+            assert_eq!(
+                parts.len(),
+                61,
+                "chained joins must grow linearly, not exponentially"
+            );
+            assert!(
+                parts
+                    .iter()
+                    .all(|part| !matches!(part, Proposition::Conjunction(_))),
+                "flattened conjunction must not retain nested conjunctions"
+            );
+        }
+        other => panic!("expected flat conjunction, got {other:?}"),
+    }
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&chained)).is_ok(),
+        "linear flattened chain must stay within kernel budget"
+    );
+
+    // Absorbing elements short-circuit even when nested inside same-kind connectives.
+    let nested_false = Proposition::Conjunction(vec![
+        Proposition::Equal(value(1), lit(1)),
+        Proposition::Conjunction(vec![Proposition::Falsehood]),
+    ]);
+    assert_eq!(
+        connective(
+            vec![Proposition::Equal(value(2), lit(2)), nested_false],
+            true
+        ),
+        Proposition::Falsehood
+    );
+    let nested_true = Proposition::Disjunction(vec![
+        Proposition::Equal(value(1), lit(1)),
+        Proposition::Disjunction(vec![Proposition::Truth]),
+    ]);
+    assert_eq!(
+        connective(
+            vec![Proposition::Equal(value(2), lit(2)), nested_true],
+            false
+        ),
+        Proposition::Truth
+    );
+
+    // Nested disjunctions flatten and deduplicate across levels.
+    let nested_or = Proposition::Disjunction(vec![
+        Proposition::Equal(value(1), lit(1)),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(value(1), lit(1)),
+            Proposition::Equal(value(1), lit(2)),
+        ]),
+    ]);
+    assert_eq!(
+        connective(vec![nested_or, Proposition::Equal(value(1), lit(2))], false),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(value(1), lit(1)),
+            Proposition::Equal(value(1), lit(2)),
+        ])
+    );
+
+    // Over-budget flattened disjunction falls back soundly to Truth when no
+    // common conjuncts exist.
+    let oversized_only = Proposition::Disjunction(
+        (0..1500u128)
+            .map(|n| Proposition::Equal(value(1), lit(n)))
+            .collect(),
+    );
+    assert_eq!(
+        super::inference::fit_inferred_predicate(None, oversized_only),
+        Proposition::Truth
+    );
+}
