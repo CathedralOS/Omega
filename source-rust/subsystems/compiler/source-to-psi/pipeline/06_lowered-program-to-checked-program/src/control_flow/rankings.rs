@@ -145,6 +145,7 @@ struct DescriptorInterval {
 pub(crate) struct Plan {
     bindings: std::sync::Arc<Bindings>,
     descriptors: Vec<DescriptorInterval>,
+    pure_callees: Vec<MachineId>,
 }
 
 impl Plan {
@@ -152,7 +153,35 @@ impl Plan {
         &self,
         storage: &Storage<'source>,
         references: &mut DescriptorAnalysis<'source>,
+        module: &terminal_psi::TerminalModule,
     ) -> Checked<std::sync::Arc<Bindings>> {
+        for &callee in &self.pure_callees {
+            if callee == self.bindings.machine {
+                return Err(foreign(
+                    self.bindings.machine,
+                    "ranking observation cannot call its own machine",
+                ));
+            }
+            let Some(target) = module.machines.iter().find(|machine| machine.id == callee) else {
+                return Err(foreign(
+                    self.bindings.machine,
+                    "ranking call targets a machine outside the module",
+                ));
+            };
+            if !target.structural_parameters.is_empty()
+                || target.contract.termination != semantic_vocabulary::Termination::Terminates
+                || target.contract.published_may_suspend
+                || target.contract.published_may_block
+                || !target.contract.crash_routes.is_empty()
+                || !target.contract.published_service_ceiling.is_empty()
+                || !target.contract.published_synchronous_entries.is_empty()
+            {
+                return Err(foreign(
+                    self.bindings.machine,
+                    "ranking call requires a pure, terminating, crash-free scalar machine",
+                ));
+            }
+        }
         for interval in &self.descriptors {
             let kept = match interval.kind {
                 ObservedStorageKind::Extent => storage.rank_descriptor_kept(
@@ -230,12 +259,14 @@ pub(crate) fn form(
     }
     let mut expected = Vec::new();
     let mut descriptors = Vec::new();
+    let mut pure_callees = Vec::new();
     let mut normalizer = Normalize {
         declarations,
         machine,
         tables,
         graph,
         descriptors: &mut descriptors,
+        pure_callees: &mut pure_callees,
         arguments: &arguments,
     };
     for (cycle_index, (cycle, members)) in ranked.iter().zip(&actual).enumerate() {
@@ -435,9 +466,12 @@ pub(crate) fn form(
             "ranking is missing an exact relation or edge obligation",
         ));
     }
+    pure_callees.sort_unstable();
+    pure_callees.dedup();
     Ok(Plan {
         bindings: std::sync::Arc::new(bindings),
         descriptors,
+        pure_callees,
     })
 }
 
@@ -791,6 +825,10 @@ enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
     Application(semantic_vocabulary::ScalarApplicationId),
+    Cast {
+        to: IntegerType,
+        operand: Box<RankValue>,
+    },
     Binary {
         op: RankBinaryOp,
         left: Box<RankValue>,
@@ -805,10 +843,15 @@ enum RankValue {
         Vec<terminal_psi::StructuralPathSegment>,
         semantic_vocabulary::StructuralFieldId,
     ),
-    ScalarField(
-        semantic_vocabulary::PlaceId,
-        Vec<terminal_psi::StructuralPathSegment>,
-    ),
+    ScalarField {
+        place: semantic_vocabulary::PlaceId,
+        segments: Vec<terminal_psi::StructuralPathSegment>,
+        indices: Vec<RankValue>,
+    },
+    Call {
+        callee: MachineId,
+        arguments: Vec<RankValue>,
+    },
 }
 
 struct Normalize<'a> {
@@ -817,6 +860,7 @@ struct Normalize<'a> {
     tables: &'a MachineTables,
     graph: &'a Graph,
     descriptors: &'a mut Vec<DescriptorInterval>,
+    pure_callees: &'a mut Vec<MachineId>,
     arguments: &'a [EdgeArguments<'a>],
 }
 
@@ -1109,7 +1153,77 @@ impl Normalize<'_> {
                             used,
                             ObservedStorageKind::ScalarField,
                         )?;
-                        Ok(RankValue::ScalarField(resolved.place, resolved.path))
+                        let mut segments = Vec::with_capacity(resolved.path.len());
+                        let mut indices = Vec::new();
+                        for segment in resolved.path {
+                            match segment {
+                                terminal_psi::StructuralPathSegment::RuntimeIndex {
+                                    index, ..
+                                } => {
+                                    indices.push(self.value(
+                                        index,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?);
+                                    segments.push(terminal_psi::StructuralPathSegment::AllElements);
+                                }
+                                other => segments.push(other),
+                            }
+                        }
+                        Ok(RankValue::ScalarField {
+                            place: resolved.place,
+                            segments,
+                            indices,
+                        })
+                    }
+                    OperationKind::IntegerWiden { operand }
+                    | OperationKind::IntegerExactCast { operand, .. } => {
+                        let Some(ScalarType::Integer(to)) =
+                            self.tables.values.get(value).map(|row| row.scalar_type)
+                        else {
+                            return Err(foreign(
+                                self.machine.id,
+                                "rank cast result has no integer carrier",
+                            ));
+                        };
+                        Ok(RankValue::Cast {
+                            to,
+                            operand: Box::new(self.value(
+                                *operand,
+                                substitution,
+                                ProgramPoint::AfterOperation(producer),
+                                budget,
+                            )?),
+                        })
+                    }
+                    OperationKind::Call {
+                        callee,
+                        arguments,
+                        erased_arguments,
+                        erased_proof_arguments,
+                        crash_continuations,
+                        ..
+                    } if erased_arguments.is_empty()
+                        && erased_proof_arguments.is_empty()
+                        && crash_continuations.is_empty() =>
+                    {
+                        self.pure_callees.push(*callee);
+                        let normalized = arguments
+                            .iter()
+                            .map(|argument| {
+                                self.value(
+                                    *argument,
+                                    substitution,
+                                    ProgramPoint::AfterOperation(producer),
+                                    budget,
+                                )
+                            })
+                            .collect::<Checked<Vec<_>>>()?;
+                        Ok(RankValue::Call {
+                            callee: *callee,
+                            arguments: normalized,
+                        })
                     }
                     _ if substitution.is_none() => Ok(RankValue::Scalar(value)),
                     _ => Err(refusal(

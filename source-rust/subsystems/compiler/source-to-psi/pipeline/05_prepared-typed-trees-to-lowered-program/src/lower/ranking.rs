@@ -408,6 +408,119 @@ impl Lowering<'_> {
                     },
                 )?
             }
+            ExpressionKind::Index { base, index } => {
+                let (mut argument, array_record, _) = self.resolve_rank_place(base, inputs)?;
+                if !matches!(
+                    self.record_type(array_record)?.shape,
+                    crate::StorageShape::FixedArray { .. }
+                ) {
+                    return Err(
+                        self.unserved_rank("ranking index requires a fixed-array storage carrier")
+                    );
+                }
+                let index_value = self.rank_expression(index, inputs)?;
+                let root_record = self
+                    .roots
+                    .get(argument.place)
+                    .map(|(_, record)| *record)
+                    .ok_or_else(|| self.internal("ranking index has no root declaration"))?;
+                let exact = self.exact_root(argument.place)?;
+                self.name_contents(exact, ValueType::record(root_record))?;
+                let operation = self.operation_identity(expression.source);
+                let obligation = self.safety(operation, expression.source)?;
+                argument
+                    .path
+                    .push(terminal_psi::StructuralPathSegment::RuntimeIndex {
+                        index: index_value,
+                        obligation,
+                    });
+                self.emit(
+                    operation,
+                    Some(scalar_type),
+                    OperationKind::PrimitiveScalarRead {
+                        source: argument.place,
+                        path: argument.path,
+                    },
+                )?
+            }
+            ExpressionKind::Call {
+                callee: crate::body::CallTarget::Machine(callee),
+                required_contract,
+                static_reach_binding: None,
+                static_reach_arguments,
+                forwarded_binders,
+                proof_arguments,
+                arguments,
+                designated: None,
+            } if static_reach_arguments.is_empty()
+                && forwarded_binders.is_empty()
+                && proof_arguments.is_empty() =>
+            {
+                let callee = *callee;
+                if callee == self.id || self.heads.iter().any(|head| head.member == callee) {
+                    return Err(self.unserved_rank(
+                        "ranking expression cannot call a machine in the same call cycle",
+                    ));
+                }
+                let callee_signature = self.member_signature(callee)?;
+                let outcome =
+                    terminal_check_tables::row(self.outcomes, callee, self.id, Construct::Machine)?
+                        .clone();
+                if callee_signature.termination != crate::body::Termination::Promised
+                    || !callee_signature.borrowed.is_empty()
+                    || !callee_signature.erased.is_empty()
+                    || !callee_signature
+                        .parameters
+                        .iter()
+                        .all(|ty| matches!(ty, ValueType::Scalar(..)))
+                    || !matches!(
+                        callee_signature.result,
+                        Some(ValueType::Scalar(ScalarType::Integer(_), _))
+                    )
+                    || outcome.operational != [false, false]
+                    || !outcome.completes_normally
+                    || !outcome.crash_routes.is_empty()
+                    || !outcome.service_reach.is_empty()
+                    || !outcome.synchronous_entries.is_empty()
+                {
+                    return Err(self.unserved_rank(
+                        "ranking call requires a pure, terminating, crash-free scalar machine",
+                    ));
+                }
+                let scalars = arguments
+                    .iter()
+                    .map(|argument| self.rank_expression(argument, inputs))
+                    .collect::<Checked<Vec<_>>>()?;
+                let actuals: Vec<_> = scalars
+                    .iter()
+                    .copied()
+                    .map(terminal_check_tables::edges::Actual::Value)
+                    .collect();
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                let requirements = self.invocation(
+                    semantic_vocabulary::InvocationSite::Operation(operation),
+                    super::calls::EvaluatedCallTarget::Machine(callee),
+                    *required_contract,
+                    callee_signature.requires.len(),
+                    &actuals,
+                    before,
+                    expression.source,
+                    terminal_psi::CallAcknowledgement::default(),
+                )?;
+                self.emit(
+                    operation,
+                    Some(scalar_type),
+                    OperationKind::Call {
+                        callee,
+                        arguments: scalars,
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        requirement_obligations: requirements,
+                        crash_continuations: Vec::new(),
+                    },
+                )?
+            }
             ExpressionKind::CollectionMeasure {
                 base,
                 measure: crate::source_state::expression::CollectionMeasure::Length,

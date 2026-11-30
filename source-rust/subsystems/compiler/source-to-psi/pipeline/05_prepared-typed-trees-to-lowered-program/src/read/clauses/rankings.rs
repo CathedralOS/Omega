@@ -752,6 +752,38 @@ fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Opt
             base: Box::new(substitute_measure_slot(base, subject)?),
             field: *field,
         },
+        ExpressionKind::Index { base, index } => ExpressionKind::Index {
+            base: Box::new(substitute_measure_slot(base, subject)?),
+            index: Box::new(substitute_measure_slot(index, subject)?),
+        },
+        ExpressionKind::Call {
+            callee: crate::body::CallTarget::Machine(callee),
+            required_contract,
+            static_reach_binding: None,
+            static_reach_arguments,
+            forwarded_binders,
+            proof_arguments,
+            arguments,
+            designated: None,
+        } if static_reach_arguments.is_empty()
+            && forwarded_binders.is_empty()
+            && proof_arguments.is_empty() =>
+        {
+            let arguments = arguments
+                .iter()
+                .map(|argument| substitute_measure_slot(argument, subject))
+                .collect::<Option<Vec<_>>>()?;
+            ExpressionKind::Call {
+                callee: crate::body::CallTarget::Machine(*callee),
+                required_contract: *required_contract,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+                arguments,
+                designated: None,
+            }
+        }
         ExpressionKind::CollectionMeasure { base, measure } => ExpressionKind::CollectionMeasure {
             base: Box::new(substitute_measure_slot(base, subject)?),
             measure: *measure,

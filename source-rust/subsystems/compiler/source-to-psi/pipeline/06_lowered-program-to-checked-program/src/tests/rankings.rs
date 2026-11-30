@@ -1163,3 +1163,106 @@ crashes none {
         "i<N> without lower floor must reject on ArrivalInvariant"
     );
 }
+
+#[test]
+fn nested_machine_lexicographic_and_indexed_pure_call_measures_prove_and_reject() {
+    let lex_nested = r#"
+data Progress [copy] { outer: u64; inner: u64; }
+measure Progress::Steps lexicographic { outer, inner }
+machine count(progress: Progress) -> u64
+terminates
+terminates by progress -> Progress::Steps
+requires progress.outer <= 1 && progress.inner <= 2
+crashes none {
+    transition progress.inner > 0 {
+        true -> step(progress),
+        false -> next_row(progress)
+    }
+    machine step(progress: Progress) -> u64
+    terminates
+    terminates by progress -> Progress::Steps
+    requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
+    crashes none {
+        let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 1 };
+        transition { _ -> count(next) }
+    }
+    machine next_row(progress: Progress) -> u64
+    terminates
+    terminates by progress -> Progress::Steps
+    requires progress.outer <= 1 && progress.inner == 0
+    crashes none {
+        transition progress.outer > 0 {
+            true -> count(Progress { outer: progress.outer - 1, inner: 2 }),
+            false -> 0
+        }
+    }
+}
+machine entry() -> u64 terminates crashes none {
+    count(Progress { outer: 1, inner: 2 })
+}
+"#;
+    assert_all_accepted(lex_nested, "nested-machine lexicographic measure");
+    assert_rank_rejected(
+        &lex_nested.replace("inner: progress.inner - 1", "inner: progress.inner - 0"),
+        "nested-machine lexicographic non-descent",
+    );
+
+    let indexed_pure_call = r#"
+data Remaining { values: [u64; 2]; }
+machine complement(value: u64) -> u64
+terminates
+requires value <= 7
+ensures result == 7 - value
+crashes none {
+    7 - value
+}
+measure Remaining::Complement(value: u64) -> u64 { complement(value) }
+machine count(remaining: @mutable Remaining, slot: u64) -> u64
+terminates
+terminates by remaining.values[slot] -> Remaining::Complement
+requires slot < 2 && remaining.values[slot] <= 7
+crashes none {
+    transition remaining.values[slot] < 7 {
+        true -> forward(remaining, slot),
+        false -> 0
+    }
+    machine forward(pending: @mutable Remaining, selected: u64) -> u64
+    terminates
+    terminates by pending.values[selected] -> Remaining::Complement
+    requires selected < 2 && pending.values[selected] < 7
+    crashes none {
+        pending.values[selected] = pending.values[selected] + 1;
+        transition { _ -> count(pending, selected) }
+    }
+}
+machine entry(remaining: @mutable Remaining, slot: u64) -> u64
+requires slot < 2 && remaining.values[slot] <= 7
+terminates crashes none {
+    count(remaining, slot)
+}
+"#;
+    assert_all_accepted(
+        indexed_pure_call,
+        "indexed array subject with pure-call declared measure",
+    );
+    assert_rank_rejected(
+        &indexed_pure_call.replace(
+            "pending.values[selected] = pending.values[selected] + 1;",
+            "pending.values[selected] = pending.values[selected] + 0;",
+        ),
+        "indexed array pure-call non-descent",
+    );
+
+    let crashing_measure_callee = indexed_pure_call.replace(
+        "ensures result == 7 - value\ncrashes none {\n    7 - value",
+        "ensures result == 7 - value\ncrashes Trap {\n    crash Trap;",
+    );
+    let verdicts = judge_all(&crashing_measure_callee);
+    assert!(
+        verdicts
+            .iter()
+            .any(|verdict| !matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "crashing callee in declared measure must be refused: {:?}",
+        observed_verdicts(&verdicts)
+    );
+}

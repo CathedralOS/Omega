@@ -812,11 +812,19 @@ impl Program<'_> {
                 self.generic_templates.push(alias.symbol);
             }
         }
+        for measure in typed.measures() {
+            if self.owner(entry, measure.symbol, subjects, purpose)? != Owner::Subject {
+                continue;
+            }
+            // A package-private measure declaration states nothing by itself
+            // and is checked wherever a `terminates by` clause selects it
+            // (`read::clauses::rankings::apply_declared_measure`).
+            self.served(entry, measure.symbol)?;
+        }
         // One row per remaining declaration table of the typed trees' roots.
         // A subject declaration in any of them is outside what the route
         // judges.
         let unjudged = [
-            (symbols_of(typed.measures(), |row| row.symbol), "measure"),
             (symbols_of(typed.operators(), |row| row.symbol), "operator"),
             // A proposition declared as one formula is read where a clause
             // applies it (`contracts::named_proposition`); its declaration
