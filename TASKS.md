@@ -157,8 +157,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **CORE-INDEXING-CONTRACTS.** Implement [contract-gated core indexing](wiki/drafts/designs/core_indexing_contracts.md).
   Acceptance: independent bounds admission is retired.
 
-- **CONTRACT-RUNTIME-INDEX-OBSERVATIONS.** Prove [indexed scalar contract observations](wiki/spec/terminal-psi/byte_views.md#indexed-scalar-contract-observations) when the index is a runtime scalar term. Form the bounds obligation before substituting the clause. Exercise std's `send_string<const Count>` with `text[Count - 1] == 0`, including an out-of-bounds refusal.
-
 ## Universal interpreter cutover
 
 <a id="early-terminal-jobs"></a>

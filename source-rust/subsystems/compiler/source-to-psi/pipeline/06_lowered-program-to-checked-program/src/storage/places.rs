@@ -5389,6 +5389,10 @@ impl<'a> Storage<'a> {
         let before = after
             .checked_sub(1)
             .ok_or_else(|| self.foreign(concerns, "a read has no point before it"))?;
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
         let leaf = match source {
             read_observations::ReadSource::Place(leaf) => {
                 if self.interned(tables, &leaf, concerns)?.is_none() {
@@ -5403,15 +5407,19 @@ impl<'a> Storage<'a> {
                 let Some(cell) =
                     self.captured_access_cell(references, tables, &access, (block, before))?
                 else {
-                    return Ok(None);
+                    return self.entry_input_read_equation(
+                        references,
+                        tables,
+                        &access.selected,
+                        result.id,
+                        result.scalar_type,
+                        (block, before),
+                        concerns,
+                    );
                 };
                 cell
             }
         };
-        let result = operation
-            .result
-            .scalar_ref()
-            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
         let mut budget = self.snapshot_budget();
         let reached = self.reaching(
             references,
@@ -5425,7 +5433,15 @@ impl<'a> Storage<'a> {
             return self.extent_equation(references, tables, operation, producer, &budget);
         }
         let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)? else {
-            return Ok(None);
+            return self.entry_input_read_equation(
+                references,
+                tables,
+                &leaf,
+                result.id,
+                result.scalar_type,
+                (block, before),
+                concerns,
+            );
         };
         if held_type != result.scalar_type {
             if terminal_semantics::packages::projects_stored_callable(
@@ -5451,6 +5467,85 @@ impl<'a> Storage<'a> {
             ScalarTerm::value(result.id, result.scalar_type),
             held,
         )))
+    }
+
+    /// Relate an executed runtime-indexed read of an unchanged input to the
+    /// logical `StructuralRead` observation over that input. This runs after
+    /// the read's own bounds and readable-access obligations, and yields
+    /// `None` once any write can reach a `@mutable` input or behind a
+    /// provider referent.
+    #[allow(clippy::too_many_arguments)]
+    fn entry_input_read_equation(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        result_id: ValueId,
+        result_type: ScalarType,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        if matches!(result_type, ScalarType::Callable(_))
+            || !leaf
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return Ok(None);
+        }
+        if let Some(at) = self.descriptor_position(point)
+            && self
+                .provider_referent(references, leaf, at, concerns)?
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let whole_root = |root: PlaceId, references: &mut DescriptorAnalysis<'a>| {
+            let mut trace = self.budget();
+            trace.observations = Observations::WholeInput;
+            self.reaching(
+                references,
+                tables,
+                Asked::Contents(&Lineage {
+                    root,
+                    segments: Vec::new(),
+                }),
+                point,
+                &mut trace,
+                concerns,
+            )
+        };
+        let reached = whole_root(leaf.root, references)?;
+        let contents = if reached == Reached::Input(leaf.root) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        if let Some(term) = self.entry_read(tables, leaf, &[], result_type, contents) {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
+        let Reached::Input(source) = reached else {
+            return Ok(None);
+        };
+        if source == leaf.root {
+            return Ok(None);
+        }
+        let source_reached = whole_root(source, references)?;
+        let source_contents = if source_reached == Reached::Input(source) {
+            EntryContents::Unwritten
+        } else {
+            EntryContents::MaybeWritten
+        };
+        let rebased = Lineage {
+            root: source,
+            segments: leaf.segments.clone(),
+        };
+        Ok(self
+            .entry_read(tables, &rebased, &[], result_type, source_contents)
+            .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
     }
 
     /// A sum holds exactly one of its declared cases, so of the names one
@@ -8345,14 +8440,23 @@ impl crate::Bindings for AtEntry<'_, '_> {
                 .storage
                 .bind_alignment(self.tables, &input, location, ty);
         }
-        let actual = indexed_place(
+        let actual = match indexed_place(
             self.storage,
             self.references,
             self.tables,
             input.clone(),
             path,
             ProgramPoint::BlockEntry(self.storage.lowered.entry),
-        )?;
+        ) {
+            Ok(actual) => actual,
+            Err(error @ crate::Unbound::Unproved(_)) => {
+                return self
+                    .storage
+                    .entry_read(self.tables, &input, path, ty, EntryContents::Unwritten)
+                    .ok_or(error);
+            }
+            Err(error) => return Err(error),
+        };
         let captured = self
             .storage
             .interned(self.tables, &actual, Construct::Machine)

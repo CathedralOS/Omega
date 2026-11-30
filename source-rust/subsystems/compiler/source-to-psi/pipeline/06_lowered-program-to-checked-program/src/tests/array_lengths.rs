@@ -1129,6 +1129,98 @@ fn a_closed_call_checks_an_index_computed_from_its_size() {
 }
 
 #[test]
+fn send_string_checks_nul_termination_and_refuses_zero_length_bounds() {
+    let check = |clauses: &str, body: &str| {
+        let source = format!(
+            "boundary trait ObjectiveC {{
+                machine send_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
+                    {clauses}
+                    reaches none crashes none;
+            }}
+            machine entry() -> u64 reaches none invokes ObjectiveC {{ {body} }}"
+        );
+        let typed = crate::preparation::prepare_typed_trees(
+            super::boundary_calls::typed(&source),
+            &[],
+            &[],
+        )
+        .unwrap();
+        super::boundary_calls::compilation_results_for_subjects(&typed, &[None])
+    };
+    let clauses = "requires Count > 0\nrequires text[Count - 1] == 0";
+
+    // Positive twin: `Count == 4` with a trailing NUL byte accepts and publishes.
+    let verdicts = check(
+        clauses,
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 0u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert_eq!(verdicts.len(), 2, "{verdicts:?}");
+    let Ok(RouteVerdict::Accepted(closure)) = &verdicts[0] else {
+        panic!("valid send_string::<4> must accept: {verdicts:?}");
+    };
+    closure.publish_invocation().unwrap();
+    assert!(accepted(&verdicts[1]), "{verdicts:?}");
+
+    // Negative twin 1: `Count == 0` fails the bounds precondition cleanly at
+    // `CallRequirement` rather than a term-formation unsupported refusal.
+    let zero_length = check(
+        clauses,
+        "let empty: [u8; 0] = []; ObjectiveC::send_string::<0>(0, 0, @empty)",
+    );
+    assert_eq!(zero_length.len(), 2, "{zero_length:?}");
+    assert!(
+        matches!(
+            &zero_length[0],
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(
+                    row.kind,
+                    ObligationKind::CallRequirement { clause: 0, .. }
+                ))
+        ),
+        "zero-length send_string must be rejected at CallRequirement: {zero_length:?}"
+    );
+    assert!(accepted(&zero_length[1]), "{zero_length:?}");
+
+    // Negative twin 2: non-zero trailing byte fails `text[Count - 1] == 0`.
+    let non_nul = check(
+        clauses,
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 68u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert!(
+        matches!(
+            &non_nul[0],
+            Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|row| matches!(
+                    row.kind,
+                    ObligationKind::CallRequirement { .. }
+                ))
+        ),
+        "non-zero trailing byte must be rejected at CallRequirement: {non_nul:?}"
+    );
+    assert!(accepted(&non_nul[1]), "{non_nul:?}");
+
+    // Negative twin 3: omitting `Count > 0` refuses during declaration
+    // formation because `Count - 1` underflows at zero.
+    let missing_guard = check(
+        "requires text[Count - 1] == 0",
+        "let text: [u8; 4] = [65u8, 66u8, 67u8, 0u8]; ObjectiveC::send_string::<4>(0, 0, @text)",
+    );
+    assert!(
+        matches!(missing_guard[1], Ok(RouteVerdict::Rejected { .. })),
+        "unguarded template declaration must be rejected at formation: {missing_guard:?}"
+    );
+
+    // Negative twin 4: out-of-bounds `text[Count] == 0` is refused during
+    // declaration contract formation even when no closed call specializes it.
+    let out_of_bounds_decl = check("requires Count > 0\nrequires text[Count] == 0", "0u64");
+    assert_eq!(out_of_bounds_decl.len(), 2, "{out_of_bounds_decl:?}");
+    assert!(
+        matches!(out_of_bounds_decl[1], Ok(RouteVerdict::Rejected { .. })),
+        "out-of-bounds template declaration must be rejected at formation: {out_of_bounds_decl:?}"
+    );
+}
+
+#[test]
 fn a_program_that_never_applies_a_template_requirement_leaves_its_clauses_to_its_own_form() {
     // The program reads the trait but calls no closed `take`. The template's
     // clauses are read only by its own form, so the program's source capture

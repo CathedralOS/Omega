@@ -37,6 +37,64 @@ impl ReadCoordinate {
 }
 
 impl<'a> Storage<'a> {
+    // A repeated evaluation can use a different value of a loop parameter.
+    // Match separate instructions only if the expanded leaves keep one
+    // identity throughout the activation.
+    fn single_activation_leaves(&self, tables: &MachineTables, term: &ScalarTerm) -> bool {
+        term.visit_value_ids(|id| match tables.values.get(id).map(|row| row.origin) {
+            Some(ValueOrigin::MachineParameter { .. }) => true,
+            Some(ValueOrigin::BlockParameter { block, .. }) => {
+                matches!(self.graph.in_cycle(block), Ok(false))
+            }
+            Some(ValueOrigin::Operation(op)) => matches!(
+                self.graph
+                    .locate(ProgramPoint::AfterOperation(op))
+                    .and_then(|(block, _)| self.graph.in_cycle(block)),
+                Ok(false)
+            ),
+            _ => false,
+        })
+    }
+
+    /// Expand operation-defined SSA leaves inside a contract selector term so
+    /// constant folding and dominating-read matching see the same expression
+    /// as `read_coordinate`.
+    fn expand_selector_term(&self, tables: &MachineTables, term: &ScalarTerm) -> ScalarTerm {
+        let mut expanded = term.clone();
+        self.expand_selector_term_in_place(tables, &mut expanded, 0);
+        expanded
+    }
+
+    fn expand_selector_term_in_place(
+        &self,
+        tables: &MachineTables,
+        term: &mut ScalarTerm,
+        depth: usize,
+    ) {
+        if depth >= 16 {
+            return;
+        }
+        if let ScalarTerm::Value { id, .. } = *term
+            && matches!(
+                tables.values.get(id).map(|row| row.origin),
+                Some(ValueOrigin::Operation(_))
+            )
+        {
+            let expressions = self
+                .read_selectors
+                .get_or_init(|| TerminalScalarExpressions::new(self.lowered));
+            if let Some(expanded) = expressions.expression(id)
+                && self.single_activation_leaves(tables, &expanded)
+            {
+                *term = expanded;
+            }
+            return;
+        }
+        for operand in term.operands_mut() {
+            self.expand_selector_term_in_place(tables, operand, depth + 1);
+        }
+    }
+
     fn read_coordinate(&self, tables: &MachineTables, step: Segment) -> ReadCoordinate {
         let Segment::RuntimeIndex { selector } = step else {
             return ReadCoordinate::Physical(step);
@@ -53,22 +111,7 @@ impl<'a> Storage<'a> {
         let Some(term) = expressions.expression(selector) else {
             return ReadCoordinate::Physical(step);
         };
-        // A repeated evaluation can use a different value of a loop parameter.
-        // Match separate instructions only if the expanded leaves keep one
-        // identity throughout the activation.
-        if !term.visit_value_ids(|id| match tables.values.get(id).map(|row| row.origin) {
-            Some(ValueOrigin::MachineParameter { .. }) => true,
-            Some(ValueOrigin::BlockParameter { block, .. }) => {
-                matches!(self.graph.in_cycle(block), Ok(false))
-            }
-            Some(ValueOrigin::Operation(op)) => matches!(
-                self.graph
-                    .locate(ProgramPoint::AfterOperation(op))
-                    .and_then(|(block, _)| self.graph.in_cycle(block)),
-                Ok(false)
-            ),
-            _ => false,
-        }) {
+        if !self.single_activation_leaves(tables, &term) {
             return ReadCoordinate::Physical(step);
         }
         ReadCoordinate::from_term(term)
@@ -84,14 +127,8 @@ impl<'a> Storage<'a> {
         term: &ScalarTerm,
         at: ProgramPoint,
     ) -> Option<ValueId> {
-        let expected = ReadCoordinate::from_term(term.clone());
+        let expected = ReadCoordinate::from_term(self.expand_selector_term(tables, term));
         self.lowered.operations().find_map(|operation| {
-            let selector = match operation.kind {
-                OperationKind::ByteSequenceRead { index, .. }
-                | OperationKind::StructuralByteSequenceFieldRead { index, .. }
-                | OperationKind::ElementViewRead { index, .. } => index,
-                _ => return None,
-            };
             if !self
                 .graph
                 .dominates(ProgramPoint::AfterOperation(operation.id), at)
@@ -99,8 +136,27 @@ impl<'a> Storage<'a> {
             {
                 return None;
             }
-            (self.read_coordinate(tables, Segment::RuntimeIndex { selector }) == expected)
-                .then_some(selector)
+            match &operation.kind {
+                OperationKind::ByteSequenceRead { index, .. }
+                | OperationKind::StructuralByteSequenceFieldRead { index, .. }
+                | OperationKind::ElementViewRead { index, .. } => (self
+                    .read_coordinate(tables, Segment::RuntimeIndex { selector: *index })
+                    == expected)
+                    .then_some(*index),
+                OperationKind::PrimitiveScalarRead { path, .. } => {
+                    path.iter().find_map(|segment| {
+                        let terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. } =
+                            segment
+                        else {
+                            return None;
+                        };
+                        (self.read_coordinate(tables, Segment::RuntimeIndex { selector: *index })
+                            == expected)
+                            .then_some(*index)
+                    })
+                }
+                _ => None,
+            }
         })
     }
 
@@ -172,6 +228,12 @@ pub(super) fn index_literal(
     index
         .integer_value()
         .map(|(_, literal)| literal)
+        .or_else(|| {
+            storage
+                .expand_selector_term(tables, index)
+                .integer_value()
+                .map(|(_, literal)| literal)
+        })
         .or_else(|| {
             let ScalarTerm::Value { id, .. } = index else {
                 return None;

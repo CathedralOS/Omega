@@ -309,3 +309,227 @@ fn a_write_through_a_borrowed_window_retires_its_preceding_read() {
         }
     }
 }
+
+#[test]
+fn runtime_computed_index_observations_hold_for_reads_and_calls() {
+    // Body read relates its result to a runtime-computed entry observation on
+    // a fixed array (`text[len - 1] == 0`).
+    let fixed_body = "
+        machine entry(text: @[u8; 8], len: u64) -> u8
+        requires len > 0u64 && len <= 8u64
+        requires text[len - 1u64] == 0u8
+        ensures result == 0u8
+        { text[len - 1u64] }
+    ";
+    let accepted = judge(Ok(concrete_array_form(fixed_body))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    // Negative twin: wrong guarantee.
+    let wrong_result = judge(Ok(concrete_array_form(
+        &fixed_body.replace("ensures result == 0u8", "ensures result == 1u8"),
+    )))
+    .unwrap();
+    assert!(
+        matches!(
+            &wrong_result,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+        ),
+        "{wrong_result:?}"
+    );
+
+    // Negative twin: missing upper bound refuses at contract formation before
+    // substituting the clause.
+    let missing_upper = judge(Ok(concrete_array_form(
+        &fixed_body.replace("len > 0u64 && len <= 8u64", "len > 0u64"),
+    )))
+    .unwrap();
+    assert!(
+        matches!(missing_upper, RouteVerdict::Rejected { .. }),
+        "missing upper bound must be rejected: {missing_upper:?}"
+    );
+
+    // Negative twin: overwriting a `@mutable` fixed array before reading
+    // retires the entry observation.
+    let overwritten_fixed = fixed_body
+        .replace("text: @[u8; 8]", "text: @mutable [u8; 8]")
+        .replace(
+            "{ text[len - 1u64] }",
+            "{ text[len - 1u64] = 1u8; text[len - 1u64] }",
+        );
+    let refused = judge(Ok(concrete_array_form(&overwritten_fixed))).unwrap();
+    assert!(
+        matches!(
+            &refused,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+        ),
+        "{refused:?}"
+    );
+
+    // Slice body read relates its result to `text[text.length - 1] == 0`.
+    for carrier in ["u8", "u32"] {
+        let slice_body = format!(
+            "machine entry(text: @[{carrier}]) -> {carrier}
+             requires text.length > 0u64
+             requires text[text.length - 1u64] == 0{carrier}
+             ensures result == 0{carrier}
+             {{ text[text.length - 1u64] }}"
+        );
+        let accepted = judge(Ok(concrete_array_form(&slice_body))).unwrap();
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{carrier}: {accepted:?}"
+        );
+
+        let missing_bound = slice_body.replace("requires text.length > 0u64", "");
+        let refused = judge(Ok(concrete_array_form(&missing_bound))).unwrap();
+        assert!(
+            matches!(refused, RouteVerdict::Rejected { .. }),
+            "{carrier} missing slice bound: {refused:?}"
+        );
+
+        let overwritten_slice = slice_body.replace("text: @[", "text: @mutable [").replace(
+            "{ text[text.length - 1u64] }",
+            &format!("{{ text[text.length - 1u64] = 1{carrier}; text[text.length - 1u64] }}"),
+        );
+        let refused = judge(Ok(concrete_array_form(&overwritten_slice))).unwrap();
+        assert!(
+            matches!(
+                &refused,
+                RouteVerdict::Rejected { unproved, .. }
+                    if unproved.iter().any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            ),
+            "{carrier} overwritten slice: {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn runtime_computed_index_calls_check_constant_guarded_and_forwarded_selectors() {
+    let helper = "
+        machine send_prefix(text: @[u8; 4], len: u64) -> u8
+        requires len > 0u64 && len <= 4u64
+        requires text[len - 1u64] == 0u8
+        ensures result == 0u8
+        { text[len - 1u64] }
+    ";
+
+    // Constant literal argument `4u64` folds `len - 1u64` to fixed cell `3`.
+    let const_ok = format!(
+        "{helper}
+        machine entry() -> u8 {{
+            let buf: [u8; 4] = [1u8, 2u8, 3u8, 0u8];
+            send_prefix(@buf, 4u64)
+        }}"
+    );
+    let accepted = judge(Ok(concrete_array_form(&const_ok))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    for (label, changed) in [
+        (
+            "non-zero byte",
+            const_ok.replace("[1u8, 2u8, 3u8, 0u8]", "[1u8, 2u8, 3u8, 9u8]"),
+        ),
+        (
+            "zero length",
+            const_ok.replace("send_prefix(@buf, 4u64)", "send_prefix(@buf, 0u64)"),
+        ),
+        (
+            "past extent",
+            const_ok.replace("send_prefix(@buf, 4u64)", "send_prefix(@buf, 5u64)"),
+        ),
+    ] {
+        let refused = judge(Ok(concrete_array_form(&changed))).unwrap();
+        assert!(
+            matches!(
+                &refused,
+                RouteVerdict::Rejected { unproved, .. }
+                    if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+            ),
+            "{label} must be rejected at CallRequirement: {refused:?}"
+        );
+    }
+
+    // Guarded fixed-array runtime read `buf[len - 1] == 0` satisfies the call.
+    let guarded = format!(
+        "{helper}
+        machine entry(buf: @mutable [u8; 4], len: u64) -> u8
+        requires len > 0u64 && len <= 4u64
+        {{
+            match buf[len - 1u64] == 0u8 {{
+                true -> send_prefix(buf, len),
+                false -> 0u8,
+            }}
+        }}"
+    );
+    let accepted = judge(Ok(concrete_array_form(&guarded))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    for (label, changed) in [
+        (
+            "wrong index",
+            guarded.replace("buf[len - 1u64]", "buf[0u64]"),
+        ),
+        (
+            "overwritten cell",
+            guarded.replace(
+                "true -> send_prefix(buf, len)",
+                "true -> { buf[len - 1u64] = 1u8; send_prefix(buf, len) }",
+            ),
+        ),
+    ] {
+        let refused = judge(Ok(concrete_array_form(&changed))).unwrap();
+        assert!(
+            matches!(
+                &refused,
+                RouteVerdict::Rejected { unproved, .. }
+                    if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+            ),
+            "{label} must be rejected at CallRequirement: {refused:?}"
+        );
+    }
+
+    // Forwarded equal-index runtime observation `i == j` satisfies `text[j] == 0`.
+    let equal_index = "
+        machine take_at(text: @[u8; 4], idx: u64) -> u8
+        requires idx < 4u64
+        requires text[idx] == 0u8
+        ensures result == 0u8
+        { text[idx] }
+        machine entry(text: @[u8; 4], i: u64, j: u64) -> u8
+        requires i < 4u64 && j < 4u64
+        requires text[i] == 0u8
+        {
+            match i == j {
+                true -> take_at(text, j),
+                false -> 0u8,
+            }
+        }
+    ";
+    let accepted = judge(Ok(concrete_array_form(equal_index))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+
+    let unguarded_index = equal_index.replace("match i == j {", "match i <= j {");
+    let refused = judge(Ok(concrete_array_form(&unguarded_index))).unwrap();
+    assert!(
+        matches!(
+            &refused,
+            RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+        ),
+        "unequal index must be rejected at CallRequirement: {refused:?}"
+    );
+}

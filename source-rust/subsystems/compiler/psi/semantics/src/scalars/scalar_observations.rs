@@ -348,15 +348,10 @@ pub fn structural_read_type_with_crossings<'a>(
                         if index.scalar_type().as_integer()?.is_address() {
                             return None;
                         }
-                        match index.integer_value() {
-                            Some((_, semantic_vocabulary::IntegerValue::Signed(value))) => {
-                                Some(u64::try_from(value).ok()?)
-                            }
-                            Some((_, semantic_vocabulary::IntegerValue::Unsigned(value))) => {
-                                Some(u64::try_from(value).ok()?)
-                            }
-                            None => None,
-                        }
+                        // Bounds on a scalar-term selector are a contract
+                        // formation proof obligation (`0 <= index < length`),
+                        // not a structural type rejection.
+                        None
                     }
                     _ => unreachable!(),
                 };
@@ -365,7 +360,7 @@ pub fn structural_read_type_with_crossings<'a>(
                         StructuralTypeShape::FixedArray { element, length } => {
                             indexed(position, Some(*length));
                             if let terminal_psi::ArrayExtent::Literal(length) = length
-                                && (*length == 0 || fixed.is_some_and(|index| index >= *length))
+                                && fixed.is_some_and(|index| index >= *length)
                             {
                                 return None;
                             }
@@ -400,7 +395,7 @@ pub fn structural_read_type_with_crossings<'a>(
                     } => return None,
                     ByteSequenceCarrier::BoundedView { capacity, .. }
                     | ByteSequenceCarrier::BoundedOwned { capacity }
-                        if capacity == 0 || fixed.is_some_and(|index| index >= capacity) =>
+                        if fixed.is_some_and(|index| index >= capacity) =>
                     {
                         return None;
                     }
