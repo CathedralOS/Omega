@@ -24,6 +24,7 @@ use m21_test.omg as m21_test;
 use m22_test.omg as m22_test;
 use m23_test.omg as m23_test;
 use module_resolution_test.omg as mod_test;
+use m25_test.omg as m25_test;
 use {compiler_math_kernel}/math_kernel_test.omg as math_kernel_test;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -266,7 +267,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine run_layer18(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) {
         |console|::Console::write_line("PASS [Layer 17 — math_kernel_test.omg (1:1 sMLTT Mathematical Proof Kernel, 3 Layers)]: 12/12 groups passed");
         transition |mod_test|::run_all_diag(ts, prog, mono, ir, cs) {
-            0 -> all_pass(),
+            0 -> run_layer19(),
             1 -> fail("FAIL: Layer 18 (module_resolution_test.omg G1: direct_file_imports)"),
             2 -> fail("FAIL: Layer 18 (module_resolution_test.omg G2: visibility_and_direct_deps)"),
             3 -> fail("FAIL: Layer 18 (module_resolution_test.omg G3: public_addresses_across_moves)"),
@@ -274,9 +275,28 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine all_pass() {
+    machine run_layer19() {
         |console|::Console::write_line("PASS [Layer 18 — module_resolution_test.omg (Exact-File Imports, Visibility/Deps, Public Addresses, Generated Files)]: 4/4 groups passed");
-        |console|::Console::write_line("ALL 18 MARK III LAYERS PASSED (244/244 groups).");
+        transition |m25_test|::run_all_diag() {
+            0  -> all_pass(),
+            1  -> fail("FAIL: Layer 19 (m25_test.omg G1)"),
+            2  -> fail("FAIL: Layer 19 (m25_test.omg G2)"),
+            3  -> fail("FAIL: Layer 19 (m25_test.omg G3)"),
+            4  -> fail("FAIL: Layer 19 (m25_test.omg G4)"),
+            5  -> fail("FAIL: Layer 19 (m25_test.omg G5)"),
+            6  -> fail("FAIL: Layer 19 (m25_test.omg G6)"),
+            7  -> fail("FAIL: Layer 19 (m25_test.omg G7)"),
+            8  -> fail("FAIL: Layer 19 (m25_test.omg G8)"),
+            9  -> fail("FAIL: Layer 19 (m25_test.omg G9)"),
+            10 -> fail("FAIL: Layer 19 (m25_test.omg G10)"),
+            11 -> fail("FAIL: Layer 19 (m25_test.omg G11)"),
+            _  -> fail("FAIL: Layer 19 (m25_test.omg G12)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 19 — m25_test.omg (6 Core Psi Opts, Static Deadlock Soundness, Interpreted build.omg, Published-Object Verify)]: 12/12 groups passed");
+        |console|::Console::write_line("ALL 19 MARK III LAYERS PASSED (256/256 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

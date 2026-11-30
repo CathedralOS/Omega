@@ -809,6 +809,24 @@ public data ModuleTable {
     dep_count: u64;             // Always <= 31
 }
 
+// --- M25 dirty-gated Static Deadlock Soundness Graph (~240 B; 0 bytes in CfgStates!) ---
+
+public data DeadlockGraph {
+    dirty: u8;
+    lock_count: u8;               // Max observed lock ID (1..=15)
+    sig_count: u8;                // Max observed completion signal ID (1..=15)
+    last_err: u8;                 // Last CHK_DEADLOCK_* code
+    edge_adj: [u16; 16];          // Bit v set in edge_adj[u] iff lock u -> lock v acquisition edge
+    wait_adj: [u16; 16];          // Bit v set in wait_adj[u] iff worker u waits on worker v
+    irq_lock_mask: u16;           // Locks acquired inside an IRQ handler
+    thread_unmasked_mask: u16;    // Locks acquired in thread context with interrupts enabled
+    sig_completed_mask: u16;      // Monotone completion signals already published
+    sig_reset_mask: u16;          // Signals illegally reset
+    blk_in_held: [u16; 32];       // CFG-exact union of held-lock masks entering block b
+    blk_out_held: [u16; 32];      // Held-lock mask leaving block b
+    blk_visited: [u8; 32];        // Block reachability flag during deadlock fixed point
+}
+
 public data TypeEntry [copy] {
     kind: u8;         // TYK_* constant; 0 = None (ZII).
     flags: u8;        // TYF_* bitmask.
@@ -1078,6 +1096,7 @@ public data ProgramArena {
     preopt: PreOptSummary;         // Flat 1D SoA M19 pre-opt behavior exclusion summaries (dirty-gated O(1) reset).
     struct_preds: StructPredTable; // Flat 1D SoA M19 structural predicate & Equatable expansions (dirty-gated O(1) reset).
     mods: ModuleTable;             // Flat 1D SoA exact-file imports, package deps & generated-file metadata (O(1) reset).
+    deadlock: DeadlockGraph;       // Compact M25 static deadlock soundness graph (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -2910,6 +2929,52 @@ public machine split_file_qual_span(src: @[u8], start: u64, len: u64) -> QualNam
     }
 }
 
+public machine reset_deadlock_graph(g: @mutable DeadlockGraph) {
+    let was_dirty: u8 = g.dirty;
+    g.dirty = 0;
+    g.lock_count = 0;
+    g.sig_count = 0;
+    g.last_err = 0;
+    g.irq_lock_mask = 0;
+    g.thread_unmasked_mask = 0;
+    g.sig_completed_mask = 0;
+    g.sig_reset_mask = 0;
+    match was_dirty != 0 {
+        true -> clear_all(g),
+        _ -> {}
+    };
+
+    machine clear_all(g: @mutable DeadlockGraph) {
+        clear_16(g, 0);
+        clear_32(g, 0);
+    }
+    machine clear_16(g: @mutable DeadlockGraph, i: u64) {
+        transition i < 16 {
+            true -> step_16(g, i),
+            _ -> {}
+        }
+    }
+    machine step_16(g: @mutable DeadlockGraph, i: u64)
+    requires i < 16 {
+        g.edge_adj[i] = 0;
+        g.wait_adj[i] = 0;
+        transition { _ -> clear_16(g, i + 1) }
+    }
+    machine clear_32(g: @mutable DeadlockGraph, i: u64) {
+        transition i < 32 {
+            true -> step_32(g, i),
+            _ -> {}
+        }
+    }
+    machine step_32(g: @mutable DeadlockGraph, i: u64)
+    requires i < 32 {
+        g.blk_in_held[i] = 0;
+        g.blk_out_held[i] = 0;
+        g.blk_visited[i] = 0;
+        transition { _ -> clear_32(g, i + 1) }
+    }
+}
+
 public machine push_quotient(prog: @mutable ProgramArena, decl_id: u16, carrier_decl: u16, flags: u8, rel_hash: u64) -> u64 {
     transition prog.quotients.count < 15 {
         true -> write_q(prog, decl_id, carrier_decl, flags, rel_hash),
@@ -3027,6 +3092,7 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_preopt(@mutable prog.preopt);
     reset_struct_preds(@mutable prog.struct_preds);
     reset_modules(@mutable prog.mods, prev_files, prev_imps);
+    reset_deadlock_graph(@mutable prog.deadlock);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

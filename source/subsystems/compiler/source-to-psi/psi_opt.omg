@@ -1,0 +1,1012 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III's 6 Core Psi Optimization Passes
+(`source/subsystems/compiler/source-to-psi/psi_opt.omg`) in exact canonical
+order matching `b2f71900bb32a`:
+  (0) `OPT_CFG_CLEANUP`   — ControlFlowCleanup
+  (1) `OPT_SCCP`          — SparseConditionalConstantPropagation
+  (2) `OPT_COPY_PROP`     — CopyPropagation
+  (3) `OPT_GVN`           — GlobalValueNumbering
+  (4) `OPT_DEAD_PURE`     — DeadPureScalarElimination
+  (5) `OPT_PROOF_ELISION` — ProofCheckElision
+
+Pipeline contract:
+  `Check(unopt) -> PreOptHistory -> PsiPasses (0..5) -> Check(opt)`
+  - Unimplemented passes (`OPT_STATE_SPECIALIZATION`, `OPT_REPR_SPECIALIZATION`,
+    `OPT_LICM`, or any bit above bit 5) are refused with `CHK_OPT_UNSUPPORTED` (182).
+  - Empty selection (`req_mask == 0`) or `disable_opt == true` (`--disable-optimization`)
+    preserves literal identity without mutating `FlatIR`.
+  - Any post-optimization Pass 3 recheck failure is refused with `CHK_OPT_DEFECT` (183).
+  - Proof-only (`INST_ERASED`) and call/effect instructions are strictly protected.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY `PsiOptStats`, the 6 canonical Psi optimization passes, `PreOptHistory`
+capture, and `run_psi_opt_pipeline`. Never allocates a `FlatIR` on the stack.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use check.omg as chk;
+
+// --- Canonical Psi Optimization Pass Bitmask ---
+
+public const OPT_CFG_CLEANUP: u32          = 1;   // (0) ControlFlowCleanup
+public const OPT_SCCP: u32                 = 2;   // (1) SparseConditionalConstantPropagation
+public const OPT_COPY_PROP: u32            = 4;   // (2) CopyPropagation
+public const OPT_GVN: u32                  = 8;   // (3) GlobalValueNumbering
+public const OPT_DEAD_PURE: u32            = 16;  // (4) DeadPureScalarElimination
+public const OPT_PROOF_ELISION: u32        = 32;  // (5) ProofCheckElision
+public const OPT_ALL_CORE: u32             = 63;  // Bits 0..=5
+
+// Unimplemented passes — explicitly refused with CHK_OPT_UNSUPPORTED (182):
+public const OPT_STATE_SPECIALIZATION: u32 = 64;
+public const OPT_REPR_SPECIALIZATION: u32  = 128;
+public const OPT_LICM: u32                 = 256;
+
+public data PsiOptStats [copy] {
+    ok: bool;
+    err_code: u8;
+    rolled_back: bool;
+    passes_run: u32;
+    cfg_cleaned: u32;
+    sccp_folded: u32;
+    copies_propagated: u32;
+    gvn_eliminated: u32;
+    dead_eliminated: u32;
+    proofs_elided: u32;
+    preopt_slot: u64;
+}
+
+public machine empty_opt_stats() -> PsiOptStats {
+    PsiOptStats {
+        ok: false,
+        err_code: 0,
+        rolled_back: false,
+        passes_run: 0,
+        cfg_cleaned: 0,
+        sccp_folded: 0,
+        copies_propagated: 0,
+        gvn_eliminated: 0,
+        dead_eliminated: 0,
+        proofs_elided: 0,
+        preopt_slot: 0
+    }
+}
+
+public machine validate_opt_mask(req_mask: u32) -> u8 {
+    transition (req_mask & (~63u32)) != 0 {
+        true -> |chk|::CHK_OPT_UNSUPPORTED,
+        _ -> |chk|::CHK_OK
+    }
+}
+
+// --- Shared small helpers ---
+
+machine mask_u64_for_ty(ty: u16, v: u64) -> u64 {
+    match ty {
+        2  -> v & 1,
+        3  -> v & 255,
+        9  -> v & 65535,
+        4  -> v & 4294967295,
+        11 -> v & 4294967295,
+        _  -> v
+    }
+}
+
+machine max_u64_for_ty(ty: u16) -> u64 {
+    transition ty {
+        2  -> 1,
+        3  -> 255,
+        9  -> 65535,
+        4  -> 4294967295,
+        11 -> 4294967295,
+        5  -> 18446744073709551615u64,
+        12 -> 18446744073709551615u64,
+        _  -> 0
+    }
+}
+
+machine is_unsigned_scalar(ty: u16) -> bool {
+    ty == |fir|::TY_BOOL || ty == |fir|::TY_U8 || ty == |fir|::TY_U16
+        || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+        || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP
+}
+
+machine is_pure_dce_op(op: u8) -> bool {
+    transition op {
+        1  -> true, // OP_CONST_INT
+        2  -> true, // OP_READ
+        7  -> true, // OP_CMP_LT
+        8  -> true, // OP_CMP_LE
+        9  -> true, // OP_CMP_EQ
+        10 -> true, // OP_CMP_NEQ
+        22 -> true, // OP_BIT_AND
+        23 -> true, // OP_BIT_OR
+        25 -> true, // OP_SELECT
+        28 -> true, // OP_LOG_AND
+        29 -> true, // OP_LOG_OR
+        30 -> true, // OP_LOG_NOT
+        33 -> true, // OP_ADD_WRAP
+        34 -> true, // OP_SUB_WRAP
+        40 -> true, // OP_BIT_NOT
+        41 -> true, // OP_BIT_XOR
+        _  -> false
+    }
+}
+
+machine is_gvn_pure_op(op: u8) -> bool {
+    transition op {
+        4  -> true, // OP_ADD_TRAP
+        5  -> true, // OP_SUB_TRAP
+        7  -> true, // OP_CMP_LT
+        8  -> true, // OP_CMP_LE
+        9  -> true, // OP_CMP_EQ
+        10 -> true, // OP_CMP_NEQ
+        19 -> true, // OP_MUL_TRAP
+        22 -> true, // OP_BIT_AND
+        23 -> true, // OP_BIT_OR
+        28 -> true, // OP_LOG_AND
+        29 -> true, // OP_LOG_OR
+        33 -> true, // OP_ADD_WRAP
+        34 -> true, // OP_SUB_WRAP
+        41 -> true, // OP_BIT_XOR
+        _  -> false
+    }
+}
+
+machine is_commutative_op(op: u8) -> bool {
+    op == |fir|::OP_ADD_TRAP || op == |fir|::OP_ADD_WRAP || op == |fir|::OP_MUL_TRAP
+        || op == |fir|::OP_BIT_AND || op == |fir|::OP_BIT_OR || op == |fir|::OP_BIT_XOR
+        || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ
+        || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR
+}
+
+// Rewrite a ValId operand through `alias[512]` (0 = unchanged).
+machine resolve_alias(alias: @[u16; 512], v: u64) -> u64 {
+    walk(alias, v, 0)
+    machine walk(alias: @[u16; 512], cur: u64, steps: u64) -> u64 {
+        transition cur > 0 && cur < 512 && steps < 16 {
+            true -> step(alias, cur, steps),
+            _ -> cur
+        }
+    }
+    machine step(alias: @[u16; 512], cur: u64, steps: u64) -> u64
+    requires cur < 512, steps < 16 {
+        let nxt: u64 = alias[cur] as u64;
+        transition nxt > 0 && nxt != cur {
+            true -> walk(alias, nxt, steps + 1),
+            _ -> cur
+        }
+    }
+}
+
+machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], start_idx: u64) -> u32 {
+    walk_i(ir, alias, start_idx, 0)
+    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], idx: u64, cnt: u32) -> u32 {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_i(ir, alias, idx, cnt),
+            _ -> rewrite_call_args(ir, alias, 1, cnt)
+        }
+    }
+    machine step_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], idx: u64, cnt: u32) -> u32
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let op: u8 = ins.op;
+        let a0_is_val: bool = op == |fir|::OP_STORE || op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
+            || op == |fir|::OP_RETURN || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE
+            || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_BRANCH
+            || op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP || op == |fir|::OP_MOD_TRAP
+            || op == |fir|::OP_BIT_AND || op == |fir|::OP_BIT_OR || op == |fir|::OP_CAST
+            || op == |fir|::OP_SELECT || op == |fir|::OP_SHL || op == |fir|::OP_SHR
+            || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR || op == |fir|::OP_LOG_NOT
+            || op == |fir|::OP_ADD_WRAP || op == |fir|::OP_SUB_WRAP || op == |fir|::OP_NEG_TRAP
+            || op == |fir|::OP_BIT_NOT || op == |fir|::OP_BIT_XOR || op == |fir|::OP_FIELD_WRITE
+            || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
+        let a1_is_val: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
+            || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ
+            || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP
+            || op == |fir|::OP_MOD_TRAP || op == |fir|::OP_BIT_AND || op == |fir|::OP_BIT_OR
+            || op == |fir|::OP_SELECT || op == |fir|::OP_SHL || op == |fir|::OP_SHR
+            || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR || op == |fir|::OP_ADD_WRAP
+            || op == |fir|::OP_SUB_WRAP || op == |fir|::OP_BIT_XOR || op == |fir|::OP_INDEX_READ
+            || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_READ || op == |fir|::OP_SLICE_WRITE;
+        let imm_is_val: bool = op == |fir|::OP_SELECT;
+        let na0: u64 = match a0_is_val { true -> resolve_alias(alias, ins.arg0), _ -> ins.arg0 };
+        let na1: u64 = match a1_is_val { true -> resolve_alias(alias, ins.arg1), _ -> ins.arg1 };
+        let nimm: u64 = match imm_is_val { true -> resolve_alias(alias, ins.imm), _ -> ins.imm };
+        let chg0: u32 = match na0 != ins.arg0 { true -> 1, _ -> 0 };
+        let chg1: u32 = match na1 != ins.arg1 { true -> 1, _ -> 0 };
+        let chg2: u32 = match nimm != ins.imm { true -> 1, _ -> 0 };
+        let delta: u32 = chg0 + chg1 + chg2;
+        match delta > 0 {
+            true -> {
+                ir.insts[idx].arg0 = na0;
+                ir.insts[idx].arg1 = na1;
+                ir.insts[idx].imm = nimm;
+            },
+            _ -> {}
+        };
+        let ncnt: u32 = match cnt < 1000000 && delta <= 3 { true -> cnt + delta, _ -> cnt };
+        transition { _ -> walk_i(ir, alias, idx + 1, ncnt) }
+    }
+    machine rewrite_call_args(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], ca: u64, cnt: u32) -> u32 {
+        transition ca <= ir.call_arg_count && ca < 128 {
+            true -> step_ca(ir, alias, ca, cnt),
+            _ -> cnt
+        }
+    }
+    machine step_ca(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], ca: u64, cnt: u32) -> u32
+    requires ca < 128 {
+        let old_v: u64 = ir.call_args[ca];
+        let new_v: u64 = resolve_alias(alias, old_v);
+        let chg: u32 = match new_v != old_v { true -> 1, _ -> 0 };
+        match chg > 0 {
+            true -> { ir.call_args[ca] = new_v; },
+            _ -> {}
+        };
+        let ncnt: u32 = match cnt < 1000000 && chg <= 1 { true -> cnt + chg, _ -> cnt };
+        transition { _ -> rewrite_call_args(ir, alias, ca + 1, ncnt) }
+    }
+}
+
+// --- Pass (0): ControlFlowCleanup ---
+
+public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) {
+    let mutable is_const: [u8; 512];
+    let mutable cval: [u64; 512];
+    let mutable reached: [u8; 32];
+    seed_consts(ir, @mutable is_const, @mutable cval, 1);
+    fold_branches(ir, @is_const, @cval, stats, 1);
+    reached[1] = 1;
+    mark_reach_rounds(ir, @mutable reached, 0);
+    clean_unreachable_blks(ir, @reached, stats, 2);
+
+    machine seed_consts(ir: @|fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], idx: u64) {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_sc(ir, ic, cv, idx),
+            _ -> {}
+        }
+    }
+    machine step_sc(ir: @|fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], idx: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < 512 {
+            true -> set_c(ic, cv, ins.dst, ins.imm),
+            _ -> {}
+        };
+        transition { _ -> seed_consts(ir, ic, cv, idx + 1) }
+    }
+    machine set_c(ic: @mutable [u8; 512], cv: @mutable [u64; 512], dst: u64, v: u64)
+    requires dst < 512 {
+        ic[dst] = 1;
+        cv[dst] = v;
+    }
+    machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8; 512], cv: @[u64; 512], stats: @mutable PsiOptStats, idx: u64) {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_fb(ir, ic, cv, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8; 512], cv: @[u64; 512], stats: @mutable PsiOptStats, idx: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        match ins.op == |fir|::OP_BRANCH {
+            true -> try_fold_br(ir, ic, cv, stats, idx, ins),
+            _ -> {}
+        };
+        transition { _ -> fold_branches(ir, ic, cv, stats, idx + 1) }
+    }
+    machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 512], cv: @[u64; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512 {
+        let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
+        let cond_const: bool = ins.arg0 > 0 && ins.arg0 < 512 && is_c(ic, ins.arg0);
+        let tgt: u64 = match same_tgt {
+            true -> ins.arg1,
+            _ -> match cond_const {
+                true -> match get_c(cv, ins.arg0) != 0 { true -> ins.arg1, _ -> ins.imm },
+                _ -> 0
+            }
+        };
+        match tgt > 0 {
+            true -> {
+                ir.insts[idx].op = |fir|::OP_JUMP;
+                ir.insts[idx].arg0 = tgt;
+                ir.insts[idx].arg1 = 0;
+                ir.insts[idx].imm = 0;
+                stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 { true -> stats.cfg_cleaned + 1, _ -> stats.cfg_cleaned };
+            },
+            _ -> {}
+        };
+    }
+    machine is_c(ic: @[u8; 512], v: u64) -> bool
+    requires v < 512 {
+        ic[v] != 0
+    }
+    machine get_c(cv: @[u64; 512], v: u64) -> u64
+    requires v < 512 {
+        cv[v]
+    }
+    machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], round: u64) {
+        transition round < 32 {
+            true -> walk_blks_r(ir, reached, 1, false, round),
+            _ -> {}
+        }
+    }
+    machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)
+    requires round < 32 {
+        transition b <= ir.block_count && b < 32 {
+            true -> step_br(ir, reached, b, chg, round),
+            _ -> match chg { true -> mark_reach_rounds(ir, reached, round + 1), _ -> {} }
+        }
+    }
+    machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)
+    requires b < 32, round < 32 {
+        let nchg: bool = match reached[b] != 0 {
+            true -> prop_blk_succs(ir, reached, ir.blocks[b].term_inst),
+            _ -> false
+        };
+        transition { _ -> walk_blks_r(ir, reached, b + 1, chg || nchg, round) }
+    }
+    machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], tidx: u64) -> bool {
+        transition tidx > 0 && tidx < 512 {
+            true -> do_ps(ir, reached, tidx),
+            _ -> false
+        }
+    }
+    machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], tidx: u64) -> bool
+    requires tidx < 512 {
+        let t: |fir|::Inst = ir.insts[tidx];
+        transition t.op {
+            12 -> mark_one(reached, t.arg0),
+            11 -> mark_two(reached, t.arg1, t.imm),
+            _  -> false
+        }
+    }
+    machine mark_two(reached: @mutable [u8; 32], a: u64, b: u64) -> bool {
+        let c1: bool = mark_one(reached, a);
+        let c2: bool = mark_one(reached, b);
+        c1 || c2
+    }
+    machine mark_one(reached: @mutable [u8; 32], b: u64) -> bool {
+        transition b > 0 && b < 32 {
+            true -> set_r(reached, b),
+            _ -> false
+        }
+    }
+    machine set_r(reached: @mutable [u8; 32], b: u64) -> bool
+    requires b < 32 {
+        let prev: u8 = reached[b];
+        reached[b] = 1;
+        prev == 0
+    }
+    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 32], stats: @mutable PsiOptStats, b: u64) {
+        transition b <= ir.block_count && b < 32 {
+            true -> step_cu(ir, reached, stats, b),
+            _ -> {}
+        }
+    }
+    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 32], stats: @mutable PsiOptStats, b: u64)
+    requires b < 32 {
+        let blk: |fir|::Block = ir.blocks[b];
+        match reached[b] == 0 {
+            true -> nop_blk(ir, blk, stats),
+            _ -> {}
+        };
+        transition { _ -> clean_unreachable_blks(ir, reached, stats, b + 1) }
+    }
+    machine nop_blk(ir: @mutable |fir|::FlatIR, blk: |fir|::Block, stats: @mutable PsiOptStats) {
+        let ok_rng: bool = blk.first_inst <= 512 && blk.inst_count <= 512 && blk.first_inst + blk.inst_count <= 512;
+        match ok_rng {
+            true -> walk_nop(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst, stats),
+            _ -> {}
+        };
+    }
+    machine walk_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats) {
+        transition i < end_i && i < 512 {
+            true -> step_nop(ir, i, end_i, tidx, stats),
+            _ -> {}
+        }
+    }
+    machine step_nop(ir: @mutable |fir|::FlatIR, i: u64, end_i: u64, tidx: u64, stats: @mutable PsiOptStats)
+    requires i < 512 {
+        match i != tidx && ir.insts[i].op != |fir|::OP_NOP {
+            true -> {
+                ir.insts[i].op = |fir|::OP_NOP;
+                stats.cfg_cleaned = match stats.cfg_cleaned < 1000000 { true -> stats.cfg_cleaned + 1, _ -> stats.cfg_cleaned };
+            },
+            _ -> {}
+        };
+        transition { _ -> walk_nop(ir, i + 1, end_i, tidx, stats) }
+    }
+}
+
+// --- Pass (1): SparseConditionalConstantPropagation (SCCP) ---
+
+data FoldRes [copy] {
+    ok: bool;
+    val: u64;
+}
+
+machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes {
+    let lim: u64 = max_u64_for_ty(ty);
+    transition {
+        op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) + (b as +Wrapping)) as u64) },
+        op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) - (b as +Wrapping)) as u64) },
+        op == |fir|::OP_ADD_TRAP && lim > 0 && a <= lim && b <= lim - a -> FoldRes { ok: true, val: a + b },
+        op == |fir|::OP_SUB_TRAP && lim > 0 && a <= lim && b <= a -> FoldRes { ok: true, val: a - b },
+        op == |fir|::OP_MUL_TRAP && lim > 0 && a <= 65535 && b <= 65535 && a * b <= lim -> FoldRes { ok: true, val: a * b },
+        op == |fir|::OP_BIT_AND -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a & b) },
+        op == |fir|::OP_BIT_OR  -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a | b) },
+        op == |fir|::OP_BIT_XOR -> FoldRes { ok: true, val: mask_u64_for_ty(ty, a ^ b) },
+        op == |fir|::OP_CMP_EQ  -> FoldRes { ok: true, val: match a == b { true -> 1, _ -> 0 } },
+        op == |fir|::OP_CMP_NEQ -> FoldRes { ok: true, val: match a != b { true -> 1, _ -> 0 } },
+        op == |fir|::OP_CMP_LT  -> FoldRes { ok: true, val: match a < b { true -> 1, _ -> 0 } },
+        op == |fir|::OP_CMP_LE  -> FoldRes { ok: true, val: match a <= b { true -> 1, _ -> 0 } },
+        op == |fir|::OP_LOG_AND -> FoldRes { ok: true, val: match a != 0 && b != 0 { true -> 1, _ -> 0 } },
+        op == |fir|::OP_LOG_OR  -> FoldRes { ok: true, val: match a != 0 || b != 0 { true -> 1, _ -> 0 } },
+        _ -> FoldRes { ok: false, val: 0 }
+    }
+}
+
+public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) {
+    let mutable is_const: [u8; 512];
+    let mutable cval: [u64; 512];
+    walk_i(ir, @mutable is_const, @mutable cval, stats, 1);
+
+    machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64) {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_i(ir, ic, cv, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        match !is_er {
+            true -> handle_inst(ir, ic, cv, stats, idx, ins),
+            _ -> {}
+        };
+        transition { _ -> walk_i(ir, ic, cv, stats, idx + 1) }
+    }
+    machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512 {
+        transition {
+            ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < 512 -> record_c(ic, cv, ins.dst, ins.imm),
+            ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 -> try_un_not(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < 512 -> try_br(ir, ic, cv, stats, idx, ins),
+            ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 && is_unsigned_scalar(ins.type_id) -> try_bin(ir, ic, cv, stats, idx, ins),
+            _ -> {}
+        }
+    }
+    machine record_c(ic: @mutable [u8; 512], cv: @mutable [u64; 512], dst: u64, v: u64)
+    requires dst < 512 {
+        ic[dst] = 1;
+        cv[dst] = v;
+    }
+    machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512, ins.dst < 512, ins.arg0 < 512 {
+        match ic[ins.arg0] != 0 {
+            true -> {
+                let res: u64 = match cv[ins.arg0] == 0 { true -> 1, _ -> 0 };
+                commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
+            },
+            _ -> {}
+        };
+    }
+    machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 512], cv: @[u64; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512, ins.arg0 < 512 {
+        match ic[ins.arg0] != 0 {
+            true -> {
+                let tgt: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
+                ir.insts[idx].op = |fir|::OP_JUMP;
+                ir.insts[idx].arg0 = tgt;
+                ir.insts[idx].arg1 = 0;
+                ir.insts[idx].imm = 0;
+                stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
+            },
+            _ -> {}
+        };
+    }
+    machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512, ins.dst < 512, ins.arg0 < 512, ins.arg1 < 512 {
+        match ic[ins.arg0] != 0 && ic[ins.arg1] != 0 {
+            true -> {
+                let fr: FoldRes = eval_const_binop(ins.op, ins.type_id, cv[ins.arg0], cv[ins.arg1]);
+                match fr.ok {
+                    true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, fr.val),
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+    }
+    machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 512], cv: @mutable [u64; 512], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
+    requires idx < 512, dst < 512 {
+        ir.insts[idx].op = |fir|::OP_CONST_INT;
+        ir.insts[idx].arg0 = 0;
+        ir.insts[idx].arg1 = 0;
+        ir.insts[idx].imm = val;
+        ir.vals[dst].kind = |fir|::VAL_CONST_INT;
+        ic[dst] = 1;
+        cv[dst] = val;
+        stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
+    }
+}
+
+// --- Pass (2): CopyPropagation ---
+
+public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) {
+    let mutable alias: [u16; 512];
+    let mutable place_val: [u16; 128];
+    let mutable any_alias: bool = false;
+    walk_blks(ir, @mutable alias, @mutable place_val, @mutable any_alias, 1);
+    match any_alias {
+        true -> {
+            let n: u32 = rewrite_inst_uses(ir, @alias, 1);
+            stats.copies_propagated = match stats.copies_propagated < 1000000 && n < 1000000 { true -> stats.copies_propagated + n, _ -> stats.copies_propagated };
+        },
+        _ -> {}
+    };
+
+    machine clear_pv(pv: @mutable [u16; 128], i: u64) {
+        transition i < 128 {
+            true -> step_cl(pv, i),
+            _ -> {}
+        }
+    }
+    machine step_cl(pv: @mutable [u16; 128], i: u64)
+    requires i < 128 {
+        pv[i] = 0;
+        transition { _ -> clear_pv(pv, i + 1) }
+    }
+    machine walk_blks(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64) {
+        transition b <= ir.block_count && b < 32 {
+            true -> step_b(ir, alias, pv, any_a, b),
+            _ -> {}
+        }
+    }
+    machine step_b(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64)
+    requires b < 32 {
+        clear_pv(pv, 0);
+        let blk: |fir|::Block = ir.blocks[b];
+        let ok_rng: bool = blk.first_inst <= 512 && blk.inst_count <= 512 && blk.first_inst + blk.inst_count <= 512;
+        match ok_rng {
+            true -> walk_i(ir, alias, pv, any_a, blk.first_inst, blk.first_inst + blk.inst_count),
+            _ -> {}
+        };
+        transition { _ -> walk_blks(ir, alias, pv, any_a, b + 1) }
+    }
+    machine walk_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64) {
+        transition idx < end_i && idx < 512 {
+            true -> step_i(ir, alias, pv, any_a, idx, end_i),
+            _ -> {}
+        }
+    }
+    machine step_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        match !is_er {
+            true -> handle_cp(ir, alias, pv, any_a, ins),
+            _ -> {}
+        };
+        transition { _ -> walk_i(ir, alias, pv, any_a, idx + 1, end_i) }
+    }
+    machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16; 512], pv: @mutable [u16; 128], any_a: @mutable bool, ins: |fir|::Inst) {
+        transition {
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 512 -> set_pv(alias, pv, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 < 128 -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < 512 && ins.arg1 > 0 && ins.arg1 < 512 && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
+            ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 0),
+            _ -> {}
+        }
+    }
+    machine set_pv(alias: @[u16; 512], pv: @mutable [u16; 128], pid: u64, vid: u64)
+    requires pid < 128, vid < 512 {
+        let root: u64 = resolve_alias(alias, vid);
+        pv[pid] = (root & 65535) as u16;
+    }
+    machine try_fwd(alias: @mutable [u16; 512], pv: @[u16; 128], any_a: @mutable bool, dst: u64, pid: u64)
+    requires dst < 512, pid < 128 {
+        let cur: u64 = pv[pid] as u64;
+        match cur > 0 && cur < 512 && cur != dst {
+            true -> set_alias(alias, any_a, dst, cur),
+            _ -> {}
+        };
+    }
+    machine set_alias(alias: @mutable [u16; 512], any_a: @mutable bool, dst: u64, src: u64)
+    requires dst < 512, src < 512 {
+        let root: u64 = resolve_alias(alias, src);
+        match root > 0 && root < 512 && root != dst {
+            true -> {
+                alias[dst] = root as u16;
+                $any_a = true;
+            },
+            _ -> {}
+        };
+    }
+}
+
+// --- Pass (3): GlobalValueNumbering (GVN) ---
+
+data GvnTable {
+    count: u64;
+    op: [u8; 64];
+    ty: [u16; 64];
+    a0: [u16; 64];
+    a1: [u16; 64];
+    dst: [u16; 64];
+}
+
+public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) {
+    let mutable alias: [u16; 512];
+    let mutable tbl: GvnTable;
+    let mutable any_elim: bool = false;
+    walk_blks(ir, @mutable alias, @mutable tbl, @mutable any_elim, stats, 1);
+    match any_elim {
+        true -> { _ = rewrite_inst_uses(ir, @alias, 1); },
+        _ -> {}
+    };
+
+    machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) {
+        transition b <= ir.block_count && b < 32 {
+            true -> step_b(ir, alias, tbl, any_e, stats, b),
+            _ -> {}
+        }
+    }
+    machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
+    requires b < 32 {
+        tbl.count = 0;
+        let blk: |fir|::Block = ir.blocks[b];
+        let ok_rng: bool = blk.first_inst <= 512 && blk.inst_count <= 512 && blk.first_inst + blk.inst_count <= 512;
+        match ok_rng {
+            true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
+            _ -> {}
+        };
+        transition { _ -> walk_blks(ir, alias, tbl, any_e, stats, b + 1) }
+    }
+    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64) {
+        transition idx < end_i && idx < 512 {
+            true -> step_i(ir, alias, tbl, any_e, stats, idx, end_i),
+            _ -> {}
+        }
+    }
+    machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < 512 {
+            true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
+            _ -> {}
+        };
+        transition { _ -> walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i) }
+    }
+    machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512, ins.dst < 512 {
+        let r0: u64 = resolve_alias(alias, ins.arg0);
+        let r1: u64 = resolve_alias(alias, ins.arg1);
+        let comm: bool = is_commutative_op(ins.op);
+        let c0: u16 = (match comm && r1 < r0 { true -> r1, _ -> r0 } & 65535) as u16;
+        let c1: u16 = (match comm && r1 < r0 { true -> r0, _ -> r1 } & 65535) as u16;
+        let found: u64 = lookup_gvn(tbl, ins.op, ins.type_id, c0, c1, 0);
+        transition found > 0 && found < 512 {
+            true -> elim_dup(ir, alias, any_e, stats, idx, ins.dst, found),
+            _ -> insert_gvn(tbl, ins.op, ins.type_id, c0, c1, ins.dst)
+        }
+    }
+    machine lookup_gvn(tbl: @GvnTable, op: u8, ty: u16, c0: u16, c1: u16, i: u64) -> u64 {
+        transition i < tbl.count && i < 64 {
+            true -> step_lk(tbl, op, ty, c0, c1, i),
+            _ -> 0
+        }
+    }
+    machine step_lk(tbl: @GvnTable, op: u8, ty: u16, c0: u16, c1: u16, i: u64) -> u64
+    requires i < 64 {
+        transition tbl.op[i] == op && tbl.ty[i] == ty && tbl.a0[i] == c0 && tbl.a1[i] == c1 {
+            true -> (tbl.dst[i] as u64),
+            _ -> lookup_gvn(tbl, op, ty, c0, c1, i + 1)
+        }
+    }
+    machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 512], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
+    requires idx < 512, dst < 512, canon < 512 {
+        alias[dst] = canon as u16;
+        ir.insts[idx].op = |fir|::OP_NOP;
+        $any_e = true;
+        stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+    }
+    machine insert_gvn(tbl: @mutable GvnTable, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
+    requires dst < 512 {
+        let n: u64 = tbl.count;
+        transition n < 64 {
+            true -> wr_g(tbl, n, op, ty, c0, c1, dst),
+            _ -> {}
+        }
+    }
+    machine wr_g(tbl: @mutable GvnTable, n: u64, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
+    requires n < 64, dst < 512 {
+        tbl.op[n] = op;
+        tbl.ty[n] = ty;
+        tbl.a0[n] = c0;
+        tbl.a1[n] = c1;
+        tbl.dst[n] = dst as u16;
+        tbl.count = n + 1;
+    }
+}
+
+// --- Pass (4): DeadPureScalarElimination (protects proof & call values) ---
+
+public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) {
+    let mutable uses: [u16; 512];
+    count_all_uses(ir, @mutable uses, 1);
+    count_call_arg_uses(ir, @mutable uses, 1);
+    let ic: u64 = ir.inst_count;
+    sweep_dead(ir, @mutable uses, stats, ic);
+
+    machine inc_u(uses: @mutable [u16; 512], v: u64) {
+        transition v > 0 && v < 512 {
+            true -> do_inc(uses, v),
+            _ -> {}
+        }
+    }
+    machine do_inc(uses: @mutable [u16; 512], v: u64)
+    requires v < 512 {
+        let c: u16 = uses[v];
+        match c < 65000 {
+            true -> { uses[v] = c + 1; },
+            _ -> {}
+        };
+    }
+    machine dec_u(uses: @mutable [u16; 512], v: u64) {
+        transition v > 0 && v < 512 {
+            true -> do_dec(uses, v),
+            _ -> {}
+        }
+    }
+    machine do_dec(uses: @mutable [u16; 512], v: u64)
+    requires v < 512 {
+        let c: u16 = uses[v];
+        match c > 0 {
+            true -> { uses[v] = c - 1; },
+            _ -> {}
+        };
+    }
+    machine count_all_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 512], idx: u64) {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_cu(ir, uses, idx),
+            _ -> {}
+        }
+    }
+    machine step_cu(ir: @|fir|::FlatIR, uses: @mutable [u16; 512], idx: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let op: u8 = ins.op;
+        match op != |fir|::OP_NOP && op != |fir|::OP_CONST_INT && op != |fir|::OP_JUMP {
+            true -> {
+                // Conservatively count arg0/arg1 (and imm for OP_SELECT) for all non-NOP ops,
+                // protecting every proof/assert/assume/call/store/branch/return operand:
+                match op != |fir|::OP_READ && op != |fir|::OP_BORROW && op != |fir|::OP_CALL {
+                    true -> inc_u(uses, ins.arg0),
+                    _ -> {}
+                };
+                match op != |fir|::OP_BRANCH && op != |fir|::OP_CALL && op != |fir|::OP_RETURN && op != |fir|::OP_STORE {
+                    true -> inc_u(uses, ins.arg1),
+                    _ -> {}
+                };
+                match op == |fir|::OP_SELECT {
+                    true -> inc_u(uses, ins.imm),
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        transition { _ -> count_all_uses(ir, uses, idx + 1) }
+    }
+    machine count_call_arg_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 512], ca: u64) {
+        transition ca <= ir.call_arg_count && ca < 128 {
+            true -> step_ca(ir, uses, ca),
+            _ -> {}
+        }
+    }
+    machine step_ca(ir: @|fir|::FlatIR, uses: @mutable [u16; 512], ca: u64)
+    requires ca < 128 {
+        inc_u(uses, ir.call_args[ca]);
+        transition { _ -> count_call_arg_uses(ir, uses, ca + 1) }
+    }
+    machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 512], stats: @mutable PsiOptStats, idx: u64) {
+        transition idx >= 1 && idx < 512 {
+            true -> step_sw(ir, uses, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 512], stats: @mutable PsiOptStats, idx: u64)
+    requires idx >= 1, idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        match !is_er && is_pure_dce_op(ins.op) && ins.dst > 0 && ins.dst < 512 {
+            true -> try_elim(ir, uses, stats, idx, ins),
+            _ -> {}
+        };
+        transition idx > 1 {
+            true -> sweep_dead(ir, uses, stats, idx - 1),
+            _ -> {}
+        }
+    }
+    machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 512], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512, ins.dst < 512 {
+        match uses[ins.dst] == 0 {
+            true -> {
+                match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ {
+                    true -> dec_u(uses, ins.arg0),
+                    _ -> {}
+                };
+                match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ && ins.op != |fir|::OP_LOG_NOT && ins.op != |fir|::OP_BIT_NOT {
+                    true -> dec_u(uses, ins.arg1),
+                    _ -> {}
+                };
+                match ins.op == |fir|::OP_SELECT {
+                    true -> dec_u(uses, ins.imm),
+                    _ -> {}
+                };
+                ir.insts[idx].op = |fir|::OP_NOP;
+                stats.dead_eliminated = match stats.dead_eliminated < 1000000 { true -> stats.dead_eliminated + 1, _ -> stats.dead_eliminated };
+            },
+            _ -> {}
+        };
+    }
+}
+
+// --- Pass (5): ProofCheckElision ---
+
+public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats) {
+    transition cs.ok {
+        true -> walk_i(ir, cs, stats, 1),
+        _ -> {}
+    }
+    machine walk_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64) {
+        transition idx <= ir.inst_count && idx < 512 {
+            true -> step_i(ir, cs, stats, idx),
+            _ -> {}
+        }
+    }
+    machine step_i(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64)
+    requires idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        try_elide(ir, cs, stats, idx, ins);
+        transition { _ -> walk_i(ir, cs, stats, idx + 1) }
+    }
+    machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < 512 {
+        transition {
+            (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < 512 -> elide_assert(ir, cs, stats, idx, ins.arg0),
+            ins.op == |fir|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < 512 -> elide_crash(ir, cs, stats, idx, ins.arg1),
+            _ -> {}
+        }
+    }
+    machine elide_assert(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, pred_v: u64)
+    requires idx < 512, pred_v < 512 {
+        match cs.val_known[pred_v] == 1 && cs.val_lo[pred_v] == 1 && cs.val_hi[pred_v] == 1 && cs.val_lo_neg[pred_v] == 0 && cs.val_hi_neg[pred_v] == 0 {
+            true -> {
+                ir.insts[idx].op = |fir|::OP_NOP;
+                stats.proofs_elided = match stats.proofs_elided < 1000000 { true -> stats.proofs_elided + 1, _ -> stats.proofs_elided };
+            },
+            _ -> {}
+        };
+    }
+    machine elide_crash(ir: @mutable |fir|::FlatIR, cs: @|chk|::CheckState, stats: @mutable PsiOptStats, idx: u64, guard_v: u64)
+    requires idx < 512, guard_v < 512 {
+        match cs.val_known[guard_v] == 1 && cs.val_lo[guard_v] == 0 && cs.val_hi[guard_v] == 0 && cs.val_lo_neg[guard_v] == 0 && cs.val_hi_neg[guard_v] == 0 {
+            true -> {
+                ir.insts[idx].op = |fir|::OP_NOP;
+                stats.proofs_elided = match stats.proofs_elided < 1000000 { true -> stats.proofs_elided + 1, _ -> stats.proofs_elided };
+            },
+            _ -> {}
+        };
+    }
+}
+
+// --- Canonical Pipeline: Check(unopt) -> PreOptHistory -> PsiPasses(0..5) -> Check(opt) ---
+
+public machine recheck_opt_ir(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u8 {
+    transition |chk|::check_machine(prog, ir, cs) {
+        true -> |chk|::CHK_OK,
+        _ -> |chk|::CHK_OPT_DEFECT
+    }
+}
+
+public machine run_psi_opt_pipeline(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    req_mask: u32,
+    disable_opt: bool
+) -> PsiOptStats {
+    let mutable st: PsiOptStats = empty_opt_stats();
+    let v_err: u8 = validate_opt_mask(req_mask);
+    transition v_err != |chk|::CHK_OK {
+        true -> fail_st(@mutable st, v_err),
+        _ -> check_unopt(prog, ir, cs, req_mask, disable_opt, @mutable st)
+    }
+
+    machine fail_st(st: @mutable PsiOptStats, code: u8) -> PsiOptStats {
+        st.ok = false;
+        st.err_code = code;
+        PsiOptStats {
+            ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
+            passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
+            copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
+            dead_eliminated: st.dead_eliminated, proofs_elided: st.proofs_elided, preopt_slot: st.preopt_slot
+        }
+    }
+
+    machine check_unopt(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, req_mask: u32, disable_opt: bool, st: @mutable PsiOptStats) -> PsiOptStats {
+        transition |chk|::check_machine(prog, ir, cs) {
+            true -> record_and_run(prog, ir, cs, req_mask, disable_opt, st),
+            _ -> fail_st(st, cs.err_kind)
+        }
+    }
+
+    machine record_and_run(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, req_mask: u32, disable_opt: bool, st: @mutable PsiOptStats) -> PsiOptStats {
+        let eff_mask: u32 = match disable_opt { true -> 0, _ -> req_mask };
+        let did16: u16 = (ir.decl_id & 65535) as u16;
+        st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
+        // Empty selection or --disable-optimization: literal identity (zero IR mutations):
+        transition eff_mask == 0 {
+            true -> finish_identity(disable_opt, st),
+            _ -> run_passes(prog, ir, cs, eff_mask, st)
+        }
+    }
+
+    machine finish_identity(disable_opt: bool, st: @mutable PsiOptStats) -> PsiOptStats {
+        st.ok = true;
+        st.err_code = |chk|::CHK_OK;
+        st.rolled_back = disable_opt;
+        PsiOptStats {
+            ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
+            passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
+            copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
+            dead_eliminated: st.dead_eliminated, proofs_elided: st.proofs_elided, preopt_slot: st.preopt_slot
+        }
+    }
+
+    machine run_passes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, eff_mask: u32, st: @mutable PsiOptStats) -> PsiOptStats {
+        match (eff_mask & OPT_CFG_CLEANUP) != 0 {
+            true -> { opt_pass_cfg_cleanup(ir, st); st.passes_run = st.passes_run | OPT_CFG_CLEANUP; },
+            _ -> {}
+        };
+        match (eff_mask & OPT_SCCP) != 0 {
+            true -> { opt_pass_sccp(ir, st); st.passes_run = st.passes_run | OPT_SCCP; },
+            _ -> {}
+        };
+        match (eff_mask & OPT_COPY_PROP) != 0 {
+            true -> { opt_pass_copy_prop(ir, st); st.passes_run = st.passes_run | OPT_COPY_PROP; },
+            _ -> {}
+        };
+        match (eff_mask & OPT_GVN) != 0 {
+            true -> { opt_pass_gvn(ir, st); st.passes_run = st.passes_run | OPT_GVN; },
+            _ -> {}
+        };
+        match (eff_mask & OPT_DEAD_PURE) != 0 {
+            true -> { opt_pass_dead_pure(ir, st); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
+            _ -> {}
+        };
+        match (eff_mask & OPT_PROOF_ELISION) != 0 {
+            true -> { opt_pass_proof_elision(ir, cs, st); st.passes_run = st.passes_run | OPT_PROOF_ELISION; },
+            _ -> {}
+        };
+        // Mandatory post-optimization Pass 3 recheck:
+        let rc: u8 = recheck_opt_ir(prog, ir, cs);
+        st.ok = rc == |chk|::CHK_OK;
+        st.err_code = rc;
+        PsiOptStats {
+            ok: st.ok, err_code: st.err_code, rolled_back: st.rolled_back,
+            passes_run: st.passes_run, cfg_cleaned: st.cfg_cleaned, sccp_folded: st.sccp_folded,
+            copies_propagated: st.copies_propagated, gvn_eliminated: st.gvn_eliminated,
+            dead_eliminated: st.dead_eliminated, proofs_elided: st.proofs_elided, preopt_slot: st.preopt_slot
+        }
+    }
+}
