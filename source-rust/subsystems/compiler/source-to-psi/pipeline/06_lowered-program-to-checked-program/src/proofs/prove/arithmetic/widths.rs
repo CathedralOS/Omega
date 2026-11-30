@@ -32,6 +32,8 @@ refused before they reach here (`prepared_typed_trees_to_lowered_program`): they
 reduction modulo `2^N`, which no term states.
 */
 
+use std::sync::Arc;
+
 use proof_admission::{PrimitiveJudgment, ProofRule, compare_integer_math_terms, decide_primitive};
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
@@ -453,7 +455,7 @@ impl Prover<'_> {
                                 let rebound_relation = node(
                                     rebound_proposition,
                                     ProofRule::ValueEqualityTransport {
-                                        premise: Box::new(self.facts[index].proof(&self.facts)),
+                                        premise: self.facts[index].proof_arc(&self.facts),
                                         equalities,
                                     },
                                 );
@@ -560,7 +562,7 @@ impl Prover<'_> {
         source_type: IntegerType,
         target_type: IntegerType,
         literal: &ScalarTerm,
-    ) -> Option<(ScalarTerm, ValueId, Vec<ProofNode>)> {
+    ) -> Option<(ScalarTerm, ValueId, Vec<Arc<ProofNode>>)> {
         for index in 0..self.facts.len() {
             let Proposition::Equal(
                 cast_val @ ScalarTerm::Value { id: cast_id, .. },
@@ -580,7 +582,7 @@ impl Prover<'_> {
                 return Some((
                     cast_val.clone(),
                     *cast_id,
-                    vec![self.facts[index].proof(&self.facts)],
+                    vec![self.facts[index].proof_arc(&self.facts)],
                 ));
             }
             let ScalarTerm::Value { .. } = operand.as_ref() else {
@@ -595,8 +597,8 @@ impl Prover<'_> {
                         cast_val.clone(),
                         *cast_id,
                         vec![
-                            self.facts[index].proof(&self.facts),
-                            self.facts[lit_index].proof(&self.facts),
+                            self.facts[index].proof_arc(&self.facts),
+                            self.facts[lit_index].proof_arc(&self.facts),
                         ],
                     ));
                 }

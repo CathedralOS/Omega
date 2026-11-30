@@ -199,10 +199,10 @@ impl<'a> Prover<'a> {
             let negation = node(
                 negation,
                 ProofRule::ValueEqualityTransport {
-                    premise: Box::new(proof),
+                    premise: Arc::new(proof),
                     equalities: inputs
                         .iter()
-                        .map(|&index| self.facts[self.equations[index]].proof(&self.facts))
+                        .map(|&index| self.facts[self.equations[index]].proof_arc(&self.facts))
                         .collect(),
                 },
             );
@@ -270,10 +270,10 @@ impl<'a> Prover<'a> {
                     node(
                         untaken.clone(),
                         ProofRule::ValueEqualityTransport {
-                            premise: Box::new(premise),
+                            premise: Arc::new(premise),
                             equalities: selected
                                 .iter()
-                                .map(|&index| self.facts[index].proof(&self.facts))
+                                .map(|&index| self.facts[index].proof_arc(&self.facts))
                                 .collect(),
                         },
                     )

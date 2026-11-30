@@ -206,12 +206,12 @@ impl<'a> Prover<'a> {
         );
         let equalities = selected
             .iter()
-            .map(|&index| self.facts[index].proof(&self.facts))
+            .map(|&index| self.facts[index].proof_arc(&self.facts))
             .collect();
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(carrier),
+                premise: Arc::new(carrier),
                 equalities,
             },
         ))

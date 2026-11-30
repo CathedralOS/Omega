@@ -418,12 +418,12 @@ impl Prover<'_> {
         }
         let equalities = values
             .iter()
-            .map(|&index| self.compound_order_fact(index))
+            .map(|&index| self.compound_order_fact_arc(index))
             .collect();
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(proof),
+                premise: Arc::new(proof),
                 equalities,
             },
         ))
@@ -517,10 +517,10 @@ impl Prover<'_> {
         Some(node(
             goal,
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(proof),
+                premise: Arc::new(proof),
                 equalities: values
                     .iter()
-                    .map(|&index| self.compound_order_fact(index))
+                    .map(|&index| self.compound_order_fact_arc(index))
                     .collect(),
             },
         ))

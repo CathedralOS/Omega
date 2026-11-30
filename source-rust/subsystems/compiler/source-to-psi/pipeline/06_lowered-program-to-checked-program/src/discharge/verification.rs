@@ -145,23 +145,23 @@ fn collect_referenced_indices(
             premise,
             equalities,
         } => {
-            collect_referenced_indices(
-                premise,
-                ambient_count,
-                graph_axiom_count,
-                assumptions,
-                axioms,
-                seen,
-            ) && equalities.iter().all(|e| {
-                collect_referenced_indices(
-                    e,
+            let mut visit_shared = |child: &std::sync::Arc<terminal_psi::ProofNode>| {
+                let ptr = std::sync::Arc::as_ptr(child) as usize;
+                if let Some(&ok) = seen.get(&ptr) {
+                    return ok;
+                }
+                let ok = collect_referenced_indices(
+                    child,
                     ambient_count,
                     graph_axiom_count,
                     assumptions,
                     axioms,
                     seen,
-                )
-            })
+                );
+                seen.insert(ptr, ok);
+                ok
+            };
+            visit_shared(premise) && equalities.iter().all(visit_shared)
         }
         ProofRule::PredicateDenotation { premise }
         | ProofRule::DisjunctionIntroduction {
@@ -449,23 +449,29 @@ fn remap_proof_indices(
             premise,
             equalities,
         } => {
-            remap_proof_indices(
-                premise,
-                old_ambient,
-                old_graph_axioms,
-                kept_assumptions,
-                kept_axioms,
-                remapped,
-            );
+            let mut remap_shared = |child: &mut std::sync::Arc<terminal_psi::ProofNode>| {
+                let ptr = std::sync::Arc::as_ptr(child) as usize;
+                if let Some((_, existing)) = remapped.get(&ptr) {
+                    *child = existing.clone();
+                } else {
+                    let original = std::sync::Arc::clone(child);
+                    let mut inner = (**child).clone();
+                    remap_proof_indices(
+                        &mut inner,
+                        old_ambient,
+                        old_graph_axioms,
+                        kept_assumptions,
+                        kept_axioms,
+                        remapped,
+                    );
+                    let replacement = std::sync::Arc::new(inner);
+                    remapped.insert(ptr, (original, replacement.clone()));
+                    *child = replacement;
+                }
+            };
+            remap_shared(premise);
             for e in equalities {
-                remap_proof_indices(
-                    e,
-                    old_ambient,
-                    old_graph_axioms,
-                    kept_assumptions,
-                    kept_axioms,
-                    remapped,
-                );
+                remap_shared(e);
             }
         }
         ProofRule::PredicateDenotation { premise }

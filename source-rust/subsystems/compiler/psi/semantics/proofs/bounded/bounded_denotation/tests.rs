@@ -719,8 +719,8 @@ fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
     let vet = node(
         g_true.clone(),
         ProofRule::ValueEqualityTransport {
-            premise: Box::new(assume(0, p_true.clone())),
-            equalities: vec![assume(1, eq_bc.clone())],
+            premise: std::sync::Arc::new(assume(0, p_true.clone())),
+            equalities: vec![std::sync::Arc::new(assume(1, eq_bc.clone()))],
         },
     );
     verify_and_forge(&ctx, &g_true, &[p_true.clone(), eq_bc.clone()], &[], &vet);

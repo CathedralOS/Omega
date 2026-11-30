@@ -16,6 +16,8 @@ pub(super) struct Elaboration<'a> {
     pub(super) roster: Vec<Proposition>,
     pub(super) positions: Vec<u32>,
     pub(super) depth: u32,
+    pub(super) scope_id: u64,
+    pub(super) next_scope: u64,
     pub(super) syntax_terms: HashMap<Term, TermHandle>,
     pub(super) steps: u64,
     pub(super) rules: BTreeSet<AcceptedProofRule>,
@@ -52,21 +54,49 @@ impl ChildEvidence<'_> {
     }
 }
 
+pub(super) enum RemainingChildren<'p> {
+    Owned(&'p [ProofNode]),
+    Shared(&'p [std::sync::Arc<ProofNode>]),
+}
+
+impl<'p> RemainingChildren<'p> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Owned(nodes) => nodes.len(),
+            Self::Shared(nodes) => nodes.len(),
+        }
+    }
+    fn next(&mut self) -> Option<&'p ProofNode> {
+        match self {
+            Self::Owned(nodes) => {
+                let (h, t) = nodes.split_first()?;
+                *nodes = t;
+                Some(h)
+            }
+            Self::Shared(nodes) => {
+                let (h, t) = nodes.split_first()?;
+                *nodes = t;
+                Some(h)
+            }
+        }
+    }
+}
+
 pub(super) struct Children<'p> {
     pub(super) fixed: [Option<&'p ProofNode>; 3],
-    pub(super) remaining: &'p [ProofNode],
+    pub(super) remaining: RemainingChildren<'p>,
 }
 impl<'p> Children<'p> {
     fn fixed(nodes: [Option<&'p ProofNode>; 3]) -> Self {
         Self {
             fixed: nodes,
-            remaining: &[],
+            remaining: RemainingChildren::Owned(&[]),
         }
     }
     fn slice(nodes: &'p [ProofNode]) -> Self {
         Self {
             fixed: [None; 3],
-            remaining: nodes,
+            remaining: RemainingChildren::Owned(nodes),
         }
     }
     fn len(&self) -> usize {
@@ -78,9 +108,7 @@ impl<'p> Children<'p> {
                 return Some(n);
             }
         }
-        let (h, t) = self.remaining.split_first()?;
-        self.remaining = t;
-        Some(h)
+        self.remaining.next()
     }
 }
 
@@ -190,7 +218,7 @@ impl<'p> PartialNode<'p> {
                 equalities,
             } => Children {
                 fixed: [Some(premise), None, None],
-                remaining: equalities,
+                remaining: RemainingChildren::Shared(equalities),
             },
             ImplicationIntroduction { .. } | DisjunctionElimination { .. } => unreachable!(),
         };
@@ -236,6 +264,7 @@ pub(super) struct Scope {
     pub(super) depth: u32,
     pub(super) roster: usize,
     pub(super) positions: usize,
+    pub(super) scope_id: u64,
 }
 impl Scope {
     fn current(e: &Elaboration<'_>) -> Self {
@@ -243,12 +272,14 @@ impl Scope {
             depth: e.depth,
             roster: e.roster.len(),
             positions: e.positions.len(),
+            scope_id: e.scope_id,
         }
     }
     fn restore(self, e: &mut Elaboration<'_>) {
         e.depth = self.depth;
         e.positions.truncate(self.positions);
         e.roster.truncate(self.roster);
+        e.scope_id = self.scope_id;
     }
     fn close_hypothesis(self, e: &mut Elaboration<'_>) {
         assert_eq!(
@@ -328,6 +359,8 @@ impl<'a> Elaboration<'a> {
             roster: assumptions.to_vec(),
             positions,
             depth,
+            scope_id: 0,
+            next_scope: 1,
             syntax_terms: HashMap::new(),
             steps: 0,
             rules: BTreeSet::new(),
@@ -351,6 +384,8 @@ impl<'a> Elaboration<'a> {
         self.roster.push(prop.clone());
         self.positions.push(self.depth);
         self.depth += 1;
+        self.scope_id = self.next_scope;
+        self.next_scope += 1;
         s
     }
     pub(super) fn enter(&mut self, proof: &ProofNode) -> Result<(), BoundedDenotationError> {
@@ -405,39 +440,55 @@ impl<'a> Elaboration<'a> {
             CaseOne(CaseParts<'p>, Scope, bool),
         }
         let (mut pending, mut cur) = (Vec::new(), W::Node(proof));
+        // Within one `scope_id`, `depth`, `roster`, and `positions` are
+        // identical, so a shared `Arc<ProofNode>` elaborates to the exact
+        // same de Bruijn `TermHandle` and records the same deduplicated rules
+        // and premises.
+        let mut scoped_terms: HashMap<(u64, usize), TermHandle> = HashMap::new();
         'drive: loop {
             let mut val = match cur {
                 W::Node(p) => {
-                    self.enter(p)?;
-                    match &p.rule {
-                        ProofRule::ImplicationIntroduction { body } => {
-                            let Proposition::Implication { premise, .. } = &p.conclusion else {
-                                return Err(cert_err!(ProofError::RuleConclusionMismatch(
-                                    "implication introduction"
-                                )));
-                            };
-                            let dom = self.denotation.denote(premise)?;
-                            let sc = self.push_hypothesis(premise);
-                            pending.push(P::Imp(p, body, dom, sc));
-                            cur = W::Node(body);
-                            continue 'drive;
+                    let key = (self.scope_id, p as *const ProofNode as usize);
+                    if let Some(&cached) = scoped_terms.get(&key) {
+                        self.steps += 1;
+                        if self.steps > MAX_ELABORATION_NODES {
+                            return Err(BoundedDenotationError::DepthLimitExceeded);
                         }
-                        ProofRule::DisjunctionElimination {
-                            disjunction,
-                            branches,
-                        } => {
-                            pending.push(P::Disj(p, disjunction, branches));
-                            cur = W::Node(disjunction);
-                            continue 'drive;
-                        }
-                        _ => {
-                            let mut node = PartialNode::new(p)?;
-                            if let Some(c) = node.next_child() {
-                                pending.push(P::Children(node));
-                                cur = W::Node(c);
+                        cached
+                    } else {
+                        self.enter(p)?;
+                        match &p.rule {
+                            ProofRule::ImplicationIntroduction { body } => {
+                                let Proposition::Implication { premise, .. } = &p.conclusion else {
+                                    return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                                        "implication introduction"
+                                    )));
+                                };
+                                let dom = self.denotation.denote(premise)?;
+                                let sc = self.push_hypothesis(premise);
+                                pending.push(P::Imp(p, body, dom, sc));
+                                cur = W::Node(body);
                                 continue 'drive;
                             }
-                            node.finish(self, subjects, budget)?
+                            ProofRule::DisjunctionElimination {
+                                disjunction,
+                                branches,
+                            } => {
+                                pending.push(P::Disj(p, disjunction, branches));
+                                cur = W::Node(disjunction);
+                                continue 'drive;
+                            }
+                            _ => {
+                                let mut node = PartialNode::new(p)?;
+                                if let Some(c) = node.next_child() {
+                                    pending.push(P::Children(node));
+                                    cur = W::Node(c);
+                                    continue 'drive;
+                                }
+                                let term = node.finish(self, subjects, budget)?;
+                                scoped_terms.insert(key, term);
+                                term
+                            }
                         }
                     }
                 }
@@ -462,7 +513,9 @@ impl<'a> Elaboration<'a> {
                             cur = W::Node(c);
                             continue 'drive;
                         }
+                        let done_ptr = node.proof as *const ProofNode as usize;
                         val = node.finish(self, subjects, budget)?;
+                        scoped_terms.insert((self.scope_id, done_ptr), val);
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -476,6 +529,7 @@ impl<'a> Elaboration<'a> {
                         self.rules
                             .insert(AcceptedProofRule::ImplicationIntroduction);
                         val = term;
+                        scoped_terms.insert((self.scope_id, p as *const ProofNode as usize), val);
                     }
                     Some(P::Disj(p, disj, branches)) => {
                         let Proposition::Disjunction(ds) = &disj.conclusion else {
@@ -501,6 +555,7 @@ impl<'a> Elaboration<'a> {
                             return Err(cert_err!(ProofError::DisjunctionBranchConclusionMismatch));
                         }
                         self.rules.insert(AcceptedProofRule::DisjunctionElimination);
+                        scoped_terms.insert((self.scope_id, p as *const ProofNode as usize), val);
                     }
                     Some(P::CaseZero(case, first, sc)) => {
                         sc.close_hypothesis(self);
@@ -523,6 +578,8 @@ impl<'a> Elaboration<'a> {
                         } else {
                             let sc = Scope::current(self);
                             self.depth += 1;
+                            self.scope_id = self.next_scope;
+                            self.next_scope += 1;
                             let bound = self.denotation.var(0);
                             pending.push(P::CaseOne(parts, sc, true));
                             cur = W::Case(Case {
