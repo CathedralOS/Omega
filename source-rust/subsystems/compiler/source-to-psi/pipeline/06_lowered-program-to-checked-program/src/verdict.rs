@@ -1623,7 +1623,9 @@ fn conclude(
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
             | ProgressFailure::UnprovedContinuation
-            | ProgressFailure::LockOrderCycle => {
+            | ProgressFailure::LockOrderCycle
+            | ProgressFailure::CircularCompletion
+            | ProgressFailure::CapacityExhausted => {
                 let sources =
                     terminal_check_tables::row(&elaboration.sources, machine, machine, at)?;
                 unproved.push(UnprovedObligation {

@@ -36,6 +36,10 @@ pub enum ProgressFailure {
     UnprovedContinuation,
     /// Strict lock acquisition constraints form a cycle across concurrent participants.
     LockOrderCycle,
+    /// Cooperating participants have mutually dependent completion promises with no enabling start.
+    CircularCompletion,
+    /// Finite worker, queue, buffer, lease, or timeout capacity is exhausted by waiting participants.
+    CapacityExhausted,
 }
 
 impl ProgressFailure {
@@ -59,6 +63,12 @@ impl ProgressFailure {
             Self::LockOrderCycle => {
                 "lock acquisition order forms a cycle across concurrent participants"
             }
+            Self::CircularCompletion => {
+                "cooperating participants wait on mutually dependent completion obligations with no enabling action"
+            }
+            Self::CapacityExhausted => {
+                "waiting participants exhaust the finite capacity needed by any enabling or timeout action"
+            }
         }
     }
 }
@@ -78,7 +88,9 @@ impl std::fmt::Display for PrivateWaitFailure {
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
             | ProgressFailure::UnprovedContinuation
-            | ProgressFailure::LockOrderCycle => "cannot prove synchronization progress",
+            | ProgressFailure::LockOrderCycle
+            | ProgressFailure::CircularCompletion
+            | ProgressFailure::CapacityExhausted => "cannot prove synchronization progress",
         };
         write!(
             f,
