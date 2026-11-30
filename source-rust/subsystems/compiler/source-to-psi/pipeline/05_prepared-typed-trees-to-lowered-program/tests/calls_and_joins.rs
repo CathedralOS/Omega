@@ -923,4 +923,64 @@ fn inner_sub_cycles_retain_only_their_sub_loop_instead_of_full_component() {
         "region-bearing inner self-loop must not exit via ordinary call"
     );
     borrowed.judged(|_| {}).accepted();
+
+    // Non-cuttable edge taint: a state that passes a derived subslice into a
+    // helper state inside the component must not cut the helper's later call
+    // into an ordinary call.
+    let subslice_taint = Program::of(
+        "machine run(n: u64, data: @[u8]) -> u64 { \
+             transition { _ -> outer(n, data) } \
+             machine outer(n: u64, data: @[u8]) -> u64 { \
+                 transition n > 0 { \
+                     true -> build(n, data), \
+                     false -> (0) \
+                 } \
+             } \
+             machine build(n: u64, data: @[u8]) -> u64 requires n > 0 { \
+                 transition { _ -> pass_through(n, data, @data[0..data.length]) } \
+             } \
+             machine pass_through(n: u64, data: @[u8], sub: @[u8]) -> u64 requires n > 0 { \
+                 transition sub.length > 0 { \
+                     true -> drain(n, data, sub, 0), \
+                     false -> outer(n - 1, data) \
+                 } \
+             } \
+             machine drain(n: u64, data: @[u8], sub: @[u8], i: u64) -> u64 requires n > 0 { \
+                 transition i < sub.length { \
+                     true -> drain(n, data, sub, i + 1), \
+                     false -> outer(n - 1, data) \
+                 } \
+             } \
+         } \
+         machine caller() -> u64 { \
+             let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; \
+             run(2, @buf[..]) \
+         }",
+    );
+    let lb_lowered = subslice_taint.lower();
+    let build_id = lb_lowered.machine_id("run\\build");
+    let drain_id = lb_lowered.machine_id("run\\drain");
+    assert_eq!(
+        lb_lowered
+            .elaboration
+            .sources
+            .get(build_id)
+            .unwrap()
+            .heads
+            .len(),
+        4,
+        "subslice producer `build` must retain the full component instead of cutting after `pass_through`"
+    );
+    assert_eq!(
+        lb_lowered
+            .elaboration
+            .sources
+            .get(drain_id)
+            .unwrap()
+            .heads
+            .len(),
+        1,
+        "inner self-loop `drain` with its own incoming borrow still shrinks to 1 head"
+    );
+    subslice_taint.judged(|_| {}).accepted();
 }
