@@ -41,7 +41,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Complete callable contracts, package openings, loans, envelopes, indirect lowering and codec migration on all hosts.
 
 - **OWNING-SOME-PACKAGES.** Admit owned hidden state under `some` through uniform carriers ([design](wiki/drafts/designs/owning_some_packages.md)); after **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**.
-  - Inductive uniformity over fields and stored-callable parameters/results; opened witnesses as construction witnesses; linear packages with by-value consuming operations; one owner family in `allocation` as the first customer.
+  - Exercise runtime `Resident<P, T>` backing establishment/retirement and suspension-restricted hidden resource crossings end-to-end.
 
 - **OPERATION-RECORD-IMPLEMENTATIONS.** Make implementations ordinary checked records of callable selections and evidence ([design](wiki/drafts/designs/operation_record_implementations.md)).
   - Finish callable selections, typed/erased fields, constraints, open/closed contracts and static/runtime materialization.

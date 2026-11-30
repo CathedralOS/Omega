@@ -102,6 +102,29 @@ impl<'t> Program<'t> {
         let row = self.machine_rows.get(id).ok_or_else(|| missing_row(id))?;
         self.scope.clone_from(&row.context.scope);
         self.source_scope.clone_from(&row.context.source_scope);
+        let opened_witnesses: Vec<SymbolHandle> = typed
+            .package_openings
+            .iter()
+            .filter(|(_, opening)| opening.state == state.symbol)
+            .flat_map(|(_, opening)| opening.witnesses.iter())
+            .filter_map(|(_, witness)| {
+                typed
+                    .type_reference_table
+                    .contains_type_reference(*witness)
+                    .then(|| {
+                        typed
+                            .type_reference_table
+                            .type_reference(*witness)
+                            .as_named_symbol()
+                    })
+                    .flatten()
+            })
+            .collect();
+        if !opened_witnesses.is_empty() {
+            let mut source = (*self.source_scope).clone();
+            source.rigid_parameters.extend(opened_witnesses);
+            self.source_scope = std::sync::Arc::new(source);
+        }
         self.const_scope.clone_from(&row.context.const_scope);
         self.rigid_carriers.clone_from(&row.context.rigid_carriers);
         let synthetic_width_binders = row.context.synthetic_width_binders;
