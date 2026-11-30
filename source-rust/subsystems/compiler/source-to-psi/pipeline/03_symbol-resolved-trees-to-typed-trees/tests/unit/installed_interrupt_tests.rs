@@ -1,6 +1,7 @@
 //! The bundled installer and its registration operands must keep their source custody.
 
-use crate::qualified_operator_home_tests::{bundled_core_sources, packages};
+use crate::qualified_operator_home_tests::{bundled_core_sources, packages, packages_diagnostic};
+use diagnostics::{RefusalKind, TypingRefusalKind};
 
 #[test]
 fn only_the_bundled_installer_requires_interrupt_registration_operands() {
@@ -27,13 +28,14 @@ fn only_the_bundled_installer_requires_interrupt_registration_operands() {
         .map(|(name, text)| (0, name.as_str(), text.as_str()))
         .collect::<Vec<_>>();
     units.push((31, "main.omg", call));
-    let error =
-        packages(&units, &[]).expect_err("the exact installer requires its registration operands");
-    assert!(
-        error.contains(
-            "interrupt installation needs its exact registrar application and timer slot"
-        ),
-        "{error}"
+    let error = packages_diagnostic(&units, &[])
+        .expect_err("the exact installer requires its registration operands");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidInstalledInterrupt
+        )),
+        "{error:?}"
     );
 }
 

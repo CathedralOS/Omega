@@ -558,7 +558,8 @@ pub(crate) mod closed_applications {
                 "const parameter `{}` of type alias `{}` requires a static value",
                 parameter.name,
                 program.symbols.name(declaration),
-            ))),
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidConstArgument)),
         }
     }
 
@@ -599,7 +600,8 @@ pub(crate) mod closed_applications {
             {
                 return Err(Diagnostic::error(
                     "canonical const argument has ambiguous declaration custody",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidConstArgument));
             }
             origin.declaration
         };
@@ -622,6 +624,7 @@ pub(crate) mod closed_applications {
                 parameter.name.as_str(),
                 program.symbols.name(owner),
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidConstArgument)
             .with_source_span(
                 origins
                     .iter()
@@ -837,6 +840,7 @@ pub(crate) mod closed_applications {
                 parameter.name.as_str(),
                 program.symbols.name(declaration),
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidConstArgument)
             .with_source_span(source_span)
         };
         let expression = match *program.type_reference_table.type_reference(argument) {

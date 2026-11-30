@@ -1,10 +1,20 @@
 //! A trait's relation family `R: C -> C -> |proof|::Type` types only when it is a
 //! family of types, which is how the kernel declares every relation.
 
+use diagnostics::{RefusalKind, TypingRefusalKind};
+
 #[test]
 fn a_relation_family_ends_in_core_type() {
-    let family = |result: &str| {
-        super::qualified_operator_home_tests::packages(
+    let source_for = |result: &str| {
+        format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+                 trait Reflexive<C, R: C -> C -> {result}> {{
+                     machine reflexive(value: C) ensures R(value, value);
+                 }}"
+        )
+    };
+    let family = |source: &str| {
+        super::qualified_operator_home_tests::packages_diagnostic(
             &[
                 (
                     0,
@@ -14,29 +24,23 @@ fn a_relation_family_ends_in_core_type() {
                         "/../../../../../../source/library/core/foundation.omg"
                     )),
                 ),
-                (
-                    31,
-                    "relation.omg",
-                    &format!(
-                        "use {{omega}}/language/core/foundation.omg as proof;
-                 trait Reflexive<C, R: C -> C -> {result}> {{
-                     machine reflexive(value: C) ensures R(value, value);
-                 }}"
-                    ),
-                ),
+                (31, "relation.omg", source),
             ],
             &[],
         )
     };
-    family("|proof|::Type").expect("a family of types is a relation");
-    for (result, refusal) in [
-        (
-            "C",
-            "must end in the foundation type `Type`, a family of types",
-        ),
-        ("|proof|::Type<1>", "with its universe level elided"),
-    ] {
-        let error = family(result).expect_err("only a family of types is a relation");
-        assert!(error.contains(refusal), "{result}: {error}");
+    family(&source_for("|proof|::Type")).expect("a family of types is a relation");
+    for result in ["C", "|proof|::Type<1>"] {
+        let source = source_for(result);
+        let error = family(&source).expect_err("only a family of types is a relation");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::InvalidRelationFamily
+            )),
+            "{result}: {error:?}"
+        );
+        let span = error.source_span.expect("relation family span").span;
+        assert_eq!(&source[span.start..span.end], "R", "{result}: {error:?}");
     }
 }

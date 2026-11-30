@@ -51,8 +51,10 @@ pub const REFERENCED: &str = include_str!(
 pub const PACKAGE: [u8; 32] = [0x50; 32];
 
 /// The source map and the typed trees of `text`, or typing's refusal as the
-/// message and the source text it points at.
-pub fn typed(text: &'static str) -> Result<(SourceMap, TypedTrees), (String, &'static str)> {
+/// diagnostic and the source text it points at.
+pub fn typed_diagnostic(
+    text: &'static str,
+) -> Result<(SourceMap, TypedTrees), (diagnostics::Diagnostic, &'static str)> {
     let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
     let mut sources = SourceMap::default();
     let id = sources
@@ -79,9 +81,15 @@ pub fn typed(text: &'static str) -> Result<(SourceMap, TypedTrees), (String, &'s
                 .source_span
                 .unwrap_or_else(|| panic!("the refusal names no place: {diagnostic:?}"))
                 .span;
-            Err((diagnostic.message, &text[span.start..span.end]))
+            Err((diagnostic, &text[span.start..span.end]))
         }
     }
+}
+
+/// The source map and the typed trees of `text`, or typing's refusal as the
+/// message and the source text it points at.
+pub fn typed(text: &'static str) -> Result<(SourceMap, TypedTrees), (String, &'static str)> {
+    typed_diagnostic(text).map_err(|(diagnostic, span)| (diagnostic.message, span))
 }
 
 /// The symbol of the field `Pair` declares under `name`.

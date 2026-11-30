@@ -7,6 +7,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum RefusalKind {
     Parse(ParseRefusalKind),
+    Typing(TypingRefusalKind),
 }
 
 impl RefusalKind {
@@ -14,6 +15,7 @@ impl RefusalKind {
     pub const fn identity(self) -> &'static str {
         match self {
             Self::Parse(kind) => kind.identity(),
+            Self::Typing(kind) => kind.identity(),
         }
     }
 }
@@ -21,6 +23,12 @@ impl RefusalKind {
 impl From<ParseRefusalKind> for RefusalKind {
     fn from(kind: ParseRefusalKind) -> Self {
         Self::Parse(kind)
+    }
+}
+
+impl From<TypingRefusalKind> for RefusalKind {
+    fn from(kind: TypingRefusalKind) -> Self {
+        Self::Typing(kind)
     }
 }
 
@@ -79,6 +87,76 @@ impl ParseRefusalKind {
     }
 }
 
+/// Structured typing refusals produced in Stage 03 (`symbol-resolved-trees-to-typed-trees`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum TypingRefusalKind {
+    /// A named data pattern referenced a field that the record does not declare.
+    PatternFieldNotFound,
+    /// A named data pattern matched more than one declared field on the record.
+    PatternFieldAmbiguous,
+    /// A positional data pattern had too few or too many components for the record.
+    PatternArityMismatch,
+    /// A positional, rest, or record pattern was applied to a non-record, sum, or undeclared subject.
+    PatternSubjectNotRecord,
+    /// A `let` data pattern head did not name a declared record (e.g. a sum, case, or non-record type).
+    PatternHeadNotRecord,
+    /// A `let` data pattern named a different record than its subject holds.
+    PatternRecordMismatch,
+    /// A `match` or `transition` dispatch did not cover all possible values or cases of its subject.
+    DispatchUncoveredSubject,
+    /// A `match` or `transition` relied on arms the compiler cannot count without a `_` arm.
+    DispatchUncountableArms,
+    /// A `transition` pattern matrix exceeded the exhaustiveness proof size bound.
+    DispatchMatrixTooLarge,
+    /// An operator occurrence matched multiple declarations or static implementation binders.
+    OperatorAmbiguous,
+    /// A builtin operator received a domain-qualified operand with no declared overload.
+    OperatorQualifiedBuiltinOperand,
+    /// An operator occurrence lost or contradicted its authored declaration selection or context.
+    OperatorSelectionConflict,
+    /// An operator's static arguments or result type application failed during typing.
+    OperatorApplicationInvalid,
+    /// A trait relation family did not end in the foundation `Type` declaration with elided universe.
+    InvalidRelationFamily,
+    /// A transparent trait refinement clause named an invalid base, requirement, or widening axis.
+    InvalidTraitRefinement,
+    /// A machine type parameter contract was inferred, unresolved, or lost its authored path.
+    InvalidMachineParameterContract,
+    /// An installed static interrupt call lacked or violated its registrar/timer slot requirements.
+    InvalidInstalledInterrupt,
+    /// A const generic argument violated its declared carrier, static value requirement, or custody.
+    InvalidConstArgument,
+    /// A width-indexed integer type used a runtime value instead of a static width.
+    NonStaticIntegerWidth,
+}
+
+impl TypingRefusalKind {
+    /// Stable machine-readable identifier for this typing refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::PatternFieldNotFound => "typing:pattern_field_not_found",
+            Self::PatternFieldAmbiguous => "typing:pattern_field_ambiguous",
+            Self::PatternArityMismatch => "typing:pattern_arity_mismatch",
+            Self::PatternSubjectNotRecord => "typing:pattern_subject_not_record",
+            Self::PatternHeadNotRecord => "typing:pattern_head_not_record",
+            Self::PatternRecordMismatch => "typing:pattern_record_mismatch",
+            Self::DispatchUncoveredSubject => "typing:dispatch_uncovered_subject",
+            Self::DispatchUncountableArms => "typing:dispatch_uncountable_arms",
+            Self::DispatchMatrixTooLarge => "typing:dispatch_matrix_too_large",
+            Self::OperatorAmbiguous => "typing:operator_ambiguous",
+            Self::OperatorQualifiedBuiltinOperand => "typing:operator_qualified_builtin_operand",
+            Self::OperatorSelectionConflict => "typing:operator_selection_conflict",
+            Self::OperatorApplicationInvalid => "typing:operator_application_invalid",
+            Self::InvalidRelationFamily => "typing:invalid_relation_family",
+            Self::InvalidTraitRefinement => "typing:invalid_trait_refinement",
+            Self::InvalidMachineParameterContract => "typing:invalid_machine_parameter_contract",
+            Self::InvalidInstalledInterrupt => "typing:invalid_installed_interrupt",
+            Self::InvalidConstArgument => "typing:invalid_const_argument",
+            Self::NonStaticIntegerWidth => "typing:non_static_integer_width",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +176,27 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "parse:unexpected_token"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn typing_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("`Pair` has no field `missing`");
+        let structured = Diagnostic::error("`Pair` has no field `missing`")
+            .with_refusal_kind(TypingRefusalKind::PatternFieldNotFound);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Typing(TypingRefusalKind::PatternFieldNotFound))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "typing:pattern_field_not_found"
         );
 
         let mut plain_text = String::new();

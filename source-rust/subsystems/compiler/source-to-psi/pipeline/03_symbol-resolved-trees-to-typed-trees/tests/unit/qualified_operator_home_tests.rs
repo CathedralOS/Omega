@@ -29,8 +29,17 @@ fn indexed_domain_operators_infer_the_same_argument_from_both_operands() {
                 matches!(node, ExpressionNode::Call(call) if call.target_symbol == operator)
             })
     );
-    let error = checked(&[("app.omg", &source(3))]).unwrap_err();
-    assert!(error.contains("no operator `+` is declared"), "{error}");
+    let error = checked_diagnostic(&[("app.omg", &source(3))]).unwrap_err();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::OperatorQualifiedBuiltinOperand
+        )),
+        "{error:?}"
+    );
+    let source_text = source(3);
+    let span = error.source_span.expect("operator span").span;
+    assert_eq!(&source_text[span.start..span.end], "+");
 }
 
 #[test]
@@ -73,7 +82,13 @@ fn compound_assignment_retains_the_written_integer_operator() {
 }
 
 pub(crate) fn checked(units: &[(&str, &str)]) -> Result<crate::source_state::TypedTrees, String> {
-    packages(
+    checked_diagnostic(units).map_err(|error| error.message)
+}
+
+pub(crate) fn checked_diagnostic(
+    units: &[(&str, &str)],
+) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
+    packages_diagnostic(
         &units
             .iter()
             .map(|(path, text)| (31, *path, *text))
@@ -121,6 +136,13 @@ pub(crate) fn packages(
     units: &[(u8, &str, &str)],
     dependencies: &[(u8, &str, u8)],
 ) -> Result<crate::source_state::TypedTrees, String> {
+    packages_diagnostic(units, dependencies).map_err(|error| error.message)
+}
+
+pub(crate) fn packages_diagnostic(
+    units: &[(u8, &str, &str)],
+    dependencies: &[(u8, &str, u8)],
+) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
     let mut sources = crate::source_inputs::SourceMap::default();
     let mut source_ids = Vec::with_capacity(units.len());
     let mut parsed_units = Vec::with_capacity(units.len());
@@ -221,13 +243,15 @@ pub(crate) fn packages(
     request.sources = Some(Arc::new(sources));
     let resolved =
         crate::resolution::test_support::resolve_complete(request).map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|error| error.message)
-                .collect::<Vec<_>>()
-                .join("; ")
+            diagnostics::Diagnostic::error(
+                errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
         })?;
-    crate::lower_symbol_resolved_trees(&resolved).map_err(|error| error.message)
+    crate::lower_symbol_resolved_trees(&resolved)
 }
 
 const DOMAIN: &str = "public domain u32::Distance;";
@@ -1635,11 +1659,17 @@ machine use_pair<const First: Arithmetic, const Second: Arithmetic>(left: Meter,
     left + right
 }
 "#;
-    let error = checked(&[("main.omg", source)]).expect_err("two binders cannot supply one token");
-    assert!(
-        error.contains("several applicable static implementation binders"),
-        "{error}"
+    let error = checked_diagnostic(&[("main.omg", source)])
+        .expect_err("two binders cannot supply one token");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::OperatorAmbiguous
+        )),
+        "{error:?}"
     );
+    let span = error.source_span.expect("operator span").span;
+    assert_eq!(&source[span.start..span.end], "+");
 }
 
 #[test]

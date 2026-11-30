@@ -17,7 +17,7 @@ use crate::expressions::expression::table::lowerer::resolved_data_definition_for
 use crate::expressions::expression::table::member_binding::declared_type;
 use crate::lowerer::exact_field_symbol;
 use crate::source_resolved as resolved;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::PatternSelector;
 use resolved::data::{DataDefinition, DataField, DataMember};
 use resolved::expression::{ExpressionHandle, ExpressionTable, MatchFieldAction, TableMatchField};
@@ -216,6 +216,7 @@ pub(crate) fn field_rows<'program>(
                         record.definition.name.as_str(),
                         row.member.as_str()
                     ))
+                    .with_refusal_kind(TypingRefusalKind::PatternFieldNotFound)
                     .with_source_span(row.member.source_span()));
                 };
                 if named.next().is_some() {
@@ -224,6 +225,7 @@ pub(crate) fn field_rows<'program>(
                         record.definition.name.as_str(),
                         row.member.as_str()
                     ))
+                    .with_refusal_kind(TypingRefusalKind::PatternFieldAmbiguous)
                     .with_source_span(row.member.source_span()));
                 }
                 selected[position] = true;
@@ -257,6 +259,7 @@ pub(crate) fn field_rows<'program>(
                 record.definition.name.as_str(),
                 counted(record.fields.len(), "field"),
             ))
+            .with_refusal_kind(TypingRefusalKind::PatternArityMismatch)
             .with_source_span(whole));
         }
         None => {}
@@ -324,6 +327,7 @@ fn too_many_components(record: &Record<'_>, written: usize, at: SourceSpan) -> D
         record.definition.name.as_str(),
         counted(record.fields.len(), "field"),
     ))
+    .with_refusal_kind(TypingRefusalKind::PatternArityMismatch)
     .with_source_span(at)
 }
 
@@ -350,6 +354,7 @@ fn no_positional_decomposition(
              type"
         ),
     })
+    .with_refusal_kind(TypingRefusalKind::PatternSubjectNotRecord)
     .with_source_span(at)
 }
 
@@ -374,6 +379,7 @@ fn no_rest(
              is not declared here: give {subject} a declared record type"
         ),
     })
+    .with_refusal_kind(TypingRefusalKind::PatternSubjectNotRecord)
     .with_source_span(at)
 }
 
@@ -401,18 +407,26 @@ pub(crate) fn check_head<'program>(
             return Err(Diagnostic::error(
                 "a data pattern names the record it decomposes, and this is not a record's name",
             )
+            .with_refusal_kind(TypingRefusalKind::PatternHeadNotRecord)
             .with_source_span(expressions.source_span(subject)));
         }
     };
-    let refused = |message: String| Err(Diagnostic::error(message).with_source_span(at));
+    let refused = |kind: TypingRefusalKind, message: String| {
+        Err(Diagnostic::error(message)
+            .with_refusal_kind(kind)
+            .with_source_span(at))
+    };
     if symbol.is_valid() && program.symbols.get(symbol).kind == symbols::SymbolKind::Variant {
         // patterns.md does not say whether a `let` may name a case that the
         // subject's facts prove. A one-arm `match` expresses that program,
         // so the pattern is refused instead of guessed at.
-        return refused(format!(
-            "a `let` pattern names the record it decomposes, and `{name}` is a case: match \
-             the subject by case instead"
-        ));
+        return refused(
+            TypingRefusalKind::PatternHeadNotRecord,
+            format!(
+                "a `let` pattern names the record it decomposes, and `{name}` is a case: match \
+                 the subject by case instead"
+            ),
+        );
     }
     let definition = program
         .data_definitions
@@ -424,33 +438,46 @@ pub(crate) fn check_head<'program>(
     {
         Ok(record) => record,
         Err(NoRecord::Sum(sum)) => {
-            return refused(format!(
-                "a `let` pattern decomposes a record, and `{}` is a sum: match its cases instead",
-                sum.name.as_str()
-            ));
+            return refused(
+                TypingRefusalKind::PatternHeadNotRecord,
+                format!(
+                    "a `let` pattern decomposes a record, and `{}` is a sum: match its cases instead",
+                    sum.name.as_str()
+                ),
+            );
         }
         Err(NoRecord::NotData | NoRecord::UnknownType) => {
-            return refused(format!(
-                "`{name}` does not name a record: a `let` pattern names the record it \
-                 decomposes, and a case is matched in a `match` or `transition` arm"
-            ));
+            return refused(
+                TypingRefusalKind::PatternHeadNotRecord,
+                format!(
+                    "`{name}` does not name a record: a `let` pattern names the record it \
+                     decomposes, and a case is matched in a `match` or `transition` arm"
+                ),
+            );
         }
     };
     let shown = shown(expressions, subject);
     match subject_record(program, expressions, subject) {
         Ok(actual) if actual.definition.symbol == named.definition.symbol => Ok(named),
-        Ok(actual) => refused(format!(
-            "this pattern names `{name}`, but {shown} is a `{}`",
-            actual.definition.name.as_str()
-        )),
-        Err(NoRecord::Sum(sum)) => refused(format!(
-            "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
-             cases instead",
-            sum.name.as_str()
-        )),
-        Err(NoRecord::NotData) => refused(format!(
-            "this pattern names the record `{name}`, but {shown} is not a record"
-        )),
+        Ok(actual) => refused(
+            TypingRefusalKind::PatternRecordMismatch,
+            format!(
+                "this pattern names `{name}`, but {shown} is a `{}`",
+                actual.definition.name.as_str()
+            ),
+        ),
+        Err(NoRecord::Sum(sum)) => refused(
+            TypingRefusalKind::PatternSubjectNotRecord,
+            format!(
+                "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
+                 cases instead",
+                sum.name.as_str()
+            ),
+        ),
+        Err(NoRecord::NotData) => refused(
+            TypingRefusalKind::PatternSubjectNotRecord,
+            format!("this pattern names the record `{name}`, but {shown} is not a record"),
+        ),
         Err(NoRecord::UnknownType) => Ok(named),
     }
 }
