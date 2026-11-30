@@ -663,6 +663,7 @@ public machine run_all(
         && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
         && run_m10_termination(ts, prog, mono, ir, cs, out, img)
         && run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img)
+        && run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -936,6 +937,83 @@ machine test_pe64_m11_proof_kernel_and_zero_bytes(
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_zero_bytes && ok_n
+}
+
+machine out_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+    walk(out, 0, b0, b1, b2)
+    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8) -> bool {
+        transition i < 65533 && i + 3 <= out.len {
+            true -> step(out, i, b0, b1, b2),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8) -> bool
+    requires i < 65533 {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
+            true -> true,
+            _ -> walk(out, i + 1, b0, b1, b2)
+        }
+    }
+}
+
+machine out_has_seq5(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
+    walk(out, 0, b0, b1, b2, b3, b4)
+    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
+        transition i < 65531 && i + 5 <= out.len {
+            true -> step(out, i, b0, b1, b2, b3, b4),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool
+    requires i < 65531 {
+        let hit: bool = out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2
+            && out.bytes[i + 3] == b3 && out.bytes[i + 4] == b4;
+        transition hit {
+            true -> true,
+            _ -> walk(out, i + 1, b0, b1, b2, b3, b4)
+        }
+    }
+}
+
+machine test_pe64_m12_atomics_tso_and_zero_work_bytes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 295] = "machine atm_run(p:@u64)->u64{AtomicStore::store(p,5,GlobalOrder);let c:u8=AtomicCompareExchange::compare_exchange(p,5,6,ReceivePublish,Receive);let old:u64=AtomicFetchAdd::fetch_add(p,1,GlobalOrder);Atomic::fence(ReceivePublish);(old&255)+(c as u64)} machine main()->u64{let x:u64=5;atm_run(@x)}";
+    let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560
+        && out_has_seq3(out, 72, 135, 1)              // 48 87 01: xchg [rcx], rax
+        && out_has_seq5(out, 240, 72, 15, 177, 17)    // F0 48 0F B1 11: lock cmpxchg [rcx], rdx
+        && out_has_seq5(out, 240, 72, 15, 193, 1);    // F0 48 0F C1 01: lock xadd [rcx], rax
+    let len_p: u64 = out.len;
+
+    // Verify 0 emitted bytes for Atomic::fence (TSO compiler barrier) & logical_work:
+    let no_f: [u8; 265] = "machine atm_run(p:@u64)->u64{AtomicStore::store(p,5,GlobalOrder);let c:u8=AtomicCompareExchange::compare_exchange(p,5,6,ReceivePublish,Receive);let old:u64=AtomicFetchAdd::fetch_add(p,1,GlobalOrder);(old&255)+(c as u64)} machine main()->u64{let x:u64=5;atm_run(@x)}";
+    let ok_nf: bool = |pe64|::compile_program_to_pe64_mono(@no_f[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && out.len == len_p && len_p > 0;
+
+    // Negative: illegal atomic ordering rejected during PE64 compile (0 bytes emitted):
+    let neg: [u8; 61] = "machine main()->u64{let x:u64=0;AtomicLoad::load(@x,Publish)}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok && img.len == 0;
+
+    ok_p && ok_nf && ok_n
+}
+
+machine run_m12_resources_and_authority(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m12_atomics_tso_and_zero_work_bytes(ts, prog, mono, ir, cs, out, img)
 }
 
 machine run_m11_proof_kernel(

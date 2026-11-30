@@ -137,6 +137,13 @@ public const CHK_THEOREM_UNPROVED: u8 = 59;
 public const CHK_LEMMA_PRECOND: u8 = 60;
 public const CHK_INDUCTION_STEP_FAIL: u8 = 61;
 public const CHK_QUANTIFIER_FAIL: u8 = 62;
+public const CHK_ATOMIC_INVALID_ORD: u8 = 63;
+public const CHK_ATOMIC_MULTIPLICITY: u8 = 64;
+public const CHK_ACCESS_POLICY_DENIED: u8 = 65;
+public const CHK_UNSAFE_NOT_ADMITTED: u8 = 66;
+public const CHK_EXTENT_CONSERVATION: u8 = 67;
+public const CHK_WCSU_EXCEEDED: u8 = 68;
+public const CHK_WORK_BOUND_EXCEEDED: u8 = 69;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -254,8 +261,63 @@ public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks false`
 public const EFF_IS_CLEANUP: u8 = 128; // Automatic cleanup body (forbids crash/exit/suspend/block)
 
 public const BOUNDARY_BIT_PROCESS_EXIT: u8 = 1;
-public const REACH_BIT_PROCESS_EXIT: u64 = 1; // 1u64 << (1 - 1)
+public const BOUNDARY_BIT_UNSAFE: u8 = 2;         // Memberless parent `Unsafe` (mask 1 << 1 = 2)
+public const BOUNDARY_BIT_RAW_MEM_READ: u8 = 3;   // `RawMemoryRead : Unsafe`   (mask 1 << 2 = 4)
+public const BOUNDARY_BIT_RAW_MEM_WRITE: u8 = 4;  // `RawMemoryWrite : Unsafe`  (mask 1 << 3 = 8)
+public const BOUNDARY_BIT_BORROW_UPGRADE: u8 = 5; // `BorrowMutabilityUpgrade : Unsafe` (mask 1 << 4 = 16)
+public const BOUNDARY_BIT_NATIVE_LOAD: u8 = 6;    // `NativeImageLoad : Unsafe` (mask 1 << 5 = 32)
+public const BOUNDARY_BIT_FOREIGN_EXEC: u8 = 7;   // `ForeignCodeExecution : Unsafe` (mask 1 << 6 = 64)
+
+public const REACH_BIT_PROCESS_EXIT: u64 = 1;     // 1u64 << (1 - 1)
+public const REACH_BIT_UNSAFE: u64 = 2;           // 1u64 << (2 - 1)
+public const REACH_BIT_RAW_MEM_READ: u64 = 4;     // 1u64 << (3 - 1)
+public const REACH_BIT_RAW_MEM_WRITE: u64 = 8;    // 1u64 << (4 - 1)
+public const REACH_BIT_BORROW_UPGRADE: u64 = 16;  // 1u64 << (5 - 1)
+public const REACH_BIT_NATIVE_LOAD: u64 = 32;     // 1u64 << (6 - 1)
+public const REACH_BIT_FOREIGN_EXEC: u64 = 64;    // 1u64 << (7 - 1)
+public const REACH_MASK_UNSAFE_CHILDREN: u64 = 124; // bits 3..=7 (excludes parent bit 2)
 public const MAX_BOUNDARY_BITS: u8 = 63;
+
+// --- M12 AccessPolicyTable & WorkTable constants & flat 1D SoA tables ---
+
+public const ISSUANCE_ONLY: u8 = 0;         // ZII default: fail closed (empty routes => nobody)
+public const ISSUANCE_UNRESTRICTED: u8 = 1;
+
+public const OBS_STABLE: u8 = 0;
+public const OBS_INACCESSIBLE: u8 = 1;
+public const OBS_EXTERNAL: u8 = 2;
+public const OBS_ATOMIC: u8 = 3;
+
+public data AccessPolicyTable {
+    dirty: u8;                    // 1 if any domain policy was written (O(1) fast-path skip)
+    has_policy: [u8; 64];         // 1 if domain declares `access Policy;`
+    issuance_kind: [u8; 64];      // ISSUANCE_* (0 = Only, 1 = Unrestricted)
+    issuance_first: [u16; 64];    // 1-based slice start into route_decls[]
+    issuance_count: [u8; 64];
+    reader_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    reader_first: [u16; 64];
+    reader_count: [u8; 64];
+    writer_restricted: [u8; 64];  // 0 = unrestricted axis; 1 = allowlist (count 0 => deny-all)
+    writer_first: [u16; 64];
+    writer_count: [u8; 64];
+    obs_kind: [u8; 64];           // OBS_*
+    policy_start: [u64; 64];      // Raw `access <policy>` span for post-scan resolution
+    policy_len: [u64; 64];
+    route_decls: [u16; 256];      // Authorized DeclIds (1..=route_count; slot 0 sentinel)
+    route_count: u16;             // Always <= 255
+}
+
+public const WORK_UNKNOWN: u8 = 0;
+public const WORK_BOUNDED: u8 = 1;
+public const WORK_NO_FINITE: u8 = 2;
+
+public data WorkTable {
+    dirty: u8;                    // 1 if any work/WCSU slot was written (O(1) fast-path skip)
+    work_status: [u8; 512];       // WORK_*
+    work_bound: [u64; 512];       // Proved Schedule-1 max logical work units
+    work_req_ceiling: [u64; 512]; // Optional requested certificate ceiling (0 = none)
+    wcsu_bytes: [u64; 512];       // Derived worst-case stack demand in bytes
+}
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
 
@@ -519,11 +581,17 @@ public data ProgramArena {
     qual_type_count: u64;      // Always <= 127.
     has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
     proof_import_id: u64;      // Import index of `{omega}/language/core/foundation.omg as <alias>` (0 if none).
+    unsafe_import_id: u64;     // Import index of `{omega}/language/core/unsafe.omg as <alias>` (0 if none).
+    access_import_id: u64;     // Import index of `{omega}/language/core/access/access.omg as <alias>` (0 if none).
+    atomic_import_id: u64;     // Import index of `{omega}/language/core/atomic.omg as <alias>` (0 if none).
+    extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
     decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
     param_flags: [u8; 1024];     // Parallel PARAM_ERASED per ParamId.
     member_flags: [u8; 512];     // Parallel MEMBER_ERASED per MemberId.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
     term: TermTable;           // Flat 1D SoA M10 termination & call-graph table (O(active) reset).
+    access_policies: AccessPolicyTable; // Flat 1D SoA M12 domain access policies (O(active) reset).
+    work: WorkTable;           // Flat 1D SoA M12 Schedule-1 logical_work & WCSU table (O(active) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -544,6 +612,11 @@ public data ProviderTable {
     target_id: [u8; 64];      // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
     prov_kind: [u8; 64];      // PROV_CHECKED / PROV_NATIVE
     prov_decl: [u64; 64];     // Concrete DECL_SATISFIES DeclId (or native leaf ID)
+    admitted_unsafe_mask: u64;// Exact child atoms admitted via Build::enable_unsafe::<Atom> (0 = deny-all)
+    edge_unsafe_mask: [u64; 64]; // Per-dependency-edge unsafe reach ceiling (0 = deny all)
+    wcsu_limit_bytes: u64;    // Provisioned root stack ceiling in bytes (0 = report-only)
+    active_edge: u64;         // Active dependency edge index (0 = root product; 1..63 = edge ceiling)
+    edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
     entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
     active_target: u8;        // Current target ABI_WIN64 / ABI_SYSV64
     count: u64;               // Always <= 63
@@ -793,7 +866,8 @@ public machine seed_builtin_types(prog: @mutable ProgramArena) {
     prog.types[21] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NAT
     prog.types[22] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED | TYF_SIGNED, copy_kind: COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 0, align: 1 }; // TY_RAT
     prog.types[23] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_SQUASH
-    prog.type_count = 23;
+    prog.types[24] = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_ADDRESS
+    prog.type_count = 24;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -809,7 +883,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 23 {
+    transition prog.type_count < 24 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -847,7 +921,7 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
 
 public machine reset_effects(eff: @mutable EffectTable, prev_decls: u64) {
     let was_dirty: u8 = eff.dirty;
-    eff.next_boundary_bit = 2;
+    eff.next_boundary_bit = 8;
     eff.invoke_name_count = 0;
     eff.dirty = 0;
     match was_dirty != 0 {
@@ -1164,9 +1238,104 @@ public machine push_domain(prog: @mutable ProgramArena, entry: DomainEntry, err_
     }
 }
 
+public machine reset_access_policies(ap: @mutable AccessPolicyTable, prev_doms: u64) {
+    let was_dirty: u8 = ap.dirty;
+    ap.dirty = 0;
+    ap.route_count = 0;
+    match was_dirty != 0 {
+        true -> clear_ap(ap, 1, prev_doms),
+        _ -> {}
+    };
+
+    machine clear_ap(ap: @mutable AccessPolicyTable, i: u64, lim: u64) {
+        transition i <= lim && i < 64 {
+            true -> step_a(ap, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_a(ap: @mutable AccessPolicyTable, i: u64, lim: u64)
+    requires i < 64 {
+        ap.has_policy[i] = 0;
+        ap.issuance_kind[i] = 0;
+        ap.issuance_first[i] = 0;
+        ap.issuance_count[i] = 0;
+        ap.reader_restricted[i] = 0;
+        ap.reader_first[i] = 0;
+        ap.reader_count[i] = 0;
+        ap.writer_restricted[i] = 0;
+        ap.writer_first[i] = 0;
+        ap.writer_count[i] = 0;
+        ap.obs_kind[i] = 0;
+        ap.policy_start[i] = 0;
+        ap.policy_len[i] = 0;
+        transition { _ -> clear_ap(ap, i + 1, lim) }
+    }
+}
+
+public machine push_access_route(ap: @mutable AccessPolicyTable, did: u64) -> bool {
+    let rc: u64 = ap.route_count as u64;
+    transition rc < 255 && did < 65536 {
+        true -> write_r(ap, did, rc),
+        _ -> false
+    }
+    machine write_r(ap: @mutable AccessPolicyTable, did: u64, rc: u64) -> bool
+    requires rc < 255, did < 65536 {
+        let next: u64 = rc + 1;
+        ap.dirty = 1;
+        ap.route_decls[next] = did as u16;
+        ap.route_count = next as u16;
+        true
+    }
+}
+
+public machine route_list_contains(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64) -> bool {
+    transition first > 0 && cnt > 0 && first < 256 && cnt < 256 {
+        true -> walk(ap, first, cnt, did, 0),
+        _ -> false
+    }
+    machine walk(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64) -> bool {
+        transition k < cnt && first < 256 && k < 256 && first + k < 256 {
+            true -> step(ap, first, cnt, did, k, first + k),
+            _ -> false
+        }
+    }
+    machine step(ap: @AccessPolicyTable, first: u64, cnt: u64, did: u64, k: u64, slot: u64) -> bool
+    requires k < 256, slot < 256 {
+        transition (ap.route_decls[slot] as u64) == did {
+            true -> true,
+            _ -> walk(ap, first, cnt, did, k + 1)
+        }
+    }
+}
+
+public machine reset_work(wk: @mutable WorkTable, prev_decls: u64) {
+    let was_dirty: u8 = wk.dirty;
+    wk.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_wk(wk, 1, prev_decls),
+        _ -> {}
+    };
+
+    machine clear_wk(wk: @mutable WorkTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_w(wk, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_w(wk: @mutable WorkTable, i: u64, lim: u64)
+    requires i < 512 {
+        wk.work_status[i] = 0;
+        wk.work_bound[i] = 0;
+        wk.work_req_ceiling[i] = 0;
+        wk.wcsu_bytes[i] = 0;
+        transition { _ -> clear_wk(wk, i + 1, lim) }
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
+    let prev_doms: u64 = prog.domain_count;
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
@@ -1183,9 +1352,13 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.qual_type_count = 0;
     prog.has_data_cleanup = 0;
     prog.proof_import_id = 0;
+    prog.unsafe_import_id = 0;
+    prog.access_import_id = 0;
+    prog.atomic_import_id = 0;
+    prog.extent_granted_bit = 0;
     prog.dirty_bucket_count = 0;
-    match prog.type_count >= 23 {
-        true -> { prog.type_count = 23; },
+    match prog.type_count >= 24 {
+        true -> { prog.type_count = 24; },
         _ -> seed_builtin_types(prog)
     };
     match prog.domain_count >= 3 {
@@ -1197,6 +1370,8 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.ok = false;
     reset_effects(@mutable prog.effects, prev_decls);
     reset_term(@mutable prog.term, prev_decls);
+    reset_access_policies(@mutable prog.access_policies, prev_doms);
+    reset_work(@mutable prog.work, prev_decls);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {
@@ -1430,11 +1605,66 @@ public machine push_sat_row(prog: @mutable ProgramArena, row: SatisfiesRow, err_
 // --- ProviderTable helpers (O(1) reset, flat 2-state lookup) ---
 
 public machine reset_providers(prov: @mutable ProviderTable, active_target: u8) {
+    let was_edge_dirty: u8 = prov.edge_dirty;
     prov.count = 0;
+    prov.admitted_unsafe_mask = 0;
+    prov.wcsu_limit_bytes = 0;
+    prov.active_edge = 0;
+    prov.edge_dirty = 0;
     prov.entry_decl = 0;
     prov.active_target = active_target;
     prov.err_code = 0;
     prov.ok = true;
+    match was_edge_dirty != 0 {
+        true -> clear_edges(prov, 0),
+        _ -> {}
+    };
+
+    machine clear_edges(prov: @mutable ProviderTable, i: u64) {
+        transition i < 64 {
+            true -> step_e(prov, i),
+            _ -> {}
+        }
+    }
+    machine step_e(prov: @mutable ProviderTable, i: u64)
+    requires i < 64 {
+        prov.edge_unsafe_mask[i] = 0;
+        transition { _ -> clear_edges(prov, i + 1) }
+    }
+}
+
+public machine enable_unsafe_atom(prov: @mutable ProviderTable, boundary_bit: u8) -> bool {
+    // Reject parent `Unsafe` (bit 2) and any non-unsafe bit; only child atoms 3..=7 are admissible.
+    transition boundary_bit >= BOUNDARY_BIT_RAW_MEM_READ && boundary_bit <= BOUNDARY_BIT_FOREIGN_EXEC {
+        true -> admit_atom(prov, boundary_bit),
+        _ -> reject_atom(prov)
+    }
+    machine admit_atom(prov: @mutable ProviderTable, bit: u8) -> bool {
+        prov.admitted_unsafe_mask = prov.admitted_unsafe_mask | bit_u64(bit);
+        true
+    }
+    machine reject_atom(prov: @mutable ProviderTable) -> bool {
+        prov.ok = false;
+        prov.err_code = CHK_UNSAFE_NOT_ADMITTED;
+        false
+    }
+}
+
+public machine set_edge_unsafe_mask(prov: @mutable ProviderTable, edge_id: u64, mask: u64) -> bool {
+    transition edge_id > 0 && edge_id < 64 {
+        true -> write_em(prov, edge_id, mask & REACH_MASK_UNSAFE_CHILDREN),
+        _ -> false
+    }
+    machine write_em(prov: @mutable ProviderTable, edge_id: u64, clean_mask: u64) -> bool
+    requires edge_id < 64 {
+        prov.edge_dirty = 1;
+        prov.edge_unsafe_mask[edge_id] = clean_mask;
+        true
+    }
+}
+
+public machine set_wcsu_limit(prov: @mutable ProviderTable, limit_bytes: u64) {
+    prov.wcsu_limit_bytes = limit_bytes;
 }
 
 public machine bind_provider(

@@ -1405,6 +1405,247 @@ machine test_check_m11_nat_and_structural_induction(
     }
 }
 
+// M12 Group 49: Storage authority (`Extent::Granted`, routed `IssuedBy`, linear split/merge conservation) (T1, T2).
+machine test_check_m12_extent_authority_and_conservation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t1_p: [u8; 229] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<grant>; machine grant(a:address)->Extent in Granted{Extent{base:a,length:64} as +Granted} machine use_e(a:address)->Extent in Granted{grant(a)}";
+    let ok1p: bool = compile_and_check_mono(@t1_p[..], ts, prog, mono, ir, cs);
+
+    let t1_na: [u8; 257] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<grant>; machine grant(a:address)->Extent in Granted{Extent{base:a,length:64} as +Granted} machine rogue(a:address)->Extent in Granted{Extent{base:a,length:64} as +Granted}";
+    let ok1na: bool = !compile_and_check_mono(@t1_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ACCESS_POLICY_DENIED;
+
+    let t1_nb: [u8; 240] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<grant>; machine grant(a:address)->Extent in Granted{Extent{base:a,length:64} as +Granted} machine leak(a:address)->u64{let e:Extent in Granted=grant(a);0}";
+    let ok1nb: bool = !compile_and_check_mono(@t1_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_LINEAR_UNCONSUMED;
+
+    let t2_p: [u8; 324] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<mk>; machine mk()->Extent in Granted{let e:Extent in Granted=Extent{base:0,length:128} as +Granted;let r:Extent in Granted=split_vacant_extent(e,64);let l2:Extent in Granted=Extent{base:0,length:64} as +Granted;merge_vacant_extents(l2,r)}";
+    let ok2p: bool = compile_and_check_mono(@t2_p[..], ts, prog, mono, ir, cs);
+
+    let t2_na: [u8; 221] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<mk>; machine mk(b:address)->Extent in Granted{let e:Extent in Granted=Extent{base:b,length:128} as +Granted;split_vacant_extent(e,200)}";
+    let ok2na: bool = !compile_and_check_mono(@t2_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EXTENT_CONSERVATION;
+
+    let t2_nb: [u8; 273] = "data Extent [linear]{base:address;length:u64;} domain Extent::Granted access IssuedBy<mk>; machine mk()->Extent in Granted{let l:Extent in Granted=Extent{base:0,length:64} as +Granted;let r:Extent in Granted=Extent{base:100,length:64} as +Granted;merge_vacant_extents(l,r)}";
+    let ok2nb: bool = !compile_and_check_mono(@t2_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EXTENT_CONSERVATION;
+
+    transition {
+        !ok1p -> 151,
+        !ok1na -> 152,
+        !ok1nb -> 153,
+        !ok2p -> 154,
+        !ok2na -> 155,
+        !ok2nb -> 156,
+        _ -> 0
+    }
+}
+
+// M12 Group 50: Domain `access` reader/writer allowlists (T3).
+machine test_check_m12_domain_access_allowlists(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t3_p: [u8; 253] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance}";
+    let ok3p: bool = compile_and_check_mono(@t3_p[..], ts, prog, mono, ir, cs);
+
+    let t3_n: [u8; 358] = "data Acc{balance:u64;} const AccPolicy:AccessPolicy=AccessPolicy{issuance:Unrestricted,allow_writers:[deposit]}; domain Acc::Guarded access AccPolicy; machine deposit()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=10;a.balance} machine rogue_set()->u64{let mutable a:Acc in Guarded=Acc{balance:0} as +Guarded;a.balance=99;a.balance}";
+    let ok3n: bool = !compile_and_check_mono(@t3_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ACCESS_POLICY_DENIED;
+
+    transition {
+        !ok3p -> 161,
+        !ok3n -> 162,
+        _ -> 0
+    }
+}
+
+// M12 Group 51: Atomics (load/store/CAS/RMW/swap/fence, ordering legality, multiplicity) (T4, T5, T6).
+machine test_check_m12_atomics_orderings_and_multiplicity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t4_p: [u8; 220] = "machine atm_ok(p:@u64)->u64{AtomicStore::store(p,7,Publish);AtomicStore::store(p,9,GlobalOrder);Atomic::fence(ReceivePublish);let a:u64=AtomicLoad::load(p,Receive);let b:u64=AtomicLoad::load(p,GlobalOrder);(a&15)+(b&15)}";
+    let ok4p: bool = compile_and_check(@t4_p[..], ts, prog, mono, ir, cs);
+
+    let t4_na: [u8; 56] = "machine bad_ld(p:@u64)->u64{AtomicLoad::load(p,Publish)}";
+    let ok4na: bool = !compile_and_check(@t4_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_INVALID_ORD;
+
+    let t4_nb: [u8; 56] = "machine bad_st(p:@u64){AtomicStore::store(p,7,Receive);}";
+    let ok4nb: bool = !compile_and_check(@t4_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_INVALID_ORD;
+
+    let t5_p: [u8; 97] = "machine cas_ok(p:@u64)->u8{AtomicCompareExchange::compare_exchange(p,1,2,ReceivePublish,Receive)}";
+    let ok5p: bool = compile_and_check(@t5_p[..], ts, prog, mono, ir, cs);
+
+    let t5_na: [u8; 94] = "machine cas_bf(p:@u64)->u8{AtomicCompareExchange::compare_exchange(p,1,2,GlobalOrder,Publish)}";
+    let ok5na: bool = !compile_and_check(@t5_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_INVALID_ORD;
+
+    let t5_nb: [u8; 95] = "machine cas_ord(p:@u64)->u8{AtomicCompareExchange::compare_exchange(p,1,2,Receive,GlobalOrder)}";
+    let ok5nb: bool = !compile_and_check(@t5_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_INVALID_ORD;
+
+    let t5_nc: [u8; 137] = "data Tok [linear]{v:u64;} machine cas_lin(p:@Tok,e:Tok,d:Tok)->u8{AtomicCompareExchange::compare_exchange(p,e,d,GlobalOrder,GlobalOrder)}";
+    let ok5nc: bool = !compile_and_check_mono(@t5_nc[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_MULTIPLICITY;
+
+    let t6_p: [u8; 161] = "data Tok [linear]{v:u64;} machine rmw_ok(p:@u64,lp:@Tok,t:Tok)->Tok{let old:u64=AtomicFetchAdd::fetch_add(p,1,GlobalOrder);AtomicSwap::swap(lp,t,ReceivePublish)}";
+    let ok6p: bool = compile_and_check_mono(@t6_p[..], ts, prog, mono, ir, cs);
+
+    let t6_n: [u8; 90] = "data Tok [linear]{v:u64;} machine st_lin(lp:@Tok,t:Tok){AtomicStore::store(lp,t,Publish);}";
+    let ok6n: bool = !compile_and_check_mono(@t6_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ATOMIC_MULTIPLICITY;
+
+    transition {
+        !ok4p -> 171,
+        !ok4na -> 172,
+        !ok4nb -> 173,
+        !ok5p -> 174,
+        !ok5na -> 175,
+        !ok5nb -> 176,
+        !ok5nc -> 177,
+        !ok6p -> 178,
+        !ok6n -> 179,
+        _ -> 0
+    }
+}
+
+// M12 Group 52: `native_borrows` Build admission, edge ceilings, parent `Unsafe` rejection, & `upgrade_mutability` (T7, T8).
+machine test_check_m12_native_borrows_and_admission(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let mutable prov: |arena|::ProviderTable;
+
+    // T7 positive: borrow_mutable_at with RawMemoryRead + RawMemoryWrite admitted
+    let t7_p: [u8; 178] = "use {omega}/language/core/unsafe.omg as unsafe; machine raw_ok(a:address)->u8 reaches RawMemoryRead+RawMemoryWrite{let m:@mutable u8=|unsafe|::borrow_mutable_at::<u8>(a);$m=5;$m}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let adm7: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ)
+        && |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_WRITE);
+    let ok7p: bool = adm7 && |index|::scan_file(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
+
+    // T7 negative (a): missing RawMemoryWrite opt-in -> CHK_UNSAFE_NOT_ADMITTED
+    |arena|::reset_providers(@mutable prov, 1);
+    let adm7a: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ);
+    let ok7na: bool = adm7a && |index|::scan_file(@t7_p[..], ts, prog) && lower_plain(@t7_p[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // T7 negative (b): Build::enable_unsafe::<Unsafe> MUST reject with CHK_UNSAFE_NOT_ADMITTED
+    |arena|::reset_providers(@mutable prov, 1);
+    let ok7nb: bool = !|arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_UNSAFE)
+        && !prov.ok && prov.err_code == |chk|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // T8 positive: upgrade_mutability admitted with BorrowMutabilityUpgrade; ends `m`, then reads `$r`
+    let t8_p: [u8; 173] = "use {omega}/language/core/unsafe.omg as unsafe; machine up_ok(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let adm8: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
+    let ok8p: bool = adm8 && |index|::scan_file(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir) && |chk|::check_machine_prov(prog, @prov, ir, cs);
+
+    // T8 negative (a): missing dependency edge ceiling -> CHK_UNSAFE_NOT_ADMITTED
+    prov.active_edge = 1;
+    let ok8na: bool = |index|::scan_file(@t8_p[..], ts, prog) && lower_plain(@t8_p[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_UNSAFE_NOT_ADMITTED;
+
+    // T8 negative (b): reading `$r` while `m` is active -> CHK_BORROW_CONFLICT
+    let t8_nb: [u8; 186] = "use {omega}/language/core/unsafe.omg as unsafe; machine up_bad(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);let v:u64=$r;$m=7;v}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let adm8b: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
+    let ok8nb: bool = adm8b && |index|::scan_file(@t8_nb[..], ts, prog) && lower_plain(@t8_nb[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    transition {
+        !ok7p -> 181,
+        !ok7na -> 182,
+        !ok7nb -> 183,
+        !ok8p -> 184,
+        !ok8na -> 185,
+        !ok8nb -> 186,
+        _ -> 0
+    }
+}
+
+// M12 Group 53: `logical_work` (Schedule 1) & WCSU bounds and ceilings (T9).
+machine test_check_m12_logical_work_and_wcsu(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let mutable prov: |arena|::ProviderTable;
+
+    // T9 positive: acyclic branching machine proved WORK_BOUNDED <= 32 and wcsu_bytes <= 256
+    let t9_p: [u8; 58] = "machine work_ok(x:u8)->u8{transition x<10{true->x+1,_->x}}";
+    |arena|::reset_providers(@mutable prov, 1);
+    |arena|::set_wcsu_limit(@mutable prov, 256);
+    let ok9p_idx: bool = |index|::scan_file(@t9_p[..], ts, prog);
+    prog.work.work_req_ceiling[1] = 32;
+    let ok9p: bool = ok9p_idx && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
+        && |chk|::check_machine_prov(prog, @prov, ir, cs)
+        && prog.work.work_status[1] == |arena|::WORK_BOUNDED
+        && prog.work.work_bound[1] > 0 && prog.work.work_bound[1] <= 32
+        && prog.work.wcsu_bytes[1] >= 48 && prog.work.wcsu_bytes[1] <= 256;
+
+    // T9 negative (a): work ceiling exceeded -> CHK_WORK_BOUND_EXCEEDED
+    prog.work.work_req_ceiling[1] = 1;
+    let ok9na: bool = !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_WORK_BOUND_EXCEEDED;
+
+    // T9 negative (b): unmeasured cycle requesting finite bound -> CHK_WORK_BOUND_EXCEEDED
+    let t9_nb: [u8; 65] = "machine rec_w(n:u64)->u64{transition n==0{true->0,_->rec_w(n-1)}}";
+    let ok9nb_idx: bool = |index|::scan_file(@t9_nb[..], ts, prog);
+    prog.work.work_req_ceiling[1] = 100;
+    let ok9nb: bool = ok9nb_idx && lower_plain(@t9_nb[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_WORK_BOUND_EXCEEDED;
+
+    // T9 negative (c): WCSU limit exceeded -> CHK_WCSU_EXCEEDED
+    |arena|::reset_providers(@mutable prov, 1);
+    |arena|::set_wcsu_limit(@mutable prov, 16);
+    let ok9nc: bool = |index|::scan_file(@t9_p[..], ts, prog) && lower_plain(@t9_p[..], prog, mono, 1, ts, ir)
+        && !|chk|::check_machine_prov(prog, @prov, ir, cs) && cs.err_kind == |chk|::CHK_WCSU_EXCEEDED;
+
+    transition {
+        !ok9p -> 191,
+        !ok9na -> 192,
+        !ok9nb -> 193,
+        !ok9nc -> 194,
+        _ -> 0
+    }
+}
+
+machine run_m12_resources_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let r49: u64 = test_check_m12_extent_authority_and_conservation(ts, prog, mono, ir, cs);
+    transition r49 != 0 {
+        true -> r49,
+        _ -> step50(ts, prog, mono, ir, cs)
+    }
+    machine step50(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r50: u64 = test_check_m12_domain_access_allowlists(ts, prog, mono, ir, cs);
+        transition r50 != 0 {
+            true -> r50,
+            _ -> step51(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step51(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r51: u64 = test_check_m12_atomics_orderings_and_multiplicity(ts, prog, mono, ir, cs);
+        transition r51 != 0 {
+            true -> r51,
+            _ -> step52(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step52(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r52: u64 = test_check_m12_native_borrows_and_admission(ts, prog, mono, ir, cs);
+        transition r52 != 0 {
+            true -> r52,
+            _ -> test_check_m12_logical_work_and_wcsu(ts, prog, mono, ir, cs)
+        }
+    }
+}
+
 machine run_m11_proof_kernel(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     let r44: u64 = test_check_m11_erased_param_and_field(ts, prog, mono, ir, cs);
     transition r44 != 0 {
@@ -1429,7 +1670,14 @@ machine run_m11_proof_kernel(ts: @mutable |lex|::TokenStream, prog: @mutable |ar
         let r47: u64 = test_check_m11_quantifiers_and_squash(ts, prog, mono, ir, cs);
         transition r47 != 0 {
             true -> r47,
-            _ -> test_check_m11_nat_and_structural_induction(ts, prog, mono, ir, cs)
+            _ -> step48(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step48(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r48: u64 = test_check_m11_nat_and_structural_induction(ts, prog, mono, ir, cs);
+        transition r48 != 0 {
+            true -> r48,
+            _ -> run_m12_resources_and_authority(ts, prog, mono, ir, cs)
         }
     }
 }

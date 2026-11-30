@@ -2482,6 +2482,169 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         }
     }
 
+// --- M12 x86-64 TSO Atomic, `native_borrows`, & `Extent` emitters ---
+
+machine emit_atomic_ptr_rcx(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, pid: u64) -> bool {
+    transition pid > 0 && pid < 128 {
+        true -> do_ptr(ir, out, pid),
+        _ -> false
+    }
+    machine do_ptr(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, pid: u64) -> bool
+    requires pid < 128 {
+        let off: u64 = place_off(ir, pid);
+        let is_b: bool = |fir|::is_borrow_type(ir.places[pid].type_id);
+        let op: u8 = match is_b { true -> 139, _ -> 141 }; // 0x8B mov rcx, [rbp-off] vs 0x8D lea rcx, [rbp-off]
+        transition off > 0 && off <= 32768 {
+            true -> (push_u8(out, 72) && push_u8(out, op) && push_u8(out, 141) && push_u32_le(out, neg_disp32(off as u32))),
+            _ -> false
+        }
+    }
+}
+
+machine emit_xchg_rcx_rax(out: @mutable OutputBuffer, sz: u64) -> bool {
+    transition {
+        sz == 1 -> (push_u8(out, 134) && push_u8(out, 1)),                       // 86 01: xchg [rcx], al
+        sz == 2 -> (push_u8(out, 102) && push_u8(out, 135) && push_u8(out, 1)),  // 66 87 01: xchg [rcx], ax
+        sz == 4 -> (push_u8(out, 135) && push_u8(out, 1)),                       // 87 01: xchg [rcx], eax
+        _       -> (push_u8(out, 72) && push_u8(out, 135) && push_u8(out, 1))    // 48 87 01: xchg [rcx], rax
+    }
+}
+
+machine emit_atomic_load(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let sz: u64 = match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) };
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && emit_atomic_ptr_rcx(ir, out, ins.arg0) {
+        true -> do_ld(out, sz, val_off(vb, ins.dst)),
+        _ -> false
+    }
+    machine do_ld(out: @mutable OutputBuffer, sz: u64, doff: u64) -> bool {
+        let ok: bool = match sz == 1 {
+            true -> (push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 1)), // 0F B6 01: movzx eax, byte [rcx]
+            _ -> match sz == 2 {
+                true -> (push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 1)), // 0F B7 01: movzx eax, word [rcx]
+                _ -> match sz == 4 {
+                    true -> (push_u8(out, 139) && push_u8(out, 1)),                 // 8B 01: mov eax, [rcx]
+                    _    -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)) // 48 8B 01: mov rax, [rcx]
+                }
+            }
+        };
+        ok && emit_rbp_byte(out, 137, doff)
+    }
+}
+
+machine emit_atomic_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let sz: u64 = match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) };
+    let ord: u64 = ins.imm & 255;
+    transition vb <= 8192 && ins.arg1 > 0 && ins.arg1 <= 512 && emit_atomic_ptr_rcx(ir, out, ins.arg0) {
+        true -> do_st(out, sz, ord, val_off(vb, ins.arg1)),
+        _ -> false
+    }
+    machine do_st(out: @mutable OutputBuffer, sz: u64, ord: u64, voff: u64) -> bool {
+        let ok_ld: bool = emit_rbp_byte(out, 139, voff);
+        transition {
+            !ok_ld -> false,
+            ord == |fir|::ORD_GLOBAL_ORDER -> emit_xchg_rcx_rax(out, sz),
+            sz == 1 -> (push_u8(out, 136) && push_u8(out, 1)),                       // 88 01: mov [rcx], al
+            sz == 2 -> (push_u8(out, 102) && push_u8(out, 137) && push_u8(out, 1)),  // 66 89 01: mov [rcx], ax
+            sz == 4 -> (push_u8(out, 137) && push_u8(out, 1)),                       // 89 01: mov [rcx], eax
+            _       -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 1))    // 48 89 01: mov [rcx], rax
+        }
+    }
+}
+
+machine emit_atomic_swap(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let sz: u64 = match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) };
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && ins.arg1 > 0 && ins.arg1 <= 512 && emit_atomic_ptr_rcx(ir, out, ins.arg0) {
+        true -> (emit_rbp_byte(out, 139, val_off(vb, ins.arg1)) && emit_xchg_rcx_rax(out, sz) && emit_rbp_byte(out, 137, val_off(vb, ins.dst))),
+        _ -> false
+    }
+}
+
+machine emit_atomic_cas(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let sz: u64 = match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) };
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && ins.arg1 > 0 && ins.arg1 < 127 && emit_atomic_ptr_rcx(ir, out, ins.arg0) {
+        true -> do_cas(ir, out, vb, ins.dst, ins.arg1, sz),
+        _ -> false
+    }
+    machine do_cas(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst: u64, ca: u64, sz: u64) -> bool
+    requires vb <= 8192, dst <= 512, ca < 127 {
+        let exp_v: u64 = ir.call_args[ca];
+        let des_v: u64 = ir.call_args[ca + 1];
+        transition exp_v > 0 && exp_v <= 512 && des_v > 0 && des_v <= 512 {
+            true -> emit_seq(out, val_off(vb, exp_v), val_off(vb, des_v), val_off(vb, dst), sz),
+            _ -> false
+        }
+    }
+    machine emit_seq(out: @mutable OutputBuffer, eoff: u64, doff: u64, dst_off: u64, sz: u64) -> bool {
+        let ok_e: bool = emit_rbp_byte(out, 139, eoff); // mov rax, [rbp - eoff]
+        let ok_d: bool = ok_e && doff > 0 && doff <= 32768
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 149) && push_u32_le(out, neg_disp32(doff as u32)); // mov rdx, [rbp - doff]
+        let ok_c: bool = ok_d && match sz == 1 {
+            true -> (push_u8(out, 240) && push_u8(out, 15) && push_u8(out, 176) && push_u8(out, 17)),                       // F0 0F B0 11: lock cmpxchg [rcx], dl
+            _ -> match sz == 2 {
+                true -> (push_u8(out, 240) && push_u8(out, 102) && push_u8(out, 15) && push_u8(out, 177) && push_u8(out, 17)), // F0 66 0F B1 11
+                _ -> match sz == 4 {
+                    true -> (push_u8(out, 240) && push_u8(out, 15) && push_u8(out, 177) && push_u8(out, 17)),               // F0 0F B1 11
+                    _    -> (push_u8(out, 240) && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 177) && push_u8(out, 17)) // F0 48 0F B1 11
+                }
+            }
+        };
+        // sete al (0F 94 C0); movzx eax, al (0F B6 C0); mov [rbp - dst_off], rax
+        ok_c
+            && push_u8(out, 15) && push_u8(out, 148) && push_u8(out, 192)
+            && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192)
+            && emit_rbp_byte(out, 137, dst_off)
+    }
+}
+
+machine emit_atomic_rmw(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool {
+    let sz: u64 = match |fir|::is_data_type(bty) { true -> 8, _ -> |fir|::scalar_byte_size(bty) };
+    let rmw_op: u64 = (ins.imm >> 4) & 15;
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && ins.arg1 > 0 && ins.arg1 <= 512 && emit_atomic_ptr_rcx(ir, out, ins.arg0) {
+        true -> do_rmw(out, val_off(vb, ins.arg1), val_off(vb, ins.dst), sz, rmw_op),
+        _ -> false
+    }
+    machine emit_lock_xadd(out: @mutable OutputBuffer, sz: u64) -> bool {
+        transition {
+            sz == 1 -> (push_u8(out, 240) && push_u8(out, 15) && push_u8(out, 192) && push_u8(out, 1)),
+            sz == 2 -> (push_u8(out, 240) && push_u8(out, 102) && push_u8(out, 15) && push_u8(out, 193) && push_u8(out, 1)),
+            sz == 4 -> (push_u8(out, 240) && push_u8(out, 15) && push_u8(out, 193) && push_u8(out, 1)),
+            _       -> (push_u8(out, 240) && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 193) && push_u8(out, 1))
+        }
+    }
+    machine do_rmw(out: @mutable OutputBuffer, voff: u64, doff: u64, sz: u64, rmw_op: u64) -> bool {
+        let ok_ld: bool = emit_rbp_byte(out, 139, voff);
+        let alu_op: u8 = match rmw_op == |fir|::RMW_AND { true -> 33, _ -> match rmw_op == |fir|::RMW_OR { true -> 9, _ -> 49 } };
+        let ok_op: bool = ok_ld && match rmw_op == |fir|::RMW_ADD {
+            true -> emit_lock_xadd(out, sz),
+            _ -> match rmw_op == |fir|::RMW_SUB {
+                true -> (push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) && emit_lock_xadd(out, sz)),
+                _ -> (
+                    // mov rdx, rax; mov rax, [rcx]; .L: mov r8, rax; <and|or|xor> r8, rdx; lock cmpxchg [rcx], r8; jne .L
+                    push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 194)
+                    && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
+                    && push_u8(out, 73) && push_u8(out, 137) && push_u8(out, 192)
+                    && push_u8(out, 73) && push_u8(out, alu_op) && push_u8(out, 208)
+                    && push_u8(out, 240) && push_u8(out, 76) && push_u8(out, 15) && push_u8(out, 177) && push_u8(out, 1)
+                    && push_u8(out, 117) && push_u8(out, 243)
+                )
+            }
+        };
+        ok_op && emit_rbp_byte(out, 137, doff)
+    }
+}
+
+machine emit_extent_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+    transition vb <= 8192 && ins.dst > 0 && ins.dst <= 512 && ins.arg0 > 0 && ins.arg0 < 128 {
+        true -> do_ext(ir, out, vb, ins.dst, ins.arg0),
+        _ -> false
+    }
+    machine do_ext(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst: u64, pid: u64) -> bool
+    requires vb <= 8192, dst <= 512, pid < 128 {
+        let poff: u64 = place_off(ir, pid);
+        poff > 0 && emit_rbp_byte(out, 139, poff) && emit_rbp_byte(out, 137, val_off(vb, dst))
+    }
+}
+
     machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8, sret_save_off: u64, call_sret_off: u64, out: @mutable OutputBuffer) -> bool {
         let vb: u64 = val_base(ir);
         let bty: u16 = match ins.type_id > |fir|::TY_QUAL_BASE || ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP {
@@ -2559,6 +2722,16 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             68 -> true, // OP_PROOF_ASSUME
             69 -> true, // OP_SQUASH_INTRO
             70 -> true, // OP_SQUASH_ELIM
+            71 -> emit_atomic_load(prog, ir, out, vb, ins, bty),  // OP_ATOMIC_LOAD
+            72 -> emit_atomic_store(prog, ir, out, vb, ins, bty), // OP_ATOMIC_STORE
+            73 -> emit_atomic_swap(prog, ir, out, vb, ins, bty),  // OP_ATOMIC_SWAP
+            74 -> emit_atomic_cas(prog, ir, out, vb, ins, bty),   // OP_ATOMIC_CAS
+            75 -> emit_atomic_rmw(prog, ir, out, vb, ins, bty),   // OP_ATOMIC_RMW
+            76 -> true,                                           // OP_ATOMIC_FENCE (0B compiler barrier on x86-64 TSO)
+            77 -> emit_cast(out, vb, ins.dst, ins.arg0),          // OP_NATIVE_BORROW_AT (0-cost ptr copy)
+            78 -> emit_read(ir, out, vb, ins.dst, ins.arg0, |fir|::TY_U64), // OP_NATIVE_UPGRADE_MUT (0-cost ptr copy)
+            79 -> emit_extent_op(ir, out, vb, ins),               // OP_EXTENT_SPLIT (pure register arith)
+            80 -> emit_extent_op(ir, out, vb, ins),               // OP_EXTENT_MERGE (pure register arith)
             _  -> false
         }
     }

@@ -71,6 +71,7 @@ public const TY_INT: u16 = 20;          // Mathematical unbounded signed Int (0 
 public const TY_NAT: u16 = 21;          // Mathematical unbounded Nat >= 0 (0 bytes, TYF_ERASED).
 public const TY_RAT: u16 = 22;          // Mathematical exact Rat (0 bytes, TYF_ERASED).
 public const TY_SQUASH: u16 = 23;       // |proof|::Squash<T> (0 bytes, TYF_ERASED).
+public const TY_ADDRESS: u16 = 24;      // Target address carrier `address` (8 bytes, align 8, COPY_COPY).
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
@@ -370,6 +371,7 @@ public machine scalar_byte_size(ty: u16) -> u64 {
         8  -> 8,
         10 -> 8,
         18 -> 8,
+        24 -> 8,
         _  -> byte_size_other(ty)
     }
     machine byte_size_other(ty: u16) -> u64 {
@@ -476,6 +478,36 @@ public const OP_PROOF_ASSERT: u8 = 67;     // INST_ERASED: arg0 = PropId, imm = 
 public const OP_PROOF_ASSUME: u8 = 68;     // INST_ERASED: arg0 = PropId
 public const OP_SQUASH_INTRO: u8 = 69;     // INST_ERASED: dst = ValId(TY_SQUASH), arg0 = witness ValId
 public const OP_SQUASH_ELIM: u8 = 70;      // INST_ERASED: dst = ValId(witness), arg0 = squash ValId (strict goal only)
+public const OP_ATOMIC_LOAD: u8 = 71;      // dst = ValId, arg0 = ptr PlaceId/ValId, imm = ORD_*
+public const OP_ATOMIC_STORE: u8 = 72;     // arg0 = ptr PlaceId/ValId, arg1 = val ValId, imm = ORD_*
+public const OP_ATOMIC_SWAP: u8 = 73;      // dst = ValId(displaced), arg0 = ptr, arg1 = new ValId, imm = ORD_*
+public const OP_ATOMIC_CAS: u8 = 74;       // dst = ValId(outcome), arg0 = ptr, arg1 = call_args[exp, des], imm = (cas_kind<<8)|(fail_ord<<4)|succ_ord
+public const OP_ATOMIC_RMW: u8 = 75;       // dst = ValId(prior), arg0 = ptr, arg1 = rhs ValId, imm = (rmw_op<<4)|ORD_*
+public const OP_ATOMIC_FENCE: u8 = 76;     // imm = ORD_RECEIVE(1) | ORD_PUBLISH(2) | ORD_RECEIVE_PUBLISH(3)
+public const OP_NATIVE_BORROW_AT: u8 = 77; // dst = ValId(@T/@mutable T), arg0 = addr ValId(TY_ADDRESS), imm = ACCESS_SHARED(1)|ACCESS_MUT(2)
+public const OP_NATIVE_UPGRADE_MUT: u8 = 78; // dst = ValId(@mutable T), arg0 = shared_borrow PlaceId
+public const OP_EXTENT_SPLIT: u8 = 79;     // dst = ValId(Extent pair / right), arg0 = parent Extent PlaceId, arg1 = split_len ValId
+public const OP_EXTENT_MERGE: u8 = 80;     // dst = ValId(Extent), arg0 = left Extent PlaceId, arg1 = right Extent PlaceId
+
+// Atomic ordering codes (proof-static imm values):
+public const ORD_NO_ORDERING: u64     = 0;
+public const ORD_RECEIVE: u64         = 1;
+public const ORD_PUBLISH: u64         = 2;
+public const ORD_RECEIVE_PUBLISH: u64 = 3;
+public const ORD_GLOBAL_ORDER: u64    = 4;
+public const ORD_INVALID: u64         = 255;
+
+// CAS kind (imm >> 8) & RMW op (imm >> 4):
+public const CAS_OBSERVE_DECISIVE: u64 = 0; // AtomicCompareExchange<T>
+public const CAS_OBSERVE_ONCE: u64     = 1; // AtomicCompareExchangeOnce<T>
+public const CAS_TRY_DECISIVE: u64     = 2; // AtomicTryExchange<T, Key>
+public const CAS_TRY_ONCE: u64         = 3; // AtomicTryExchangeOnce<T, Key>
+
+public const RMW_ADD: u64 = 0;
+public const RMW_SUB: u64 = 1;
+public const RMW_AND: u64 = 2;
+public const RMW_OR: u64  = 3;
+public const RMW_XOR: u64 = 4;
 
 public const MATH_OP_ADD: u64 = 1; // Int/Nat/Rat +
 public const MATH_OP_SUB: u64 = 2; // Int/Nat/Rat - (Nat checks rhs <= lhs)
