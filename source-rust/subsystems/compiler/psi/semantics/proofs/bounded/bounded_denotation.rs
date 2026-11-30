@@ -4117,6 +4117,7 @@ impl Denotation {
             Cases(C),
         }
         enum P {
+            MemoFail((u32, u32)),
             Fallback(R),
             Refutation(R),
             RefuteFirst(R, TermHandle),
@@ -4133,12 +4134,17 @@ impl Denotation {
             TagOne,
         }
         let r = |p, g, e| R { p, g, e };
+        let mut failed_pairs: BTreeSet<(u32, u32)> = BTreeSet::new();
         let (mut pending, mut work) = (Vec::new(), W::Coerce(r(prem, goal, ev)));
         'drive: loop {
             let mut val = match work {
                 W::Coerce(x) => {
-                    if let Some(n) = rem.checked_sub(1) {
+                    let key = (x.p.arena_index(), x.g.arena_index());
+                    if failed_pairs.contains(&key) {
+                        None
+                    } else if let Some(n) = rem.checked_sub(1) {
                         *rem = n;
+                        pending.push(P::MemoFail(key));
                         pending.push(P::Fallback(x));
                         if self.arena.structurally_equal(x.p, x.g) {
                             Some(x.e)
@@ -4270,6 +4276,11 @@ impl Denotation {
             };
             loop {
                 match pending.pop() {
+                    Some(P::MemoFail(key)) => {
+                        if val.is_none() && *rem > 0 {
+                            failed_pairs.insert(key);
+                        }
+                    }
                     Some(P::Fallback(x)) => {
                         if val.is_none() {
                             work = W::Shuffle(x);
