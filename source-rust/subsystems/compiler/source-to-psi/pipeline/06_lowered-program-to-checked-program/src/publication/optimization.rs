@@ -37,6 +37,7 @@ pub(super) fn apply(
             | PsiOptimization::GlobalValueNumbering
             | PsiOptimization::DeadPureScalarElimination
             | PsiOptimization::ProofCheckElision => {
+                let scalar_qualifications = &closure.module.types.scalar_qualifications;
                 for machine in &mut closure.module.machines {
                     let tables = closure.tables.machines.get(machine.id).ok_or_else(|| {
                         vec![Diagnostic::error(
@@ -51,16 +52,16 @@ pub(super) fn apply(
                             propagate_constants(machine, tables);
                         }
                         PsiOptimization::CopyPropagation => {
-                            propagate_copies(machine, tables);
+                            propagate_copies(machine, tables, scalar_qualifications);
                         }
                         PsiOptimization::GlobalValueNumbering => {
-                            number_global_values(machine, tables);
+                            number_global_values(machine, tables, scalar_qualifications);
                         }
                         PsiOptimization::DeadPureScalarElimination => {
-                            eliminate_dead_pure_scalars(machine, tables);
+                            eliminate_dead_pure_scalars(machine, tables, scalar_qualifications);
                         }
                         PsiOptimization::ProofCheckElision => {
-                            elide_proof_checks(machine, tables);
+                            elide_proof_checks(machine, tables, scalar_qualifications);
                         }
                         _ => unreachable!(),
                     }
@@ -304,10 +305,14 @@ fn zero_constant(scalar_type: ScalarType) -> Option<OperationKind> {
     }
 }
 
-/// Values named by proof tables or contracts must retain their exact SSA
-/// definition and operands so the second lowered-form check observes the same
-/// proof subjects.
-fn protected_values(machine: &TerminalMachine, tables: &MachineTables) -> IdSet<ValueId> {
+/// Values named by proof tables, contracts, or scalar qualification bindings
+/// must retain their exact SSA definition and operands so the second
+/// lowered-form check observes the same proof and coercion subjects.
+fn protected_values(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) -> IdSet<ValueId> {
     let mut protected = IdSet::default();
     for (_, row) in tables.knowledge.iter() {
         if let Some(proposition) = tables.propositions.get(row.proposition) {
@@ -345,6 +350,18 @@ fn protected_values(machine: &TerminalMachine, tables: &MachineTables) -> IdSet<
             if let Actual::Value(id) = *actual {
                 protected.insert(id);
             }
+        }
+    }
+    for coercion in &scalar_qualifications.coercions {
+        if coercion.machine == machine.id {
+            protected.insert(coercion.source);
+            protected.insert(coercion.destination);
+        }
+    }
+    for returned in &scalar_qualifications.returns {
+        if returned.machine == machine.id {
+            protected.insert(returned.source);
+            protected.insert(returned.result);
         }
     }
     protected
@@ -501,8 +518,12 @@ fn apply_substitutions(
 /// Forward trivial same-type scalar copies (identity representation views with
 /// no landing obligation, and block parameters whose every arrival supplies the
 /// same dominating machine parameter).
-fn propagate_copies(machine: &mut TerminalMachine, tables: &MachineTables) {
-    let protected = protected_values(machine, tables);
+fn propagate_copies(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    let protected = protected_values(machine, tables, scalar_qualifications);
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
         tables.values.map(|_, _| None);
     let mut machine_parameters = IdSet::default();
@@ -696,8 +717,12 @@ fn pure_expr_key(kind: &OperationKind) -> Option<PureExprKey> {
 
 /// Deduplicate identical pure, obligation-free scalar expressions within each
 /// basic block by forwarding uses of later duplicates to the earlier value.
-fn number_global_values(machine: &mut TerminalMachine, tables: &MachineTables) {
-    let protected = protected_values(machine, tables);
+fn number_global_values(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    let protected = protected_values(machine, tables, scalar_qualifications);
     let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
     let mut has_aliases = false;
     for block in &machine.blocks {
@@ -739,8 +764,12 @@ fn is_dead_eliminable_pure_scalar(kind: &OperationKind) -> bool {
 /// Replace unused pure, obligation-free, non-constant scalar operations with a
 /// trivial constant of the same scalar type (iterated to fixed point). Keeping
 /// the operation and its `ValueId` preserves `tables.values` and source sites.
-fn eliminate_dead_pure_scalars(machine: &mut TerminalMachine, tables: &MachineTables) {
-    let protected = protected_values(machine, tables);
+fn eliminate_dead_pure_scalars(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    let protected = protected_values(machine, tables, scalar_qualifications);
     loop {
         let mut used = protected.clone();
         for block in &mut machine.blocks {
@@ -781,8 +810,12 @@ fn eliminate_dead_pure_scalars(machine: &mut TerminalMachine, tables: &MachineTa
 
 /// Simplify tautological self-comparisons and self-cancellations on pure,
 /// obligation-free scalar operations while keeping their value identities intact.
-fn elide_proof_checks(machine: &mut TerminalMachine, tables: &MachineTables) {
-    let protected = protected_values(machine, tables);
+fn elide_proof_checks(
+    machine: &mut TerminalMachine,
+    tables: &MachineTables,
+    scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
+) {
+    let protected = protected_values(machine, tables, scalar_qualifications);
     for block in &mut machine.blocks {
         for operation in &mut block.operations {
             let Some(result) = operation.result.scalar() else {

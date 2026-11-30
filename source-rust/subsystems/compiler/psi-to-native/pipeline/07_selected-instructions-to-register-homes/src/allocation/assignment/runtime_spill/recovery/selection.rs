@@ -8,6 +8,7 @@ pub(crate) struct FailedDomain<'ranges> {
     index: Option<&'ranges BatchFunctionIndex>,
     pub(super) members: Vec<VirtualRegisterId>,
     components: Option<crate::allocation::assignment::same_home::SameHomeComponents>,
+    loop_uses: Option<Vec<u64>>,
     pressure: Vec<(VirtualRegisterId, usize)>,
     direct_pressure: Vec<(VirtualRegisterId, usize)>,
     pub(super) intrinsic: bool,
@@ -98,6 +99,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 index: Some(index),
                 members,
                 components: None,
+                loop_uses: None,
                 pressure,
                 direct_pressure,
                 intrinsic: false,
@@ -124,6 +126,7 @@ impl<'ranges> FailedDomain<'ranges> {
             index: Some(index),
             members,
             components: None,
+            loop_uses: None,
             pressure,
             direct_pressure,
             intrinsic: false,
@@ -157,12 +160,32 @@ impl<'ranges> FailedDomain<'ranges> {
         direct_covered.sort_unstable();
         direct_covered.dedup();
         let direct_pressure = region_counts(direct_covered);
+        let max_reg_id = ranges
+            .virtual_registers
+            .iter()
+            .map(|r| r.virtual_register.0 as usize)
+            .chain(
+                ranges
+                    .interference
+                    .iter()
+                    .flat_map(|p| [p.lower.0 as usize, p.higher.0 as usize]),
+            )
+            .chain(
+                ranges
+                    .edge_transfers
+                    .iter()
+                    .flat_map(|t| [t.argument.0 as usize, t.parameter.0 as usize]),
+            )
+            .max()
+            .unwrap_or(0);
+        let loop_uses = super::candidates::compute_loop_uses(ranges, None, max_reg_id);
         Self {
             function,
             ranges,
             index: None,
             members,
             components: Some(components),
+            loop_uses: Some(loop_uses),
             pressure,
             direct_pressure,
             intrinsic: false,
@@ -337,18 +360,33 @@ impl<'ranges> FailedDomain<'ranges> {
         }
     }
 
+    #[inline]
+    fn loop_uses_of(&self, register: VirtualRegisterId) -> u64 {
+        let table = if let Some(index) = self.index {
+            &index.loop_uses
+        } else if let Some(loop_uses) = &self.loop_uses {
+            loop_uses
+        } else {
+            return 0;
+        };
+        table.get(register.0 as usize).copied().unwrap_or(0)
+    }
+
     #[cfg(test)]
     pub(super) fn spill_priority(
         &self,
         function: usize,
         register: VirtualRegisterId,
-    ) -> (usize, u64) {
+    ) -> (bool, std::cmp::Reverse<u64>, usize, u64) {
+        let direct_relief = if function == self.function {
+            self.direct_relief(register)
+        } else {
+            0
+        };
         (
-            if function == self.function {
-                self.direct_relief(register)
-            } else {
-                0
-            },
+            direct_relief > 0,
+            std::cmp::Reverse(self.loop_uses_of(register)),
+            direct_relief,
             self.live_points_of(register),
         )
     }
@@ -496,19 +534,32 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
-    if let Some(&register) = domain
-        .members
-        .iter()
-        .find(|&&register| roster.active_position(register).is_some())
-    {
-        return Some((roster.function, register));
-    }
-    let mut best: Option<((std::cmp::Reverse<(usize, u64)>, u32), VirtualRegisterId)> = None;
+    // Prefer candidates that directly relieve the failed domain and minimize
+    // loop-weighted uses (especially 0-use cold/outer values) so hot loop
+    // accumulators stay in registers. Among equal loop-use counts, unplaced
+    // component members precede neighbors, then higher direct relief, then
+    // longer live ranges, with deterministic VirtualRegisterId tie-breaking.
+    let mut best: Option<(
+        (
+            bool,
+            u64,
+            bool,
+            std::cmp::Reverse<usize>,
+            std::cmp::Reverse<u64>,
+            VirtualRegisterId,
+        ),
+        VirtualRegisterId,
+    )> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
-        if let Some(pos) = roster.active_position(reg) {
+        if roster.active_position(reg).is_some() {
+            let is_member = domain.members.binary_search(&reg).is_ok();
             let key = (
-                std::cmp::Reverse((direct_relief, domain.live_points_of(reg))),
-                pos,
+                direct_relief == 0,
+                domain.loop_uses_of(reg),
+                !is_member,
+                std::cmp::Reverse(direct_relief),
+                std::cmp::Reverse(domain.live_points_of(reg)),
+                reg,
             );
             if best.is_none_or(|(best_key, _)| key < best_key) {
                 best = Some((key, reg));

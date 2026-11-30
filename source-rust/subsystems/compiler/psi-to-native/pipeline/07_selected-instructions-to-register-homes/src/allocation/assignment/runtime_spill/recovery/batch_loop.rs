@@ -262,7 +262,11 @@ pub(super) fn recover_over(
             && !batch_indices.contains_key(&func_idx)
             && let Some(func_ranges) = current_facts.range_functions().get(func_idx)
         {
-            batch_indices.insert(func_idx, BatchFunctionIndex::new(func_ranges));
+            let func_body = selected.plan().functions.get(func_idx);
+            batch_indices.insert(
+                func_idx,
+                BatchFunctionIndex::with_function(func_ranges, func_body),
+            );
         }
         let domain =
             FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
