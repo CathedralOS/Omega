@@ -1,0 +1,211 @@
+use abstract_operations::AbstractOperation;
+use terminal_psi::{
+    Block, Operation, OperationKind, StructuralTypeDeclaration, StructuralTypeShape,
+    TerminalMachine, find_structural_type,
+};
+
+use super::{LoweredAffineLocal, StructuralLiteral};
+use crate::operations::LoweringError;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower(
+    operation: &Operation,
+    block: &Block,
+    machine: &TerminalMachine,
+    packages: &terminal_semantics::packages::CheckedPackageSites,
+    structural_types: &[StructuralTypeDeclaration],
+    byte_sequence_literals: &[StructuralLiteral<'_>],
+    unit_affine_locals: &[StructuralLiteral<'_>],
+    lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
+) -> Result<AbstractOperation, LoweringError> {
+    Ok(match operation.kind.clone() {
+        OperationKind::EstablishNativeCodeLayout { machine } => {
+            let result =
+                super::structural_result(operation, LoweringError::UnsupportedScalarArray)?;
+            AbstractOperation::EstablishNativeCodeLayout {
+                psi_operation: operation.id,
+                result,
+                machine,
+            }
+        }
+        OperationKind::EstablishByteSequenceConcatenation {
+            left,
+            right,
+            capacity_obligation,
+        } => {
+            let result = super::structural_result(
+                operation,
+                LoweringError::InvalidByteSequenceConcatenation,
+            )?;
+            AbstractOperation::EstablishByteSequenceConcatenation {
+                psi_operation: operation.id,
+                result,
+                left,
+                right,
+                capacity_obligation,
+            }
+        }
+        OperationKind::EstablishStructuralArray { elements } => {
+            let result =
+                super::structural_result(operation, LoweringError::UnsupportedScalarArray)?;
+            AbstractOperation::EstablishStructuralArray {
+                psi_operation: operation.id,
+                result,
+                elements,
+            }
+        }
+        OperationKind::EstablishScalarArray { elements } => {
+            let result =
+                super::structural_result(operation, LoweringError::UnsupportedScalarArray)?;
+            AbstractOperation::EstablishScalarArray {
+                psi_operation: operation.id,
+                result,
+                elements,
+            }
+        }
+        OperationKind::EstablishScalarCase {
+            result_case,
+            fields,
+        } => {
+            let result =
+                super::structural_result(operation, LoweringError::UnsupportedPayloadlessCase)?;
+            AbstractOperation::EstablishCase {
+                psi_operation: operation.id,
+                result,
+                result_case,
+                fields: fields
+                    .into_iter()
+                    .map(|field| terminal_psi::RecordFieldInitializer {
+                        field: field.field,
+                        value: terminal_psi::RecordFieldValue::Scalar {
+                            value: field.value,
+                            range_obligation: field.range_obligation,
+                        },
+                    })
+                    .collect(),
+            }
+        }
+        OperationKind::EstablishStructuralCase {
+            result_case,
+            fields,
+        } => {
+            let result =
+                super::structural_result(operation, LoweringError::UnsupportedStructuralCase)?;
+            AbstractOperation::EstablishCase {
+                psi_operation: operation.id,
+                result,
+                result_case,
+                fields,
+            }
+        }
+        OperationKind::EstablishByteSequenceLiteral {
+            destination,
+            bytes,
+            qualifications,
+            ..
+        } => {
+            let (place, _, structural_type) = byte_sequence_literals
+                .iter()
+                .find(|(place, _, _)| place.id == destination)
+                .copied()
+                .ok_or(LoweringError::UnsupportedByteSequenceLiteral(operation.id))?;
+            let declaration = find_structural_type(structural_types, structural_type)
+                .cloned()
+                .ok_or(LoweringError::UnsupportedByteSequenceLiteral(operation.id))?;
+            if !matches!(
+                declaration.shape,
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                )
+            ) {
+                return Err(LoweringError::UnsupportedByteSequenceLiteral(operation.id));
+            }
+            AbstractOperation::EstablishByteSequenceLiteral {
+                psi_operation: operation.id,
+                place: *place,
+                structural_type: declaration,
+                bytes,
+                qualifications,
+            }
+        }
+        OperationKind::EstablishTrivialAffineLocal { destination } => {
+            let (place, ordinal, structural_type) = unit_affine_locals
+                .iter()
+                .find(|(place, _, _)| place.id == destination)
+                .copied()
+                .ok_or_else(|| unsupported_return(machine, block))?;
+            let declaration = find_structural_type(structural_types, structural_type)
+                .cloned()
+                .ok_or_else(|| unsupported_return(machine, block))?;
+            if usize::try_from(ordinal) != Ok(lowered_unit_affine_locals.len())
+                || !matches!(declaration.shape, StructuralTypeShape::Record { ref fields, .. } if fields.is_empty())
+            {
+                return Err(unsupported_return(machine, block));
+            }
+            lowered_unit_affine_locals.push((operation.id, *place, declaration.clone()));
+            AbstractOperation::EstablishTrivialAffineLocal {
+                psi_operation: operation.id,
+                place: *place,
+                structural_type: declaration,
+            }
+        }
+        OperationKind::EstablishZeroedStructural { .. } => {
+            let result = structural_result(operation, machine, block)?;
+            AbstractOperation::EstablishZeroedStructural {
+                psi_operation: operation.id,
+                result,
+            }
+        }
+        OperationKind::EstablishStructuralLocal { .. } => {
+            let result = structural_result(operation, machine, block)?;
+            AbstractOperation::EstablishStructuralLocal {
+                psi_operation: operation.id,
+                result,
+            }
+        }
+        OperationKind::EstablishRecord { fields } => {
+            let result = structural_result(operation, machine, block)?;
+            let field_types = fields
+                .iter()
+                .filter_map(|input| {
+                    packages
+                        .field_type(machine.id, operation.id, input.field)
+                        .map(|ty| (input.field, ty.clone()))
+                })
+                .collect();
+            let instantiated =
+                abstract_operations::InstantiatedFieldTypes::from_fields(field_types)
+                    .ok_or(LoweringError::DuplicatePackageField(operation.id))?;
+            AbstractOperation::EstablishRecord {
+                psi_operation: operation.id,
+                result,
+                instantiated,
+                fields,
+            }
+        }
+        _ => unreachable!("structural-establishment router is exhaustive"),
+    })
+}
+
+fn unsupported_return(machine: &TerminalMachine, block: &Block) -> LoweringError {
+    LoweringError::UnsupportedStructuralReturn {
+        machine: machine.id,
+        edge: block
+            .terminator
+            .edges()
+            .next()
+            .expect("every terminator carries an edge"),
+    }
+}
+
+fn structural_result(
+    operation: &Operation,
+    machine: &TerminalMachine,
+    block: &Block,
+) -> Result<terminal_psi::StructuralOperationResult, LoweringError> {
+    operation
+        .result
+        .structural()
+        .cloned()
+        .ok_or_else(|| unsupported_return(machine, block))
+}

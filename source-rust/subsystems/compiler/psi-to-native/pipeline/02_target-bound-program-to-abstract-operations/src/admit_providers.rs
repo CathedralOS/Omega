@@ -10,8 +10,8 @@ use provider_admission::{
 use semantic_vocabulary::BoundaryMachineId;
 use std::collections::BTreeSet;
 use target_bound_program::PreparedNativeExecution;
-use terminal_codec::CanonicalTerminalArtifact;
 use target_bound_proposal::TerminalNativeRealizationProposal;
+use terminal_codec::CanonicalTerminalArtifact;
 
 pub struct RetainedNativeProviderInputs<'input> {
     pub execution: &'input PreparedNativeExecution,
