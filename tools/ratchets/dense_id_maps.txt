@@ -123,7 +123,8 @@
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/selections/static_arguments.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/domain.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/input_selections.rs
-19 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references.rs
+17 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references/collectors.rs
+2 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references/program_walk.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system/types.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/typed_trees.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects.rs
