@@ -50,7 +50,6 @@ use std::sync::Arc;
 use target::TargetProfile;
 
 #[cfg(test)]
-#[path = "prepare_project_tests.rs"]
 mod tests;
 
 pub const LOCAL_PROJECT_CONTEXT: &[u8] = b"omega-local-project-v1";

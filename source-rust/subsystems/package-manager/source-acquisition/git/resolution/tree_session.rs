@@ -22,7 +22,6 @@ use crate::{
     SourceResolveError, SourceResolver,
 };
 
-#[path = "tree_session_inventory.rs"]
 mod inventory;
 
 #[derive(Debug)]

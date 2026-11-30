@@ -6,7 +6,7 @@
 
 ## Issuing a fresh package review
 
-The [package review contract](../../../../../wiki/spec/packages/review.md) requires one complete review tied to the same source, Build, target and execution. The [candidate pass](../candidate/passes_occurrences.rs) consumes the in-memory project handoff. The fields it receives have distinct issuers.
+The [package review contract](../../../../../wiki/spec/packages/review.md) requires one complete review tied to the same source, Build, target and execution. The [candidate pass](../candidate/passes/occurrences.rs) consumes the in-memory project handoff. The fields it receives have distinct issuers.
 
 | Review fields | Required source |
 | --- | --- |
@@ -20,7 +20,7 @@ An explicit package review opens the Product from the Build that resolved that p
 
 ### Target-entry proposals
 
-A fresh nomination carries the supplier's checked declaration, role and service schema. Discovery passes it to consumers through their package compilation inputs. Within the same invocation, the package manager can reuse an earlier review when its inputs and permissions still match. [Review passes](../candidate/passes_occurrences.rs)
+A fresh nomination carries the supplier's checked declaration, role and service schema. Discovery passes it to consumers through their package compilation inputs. Within the same invocation, the package manager can reuse an earlier review when its inputs and permissions still match. [Review passes](../candidate/passes/occurrences.rs)
 
 ## Encoding
 

@@ -12,7 +12,7 @@ inspect_packages/
 ├── report.rs        bounded graph and policy presentation
 └── report/
     ├── policy.rs        typed policy summary and full-detail delegation
-    └── policy_callables.rs  callable reach, invocation, and checked behavior
+    └── policy/callables.rs  callable reach, invocation, and checked behavior
 ```
 
 The [inspection transaction](../inspect_packages.rs) takes the project Build session

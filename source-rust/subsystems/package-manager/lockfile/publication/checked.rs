@@ -2,7 +2,6 @@
 // Verifies that the project root, staged snapshot, and replacement digests match, that no previously accepted target is dropped, and that neither live local dependencies nor the staged project root changed before committing the transaction.
 
 use source_acquisition::local::operations::resolve_local_source;
-#[path = "checked_error.rs"]
 mod error;
 use PublishReviewedPackageChangeError as Error;
 pub(crate) use error::PublishReviewedPackageChangeError;
