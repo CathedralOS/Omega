@@ -860,6 +860,11 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             | Statement::Declare { .. }
             | Statement::Witness { .. }
             | Statement::CaptureReference { .. } => {}
+            Statement::AssemblyGraph { blocks, .. } => {
+                for block in blocks {
+                    self::statements(&block.statements, sites);
+                }
+            }
             Statement::Dispatch {
                 subject,
                 arms,

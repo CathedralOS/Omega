@@ -526,6 +526,11 @@ impl<'b> Walk<'b> {
                 | Statement::Declare { .. }
                 | Statement::Witness { .. }
                 | Statement::CaptureReference { .. } => {}
+                Statement::AssemblyGraph { blocks, .. } => {
+                    for block in blocks {
+                        self.statements(machine, &block.statements, true)?;
+                    }
+                }
                 // Exactly one arm runs and each completes the machine, so
                 // the dispatch completes normally when some arm does and
                 // nothing follows it.

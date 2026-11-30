@@ -1218,6 +1218,7 @@ impl<'a> Lowering<'a> {
                 Statement::RegisterAccess { source, .. }
                 | Statement::GlobalDescriptorTable { source, .. }
                 | Statement::AssemblyAdjacent { source, .. }
+                | Statement::AssemblyGraph { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
                 | Statement::Dispatch { source, .. }

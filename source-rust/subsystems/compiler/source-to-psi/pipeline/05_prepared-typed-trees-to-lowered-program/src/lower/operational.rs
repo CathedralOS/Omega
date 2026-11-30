@@ -149,6 +149,11 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
             | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }
             | Statement::CaptureReference { .. } => {}
+            Statement::AssemblyGraph { blocks, .. } => {
+                for block in blocks {
+                    self::statements(machine, &block.statements)?;
+                }
+            }
         }
     }
     Ok(())

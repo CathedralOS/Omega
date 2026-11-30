@@ -5617,6 +5617,7 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
@@ -5641,6 +5642,7 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
             .collect(),
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
