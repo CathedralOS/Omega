@@ -1164,16 +1164,26 @@ impl<'p> CallableValueView<'p> {
                 let copies = step
                     .derivations
                     .iter()
-                    .filter(|(_, destination)| destination.contains(&arrival))
+                    .filter_map(|(source, destination)| {
+                        if !destination.contains(&arrival) {
+                            return None;
+                        }
+                        let transported = arrival.transported(destination, source)?;
+                        let root = *flow.place_types.get(&transported.root)?;
+                        crate::descriptor_lifetimes::descriptor_path(
+                            self.structural_types,
+                            root,
+                            &transported.path,
+                        )?;
+                        Some(transported)
+                    })
                     .collect::<Vec<_>>();
                 if !copies.is_empty() {
-                    for (source, destination) in copies {
+                    for location in copies {
                         result.push(Source::Value(CallableValueQuery::Storage {
                             machine,
                             position: *producer,
-                            location: arrival
-                                .transported(destination, source)
-                                .ok_or("callable storage copy lost its exact projection")?,
+                            location,
                             contract,
                         }));
                     }

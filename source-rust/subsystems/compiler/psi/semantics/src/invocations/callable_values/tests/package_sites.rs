@@ -1748,3 +1748,109 @@ fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_ca
         }
     }
 }
+
+#[test]
+fn stored_callable_read_through_runtime_element_borrow_resolves_without_invalid_projection() {
+    let mut program = readers();
+    // `ty(8)` is `@mutable [Reader]` and `ty(9)` is `@mutable Reader`.
+    let mut slice = byte_view_descriptor(8, Some(StructuralAccess::MutableBorrow));
+    slice.shape = StructuralTypeShape::ElementView {
+        element: ty(7),
+        access: Some(StructuralAccess::MutableBorrow),
+    };
+    let mut reader_ref = byte_view_descriptor(9, Some(StructuralAccess::MutableBorrow));
+    reader_ref.shape = StructuralTypeShape::Reference {
+        referent: ty(7),
+        access: StructuralAccess::MutableBorrow,
+    };
+    program.types.structural_types.push(slice);
+    program.types.structural_types.push(reader_ref);
+
+    let mut consumer = machine(1);
+    let unsigned = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    let mut index = value(10);
+    index.scalar_type = unsigned;
+    consumer.parameters = vec![index];
+    consumer.structural_parameters = vec![param(1, ty(8))];
+    consumer.parameter_order = vec![
+        BoundaryParameterKind::Structural,
+        BoundaryParameterKind::Scalar,
+    ];
+    consumer.structural_places = vec![
+        StructuralPlaceDeclaration {
+            id: place(1),
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        },
+        StructuralPlaceDeclaration {
+            id: place(2),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: operation_id(1),
+                structural_type: ty(9),
+            },
+        },
+    ];
+    let borrow = Operation::unsuspended(
+        operation_id(1),
+        result(2, ty(9)),
+        O::EstablishReference {
+            source: StructuralArgument {
+                place: place(1),
+                access: StructuralAccess::MutableBorrow,
+                path: vec![StructuralPathSegment::RuntimeIndex {
+                    index: index.id,
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                }],
+            },
+            storage: None,
+        },
+    );
+    let mut selected = value(1);
+    selected.scalar_type = ScalarType::Callable(callable(2));
+    let project = Operation::unsuspended(
+        operation_id(2),
+        OperationResult::Scalar(selected),
+        O::PrimitiveScalarRead {
+            source: place(2),
+            path: vec![
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::Field(TerminalIdentityIndex(2)),
+            ],
+        },
+    );
+    consumer.blocks[0].operations = vec![borrow, project];
+    program.machines = vec![consumer];
+    program.execution.packages.openings = vec![TerminalPackageOpening {
+        machine: machine_id(1),
+        record: ty(7),
+        subject: StructuralArgument {
+            place: place(2),
+            access: StructuralAccess::MutableBorrow,
+            path: vec![StructuralPathSegment::Referent],
+        },
+        witnesses: vec![ty(2)],
+    }];
+    program.execution.packages.sites = vec![TerminalPackageSite {
+        machine: machine_id(1),
+        operation: operation_id(2),
+        event: TerminalPackageEvent::Project {
+            opening: 0,
+            field: field(2),
+        },
+    }];
+
+    let projected = terminal_callable_values(&program).unwrap();
+    let found = resolve_callable_value(
+        &projected,
+        CallableValueQuery::Scalar {
+            machine: machine_id(1),
+            value: selected.id,
+            contract: callable(2),
+        },
+    )
+    .expect("reference formation must not transport a referent path onto the element view");
+    assert!(found.inputs.is_empty());
+    assert_eq!(found.unresolved_ceilings, vec![callable(1)]);
+}
