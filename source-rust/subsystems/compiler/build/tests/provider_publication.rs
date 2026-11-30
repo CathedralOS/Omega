@@ -3,6 +3,8 @@
 mod conformances;
 #[path = "provider_publication/domains.rs"]
 mod domains;
+#[path = "provider_publication/embedded_entry.rs"]
+mod embedded_entry;
 #[path = "provider_publication/fixed_image.rs"]
 mod fixed_image;
 #[path = "../../../../../tests/support/fixture_repository.rs"]

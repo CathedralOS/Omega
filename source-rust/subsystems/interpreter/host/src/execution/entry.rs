@@ -36,24 +36,34 @@ pub fn establish(
     installation: &terminal_interpreter::TerminalRuntimeSupplies,
     provisions: Option<&TerminalRuntimeProvisions>,
 ) -> Result<EstablishedEntry, TerminalRuntimeError> {
-    let entry = program
-        .entry_installed(installation)
-        .map_err(TerminalRuntimeError::Requirements)?;
-    let recipes = provisions
-        .map(|provisions| provisions.private_entry_ram())
-        .unwrap_or_default();
-    if !entry.scalar_parameters.is_empty() || entry.access_view_inputs().count() != recipes.len() {
-        return Err(TerminalRuntimeError::missing(
-            "program-entry-arrival-values",
-            "isolated hosted entry does not supply scalar arguments or borrowed access-view inputs",
-        ));
-    }
     if provisions.is_some_and(|provisions| {
         provisions.target_slot().schema != target::ProgramEntrySchema::HostedApplication
     }) {
         return Err(TerminalRuntimeError::missing(
             "program-entry-arrival-values",
             "this isolated runtime establishes a hosted application root, not freestanding image/storage arrivals",
+        ));
+    }
+    let recipes = provisions
+        .map(|provisions| provisions.private_entry_ram())
+        .unwrap_or_default();
+    establish_private_entry_ram(program, installation, recipes)
+}
+
+/// Establish host-owned entry backing for an explicitly installed or embedded
+/// entry from checked private-RAM recipes.
+pub fn establish_private_entry_ram(
+    program: &TerminalProgram,
+    installation: &terminal_interpreter::TerminalRuntimeSupplies,
+    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+) -> Result<EstablishedEntry, TerminalRuntimeError> {
+    let entry = program
+        .entry_installed(installation)
+        .map_err(TerminalRuntimeError::Requirements)?;
+    if !entry.scalar_parameters.is_empty() || entry.access_view_inputs().count() != recipes.len() {
+        return Err(TerminalRuntimeError::missing(
+            "program-entry-arrival-values",
+            "isolated hosted entry does not supply scalar arguments or borrowed access-view inputs",
         ));
     }
     let mut arrival = EstablishedEntry {
@@ -72,11 +82,7 @@ pub fn establish(
             ))?;
         let recipe = &recipes[index];
         if recipe.terminal() != program.terminal_psi()
-            || recipe.input().machine
-                != program
-                    .entry_installed(installation)
-                    .map_err(TerminalRuntimeError::Requirements)?
-                    .machine
+            || recipe.input().machine != entry.machine
             || recipe.correspondence().carrier != parameter.structural_type
         {
             return Err(TerminalRuntimeError::InvalidProvision(
@@ -94,16 +100,16 @@ pub fn establish(
             parameter.structural_type,
             Vec::new(),
         ));
-        arrival
-            .establishments
-            .push(terminal_semantics::entry_values::TerminalAccessViewEstablishment {
+        arrival.establishments.push(
+            terminal_semantics::entry_values::TerminalAccessViewEstablishment {
                 input: recipe.input().clone(),
                 referent: TerminalStructuralValue::minted(
                     original_identity,
                     recipe.schema(),
                     Vec::new(),
                 ),
-            });
+            },
+        );
     }
     Ok(arrival)
 }
