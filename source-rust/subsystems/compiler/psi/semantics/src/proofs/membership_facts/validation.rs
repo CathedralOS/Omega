@@ -1,0 +1,253 @@
+use super::*;
+
+pub(super) fn boundary_binding(
+    machine: Option<MachineId>,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Judged<SubjectBinding> {
+    Ok(match &boundary.result {
+        terminal_psi::BoundaryMachineResult::Unit => SubjectBinding::Unit,
+        terminal_psi::BoundaryMachineResult::Scalar(value) => {
+            let formal = boundary
+                .scalar_contract_result()
+                .map(|result| result.id)
+                .ok_or_else(|| {
+                    unavailable(machine, "boundary membership result identity overflow")
+                })?;
+            SubjectBinding::Scalar {
+                formal,
+                carrier: value.scalar_type,
+                actual: formal,
+            }
+        }
+        terminal_psi::BoundaryMachineResult::Structural(value) => {
+            let formal = boundary
+                .structural_contract_result()
+                .map(|(place, _)| place)
+                .ok_or_else(|| {
+                    unavailable(
+                        machine,
+                        "boundary membership result place identity overflow",
+                    )
+                })?;
+            SubjectBinding::Structural {
+                formal,
+                carrier: value.structural_type,
+                actual: DescriptorLocation::whole(formal),
+            }
+        }
+    })
+}
+
+pub(super) fn validate_roster(
+    machine: Option<MachineId>,
+    rows: &[RuntimeDomainMembership],
+) -> Judged<()> {
+    if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(unavailable(
+            machine,
+            "routed membership roster is not canonical",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_boundary_headers(module: &TerminalModule) -> Judged<()> {
+    let diagnostic = None;
+    for boundary in &module.interfaces.boundary_machines {
+        if !boundary.membership_requires.is_empty() {
+            let values = boundary
+                .scalar_contract_parameters()
+                .ok_or_else(|| unavailable(None, "input membership lost its boundary formals"))?;
+            inputs::validate_header(
+                module,
+                &values,
+                &boundary.structural_parameters,
+                &boundary.membership_requires,
+                &boundary.scalar_requires,
+            )?;
+        }
+        if boundary.membership_ensures.is_empty() {
+            continue;
+        }
+        let values = boundary
+            .scalar_contract_parameters()
+            .ok_or_else(|| unavailable(None, "normal membership lost its boundary formals"))?;
+        NormalSubjects {
+            values: &values,
+            places: &boundary.structural_parameters,
+            result: boundary_binding(diagnostic, boundary)?,
+        }
+        .validate(
+            module,
+            diagnostic,
+            &boundary.membership_ensures,
+            boundary.scalar_ensures.iter(),
+        )?;
+    }
+    Ok(())
+}
+
+/// A routed domain retains each predicate as an ordinary clause on the same subject.
+pub(super) fn validate_predicates<'a>(
+    module: &TerminalModule,
+    machine: Option<MachineId>,
+    binding: &SubjectBinding,
+    memberships: &[RuntimeDomainMembership],
+    clauses: impl Clone + Iterator<Item = &'a semantic_vocabulary::Proposition>,
+) -> Judged<()> {
+    for row in memberships {
+        let promised = match row {
+            RuntimeDomainMembership::Scalar { domain, .. } => Domain::Scalar(*domain),
+            RuntimeDomainMembership::Structural { domain, .. } => Domain::Structural(*domain),
+        };
+        let required = required_domains(module, promised).ok_or_else(|| {
+            unavailable(
+                machine,
+                "membership contract lost its complete domain requirements",
+            )
+        })?;
+        for domain in required {
+            let predicate = match (row, domain) {
+                (RuntimeDomainMembership::Scalar { subject, .. }, Domain::Scalar(domain)) => {
+                    let domain = crate::scalar_qualifications::scalar_domain(module, domain)
+                        .ok_or_else(|| {
+                            unavailable(machine, "membership contract lost its scalar domain")
+                        })?;
+                    domain.predicate.as_ref().map(|predicate| {
+                        crate::substitution::substitute_proposition_values_with(
+                            &predicate.proposition,
+                            &|id| (id == predicate.subject).then_some(subject),
+                        )
+                    })
+                }
+                (
+                    RuntimeDomainMembership::Structural { root, path, .. },
+                    Domain::Structural(domain),
+                ) => {
+                    let domain = module
+                        .types
+                        .structural_domains
+                        .iter()
+                        .find(|row| row.id == domain)
+                        .ok_or_else(|| {
+                            unavailable(machine, "membership contract lost its structural domain")
+                        })?;
+                    let replacement = (*root, path.clone());
+                    let SubjectBinding::Structural { carrier, .. } = binding else {
+                        return Err(unavailable(
+                            machine,
+                            "structural predicate has no subject carrier",
+                        ));
+                    };
+                    domain
+                        .predicate
+                        .as_ref()
+                        .map(|predicate| {
+                            crate::substitution::substitute_result_place(
+                                module,
+                                *carrier,
+                                &predicate.proposition,
+                                predicate.subject,
+                                &replacement,
+                            )
+                        })
+                        .transpose()
+                        .map_err(|detail| unavailable(machine, detail))?
+                }
+                _ => {
+                    return Err(unavailable(
+                        machine,
+                        "membership contract changes its domain carrier role",
+                    ));
+                }
+            };
+            if let Some(predicate) = predicate
+                && !crate::scalar_qualifications::retains_predicate(&predicate, clauses.clone())
+            {
+                return Err(unavailable(
+                    machine,
+                    "routed membership lost its independent domain predicate",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_headers(module: &TerminalModule) -> Judged<()> {
+    validate_boundary_headers(module)?;
+    let machines = module
+        .machines
+        .iter()
+        .map(|machine| (Some(machine.id), &machine.contract, &machine.result));
+    let callable = module
+        .execution
+        .callables
+        .contracts
+        .iter()
+        .map(|contract| (None, &contract.proof, &contract.proof_result));
+    let declarations = module
+        .execution
+        .declaration_contracts
+        .iter()
+        .map(|contract| {
+            (
+                contract
+                    .selected_application
+                    .as_ref()
+                    .map(|s| s.realization),
+                contract,
+                &contract.result,
+            )
+        });
+    for (machine, contract, result) in machines.chain(callable).chain(declarations) {
+        inputs::validate_contract(module, contract)?;
+        NormalSubjects {
+            values: &contract.parameters,
+            places: &contract.structural_parameters,
+            result: result_binding(result),
+        }
+        .validate(
+            module,
+            machine,
+            &contract.membership_ensures,
+            contract.ensures.iter().map(|clause| &clause.proposition),
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn seed_entry(module: &TerminalModule, machine: &TerminalMachine) -> Judged<Vec<Fact>> {
+    let mut entry = scalar_declarations(module, &machine.parameters)?;
+    entry.extend(parameter_declarations(
+        module,
+        machine.id,
+        &machine.structural_parameters,
+    )?);
+    Ok(entry)
+}
+
+pub(super) fn transport_scalar_bindings(
+    state: &Facts,
+    bindings: &[(ValueId, ScalarTerm)],
+) -> Vec<(Fact, Dependencies)> {
+    bindings
+        .iter()
+        .flat_map(|(destination, source)| {
+            state.0.iter().filter_map(move |(fact, dependencies)| {
+                let (Subject::Value(source_value), ScalarTerm::Value { id, .. }) =
+                    (&fact.subject, source)
+                else {
+                    return None;
+                };
+                (*source_value == *id).then_some((
+                    Fact {
+                        subject: Subject::Value(*destination),
+                        domain: fact.domain,
+                    },
+                    dependencies.clone(),
+                ))
+            })
+        })
+        .collect()
+}

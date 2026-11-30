@@ -1,0 +1,416 @@
+use super::*;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ReturnPromise {
+    Result(Fact),
+    Input(Fact),
+}
+
+pub(super) fn selected_normal_input(
+    module: &TerminalModule,
+    subjects: &NormalSubjects<'_>,
+    row: &RuntimeDomainMembership,
+    selected_values: &[ValueDeclaration],
+    selected_places: &[StructuralParameterDeclaration],
+) -> Judged<SubjectBinding> {
+    let (_, index, source) =
+        inputs::formal_binding(module, subjects.values, subjects.places, row, None)?;
+    let actual = match &source {
+        SubjectBinding::Scalar { .. } => {
+            let formal = selected_values
+                .get(index)
+                .ok_or_else(|| unavailable(None, "normal input has no selected scalar formal"))?;
+            SubjectBinding::Scalar {
+                formal: formal.id,
+                carrier: formal.scalar_type,
+                actual: formal.id,
+            }
+        }
+        SubjectBinding::Structural { .. } => {
+            let formal = selected_places.get(index).ok_or_else(|| {
+                unavailable(None, "normal input has no selected structural formal")
+            })?;
+            SubjectBinding::Structural {
+                formal: formal.place,
+                carrier: formal.structural_type,
+                actual: DescriptorLocation::whole(formal.place),
+            }
+        }
+        SubjectBinding::Unit => return Err(unavailable(None, "normal input names a unit result")),
+    };
+    bind_result(None, source, &actual)
+}
+
+/// Join each published promise to its checked body once. A provider's normal
+/// guarantees are owed even when its implementation omits an explicit clause.
+pub(super) fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPromise)>> {
+    // Pure predicates are still ordinary postconditions. Retain their header
+    // rows, but do not invent an additional issuer obligation for their bodies.
+    let predicates = module
+        .types
+        .scalar_qualifications
+        .domains
+        .iter()
+        .filter(|domain| {
+            domain.establishment_routes.is_none() && domain.has_no_required_memberships()
+        })
+        .map(|domain| Domain::Scalar(domain.id))
+        .chain(
+            module
+                .types
+                .structural_domains
+                .iter()
+                .filter(|domain| domain.is_pure_predicate() && domain.byte_predicate.is_none())
+                .map(|domain| Domain::Structural(domain.id)),
+        )
+        .collect::<BTreeSet<_>>();
+    let mut promises = Vec::new();
+    let mut append = |machine: &TerminalMachine,
+                      subjects: NormalSubjects<'_>,
+                      rows: &[RuntimeDomainMembership]|
+     -> Judged<()> {
+        for row in rows {
+            let result = is_result_subject(&subjects.result, row);
+            let binding = if result {
+                subjects.result.clone()
+            } else {
+                selected_normal_input(
+                    module,
+                    &subjects,
+                    row,
+                    &machine.parameters,
+                    &machine.structural_parameters,
+                )?
+            };
+            let fact = binding.membership(module, Some(machine.id), row)?;
+            // Cases, indices and dereferences still owe formation evidence;
+            // their conditional field types cannot establish that themselves.
+            if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
+                promises.push((
+                    machine.id,
+                    if result {
+                        ReturnPromise::Result(fact)
+                    } else {
+                        ReturnPromise::Input(fact)
+                    },
+                ));
+            }
+        }
+        Ok(())
+    };
+    for machine in &module.machines {
+        append(
+            machine,
+            NormalSubjects {
+                values: &machine.parameters,
+                places: &machine.structural_parameters,
+                result: result_binding(&machine.result),
+            },
+            &machine.contract.membership_ensures,
+        )?;
+    }
+    for header in &module.execution.declaration_contracts {
+        let Some(selected) = &header.selected_application else {
+            continue;
+        };
+        let machine = module.machine(selected.realization).ok_or_else(|| {
+            unavailable(
+                selected.realization,
+                "membership public contract has no checked realization",
+            )
+        })?;
+        inputs::entails(module, header.into(), (&machine.contract).into())
+            .map_err(|reason| unavailable(machine.id, reason))?;
+        if header.membership_ensures.is_empty() {
+            continue;
+        }
+        let binding = bind_result(
+            Some(machine.id),
+            result_binding(&header.result),
+            &result_binding(&machine.result),
+        )?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &header.parameters,
+                places: &header.structural_parameters,
+                result: binding,
+            },
+            &header.membership_ensures,
+        )?;
+    }
+    for candidate in &module.interfaces.provider_candidates {
+        let boundary = module.boundary_machine(candidate.boundary).ok_or_else(|| {
+            unavailable(
+                candidate.candidate,
+                "membership provider has no boundary requirement",
+            )
+        })?;
+        let machine = module.machine(candidate.candidate).ok_or_else(|| {
+            unavailable(
+                candidate.candidate,
+                "membership provider has no checked realization",
+            )
+        })?;
+        if !machine.contract.membership_requires.is_empty() {
+            let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
+                unavailable(
+                    machine.id,
+                    "provider input membership has no exact public parameters",
+                )
+            })?;
+            inputs::entails(
+                module,
+                inputs::Formals {
+                    values: &scalar,
+                    places: &boundary.structural_parameters,
+                    rows: &boundary.membership_requires,
+                    scalar_domains: &boundary.scalar_domain_requirements,
+                },
+                (&machine.contract).into(),
+            )
+            .map_err(|reason| unavailable(machine.id, reason))?;
+        }
+        if boundary.membership_ensures.is_empty() {
+            continue;
+        }
+        let binding = bind_result(
+            Some(machine.id),
+            boundary_binding(Some(machine.id), boundary)?,
+            &result_binding(&machine.result),
+        )?;
+        let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
+            unavailable(machine.id, "normal membership lost its boundary formals")
+        })?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &scalar,
+                places: &boundary.structural_parameters,
+                result: binding,
+            },
+            &boundary.membership_ensures,
+        )?;
+    }
+    for descriptor in &module.execution.callables.descriptors {
+        let contract = module
+            .execution
+            .callables
+            .contract(descriptor.contract)
+            .ok_or_else(|| {
+                unavailable(
+                    descriptor.machine,
+                    "membership descriptor has no exact callable contract",
+                )
+            })?;
+        if contract.proof.membership_ensures.is_empty() {
+            continue;
+        }
+        let machine = module.machine(descriptor.machine).ok_or_else(|| {
+            unavailable(
+                descriptor.machine,
+                "membership descriptor has no checked realization",
+            )
+        })?;
+        let binding = bind_result(
+            Some(machine.id),
+            result_binding(&contract.proof_result),
+            &result_binding(&machine.result),
+        )?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &contract.proof.parameters,
+                places: &contract.proof.structural_parameters,
+                result: binding,
+            },
+            &contract.proof.membership_ensures,
+        )?;
+    }
+    promises.sort();
+    promises.dedup();
+    Ok(promises)
+}
+
+pub(crate) fn normal_membership_refinement(
+    module: &TerminalModule,
+    required: crate::calls::callable_refinement::CallableContractView<'_>,
+    selected: crate::calls::callable_refinement::CallableContractView<'_>,
+) -> Result<(), &'static str> {
+    if required.proof.membership_ensures.is_empty() {
+        return Ok(());
+    }
+    validate_roster(None, &required.proof.membership_ensures).map_err(|e| e.detail)?;
+    validate_roster(None, &selected.proof.membership_ensures).map_err(|e| e.detail)?;
+    let required_subjects = NormalSubjects {
+        values: required.scalar_parameters,
+        places: required.structural_parameters,
+        result: result_binding(required.result),
+    };
+    let selected_subjects = NormalSubjects {
+        values: selected.scalar_parameters,
+        places: selected.structural_parameters,
+        result: result_binding(selected.result),
+    };
+    let mut provided = Facts::default();
+    let mut selected_results = Vec::new();
+    for row in &selected.proof.membership_ensures {
+        if is_result_subject(&selected_subjects.result, row) {
+            selected_results.push(row.clone());
+        } else {
+            let fact = selected_subjects
+                .binding(module, row, None)
+                .and_then(|binding| binding.membership(module, None, row))
+                .map_err(|e| e.detail)?;
+            provided.insert(fact, Some(BTreeSet::new()));
+        }
+    }
+    let mut required_results = Vec::new();
+    for row in &required.proof.membership_ensures {
+        if is_result_subject(&required_subjects.result, row) {
+            required_results.push(row.clone());
+        } else {
+            let query = selected_normal_input(
+                module,
+                &required_subjects,
+                row,
+                selected.scalar_parameters,
+                selected.structural_parameters,
+            )
+            .and_then(|binding| binding.membership(module, None, row))
+            .map_err(|e| e.detail)?;
+            if !provided.proves(module, &query) {
+                return Err(
+                    "selected callable does not guarantee the same input membership on normal return",
+                );
+            }
+        }
+    }
+    normal_result_membership_refinement(
+        module,
+        required.result,
+        &required_results,
+        selected.result,
+        &selected_results,
+    )
+}
+
+pub(crate) fn normal_result_membership_refinement(
+    module: &TerminalModule,
+    required_result: &terminal_psi::TerminalMachineResult,
+    required: &[RuntimeDomainMembership],
+    selected_result: &terminal_psi::TerminalMachineResult,
+    selected: &[RuntimeDomainMembership],
+) -> Result<(), &'static str> {
+    if required.is_empty() {
+        return Ok(());
+    }
+    validate_roster(None, required).map_err(|error| error.detail)?;
+    validate_roster(None, selected).map_err(|error| error.detail)?;
+    let selected_binding = result_binding(selected_result);
+    let required_binding = bind_result(None, result_binding(required_result), &selected_binding)
+        .map_err(|error| error.detail)?;
+    let mut provided = Facts::default();
+    for row in selected {
+        provided.insert(
+            selected_binding
+                .membership(module, None, row)
+                .map_err(|error| error.detail)?,
+            Some(BTreeSet::new()),
+        );
+    }
+    let declared = match selected_result {
+        terminal_psi::TerminalMachineResult::Unit => Vec::new(),
+        terminal_psi::TerminalMachineResult::Scalar(value) => {
+            scalar_declarations(module, std::slice::from_ref(value))
+                .map_err(|error| error.detail)?
+        }
+        terminal_psi::TerminalMachineResult::Structural(value) => structural_declaration(
+            module,
+            None,
+            value.place,
+            value.structural_type,
+            &value.qualifications,
+            &value.projected_qualifications,
+        )
+        .map_err(|error| error.detail)?,
+    };
+    for fact in declared
+        .into_iter()
+        .filter(|fact| !fact.has_case_projection())
+    {
+        provided.insert(fact, Some(BTreeSet::new()));
+    }
+    for row in required {
+        let query = required_binding
+            .membership(module, None, row)
+            .map_err(|error| error.detail)?;
+        if let (
+            Domain::Scalar(_),
+            Subject::Storage { location, .. },
+            terminal_psi::TerminalMachineResult::Structural(value),
+        ) = (query.domain, &query.subject, selected_result)
+            // A case field's type applies only when that case is active.
+            // Only an explicit selected guarantee can establish that promise.
+            && !query.has_case_projection()
+            && let Some(domains) = declared_scalar_domains(module, value.structural_type, location)
+        {
+            for domain in domains {
+                provided.insert(
+                    Fact {
+                        subject: query.subject.clone(),
+                        domain: Domain::Scalar(*domain),
+                    },
+                    Some(BTreeSet::new()),
+                );
+            }
+        }
+        if !provided.proves(module, &query) {
+            return Err(
+                "selected callable contract does not provide its required normal-result membership",
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn bind_return_fact(
+    machine: MachineId,
+    binding: &SubjectBinding,
+    fact: &Fact,
+) -> Judged<Fact> {
+    let subject = match (binding, &fact.subject) {
+        (SubjectBinding::Scalar { formal, actual, .. }, Subject::Value(value))
+            if value == formal =>
+        {
+            Subject::Value(*actual)
+        }
+        (
+            SubjectBinding::Structural { formal, actual, .. },
+            Subject::Storage {
+                version: ContentPlaceVersion::Current,
+                location,
+            },
+        ) => Subject::Storage {
+            version: ContentPlaceVersion::Current,
+            location: location
+                .transported(&DescriptorLocation::whole(*formal), actual)
+                .ok_or_else(|| {
+                    unavailable(
+                        machine,
+                        "membership guarantee lost its exact returned value",
+                    )
+                })?,
+        },
+        _ => {
+            return Err(unavailable(
+                machine,
+                "membership guarantee lost its exact returned value",
+            ));
+        }
+    };
+    Ok(Fact {
+        subject,
+        domain: fact.domain,
+    })
+}
