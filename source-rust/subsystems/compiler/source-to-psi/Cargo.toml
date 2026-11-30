@@ -260,6 +260,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/subjectless_match.r
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_scalar_range_contracts"
+path = "pipeline/06_lowered-program-to-checked-program/tests/scalar_range_contracts.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_variant_parent_identity"
 path = "pipeline/06_lowered-program-to-checked-program/tests/variant_parent_identity.rs"
 required-features = ["test-support"]

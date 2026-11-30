@@ -579,6 +579,58 @@ fn check_prepared_machine(
             )
         },
     )?;
+    for (created_at, captured, operation_id, maybe_goal) in
+        storage.proof_gated_boolean_view_goals(references, tables)?
+    {
+        let Some((index, (obligation, row))) =
+            tables.obligations.iter().enumerate().find(|(_, (_, row))| {
+                row.created_at == created_at
+                    && matches!(
+                        row.kind,
+                        ObligationKind::Loan {
+                            captured: loan_captured,
+                            access: language_core::ReferenceAccess::Shared,
+                            ..
+                        } if loan_captured == captured
+                    )
+            })
+        else {
+            return Err(refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Operation(operation_id),
+                "proof-gated boolean representation view has no loan obligation",
+            ));
+        };
+        if !matches!(decided[index], Some(Ok(_))) {
+            continue;
+        }
+        let verdict = match maybe_goal {
+            Some(goal) => decide_indexed(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                obligation,
+                row.created_at,
+                goal,
+                unreached,
+                activity,
+                Some(&mut counterexamples),
+            )
+            .map(|_| ()),
+            None => Err(refusal(
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                id,
+                Construct::Obligation(obligation),
+                "boolean representation view requires proof that the stored byte is 0 or 1",
+            )),
+        };
+        if let Err(unproved) = verdict {
+            decided[index] = Some(Err(unproved));
+        }
+    }
     if layout_conditions.next().is_some() || target_ranges.next().is_some() {
         return Err(refusal(
             RefusalReason::ForeignIdentity,

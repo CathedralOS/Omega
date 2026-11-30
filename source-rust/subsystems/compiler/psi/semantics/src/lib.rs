@@ -188,8 +188,8 @@ pub use references::reference_views::{
     successor_argument_carrier_matches,
 };
 pub use references::representation_geometry::{
-    all_bit_patterns_are_valid, reference_view_compatible, reference_view_offset_is_zero,
-    validate_reference_view_source,
+    all_bit_patterns_are_valid, is_proof_gated_boolean_view, reference_view_compatible,
+    reference_view_offset_is_zero, validate_reference_view_source,
 };
 pub(crate) use scalars::proof_bearing_scalar::ProofBearingScalarSemanticRow;
 pub use scalars::proof_bearing_scalar::{
