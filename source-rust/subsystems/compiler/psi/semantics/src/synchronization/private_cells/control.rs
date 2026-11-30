@@ -162,13 +162,15 @@ pub(super) struct Frontier<'m> {
 }
 
 impl<'m> Frontier<'m> {
-    pub fn queue(&mut self, path: Execution<'m>) {
+    /// Queue `path` for exploration. Returns `false` when `path` is dropped
+    /// because its control coordinate was already visited (a control-flow cycle).
+    pub fn queue(&mut self, path: Execution<'m>) -> bool {
         if path.stack.is_empty() {
-            return;
+            return true;
         }
         if path.certain() && self.pending.is_empty() {
             self.linear = Some(path);
-            return;
+            return true;
         }
         let mut coordinates = Vec::with_capacity(path.stack.len());
         for frame in &path.stack {
@@ -180,7 +182,7 @@ impl<'m> Frontier<'m> {
                     .collect()
             });
             let Some(&block_rank) = ranks.get(&frame.block.id) else {
-                return;
+                return true;
             };
             coordinates.push(FramePosition {
                 machine: frame.machine.id,
@@ -193,7 +195,7 @@ impl<'m> Frontier<'m> {
         }
         let key = Coordinate(coordinates);
         if self.visited.contains(&key) {
-            return;
+            return false;
         }
         match self.pending.entry(key) {
             std::collections::btree_map::Entry::Vacant(slot) => {
@@ -201,6 +203,7 @@ impl<'m> Frontier<'m> {
             }
             std::collections::btree_map::Entry::Occupied(mut slot) => slot.get_mut().join(path),
         }
+        true
     }
 
     pub fn next(&mut self) -> Option<Execution<'m>> {
