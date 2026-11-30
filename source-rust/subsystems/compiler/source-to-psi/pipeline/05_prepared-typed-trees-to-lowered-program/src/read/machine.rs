@@ -1671,6 +1671,18 @@ impl<'t> Program<'t> {
         let id = self.read_row(symbol, |program, id| {
             let (signature, names) = program.applied_requirement_signature(id, declared, values)?;
             program.retain_requirement_policy(id, declared, declared.symbol)?;
+            if let RequirementHeaderOrigin::CallableParameter(parameter) = origin
+                && let Some((declaration, statement)) =
+                    callback_result_relation_statement(id, parameter, &signature)?
+                && !program
+                    .callback_result_relations
+                    .iter()
+                    .any(|(known, _, _)| *known == id)
+            {
+                program
+                    .callback_result_relations
+                    .push((id, declaration, statement));
+            }
             if matches!(values, RequirementValues::Rigid) {
                 program.generic_binders.extend(
                     program
@@ -1698,6 +1710,15 @@ impl<'t> Program<'t> {
         self.requirements.push(id);
         self.requirement_headers.push((origin, id));
         Ok(id)
+    }
+
+    pub(super) fn callback_result_relation_declaration(
+        parameter: SymbolHandle,
+    ) -> semantic_vocabulary::ClauseDeclaration {
+        semantic_vocabulary::ClauseDeclaration::Source {
+            supplier: None,
+            member: (parameter.arena_index(), parameter.generation()),
+        }
     }
 
     /// State clauses outside their formals' existing membership remain
@@ -5683,4 +5704,105 @@ enum Reading {
     /// generic machine with its body, each type parameter fixed to that
     /// alternative's type (`elaborate_alternatives`).
     Alternative(Vec<ValueType>),
+}
+
+/// Build the opaque per-invocation callback result-relation statement
+/// `F::ensures(a_0, ..., a_{n-1}, result) == true` over an abstract callback
+/// requirement's formals and result (immutable arguments first scope).
+fn callback_result_relation_statement(
+    id: MachineId,
+    parameter: SymbolHandle,
+    signature: &Signature,
+) -> Checked<
+    Option<(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::Proposition,
+    )>,
+> {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, Proposition, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    if !signature.erased.is_empty() || signature.borrowed.iter().any(|b| b.access.is_exclusive()) {
+        return Ok(None);
+    }
+    let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+    let mut values = Vec::new();
+    let mut scalar_count = 0u64;
+    let mut place_count = 0u64;
+    for (position, &ty) in signature.parameters.iter().enumerate() {
+        let is_borrowed = signature.borrowed(position).is_some();
+        let (carrier, operand) = match ty {
+            ValueType::Scalar(scalar_type, _) if !is_borrowed => {
+                scalar_count += 1;
+                let value =
+                    ValueId::new(scalar_count).ok_or_else(|| unavailable("formal identity"))?;
+                (
+                    ClauseCarrier::Scalar(scalar_type),
+                    ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
+                )
+            }
+            ValueType::Record(record, ..) => {
+                place_count += 1;
+                let place = semantic_vocabulary::PlaceId::new(place_count)
+                    .ok_or_else(|| unavailable("formal place identity"))?;
+                (
+                    ClauseCarrier::Structural(record),
+                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                        place,
+                        Vec::new(),
+                    )),
+                )
+            }
+            _ => return Ok(None),
+        };
+        values.push(ClauseValue { carrier, operand });
+    }
+    if let Some(result) = signature.result {
+        let (carrier, operand) = match result {
+            ValueType::Scalar(scalar_type, _) => {
+                let value =
+                    ValueId::new(scalar_count + 1).ok_or_else(|| unavailable("result identity"))?;
+                (
+                    ClauseCarrier::Scalar(scalar_type),
+                    ClauseOperand::Scalar(ScalarTerm::value(value, scalar_type)),
+                )
+            }
+            ValueType::Record(record, ..) => {
+                let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                    .ok_or_else(|| unavailable("result place identity"))?;
+                (
+                    ClauseCarrier::Structural(record),
+                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                        place,
+                        Vec::new(),
+                    )),
+                )
+            }
+            ValueType::Rigid(_) => return Ok(None),
+        };
+        values.push(ClauseValue { carrier, operand });
+    }
+    let declaration = Program::callback_result_relation_declaration(parameter);
+    let arg_count =
+        u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Application {
+            declaration,
+            arguments: (0..arg_count).collect(),
+        },
+    });
+    values.push(ClauseValue {
+        carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+        operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+    });
+    Ok(Some((
+        declaration,
+        Proposition::DeclarationIdentity(ClauseIdentity {
+            values,
+            left: arg_count,
+            right: arg_count + 1,
+        }),
+    )))
 }

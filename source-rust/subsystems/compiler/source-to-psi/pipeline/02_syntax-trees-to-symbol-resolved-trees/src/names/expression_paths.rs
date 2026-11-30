@@ -26,6 +26,41 @@ mod calls {
     use super::super::targets::resolve_call_target_symbol;
     use super::receivers::resolve_expression_table_receiver_path_symbols;
 
+    /// Recognize a static callback result-relation projection `F::ensures(...)`
+    /// where `F` resolves to a `SymbolKind::MachineParameter` in scope.
+    pub(in crate::resolution::names) fn resolve_callback_result_relation(
+        machine: &MachineScope<'_>,
+        state_symbol: SymbolHandle,
+        call: &crate::source_resolved::expression::TableCallExpression,
+        expression_table: &crate::source_resolved::expression::ExpressionTable,
+        symbols: &SymbolTable,
+    ) -> Option<SymbolHandle> {
+        if !call.target_is_static || !call.receiver.is_valid() || call.target.as_str() != "ensures"
+        {
+            return None;
+        }
+        let crate::source_resolved::expression::ExpressionNode::Name(path) =
+            expression_table.expression(call.receiver)
+        else {
+            return None;
+        };
+        if path.static_application.is_valid()
+            || expression_table.name_path_members(path.members).len() != 1
+        {
+            return None;
+        }
+        let (_, receiver_symbol) = resolve_expression_table_receiver_path_symbols(
+            symbols,
+            machine,
+            state_symbol,
+            expression_table,
+            call.receiver,
+        );
+        (receiver_symbol.is_valid()
+            && symbols.get(receiver_symbol).kind == SymbolKind::MachineParameter)
+            .then_some(receiver_symbol)
+    }
+
     pub(in crate::resolution::names) fn resolve_expression_table_call_target_symbol(
         machine: &MachineScope<'_>,
         parameters: &[crate::source_resolved::signature::StateParameter],
@@ -727,7 +762,9 @@ mod stamping {
     }
 }
 
-pub(super) use calls::resolve_expression_table_call_target_symbol;
+pub(super) use calls::{
+    resolve_callback_result_relation, resolve_expression_table_call_target_symbol,
+};
 pub(super) use projected_receivers::needs_declared_projection;
 pub(super) use receivers::{
     assign_pattern_field_symbols, pattern_field_symbol, resolve_expression_table_member_symbol,

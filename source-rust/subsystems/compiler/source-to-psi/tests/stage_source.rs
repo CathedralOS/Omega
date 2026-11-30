@@ -369,8 +369,8 @@ fn loop_specializations_publish_the_reach_of_their_emitted_calls() {
             "the selected call must survive loop lowering"
         );
         for application in applications {
-            assert_eq!(application.dependencies, vec![0]);
-            assert_eq!(application.fixed.len(), fixed_services);
+            assert_eq!(application.reach_dependency.parameters, vec![0]);
+            assert_eq!(application.reach_dependency.concrete.len(), fixed_services);
         }
     }
 }

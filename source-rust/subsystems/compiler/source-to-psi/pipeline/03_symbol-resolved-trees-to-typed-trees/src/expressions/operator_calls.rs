@@ -732,6 +732,7 @@ pub(crate) fn prepare_site(
         receiver,
         target_symbol: target,
         static_machine_parameter: Default::default(),
+        callback_result_relation: Default::default(),
         target: label,
         static_requirement_dispatch: None,
         machine_arguments: machine_arguments.into(),

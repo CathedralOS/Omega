@@ -572,27 +572,37 @@ fn assign_contract_call_symbols(
             for argument in arguments {
                 assign_calls!(argument);
             }
+            let callback_relation = super::expression_paths::resolve_callback_result_relation(
+                machine,
+                state_symbol,
+                &call,
+                expression_table,
+                symbols,
+            );
             // A contract call takes the same static qualification as a
             // body call, so a fixed `core::` name such as
             // `core::Identity::<T>(left, right)` and a module-qualified
             // machine select their declarations here too.
-            let target_symbol = super::targets::normalize_expression_module_call(
-                symbols,
-                machine.type_parameters,
-                expression_table,
-                expression,
-            )
-            .unwrap_or_else(|| {
-                resolve_expression_table_call_target_symbol(
-                    machine,
-                    parameters,
-                    state_symbol,
-                    &call,
-                    expression_table,
-                    child_type_references,
-                    symbols,
-                )
-            });
+            let target_symbol = callback_relation
+                .or_else(|| {
+                    super::targets::normalize_expression_module_call(
+                        symbols,
+                        machine.type_parameters,
+                        expression_table,
+                        expression,
+                    )
+                })
+                .unwrap_or_else(|| {
+                    resolve_expression_table_call_target_symbol(
+                        machine,
+                        parameters,
+                        state_symbol,
+                        &call,
+                        expression_table,
+                        child_type_references,
+                        symbols,
+                    )
+                });
             crate::resolution::names::expressions::assign_static_arguments_type_symbols(
                 symbols,
                 machine,
@@ -604,6 +614,9 @@ fn assign_contract_call_symbols(
             );
             if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
                 call.target_symbol = target_symbol;
+                if let Some(binder) = callback_relation {
+                    call.callback_result_relation = binder;
+                }
                 for (position, argument) in call.machine_arguments.iter_mut().enumerate() {
                     super::targets::assign_call_static_argument_symbol(
                         symbols,

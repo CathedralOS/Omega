@@ -347,6 +347,13 @@ pub(crate) struct Program<'t> {
     /// of it returns over its own formals, by the machine whose contract
     /// names it. Lowering hands each to the machines it was read for.
     pub(crate) applied_operations: Vec<AppliedOperation>,
+    /// Opaque per-invocation callback result relations (`F::ensures(args, r)`)
+    /// established on normal return of each abstract static callback requirement.
+    pub(crate) callback_result_relations: Vec<(
+        MachineId,
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::Proposition,
+    )>,
     /// Each member of an implementation whose own written contract ensures
     /// something, with those clauses over its formals and result, read
     /// before its caller-facing contract became its requirement's
@@ -711,6 +718,7 @@ impl<'t> Program<'t> {
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),
+            callback_result_relations: Vec::new(),
             realized_ensures: Vec::new(),
             families: Vec::new(),
             family_theorems: Vec::new(),
@@ -1451,6 +1459,7 @@ mod tests {
                 receiver: ExpressionHandle::invalid(),
                 target_symbol,
                 static_machine_parameter: SymbolHandle::invalid(),
+                callback_result_relation: SymbolHandle::invalid(),
                 target: Identifier::generated("method"),
                 static_requirement_dispatch: None,
                 machine_arguments: Box::new([]),
@@ -2147,6 +2156,7 @@ mod tests {
                     receiver: ExpressionHandle::invalid(),
                     target_symbol,
                     static_machine_parameter: SymbolHandle::invalid(),
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: Identifier::generated("old"),
                     static_requirement_dispatch: None,
                     machine_arguments: Box::new([]),
@@ -3521,6 +3531,7 @@ mod tests {
                     receiver: ExpressionHandle::invalid(),
                     target_symbol,
                     static_machine_parameter: SymbolHandle::invalid(),
+                    callback_result_relation: SymbolHandle::invalid(),
                     target: Identifier::generated("embed"),
                     static_requirement_dispatch: None,
                     machine_arguments: Box::new([]),

@@ -1078,6 +1078,7 @@ pub(crate) mod statement {
                             receiver: Default::default(),
                             target_symbol: call.target_symbol,
                             static_machine_parameter: Default::default(),
+                            callback_result_relation: Default::default(),
                             target: crate::lowerer::name::lower_name(&call.target),
                             static_requirement_dispatch: None,
                             machine_arguments: Box::default(),

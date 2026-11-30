@@ -958,3 +958,394 @@ machine main() reaches none crashes none {{
     let (output, report) = program::invoke(&fixed_divergent, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
+
+#[test]
+fn callback_result_relations_forward_specialize_and_stay_opaque_in_generic_checking() {
+    // Direct forwarding, multi-layer forwarding through a renamed binder, and
+    // specialization from a stronger published callback guarantee (`result == value + 1u64`)
+    // than the requirement (`result >= value`).
+    let program = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine forward<const F: Nondecreasing>(x: u64) -> u64
+requires x < 100u64
+ensures F::ensures(x, result)
+reaches none
+crashes none {
+    F(x)
+}
+
+public machine forward_again<const Selected: Nondecreasing>(x: u64) -> u64
+requires x < 100u64
+ensures Selected::ensures(x, result)
+reaches none
+crashes none {
+    forward::<Selected>(x)
+}
+
+public machine choose_rel<const Left: Nondecreasing, const Right: Nondecreasing>(
+    pick_left: bool,
+    x: u64
+) -> u64
+requires x < 100u64
+ensures (pick_left && Left::ensures(x, result)) || (!pick_left && Right::ensures(x, result))
+reaches none
+crashes none {
+    transition pick_left {
+        true -> Left(x),
+        false -> Right(x)
+    }
+}
+
+machine inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine plus_two(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 2u64
+reaches none
+crashes none {
+    value + 2u64
+}
+
+machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
+machine require_six(v: u64) requires v == 6u64 reaches none crashes none {}
+
+machine main() reaches none crashes none {
+    let a: u64 = forward::<inc>(4u64);
+    require_five(a);
+    let b: u64 = forward_again::<inc>(4u64);
+    require_five(b);
+    let c: u64 = choose_rel::<inc, plus_two>(false, 4u64);
+    require_six(c);
+}
+"#;
+    program::assert_silent_return(program);
+
+    // Negative twin 1: private body strength (`value + 1u64`) not published in
+    // `opaque_inc`'s `ensures` (`result >= value`) must NOT prove `out == 5u64`.
+    let private_body_not_leaked = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine forward<const F: Nondecreasing>(x: u64) -> u64
+requires x < 100u64
+ensures F::ensures(x, result)
+reaches none
+crashes none {
+    F(x)
+}
+
+machine opaque_inc(value: u64) -> u64
+requires value < 100u64
+ensures result >= value
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
+
+machine main() reaches none crashes none {
+    let a: u64 = forward::<opaque_inc>(4u64);
+    require_five(a);
+}
+"#;
+    let (output, report) = program::invoke(private_body_not_leaked, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twin 2: generic body cannot assume a property only `inc` publishes.
+    let assumes_selection_in_generic = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine bad_forward<const F: Nondecreasing>(x: u64) -> u64
+requires x < 100u64
+ensures result == x + 1u64
+reaches none
+crashes none {
+    F(x)
+}
+
+machine inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine main() reaches none crashes none {
+    let a: u64 = bad_forward::<inc>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(assumes_selection_in_generic, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twin 3: discarding `F(x)` and returning an unrelated constant
+    // does not transfer `F::ensures` to `result`.
+    let discarded_result = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine discard_bad<const F: Nondecreasing>(x: u64) -> u64
+requires x < 100u64
+ensures F::ensures(x, result)
+reaches none
+crashes none {
+    _ = F(x);
+    0u64
+}
+
+machine inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine main() reaches none crashes none {
+    let a: u64 = discard_bad::<inc>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(discarded_result, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twins 4 & 5: proof-only rejection in runtime code and no `F::requires`.
+    let runtime_use = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine bad_runtime<const F: Nondecreasing>(x: u64) -> bool
+requires x < 100u64
+reaches none
+crashes none {
+    F::ensures(x, x)
+}
+
+machine inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine main() reaches none crashes none {
+    let b: bool = bad_runtime::<inc>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(runtime_use, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    let requires_projection = r#"
+public data Nondecreasing = machine(value: u64) -> u64
+    requires value < 100u64
+    ensures result >= value
+    reaches none
+    crashes none;
+
+public machine bad_proj<const F: Nondecreasing>(x: u64) -> u64
+requires F::requires(x)
+reaches none
+crashes none {
+    F(x)
+}
+
+machine inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes none {
+    value + 1u64
+}
+
+machine main() reaches none crashes none {
+    let a: u64 = bad_proj::<inc>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(requires_projection, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn callback_result_relations_compose_through_witness_and_hold_on_crashing_or_silent_paths() {
+    // Two calls with a non-transitive relation compose through the explicit
+    // intermediate witness (`StepChain { mid, out }`), and specialization
+    // substitutes both selected callbacks' published guarantees.
+    let composed_clean = r#"
+public data SmallStep = machine(value: u64) -> u64
+    requires value < 50u64
+    ensures result < 50u64
+    reaches none
+    crashes none;
+
+public data StepChain {
+    mid: u64;
+    out: u64;
+}
+
+public machine chain<const F: SmallStep, const G: SmallStep>(x: u64) -> StepChain
+requires x < 50u64
+ensures F::ensures(x, result.mid) && G::ensures(result.mid, result.out)
+reaches none
+crashes none {
+    let mid: u64 = F(x);
+    let out: u64 = G(mid);
+    StepChain { mid: mid, out: out }
+}
+
+machine inc_small(value: u64) -> u64
+requires value < 50u64
+ensures (value < 49u64 && result == value + 1u64) || (value == 49u64 && result == 49u64)
+ensures result < 50u64
+reaches none
+crashes none {
+    transition value < 49u64 { true -> ok(value), false -> stay() }
+    machine ok(v: u64) -> u64 requires v < 49u64 ensures result == v + 1u64 && result < 50u64 crashes none { v + 1u64 }
+    machine stay() -> u64 ensures result == 49u64 && result < 50u64 crashes none { 49u64 }
+}
+
+machine dbl_small(value: u64) -> u64
+requires value < 50u64
+ensures (value < 25u64 && result == value + value) || (value >= 25u64 && result == 49u64)
+ensures result < 50u64
+reaches none
+crashes none {
+    transition value < 25u64 { true -> dbl(value), false -> cap() }
+    machine dbl(v: u64) -> u64 requires v < 25u64 ensures result == v + v && result < 50u64 crashes none { v + v }
+    machine cap() -> u64 ensures result == 49u64 && result < 50u64 crashes none { 49u64 }
+}
+
+machine require_ten(v: u64) requires v == 10u64 reaches none crashes none {}
+
+machine main() reaches none crashes none {
+    let pair: StepChain = chain::<inc_small, dbl_small>(4u64);
+    require_ten(pair.out);
+}
+"#;
+    program::assert_silent_return(composed_clean);
+
+    // Negative twin: two calls `F(F(x))` do NOT collapse into `F::ensures(x, result)`.
+    let non_transitive_collapse = r#"
+public data SmallStep = machine(value: u64) -> u64
+    requires value < 50u64
+    ensures result < 50u64
+    reaches none
+    crashes none;
+
+public machine bad_collapse<const F: SmallStep>(x: u64) -> u64
+requires x < 50u64
+ensures F::ensures(x, result)
+reaches none
+crashes none {
+    let mid: u64 = F(x);
+    F(mid)
+}
+
+machine id(value: u64) -> u64
+requires value < 50u64
+ensures result == value
+reaches none
+crashes none { value }
+
+machine main() reaches none crashes none {
+    let out: u64 = bad_collapse::<id>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(non_transitive_collapse, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twin: intermediate violating second call's input requirement rejects.
+    let unclosed_intermediate = r#"
+public data AnyStep = machine(value: u64) -> u64
+    requires value < 50u64
+    reaches none
+    crashes none;
+
+public machine unclosed<const F: AnyStep, const G: AnyStep>(x: u64) -> u64
+requires x < 50u64
+reaches none
+crashes none {
+    let mid: u64 = F(x);
+    G(mid)
+}
+
+machine id(value: u64) -> u64
+requires value < 50u64
+ensures result == value
+reaches none
+crashes none { value }
+
+machine main() reaches none crashes none {
+    let out: u64 = unclosed::<id, id>(4u64);
+}
+"#;
+    let (output, report) = program::invoke(unclosed_intermediate, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Crashing or silent callback still supplies `F::ensures(x, result)` on
+    // normal return, and implies no termination progress.
+    let crashing_and_silent = r#"
+public data MaybeCrashStep = machine(value: u64) -> u64
+    requires value < 100u64
+    reaches none;
+
+public machine forward_open<const F: MaybeCrashStep>(x: u64) -> u64
+requires x < 100u64
+ensures F::ensures(x, result)
+reaches none
+crashes Trap
+crashes Abort {
+    F(x)
+}
+
+machine trap_or_inc(value: u64) -> u64
+requires value < 100u64
+ensures result == value + 1u64
+reaches none
+crashes Trap {
+    transition value == 0u64 { true -> bad(), false -> ok(value) }
+    machine bad() -> u64 crashes Trap { crash Trap; }
+    machine ok(v: u64) -> u64 requires v < 100u64 ensures result == v + 1u64 crashes none { v + 1u64 }
+}
+
+machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
+
+machine main() reaches none crashes Trap {
+    let out: u64 = forward_open::<trap_or_inc>(4u64);
+    require_five(out);
+}
+"#;
+    program::assert_silent_return(crashing_and_silent);
+
+    // Negative twin: `F::ensures` implies no termination guarantee.
+    let implies_no_progress = crashing_and_silent.replace(
+        "machine main() reaches none crashes Trap {",
+        "machine main() reaches none crashes Trap terminates {",
+    );
+    let (output, report) = program::invoke(&implies_no_progress, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}

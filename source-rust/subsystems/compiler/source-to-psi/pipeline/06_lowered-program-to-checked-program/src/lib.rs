@@ -1987,7 +1987,9 @@ fn fill_contract_facts<'a>(
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables
                 .applied_operations
                 .iter()
-                .filter(|applied| applied.callee == callee)
+                .filter(|applied| {
+                    applied.callee == callee && applied.site.is_none_or(|site| site == row.site)
+                })
                 .map(|applied| applied.statement.clone())
                 .collect::<Vec<_>>(),
             _ => Vec::new(),

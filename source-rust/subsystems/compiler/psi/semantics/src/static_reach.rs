@@ -454,7 +454,17 @@ pub fn derive<'bounds>(
                 })
         };
         let crashes = crash_flags(&machine.crash_routes);
-        let may_diverge = machine.contract.termination != Termination::Terminates;
+        let may_diverge = machine.contract.termination != Termination::Terminates
+            && !module
+                .execution
+                .callables
+                .machine_envelope(machine.id)
+                .is_some_and(|envelope| {
+                    matches!(
+                        envelope.termination,
+                        terminal_psi::TerminalCallableTermination::Terminates { .. }
+                    )
+                });
         let operational = if is_projection {
             [
                 ContractDependency::parameter(machine.id, machine.published_may_suspend),

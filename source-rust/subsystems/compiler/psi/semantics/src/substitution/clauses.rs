@@ -213,6 +213,100 @@ pub trait ClauseBindings {
     }
 }
 
+/// Substitute actual scalar and structural subjects from a callback result
+/// relation application `F::ensures(a1, ..., an, r)` into the selected
+/// callback's published `ensures` propositions.
+pub fn substitute_callback_ensures(
+    clauses: &[Proposition],
+    scalars: &[ScalarTerm],
+    places: &[semantic_vocabulary::StructuralCaseSubject],
+) -> Result<Vec<Proposition>, &'static str> {
+    struct CallbackRelationBindings<'a> {
+        scalars: &'a [ScalarTerm],
+        places: &'a [semantic_vocabulary::StructuralCaseSubject],
+    }
+    impl ClauseBindings for CallbackRelationBindings<'_> {
+        type Error = &'static str;
+        fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+            let subject = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            if !subject.path().is_empty() {
+                return Err("callback result relation nested structural subject");
+            }
+            Ok(subject.root())
+        }
+        fn identity_input(
+            &mut self,
+            subject: &semantic_vocabulary::StructuralCaseSubject,
+        ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+            let actual = self
+                .places
+                .get(subject.root().get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            let mut path = actual.path().to_vec();
+            path.extend_from_slice(subject.path());
+            Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                actual.root(),
+                path,
+            ))
+        }
+        fn value(
+            &mut self,
+            value: ValueId,
+            scalar_type: ScalarType,
+        ) -> Result<ScalarTerm, Self::Error> {
+            let term = self
+                .scalars
+                .get(value.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation scalar subject out of range")?;
+            if term.scalar_type() != scalar_type {
+                return Err("callback result relation scalar type mismatch");
+            }
+            Ok(term.clone())
+        }
+        fn field(
+            &mut self,
+            _version: ContentPlaceVersion,
+            root: PlaceId,
+            path: &[CanonicalStructuralPathSegment],
+            scalar_type: ScalarType,
+        ) -> Result<ScalarTerm, Self::Error> {
+            let actual = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            let mut steps: Vec<ScalarReadProjection> = actual
+                .path()
+                .iter()
+                .copied()
+                .map(ScalarReadProjection::Static)
+                .collect();
+            steps.extend(path.iter().copied().map(ScalarReadProjection::Static));
+            Ok(ScalarTerm::StructuralRead {
+                root: actual.root(),
+                path: steps,
+                scalar_type,
+            })
+        }
+        fn case(
+            &mut self,
+            _root: PlaceId,
+            _path: &[CanonicalStructuralPathSegment],
+            _case: StructuralCaseId,
+        ) -> Result<CaseAnswer, Self::Error> {
+            Err("callback result relation sum case projection is not supported yet")
+        }
+    }
+    let mut bindings = CallbackRelationBindings { scalars, places };
+    let mut substituted = Vec::with_capacity(clauses.len());
+    for clause in clauses {
+        substituted.push(substitute_clause(clause, &mut bindings)?);
+    }
+    Ok(substituted)
+}
+
 /// State a sufficient condition for a goal when one observation has several
 /// possible reaching values. Every alternative must satisfy the whole atom.
 /// Conjunctions split independently. A disjunction first keeps any whole-goal

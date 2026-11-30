@@ -1586,6 +1586,19 @@ impl Program<'_> {
             }
             return Err(unavailable("expected a proof-relevant mathematical type"));
         }
+        // A static callback result-relation projection `F::ensures(a1, ..., an, r)`:
+        // - Over an abstract callback binder (`MachineParameter`), emit the
+        //   opaque per-invocation `DeclarationIdentity` proposition.
+        // - Over a selected concrete machine (after Stage 04 specialization),
+        //   substitute `(a1, ..., an, r)` into its published `ensures` clauses.
+        if matches!(usage, ClauseUse::Proposition)
+            && let ExpressionNode::Call(call) = table.expression(expression)
+            && call.callback_result_relation.is_valid()
+        {
+            return self
+                .callback_result_relation_proposition(id, scope, call)
+                .map(ClauseTerm::Proposition);
+        }
         // A compiler-synthesized structural comparison is proof-transparent
         // through its checked body (contracts.md, "Equality bridges and
         // comparison facts"): a clause naming it states its field
@@ -3210,5 +3223,174 @@ impl Program<'_> {
             });
         }
         Ok(())
+    }
+
+    fn callback_result_relation_proposition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Proposition> {
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let target = call.callback_result_relation;
+        let actuals: Vec<ExpressionHandle> = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+            .to_vec();
+        if self.typed.symbols.get(target).kind == SymbolKind::MachineParameter {
+            let bound = self
+                .typed
+                .retained_static_machine_contract(target)
+                .ok_or_else(|| unavailable("callback binder has no retained callable contract"))?
+                .signature()
+                .clone();
+            let req_id = self.binder_requirement(target, &bound, &[])?;
+            let req_sig = self
+                .signatures
+                .get(req_id)
+                .ok_or_else(|| unavailable("callback binder lost its lowered signature"))?
+                .clone();
+            if !req_sig.erased.is_empty()
+                || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
+                || req_sig.parameters.iter().enumerate().any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && req_sig.borrowed(position).is_some()
+                })
+            {
+                return Err(unavailable(
+                    "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+                ));
+            }
+            let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+            if let Some(result) = req_sig.result {
+                expected.push(result);
+            }
+            if actuals.len() != expected.len() {
+                return Err(unavailable(
+                    "callback result relation arity differs from its signature",
+                ));
+            }
+            let mut values = Vec::new();
+            let mut arg_indices = Vec::with_capacity(actuals.len());
+            for (ty, actual) in expected.into_iter().zip(actuals) {
+                let operand = self
+                    .clause_term(id, scope, actual, ClauseUse::Operand(ty, &mut values))?
+                    .operand(id)?;
+                arg_indices.push(operand);
+            }
+            let left = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Application {
+                    declaration: Program::callback_result_relation_declaration(target),
+                    arguments: arg_indices,
+                },
+            });
+            let right = u32::try_from(values.len())
+                .map_err(|_| unavailable("clause term table overflow"))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+            });
+            return Ok(Proposition::DeclarationIdentity(
+                semantic_vocabulary::ClauseIdentity {
+                    values,
+                    left,
+                    right,
+                },
+            ));
+        }
+        // Closed specialization: substitute `(a1, ..., an, r)` into the selected
+        // callback's published `ensures` clauses (never its private body).
+        let target_machine = self
+            .typed
+            .unique_machine_by_entry_state_symbol(target)
+            .map_or(target, |(machine, _)| machine.symbol);
+        let selected_id = self.machine(target_machine)?;
+        let selected_sig = self
+            .signatures
+            .get(selected_id)
+            .ok_or_else(|| unavailable("selected callback lost its signature"))?
+            .clone();
+        if !selected_sig.erased.is_empty()
+            || selected_sig
+                .borrowed
+                .iter()
+                .any(|b| b.access.is_exclusive())
+            || selected_sig
+                .parameters
+                .iter()
+                .enumerate()
+                .any(|(position, ty)| {
+                    matches!(ty, ValueType::Scalar(..)) && selected_sig.borrowed(position).is_some()
+                })
+        {
+            return Err(unavailable(
+                "callback result relation over mutable, borrowed-scalar, or erased arguments is not supported yet",
+            ));
+        }
+        let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
+        if let Some(result) = selected_sig.result {
+            expected.push(result);
+        }
+        if actuals.len() != expected.len() {
+            return Err(unavailable(
+                "callback result relation arity differs from its selected signature",
+            ));
+        }
+        let mut scalar_values = Vec::new();
+        let mut structural_values = Vec::new();
+        for (ty, actual) in expected.into_iter().zip(actuals) {
+            match ty {
+                ValueType::Scalar(scalar_type, _) => {
+                    let term = match self.clause_term(
+                        id,
+                        scope,
+                        actual,
+                        ClauseUse::Scalar(Some(scalar_type)),
+                    )? {
+                        ClauseTerm::Scalar(term, _) if term.scalar_type() == scalar_type => term,
+                        _ => {
+                            return Err(unavailable(
+                                "callback result relation argument differs from its scalar type",
+                            ));
+                        }
+                    };
+                    scalar_values.push(term);
+                }
+                ValueType::Record(..) => {
+                    let place =
+                        match self.clause_term(id, scope, actual, ClauseUse::Value(Some(ty)))? {
+                            ClauseTerm::Place(subject, _) => subject,
+                            _ => {
+                                return Err(unavailable(
+                                    "callback result relation structural argument has no place",
+                                ));
+                            }
+                        };
+                    structural_values.push(place);
+                }
+                ValueType::Rigid(_) => {
+                    return Err(unavailable(
+                        "callback result relation over rigid type parameter",
+                    ));
+                }
+            }
+        }
+        if selected_sig.ensures.is_empty() {
+            return Ok(Proposition::Truth);
+        }
+        let mapped = terminal_semantics::substitution::clauses::substitute_callback_ensures(
+            &selected_sig.ensures,
+            &scalar_values,
+            &structural_values,
+        )
+        .map_err(unavailable)?;
+        let mut substituted = Vec::with_capacity(mapped.len());
+        for clause in mapped {
+            substituted.push(crate::canonical::canonical_clause(clause, id)?);
+        }
+        crate::canonical::conjunction(substituted, id)
     }
 }

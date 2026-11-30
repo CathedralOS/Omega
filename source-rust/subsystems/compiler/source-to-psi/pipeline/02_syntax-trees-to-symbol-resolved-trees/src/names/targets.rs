@@ -1726,6 +1726,7 @@ mod transitions {
             authored_call_binding: None,
             receiver,
             target_symbol: SymbolHandle::invalid(),
+            callback_result_relation: SymbolHandle::invalid(),
             target: name.clone(),
             requirement_application: Default::default(),
             machine_arguments: Box::default(),

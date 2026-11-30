@@ -641,6 +641,7 @@ mod tests {
             receiver: Default::default(),
             target_symbol: target,
             static_machine_parameter: Default::default(),
+            callback_result_relation: Default::default(),
             target: Identifier::generated("apply"),
             static_requirement_dispatch: None,
             machine_arguments: Box::new([]),

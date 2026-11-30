@@ -5329,6 +5329,7 @@ pub(crate) mod package_policy_reading_tests {
                     receiver,
                     target_symbol: self.symbol(target),
                     static_machine_parameter: Default::default(),
+                    callback_result_relation: Default::default(),
                     target: Identifier::generated(target),
                     static_requirement_dispatch: None,
                     machine_arguments: machine_arguments.into_boxed_slice(),

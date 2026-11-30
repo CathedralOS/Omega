@@ -328,6 +328,9 @@ pub(crate) fn declared_callable_value_type(
                 .landing()
                 .map(|format| (float_literal_atom(format), ArithmeticDomain::Exact)),
             ExpressionNode::Boolean(_) => Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact)),
+            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
+                Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact))
+            }
             _ => None,
         }
     } else {
@@ -927,6 +930,14 @@ pub(crate) fn scoped_expression_type_reference(
                 }
                 joined
             }
+            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => program
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Bool)
+                .and_then(|symbol| {
+                    program
+                        .type_reference_table
+                        .find_named_type_reference(symbol)
+                }),
             ExpressionNode::Call(call) => {
                 if let Some(state) = program.state_by_symbol(call.target_symbol) {
                     Some(state.return_type)
@@ -1291,6 +1302,17 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             // request as a layout observation. It is not a call awaiting a
             // target.
             if call.layout_query.is_some() {
+                continue;
+            }
+            if call.callback_result_relation.is_valid() {
+                if program
+                    .retained_static_machine_contract(call.callback_result_relation)
+                    .is_none()
+                {
+                    return Err(Diagnostic::error(
+                        "callback result relation `F::ensures(...)` requires a static callback binder with a complete signature",
+                    ));
+                }
                 continue;
             }
             let receiver = if !call.receiver.is_valid() {
@@ -2860,6 +2882,7 @@ mod tests {
             receiver,
             target_symbol,
             static_machine_parameter: SymbolHandle::invalid(),
+            callback_result_relation: SymbolHandle::invalid(),
             target: crate::source_state::name::Identifier::generated("call"),
             static_requirement_dispatch: None,
             machine_arguments: Box::new([]),
