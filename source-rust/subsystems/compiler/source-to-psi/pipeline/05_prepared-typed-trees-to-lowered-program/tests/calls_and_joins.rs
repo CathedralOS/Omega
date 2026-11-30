@@ -655,3 +655,113 @@ fn a_nested_call_may_borrow_shared_what_the_outer_call_lends_shared() {
         "{refused:?}"
     );
 }
+
+/// Mutually recursive states that pass or return region-free records share one
+/// loop owner instead of duplicating the full component body into every
+/// internal state. The external entry retains the loop; the internal state
+/// forwards back to it and still discharges its positive and negative twins.
+/// A sibling loop returning a borrowed record (`Regions != NONE`) keeps its own
+/// loop head rather than forwarding a loan across a call frame.
+#[test]
+fn mutually_recursive_states_with_region_free_records_share_one_loop() {
+    let source = |guard: &str| {
+        format!(
+            "data Counter {{ value: u64; }} \
+             data StepMode {{ case Continue; case Stop; }} \
+             data StepOutcome {{ case Done(final_value: u64); }} \
+             machine walk(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+                 transition {{ _ -> head(counter, mode) }} \
+                 machine head(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+                     transition mode {{ \
+                         StepMode::Stop -> (StepOutcome::Done {{ final_value: counter.value }}), \
+                         StepMode::Continue -> step(counter, StepMode::Continue) \
+                     }} \
+                 }} \
+                 machine step(counter: @mutable Counter, mode: StepMode) -> StepOutcome {{ \
+                     transition {guard} {{ \
+                         true -> advance(counter), \
+                         false -> head(counter, StepMode::Stop) \
+                     }} \
+                 }} \
+                 machine advance(counter: @mutable Counter) -> StepOutcome \
+                     requires counter.value > 0 \
+                 {{ \
+                     counter.value = counter.value - 1; \
+                     transition {{ _ -> head(counter, StepMode::Continue) }} \
+                 }} \
+             }} \
+             machine caller() -> StepOutcome {{ \
+                 let mutable counter: Counter = Counter {{ value: 3 }}; \
+                 walk(@mutable counter, StepMode::Continue) \
+             }}"
+        )
+    };
+    let positive = Program::of(&source("counter.value > 0"));
+    let lowered = positive.lower();
+    let head_id = lowered.machine_id("walk\\head");
+    let step_id = lowered.machine_id("walk\\step");
+    let advance_id = lowered.machine_id("walk\\advance");
+    let head_tables = lowered.elaboration.tables.machines.get(head_id).unwrap();
+    let step_tables = lowered.elaboration.tables.machines.get(step_id).unwrap();
+    let advance_tables = lowered.elaboration.tables.machines.get(advance_id).unwrap();
+    assert!(
+        head_tables.invocations.is_empty(),
+        "external entry `head` should retain the component loop with local jumps"
+    );
+    assert!(
+        !step_tables.invocations.is_empty(),
+        "internal state `step` should forward rather than copy the full loop"
+    );
+    assert!(
+        !advance_tables.invocations.is_empty(),
+        "internal state `advance` should forward rather than copy the full loop"
+    );
+    positive.judged(|_| {}).accepted();
+
+    // Negative twin: dropping the `counter.value > 0` guard before `advance`
+    // must still reject both the loop edge and the forwarding call.
+    let negative = Program::of(&source("counter.value <= 10"));
+    negative.judged(|_| {}).rejected();
+
+    // Negative structural boundary: a cycle returning a region-bearing record
+    // must keep its loop heads instead of forwarding a borrowed result.
+    let borrowed_result = Program::of(
+        "data Boxed { value: u64; } \
+         data View<'a> { item: @'a Boxed; } \
+         machine run<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+             transition { _ -> a(item, n) } \
+             machine a<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+                 transition n > 0 { \
+                     true -> b(item, n - 1), \
+                     false -> (View { item: item }) \
+                 } \
+             } \
+             machine b<'a>(item: @'a Boxed, n: u64) -> View<'a> { \
+                 transition { _ -> a(item, n) } \
+             } \
+         } \
+         machine caller() -> u64 { \
+             let item: Boxed = Boxed { value: 4 }; \
+             let view: View = run(@item, 2); \
+             view.item.value \
+         }",
+    );
+    let borrowed_lowered = borrowed_result.lower();
+    let a_tables = borrowed_lowered
+        .elaboration
+        .tables
+        .machines
+        .get(borrowed_lowered.machine_id("run\\a"))
+        .unwrap();
+    let b_tables = borrowed_lowered
+        .elaboration
+        .tables
+        .machines
+        .get(borrowed_lowered.machine_id("run\\b"))
+        .unwrap();
+    assert!(
+        a_tables.invocations.is_empty() && b_tables.invocations.is_empty(),
+        "borrowed-region results must not forward across loop entries"
+    );
+    borrowed_result.judged(|_| {}).accepted();
+}

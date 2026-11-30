@@ -404,11 +404,15 @@ fn share_loop_entries(
             }
             let signature =
                 terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
-            // Input loans may stay in this outer invocation. Owned local
-            // region-free records are cleaned up in this forwarding frame and
-            // are never lent to internal callees (checked by `borrows_inputs`).
+            // Input loans may stay in this outer invocation. Owned local and
+            // returned region-free records carry no loans into or out of this
+            // forwarding frame and are never lent to internal callees (checked
+            // by `borrows_inputs`).
             if !can_forward_loop_entry(body, signature)
-                || !matches!(signature.result, None | Some(ValueType::Scalar(..)))
+                || !matches!(
+                    signature.result,
+                    None | Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
+                )
             {
                 continue;
             }
@@ -424,7 +428,10 @@ fn share_loop_entries(
                             inputs.get(slot) == Some(&true) && signature.borrowed(slot).is_some()
                         })
                     }
-                    _ => matches!(argument.result, Some(ValueType::Scalar(..))),
+                    _ => matches!(
+                        argument.result,
+                        Some(ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE))
+                    ),
                 });
                 if !borrows_inputs
                     || closes_forwarding_cycle(
@@ -499,7 +506,10 @@ fn can_forward_loop_entry(body: &Body, signature: &Signature) -> bool {
             .iter()
             .enumerate()
             .all(|(slot, value)| {
-                matches!(value, ValueType::Scalar(..)) || signature.borrowed(slot).is_some()
+                matches!(
+                    value,
+                    ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE)
+                ) || signature.borrowed(slot).is_some()
             })
         && signature.ensures.is_empty()
         && signature.membership_requires.is_empty()
