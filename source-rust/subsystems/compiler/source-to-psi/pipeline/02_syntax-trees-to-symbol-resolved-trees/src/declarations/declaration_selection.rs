@@ -70,11 +70,15 @@ pub(crate) fn package_opening_positions<'syntax>(
         } else if let Some(name) = marker {
             return Err(
                 Diagnostic::error("a named opening must occupy a declared `some` slot")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening)
                     .with_source_span(name.source_span()),
             );
         } else if actual.next().is_none() {
             return Err(
                 Diagnostic::error("a package annotation omits a public argument")
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::PackageArgumentCountMismatch,
+                    )
                     .with_source_span(head.source_span()),
             );
         }
@@ -83,6 +87,7 @@ pub(crate) fn package_opening_positions<'syntax>(
         return Err(Diagnostic::error(
             "a package annotation supplies arguments beyond its declared slots",
         )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening)
         .with_source_span(head.source_span()));
     }
     Ok(openings)

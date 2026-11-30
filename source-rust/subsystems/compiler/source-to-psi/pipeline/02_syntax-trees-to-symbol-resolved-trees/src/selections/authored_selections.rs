@@ -363,7 +363,11 @@ pub(super) fn normalize_case_membership_facts(
         let name = members.joined_path();
         let selected =
             crate::resolution::names::membership_selection(&program.symbols, &name, source_span)
-                .map_err(|message| Diagnostic::error(message).with_source_span(source_span))?;
+                .map_err(|message| {
+                    Diagnostic::error(message)
+                        .with_refusal_kind(diagnostics::ResolutionRefusalKind::AmbiguousMembership)
+                        .with_source_span(source_span)
+                })?;
         let Some(crate::resolution::names::MembershipSelection::Case {
             owner: case_type_symbol,
             case: case_symbol,
@@ -1389,7 +1393,13 @@ fn expression_candidates(
                         &members.joined_path(),
                         reference,
                     )
-                    .map_err(|message| Diagnostic::error(message).with_source_span(reference))?,
+                    .map_err(|message| {
+                        Diagnostic::error(message)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::AmbiguousMembership,
+                            )
+                            .with_source_span(reference)
+                    })?,
                     Some(crate::resolution::names::MembershipSelection::DomainNeedsCarrier),
                 );
             if membership.domain_symbol.is_valid() || needs_carrier {

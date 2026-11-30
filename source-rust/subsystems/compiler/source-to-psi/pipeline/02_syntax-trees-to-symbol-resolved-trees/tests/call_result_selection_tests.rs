@@ -215,10 +215,17 @@ fn a_structural_equation_machine_still_cannot_escape_as_a_plain_name() {
     let Err(errors) = result else {
         panic!("the unresolved structural selection must refuse");
     };
-    assert!(
-        errors.iter().any(|error| error.message == "machine with structural equations requires a closed explicit call; noncall selection retains an unsolved equation"),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected UnsolvedStructuralEquationSelection, got {errors:?}"));
+    let span = diagnostic.source_span.expect("noncall selection span").span;
+    assert_eq!(&text[span.start..span.end], "inspect");
 }
 
 #[test]
@@ -364,12 +371,15 @@ fn a_selection_row_realizes_only_the_machine_its_spelling_selects() {
     let [error] = errors.as_slice() else {
         panic!("{errors:?}")
     };
-    assert!(
-        error
-            .message
-            .contains("member `bind` does not identify one exact inherited overload"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Resolution(
+            diagnostics::ResolutionRefusalKind::InvalidConformanceMember
+        )),
         "{error:?}"
     );
+    let span = error.source_span.expect("conformance member span").span;
+    assert_eq!(&missing[span.start..span.end], "bind");
 }
 
 #[test]
@@ -382,7 +392,13 @@ fn malformed_selected_root_bindings_report_the_authored_bind_or_operand() {
         let [error] = errors.as_slice() else {
             panic!("{errors:?}")
         };
-        assert!(error.message.contains("root-slot binding requires an explicit Build argument, one slot path and one implementation path or description expression"), "{error:?}");
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Resolution(
+                diagnostics::ResolutionRefusalKind::InvalidRootBinding
+            )),
+            "{error:?}"
+        );
         let span = error.source_span.unwrap().span;
         assert_eq!(&source[span.start..span.end], expected);
     }
@@ -397,10 +413,12 @@ fn a_selected_root_binding_cannot_run_in_a_block_value() {
     let [error] = errors.as_slice() else {
         panic!("{errors:?}")
     };
-    assert!(
-        error
-            .message
-            .contains("root or proof-output binding statement cannot appear in it")
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Resolution(
+            diagnostics::ResolutionRefusalKind::InvalidRootBinding
+        )),
+        "{error:?}"
     );
     let span = error.source_span.unwrap().span;
     assert_eq!(&source[span.start..span.end], "Build");
@@ -422,7 +440,12 @@ fn a_static_call_selects_its_owner_before_looking_for_a_member() {
             let errors = resolve(super::source_request(&text)).expect_err("ambiguous owner");
             let error = errors
                 .iter()
-                .find(|e| e.message.contains("ambiguous static call owner `Choice`"))
+                .find(|e| {
+                    e.refusal_kind
+                        == Some(diagnostics::RefusalKind::Resolution(
+                            diagnostics::ResolutionRefusalKind::AmbiguousStaticCallOwner,
+                        ))
+                })
                 .unwrap_or_else(|| panic!("{errors:?}"));
             let at = error.source_span.expect("the written qualifier").span;
             assert_eq!(&text[at.start..at.end], "Choice");
@@ -433,12 +456,17 @@ fn a_static_call_selects_its_owner_before_looking_for_a_member() {
         Choice satisfies Player { machine play() -> u32 { 7u32 } }
         machine preview() -> u32 { Choice::play() }";
     let errors = resolve(super::source_request(named)).expect_err("ambiguous declaration");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("ambiguous static call owner `Choice`")),
-        "{errors:?}"
-    );
+    let error = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::AmbiguousStaticCallOwner,
+                ))
+        })
+        .unwrap_or_else(|| panic!("{errors:?}"));
+    let at = error.source_span.expect("the written qualifier").span;
+    assert_eq!(&named[at.start..at.end], "Choice");
 
     let text = "domain u32::Small requires self < 20u32;
         trait Player { machine play() -> u32; }
@@ -593,19 +621,23 @@ fn a_domain_operation_retains_its_qualified_callee() {
         );
         compare(&source);
     }
-    let errors = resolve(super::source_request(
-        "domain u16::Small requires self < 20u16;
+    let ambiguous = "domain u16::Small requires self < 20u16;
          trait Player { machine play() -> u32; }
          Small satisfies Player { machine play() -> u32 { 7u32 } }
-         machine preview(Small: u16) -> u32 { Small::play() }",
-    ))
-    .expect_err("both the attached domain and implementation can own the call");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("ambiguous static call owner `Small`")),
-        "{errors:?}"
-    );
+         machine preview(Small: u16) -> u32 { Small::play() }";
+    let errors = resolve(super::source_request(ambiguous))
+        .expect_err("both the attached domain and implementation can own the call");
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::AmbiguousStaticCallOwner,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected AmbiguousStaticCallOwner, got {errors:?}"));
+    let span = diagnostic.source_span.expect("qualifier span").span;
+    assert_eq!(&ambiguous[span.start..span.end], "Small");
 }
 
 #[test]
@@ -641,12 +673,20 @@ fn role_separated_builtin_type_names_keep_carrier_and_callable_roles_distinct() 
     let bad_carrier = "domain u32::Small requires self < 20u32;
         data Bad<T> { value: u32 in T::Small; }";
     let errors = resolve(super::source_request(bad_carrier)).expect_err("mismatched type binder");
-    assert!(
-        errors.iter().any(|error| error.message.contains(
-            "domain qualification `T::Small` must name this field's carrier type binder"
-        )),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::InvalidDomainCarrier,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected InvalidDomainCarrier, got {errors:?}"));
+    let span = diagnostic
+        .source_span
+        .expect("domain qualification span")
+        .span;
+    assert_eq!(&bad_carrier[span.start..span.end], "T::Small");
 
     // Callable and legacy implementation binders named `u32` keep `u32` in type position.
     let callable = "domain u32::Small requires self < 20u32;
@@ -679,12 +719,17 @@ fn role_separated_builtin_type_names_keep_carrier_and_callable_roles_distinct() 
     let opening = "data Box<some T> { item: @T; }
         machine take(b: @Box<some u32>) {}";
     let errors = resolve(super::source_request(opening)).expect_err("builtin opening name");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("package opening type binder `u32` is spelled like the builtin type `u32`")),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::BuiltinTypeNameShadowing,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected BuiltinTypeNameShadowing, got {errors:?}"));
+    let span = diagnostic.source_span.expect("opening name span").span;
+    assert_eq!(&opening[span.start..span.end], "u32");
 
     // Multiple eligible static call owners sharing a builtin spelling reject before member lookup.
     let competing = "trait Player { machine play() -> u32; }
@@ -692,10 +737,15 @@ fn role_separated_builtin_type_names_keep_carrier_and_callable_roles_distinct() 
         u32 satisfies Player { machine play() -> u32 { 7u32 } }
         machine preview<const u32: Other>() -> u32 { u32::play() }";
     let errors = resolve(super::source_request(competing)).expect_err("competing builtin owners");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("ambiguous static call owner `u32`")),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::AmbiguousStaticCallOwner,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected AmbiguousStaticCallOwner, got {errors:?}"));
+    let span = diagnostic.source_span.expect("qualifier span").span;
+    assert_eq!(&competing[span.start..span.end], "u32");
 }

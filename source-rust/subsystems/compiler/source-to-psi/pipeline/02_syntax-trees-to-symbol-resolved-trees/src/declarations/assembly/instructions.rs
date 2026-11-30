@@ -1,7 +1,7 @@
 //! Resolve an authored instruction against its target contract and build its value operations.
 use super::{error, generated_statements};
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use language_core::inline_assembly::{
     AsmCatalogEntry, AsmFenceKind, AsmInstructionAvailability, AsmInstructionRefusal,
     AsmInstructionShape, AsmMemoryTransferKind, AsmTargetApplicability, asm_catalog_entry,
@@ -57,6 +57,7 @@ fn reject_bracketed_asm_operand(
     ) {
         return Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::UnsupportedAssemblyAddressing,
             format!(
                 "asm instruction `{mnemonic}` operand uses bracketed `[...]` memory \
              addressing: spell authorized access as a typed Omega place such as \
@@ -180,6 +181,7 @@ fn packed_immediate(
         _ => {
             return Err(error(
                 mnemonic_site,
+                ResolutionRefusalKind::InvalidAssemblyOperand,
                 format!(
                     "asm instruction `{mnemonic}` needs a constant operand: an integer literal \
                      or the name of a constant"
@@ -206,6 +208,7 @@ pub(super) fn prepare_instruction(
         operands.next().ok_or_else(|| {
             error(
                 mnemonic_site,
+                ResolutionRefusalKind::InvalidAssemblyOperand,
                 format!("assembly instruction `{spelling}` is missing an operand"),
             )
         })
@@ -213,6 +216,7 @@ pub(super) fn prepare_instruction(
     let Some(entry) = asm_catalog_entry(mnemonic.as_str(syntax_trees)) else {
         return Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::UnknownAssemblyMnemonic,
             format!(
                 "unknown asm instruction `{}`: only known-contract instructions compile \
              (`hlt`, `in`, `out`, `jmp`, `mov`/`movq`, `lfence`, `sfence`, `mfence`, `dmb`, `cli`, `sti`, \
@@ -230,6 +234,7 @@ pub(super) fn prepare_instruction(
         AsmCatalogEntry::Refused(AsmInstructionRefusal::HiddenControlExit) => {
             return Err(error(
                 mnemonic_site,
+                ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                 format!(
                     "asm instruction `{}` creates a hidden control exit: user assembly may not \
                  return, call, or branch indirectly; spell control flow as `jmp state(...)`",
@@ -240,6 +245,7 @@ pub(super) fn prepare_instruction(
         AsmCatalogEntry::Refused(AsmInstructionRefusal::UnmodeledMemoryAccess) => {
             return Err(error(
                 mnemonic_site,
+                ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                 format!(
                     "asm instruction `{}` may access memory, but no structured operand \
                  provenance/permission contract is modeled for it yet; use typed Omega \
@@ -252,6 +258,7 @@ pub(super) fn prepare_instruction(
     if contract.availability == AsmInstructionAvailability::DeriverOnly {
         return Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::UnsupportedAssemblyInstruction,
             format!(
                 "asm instruction `{}` is deriver-only: user-authored assembly may not spell \
              entry/exit protocol operations or manufacture an unmodeled control exit",
@@ -263,10 +270,12 @@ pub(super) fn prepare_instruction(
     let prepared = match contract.shape {
         AsmInstructionShape::CheckedReturn => Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::UnsupportedAssemblyInstruction,
             "an inline assembly region cannot return from its enclosing machine; declare an `asm machine` for a checked return",
         )),
         AsmInstructionShape::JumpZeroFlag { .. } => Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
             format!(
                 "{} requires a declared local assembly label",
                 mnemonic.as_str(syntax_trees)
@@ -298,6 +307,7 @@ pub(super) fn prepare_instruction(
             {
                 return Err(error(
                     mnemonic_site,
+                    ResolutionRefusalKind::InvalidAssemblyOperand,
                     "mov/sub/subs/add/cmp cannot directly write ZF; its version is established by the catalog arithmetic result",
                 ));
             }
@@ -312,7 +322,13 @@ pub(super) fn prepare_instruction(
                         .identifier_path_members(path.to_owned())
                     && let Some((_, target, _)) = scratch_register(name.as_str(syntax_trees))
                 {
-                    contract.target = contract.target.intersect(target).ok_or_else(|| error(mnemonic_site, "assembly instruction and register operands require incompatible targets"))?;
+                    contract.target = contract.target.intersect(target).ok_or_else(|| {
+                        error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            "assembly instruction and register operands require incompatible targets",
+                        )
+                    })?;
                 }
             }
             let producer = arithmetic_flag_producer(contract.shape);
@@ -325,12 +341,14 @@ pub(super) fn prepare_instruction(
                 else {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!("{spelling} requires a modeled 32-bit register destination"),
                     ));
                 };
                 if path_application.is_some() {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!("{spelling} requires an unapplied modeled register destination"),
                     ));
                 }
@@ -340,6 +358,7 @@ pub(super) fn prepare_instruction(
                 else {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!("{spelling} requires a modeled 32-bit register destination"),
                     ));
                 };
@@ -347,12 +366,14 @@ pub(super) fn prepare_instruction(
                 else {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!("{spelling} requires a modeled 32-bit register destination"),
                     ));
                 };
                 contract.target = contract.target.intersect(register_target).ok_or_else(|| {
                     error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         "assembly instruction and register operands require incompatible targets",
                     )
                 })?;
@@ -369,6 +390,7 @@ pub(super) fn prepare_instruction(
                     if !modeled_left {
                         return Err(error(
                             mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
                             format!("{spelling} requires a modeled 32-bit register left input"),
                         ));
                     }
@@ -397,6 +419,7 @@ pub(super) fn prepare_instruction(
                 if !admitted_source {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!(
                             "{spelling} requires a modeled 32-bit register or a fitting unsigned 32-bit immediate source"
                         ),
@@ -469,6 +492,7 @@ pub(super) fn prepare_instruction(
             let AssemblyOperands::Transition(target) = instruction.operands else {
                 return Err(error(
                     mnemonic_site,
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
                     "assembly jump requires a label or an enclosing transition target",
                 ));
             };
@@ -537,6 +561,7 @@ pub(super) fn prepare_instruction(
                 value.ok_or_else(|| {
                     error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         "dmb requires an explicit supported full-system option: ld, st, or sy",
                     )
                 })?
@@ -596,6 +621,7 @@ pub(super) fn prepare_instruction(
             if !is_place {
                 return Err(error(
                     mnemonic_site,
+                    ResolutionRefusalKind::InvalidAssemblyOperand,
                     "asm instruction `popfq` requires a saved-flags `u64` place, not a literal or computed value",
                 ));
             }
@@ -732,6 +758,7 @@ pub(super) fn prepare_instruction(
                 {
                     return Err(error(
                         mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
                         format!(
                             "asm instruction `{}` reads and writes typed array places, not \
                              scratch registers",
@@ -801,6 +828,7 @@ pub(super) fn prepare_instruction(
     if operands.next().is_some() {
         return Err(error(
             mnemonic_site,
+            ResolutionRefusalKind::InvalidAssemblyOperand,
             format!(
                 "assembly instruction `{}` has extra operands",
                 mnemonic.as_str(syntax_trees)

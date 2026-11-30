@@ -65,6 +65,7 @@ pub(crate) fn resolve_machine_domain_homes(
                 Diagnostic::error(
                     "a core Content projection must name a domain owned by the package declaring the projection",
                 )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidContentProjection)
                 .with_source_span(machine.name.source_span()),
             );
         }
@@ -85,7 +86,8 @@ pub(crate) fn resolve_machine_domain_homes(
             if first.is_some_and(|prior| prior != candidate) {
                 let mut error = Diagnostic::error(
                     "an exact qualification may publish only one core Content projection",
-                );
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidContentProjection);
                 if let Some(span) = program.symbols.symbol_source_span(candidate) {
                     error = error.with_source_span(span);
                 }

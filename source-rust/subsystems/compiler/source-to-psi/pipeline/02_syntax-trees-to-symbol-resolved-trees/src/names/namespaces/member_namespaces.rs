@@ -145,6 +145,7 @@ pub(crate) fn reject_member_collisions(
                 second.kind.named(),
                 first.kind.named(),
             ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration)
             .with_source_span(second.span)
         })
         .collect::<Vec<_>>();

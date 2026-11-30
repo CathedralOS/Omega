@@ -302,21 +302,14 @@ fn prepares_multi_instruction_asm_in_nested_machines_and_trait_defaults() {
 
 #[test]
 fn rejects_asm_availability_and_unmodeled_operation_classes() {
-    for (instruction, expected) in [
-        ("iretq", "deriver-only"),
-        ("lidt main.value", "deriver-only"),
-        (
-            "ret",
-            "an inline assembly region cannot return from its enclosing machine",
-        ),
-        (
-            "ldrb x0, main.value",
-            "no structured operand provenance/permission contract",
-        ),
-        (
-            "ldur x0, main.value",
-            "no structured operand provenance/permission contract",
-        ),
+    use diagnostics::{RefusalKind, ResolutionRefusalKind};
+
+    for (instruction, expected_span) in [
+        ("iretq", "iretq"),
+        ("lidt main.value", "lidt"),
+        ("ret", "ret"),
+        ("ldrb x0, main.value", "ldrb"),
+        ("ldur x0, main.value", "ldur"),
     ] {
         let source = format!(
             r#"
@@ -324,24 +317,50 @@ fn rejects_asm_availability_and_unmodeled_operation_classes() {
             machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
             "#
         );
-        let error = prepare_source(&source).expect_err("asm instruction should reject");
-        let rendered = format!("{error:?}");
+        let errors = prepare_source(&source).expect_err("asm instruction should reject");
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(RefusalKind::Resolution(
+                        ResolutionRefusalKind::UnsupportedAssemblyInstruction,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected UnsupportedAssemblyInstruction for `{instruction}`, got `{errors:?}`"
+                )
+            });
+        let span = diagnostic.source_span.expect("instruction span").span;
         assert!(
-            rendered.contains(expected),
-            "expected `{expected}` for `{instruction}`, got `{rendered}`"
+            source[span.start..span.end].starts_with(expected_span),
+            "expected span starting with `{expected_span}` for `{instruction}`, got `{}`",
+            &source[span.start..span.end]
         );
     }
 }
 
 #[test]
 fn a_machine_transition_requires_its_named_block_to_be_adjacent() {
+    use diagnostics::{RefusalKind, ResolutionRefusalKind};
+
     let source = "asm machine answer() -> u32 {
         mov eax, 42; transition -> finish;
         asm machine between { transition -> finish; }
         asm machine finish { ret; }
     }";
-    let error = prepare_source(source).unwrap_err();
-    assert!(format!("{error:?}").contains("adjacent visible block named `finish`"));
+    let errors = prepare_source(source).unwrap_err();
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected InvalidAssemblyControlFlow, got `{errors:?}`"));
+    let span = diagnostic.source_span.expect("target block span").span;
+    assert_eq!(&source[span.start..span.end], "finish");
 }
 
 #[test]
@@ -485,9 +504,9 @@ fn prepares_memory_transfers_as_place_assignments() {
         ExpressionNode::Indexed(_)
     ));
 
-    for instruction in [
-        "ldr main.value, [main.buffer]",
-        "str [main.buffer], main.value",
+    for (instruction, mnemonic) in [
+        ("ldr main.value, [main.buffer]", "ldr"),
+        ("str [main.buffer], main.value", "str"),
     ] {
         let source = format!(
             r#"
@@ -495,22 +514,36 @@ fn prepares_memory_transfers_as_place_assignments() {
             machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
             "#
         );
-        let error = prepare_source(&source)
+        let errors = prepare_source(&source)
             .expect_err("a bracketed transfer operand keeps the bracket refusal");
-        let rendered = format!("{error:?}");
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::UnsupportedAssemblyAddressing,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected UnsupportedAssemblyAddressing for `{instruction}`, got `{errors:?}`"
+                )
+            });
+        let span = diagnostic.source_span.expect("instruction span").span;
         assert!(
-            rendered.contains("bracketed `[...]` memory addressing"),
-            "expected bracketed-operand refusal for `{instruction}`, got `{rendered}`"
+            source[span.start..span.end].starts_with(mnemonic),
+            "expected span starting with `{mnemonic}`, got `{}`",
+            &source[span.start..span.end]
         );
     }
 }
 
 #[test]
 fn rejects_bracketed_memory_operands_on_register_moves() {
-    for instruction in [
-        "mov main.value, [main.other]",
-        "mov [main.value], main.other",
-        "movq main.value, [main.buffer]",
+    for (instruction, mnemonic) in [
+        ("mov main.value, [main.other]", "mov"),
+        ("mov [main.value], main.other", "mov"),
+        ("movq main.value, [main.buffer]", "movq"),
     ] {
         let source = format!(
             r#"
@@ -518,11 +551,25 @@ fn rejects_bracketed_memory_operands_on_register_moves() {
             machine Main::main(main: @mutable Main) {{ asm {{ {instruction} }} }}
             "#
         );
-        let error = prepare_source(&source).expect_err("bracketed operand should reject");
-        let rendered = format!("{error:?}");
+        let errors = prepare_source(&source).expect_err("bracketed operand should reject");
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::UnsupportedAssemblyAddressing,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected UnsupportedAssemblyAddressing for `{instruction}`, got `{errors:?}`"
+                )
+            });
+        let span = diagnostic.source_span.expect("instruction span").span;
         assert!(
-            rendered.contains("bracketed `[...]` memory addressing"),
-            "expected bracketed-memory diagnostic for `{instruction}`, got `{rendered}`"
+            source[span.start..span.end].starts_with(mnemonic),
+            "expected span starting with `{mnemonic}`, got `{}`",
+            &source[span.start..span.end]
         );
     }
 }
@@ -591,7 +638,7 @@ fn prepares_asm_requires_facts_at_entry_and_exit() {
 
 #[test]
 fn rejects_unknown_asm_mnemonics() {
-    for block in ["asm { db 0xF4 }", "asm { swapgs }"] {
+    for (block, mnemonic) in [("asm { db 0xF4 }", "db"), ("asm { swapgs }", "swapgs")] {
         let source = format!(
             r#"
             data Main {{
@@ -604,12 +651,22 @@ fn rejects_unknown_asm_mnemonics() {
             "#
         );
 
-        let error = prepare_source(&source)
+        let errors = prepare_source(&source)
             .expect_err("unknown mnemonic must be refused by the instruction catalog");
-        let message = format!("{error:?}");
+        let diagnostic = errors
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::UnknownAssemblyMnemonic,
+                    ))
+            })
+            .unwrap_or_else(|| panic!("expected UnknownAssemblyMnemonic for {block}: {errors:?}"));
+        let span = diagnostic.source_span.expect("mnemonic span").span;
         assert!(
-            message.contains("only known-contract instructions compile"),
-            "unexpected error for {block}: {message}"
+            source[span.start..span.end].starts_with(mnemonic),
+            "expected span starting with `{mnemonic}`, got `{}`",
+            &source[span.start..span.end]
         );
     }
 }
@@ -717,29 +774,35 @@ fn prepares_asm_mnemonics_as_intrinsic_calls() {
 
 #[test]
 fn refuses_inexact_clobbers_and_control_flow_contracts() {
-    for (block, expected) in [
+    use diagnostics::{RefusalKind, ResolutionRefusalKind};
+
+    for (block, expected_kind) in [
         (
             "asm clobbers rax, rdx, r10 { out main.port, main.value }",
-            "missing `r11`",
+            ResolutionRefusalKind::InvalidAssemblyClobber,
         ),
-        ("asm clobbers rax { hlt }", "not clobbered `rax`"),
+        (
+            "asm clobbers rax { hlt }",
+            ResolutionRefusalKind::InvalidAssemblyClobber,
+        ),
         (
             "asm ensures true { hlt }",
-            "requires a falling-through block",
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
         ),
         (
             "asm { jmp done(); hlt }",
-            "an asm control transfer must be the final instruction",
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
         ),
     ] {
         let source = format!(
             "data Main {{ port: u16; value: u8; }} machine Main::main(main: @mutable Main) {{ {block} machine done() {{}} }}"
         );
         let errors = prepare_source(&source).expect_err("catalog validation should reject");
-        assert!(
-            format!("{errors:?}").contains(expected),
-            "{block}: {errors:?}"
-        );
+        let diagnostic = errors
+            .iter()
+            .find(|error| error.refusal_kind == Some(RefusalKind::Resolution(expected_kind)))
+            .unwrap_or_else(|| panic!("{block}: expected {expected_kind:?}, got {errors:?}"));
+        assert!(diagnostic.source_span.is_some(), "{block}: {diagnostic:?}");
     }
 }
 

@@ -73,12 +73,19 @@ fn computed_measures_require_one_subject_and_a_result_type() {
             Err(diagnostics) => diagnostics,
             Ok(_) => panic!("resolver accepted {declaration}"),
         };
-        assert!(
-            diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.message.contains("computed measure")),
-            "{declaration}: {diagnostics:?}"
-        );
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::InvalidComputedMeasure,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!("{declaration}: expected InvalidComputedMeasure, got {diagnostics:?}")
+            });
+        let span = diagnostic.source_span.expect("measure name span").span;
+        assert_eq!(&source[span.start..span.end], "Rank");
     }
 }
 

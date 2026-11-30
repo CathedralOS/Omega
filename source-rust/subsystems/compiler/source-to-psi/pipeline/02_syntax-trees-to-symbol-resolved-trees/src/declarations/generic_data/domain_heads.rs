@@ -53,15 +53,19 @@ pub(crate) fn normalize(
                 }
                 let [_, leaf] = members else {
                     return Err(vec![Diagnostic::error(format!(
-                    "domain alias carrier type binder `{}` must be followed by one domain name",
-                    carrier.as_str(syntax)
-                )).with_source_span(carrier.source_span())]);
+                        "domain alias carrier type binder `{}` must be followed by one domain name",
+                        carrier.as_str(syntax)
+                    ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
+                    .with_source_span(carrier.source_span())]);
                 };
                 if named_carrier(syntax, domain.target_type) != Some(carrier.as_str(syntax)) {
                     return Err(vec![Diagnostic::error(format!(
-                    "domain alias constituent `{}::{}` must name this alias's carrier type binder",
-                    carrier.as_str(syntax), leaf.as_str(syntax)
-                )).with_source_span(carrier.source_span())]);
+                        "domain alias constituent `{}::{}` must name this alias's carrier type binder",
+                        carrier.as_str(syntax), leaf.as_str(syntax)
+                    ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
+                    .with_source_span(carrier.source_span())]);
                 }
                 alias_heads.push((
                     declaration,
@@ -142,9 +146,11 @@ pub(crate) fn normalize(
                         }
                         if named_carrier(syntax, *base_type) != Some(carrier) {
                             return Err(vec![Diagnostic::error(format!(
-                            "domain qualification `{}` must name this field's carrier type binder",
-                            domain.name.as_str(syntax)
-                        )).with_source_span(domain.name.source_span())]);
+                                "domain qualification `{}` must name this field's carrier type binder",
+                                domain.name.as_str(syntax)
+                            ))
+                            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier)
+                            .with_source_span(domain.name.source_span())]);
                         }
                         pending.push((site, ordinal, leaf.to_owned(), domain.name.source_span()));
                     }

@@ -42,12 +42,19 @@ fn package_type_arguments_include_only_public_binders() {
     for spelling in ["Package", "Package<u32, bool>"] {
         let source = format!("{declaration} machine take(item: {spelling}) {{}}");
         let diagnostics = resolve(super::source_request(&source)).expect_err("wrong public arity");
-        assert!(
-            diagnostics.iter().any(|error| error
-                .message
-                .contains("public argument count for package `Package` is 1")),
-            "{diagnostics:?}"
-        );
+        let diagnostic = diagnostics
+            .iter()
+            .find(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::PackageArgumentCountMismatch,
+                    ))
+            })
+            .unwrap_or_else(|| {
+                panic!("expected PackageArgumentCountMismatch, got {diagnostics:?}")
+            });
+        let span = diagnostic.source_span.expect("package head span").span;
+        assert_eq!(&source[span.start..span.end], "Package");
     }
 }
 
@@ -99,22 +106,27 @@ fn named_openings_belong_to_the_formal_or_local_that_lends_the_value() {
 
 #[test]
 fn opening_markers_select_hidden_slots_only() {
-    for ty in [
-        "Visible<some S>",
-        "Tagged<some T, u8>",
-        "Packet<some A, some B>",
+    for (ty, expected_span) in [
+        ("Visible<some S>", "S"),
+        ("Tagged<some T, u8>", "T"),
+        ("Packet<some A, some B>", "Packet"),
     ] {
         let source = format!(
             "data Visible<T> {{ v: T; }} data Tagged<T, some S> {{ v: T; state: @S; }} \
             data Packet<some S> {{ state: @S; }} machine take(p: @{ty}) {{}}"
         );
         let errs = resolve(super::source_request(&source)).unwrap_err();
-        assert!(
-            errs.iter()
-                .any(|e| e.message.contains("declared `some` slot")
-                    || e.message.contains("beyond its declared slots")),
-            "{ty}: {errs:?}"
-        );
+        let diagnostic = errs
+            .iter()
+            .find(|e| {
+                e.refusal_kind
+                    == Some(diagnostics::RefusalKind::Resolution(
+                        diagnostics::ResolutionRefusalKind::InvalidPackageOpening,
+                    ))
+            })
+            .unwrap_or_else(|| panic!("{ty}: expected InvalidPackageOpening, got {errs:?}"));
+        let span = diagnostic.source_span.expect("opening span").span;
+        assert_eq!(&source[span.start..span.end], expected_span);
     }
 }
 
@@ -123,10 +135,15 @@ fn two_visible_subjects_cannot_bind_the_same_witness_name() {
     let source = "data Packet<some S> { item: @S; } \
                   machine bad(a: @Packet<some X>, b: @Packet<some X>) {}";
     let errors = resolve(super::source_request(source)).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.message.contains("type name already in scope")),
-        "{errors:?}"
-    );
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Resolution(
+                    diagnostics::ResolutionRefusalKind::PackageOpeningNameConflict,
+                ))
+        })
+        .unwrap_or_else(|| panic!("expected PackageOpeningNameConflict, got {errors:?}"));
+    let span = diagnostic.source_span.expect("duplicate witness span").span;
+    assert_eq!(&source[span.start..span.end], "X");
 }

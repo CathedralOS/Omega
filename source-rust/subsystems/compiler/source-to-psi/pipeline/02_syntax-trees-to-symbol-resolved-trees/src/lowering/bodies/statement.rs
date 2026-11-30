@@ -251,7 +251,12 @@ mod statement_nodes {
                     && !has_build_record_owner(lowerer, call.target.source_span())
                 {
                     let binding =
-                        syntax::root_bindings::root_binding_declaration(syntax_trees, call)?;
+                        syntax::root_bindings::root_binding_declaration(syntax_trees, call)
+                            .map_err(|diagnostic| {
+                                diagnostic.with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::InvalidRootBinding,
+                                )
+                            })?;
                     return lower_root_binding(lowerer, syntax_trees, &binding);
                 }
                 let build_declaration = BuildOperation::from_call_target(
@@ -816,6 +821,7 @@ pub(crate) fn lower_block_value(
             };
             return Err(
                 Diagnostic::error(syntax::root_bindings::BLOCK_VALUE_STATEMENT_ERROR)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRootBinding)
                     .with_source_span(span),
             );
         }

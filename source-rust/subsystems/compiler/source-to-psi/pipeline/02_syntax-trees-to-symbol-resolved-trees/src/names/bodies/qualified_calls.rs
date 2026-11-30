@@ -264,6 +264,7 @@ fn competing_call_owners(
             "ambiguous static call owner `{}`: {first} and {second} share this name",
             prefix.as_str()
         ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::AmbiguousStaticCallOwner)
         .with_source_span(prefix.source_span()),
     )
 }

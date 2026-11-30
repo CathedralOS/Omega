@@ -127,6 +127,7 @@ pub(in crate::resolution::names) fn inspect_machine_bindings(
                             "machine `{machine}` state `{state_name}` has duplicate parameter \
                              `{name}`: an earlier parameter with this name is still visible"
                         ))
+                        .with_refusal_kind(diagnostics::ResolutionRefusalKind::DuplicateParameter)
                         .with_source_span(parameter.name.source_span()),
                     );
                 }
@@ -201,6 +202,7 @@ fn record_opening_names<'program>(
                     "package opening `{}` conflicts with a type name already in scope",
                     opening.name.as_str(),
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::PackageOpeningNameConflict)
                 .with_source_span(opening.name.source_span()),
             );
         }
@@ -468,6 +470,7 @@ impl ArmBindings<'_> {
                         "machine `{machine}` state `{state_name}` pattern binding `{name}` \
                              conflicts with an existing name in the visible value scope"
                     ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::BindingNameConflict)
                     .with_source_span(binding.source_span()),
                 );
             }

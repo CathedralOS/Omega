@@ -74,9 +74,12 @@ impl NamespaceDeclarations {
     pub(crate) fn register(&self, symbols: &mut SymbolTable) -> Result<(), Vec<Diagnostic>> {
         if let Some(sources) = symbols.source_map() {
             for file in sources.selected_files() {
-                let path = file
-                    .directory_namespace()
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                let path = file.directory_namespace().map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport),
+                    ]
+                })?;
                 if path.is_empty() || symbols.source_module(file.source_id).is_valid() {
                     continue;
                 }
@@ -86,7 +89,13 @@ impl NamespaceDeclarations {
                         file.source_id,
                         path.into_iter().map(|name| (name, anchor)),
                     )
-                    .map_err(|message| vec![Diagnostic::error(message)])?;
+                    .map_err(|message| {
+                        vec![
+                            Diagnostic::error(message).with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidImport,
+                            ),
+                        ]
+                    })?;
             }
         }
         for import in &self.file_imports {
