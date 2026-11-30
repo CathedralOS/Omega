@@ -1,13 +1,13 @@
 //! Nominate hosted services from the selected provider and its actual implementation.
 //! An implementation can delegate across a checked call or a selected boundary.
 use super::{declarations::unavailable, input::PolicySource, semantic_bindings::checked_service};
-use diagnostics::Diagnostic;
-use native_intrinsics::CompilerIntrinsicExecutionIdentity as Intrinsic;
 use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole as Role,
     ServiceTerminalAuthorityPermission,
 };
 use build_providers::plans::{ProviderBinding, ProviderPlan};
+use diagnostics::Diagnostic;
+use native_intrinsics::CompilerIntrinsicExecutionIdentity as Intrinsic;
 use review_evidence::record::SemanticBindingReviewCandidate;
 use semantic_vocabulary::{
     PackageKeyIdentity, TerminalAuthorityClass, TerminalAuthorityDisposition,

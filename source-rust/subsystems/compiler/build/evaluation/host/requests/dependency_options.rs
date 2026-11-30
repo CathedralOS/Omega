@@ -50,10 +50,10 @@ struct Service {
     identity: String,
     parents: Vec<TerminalIdentityIndex>,
 }
-#[derive(Clone, Copy)]
 enum EdgeOption {
     Service(TerminalIdentityIndex),
-    Program(source_text::SourceSpan),
+    Program(String),
+    DirectoryRemap { from: String, to: String },
     Network,
 }
 struct IssuedSet {
@@ -66,7 +66,8 @@ struct IssuedSet {
 #[derive(Default)]
 pub(super) struct RegistrationOptions {
     pub reach: DependencyReach,
-    pub programs: Vec<source_text::SourceSpan>,
+    pub programs: Vec<String>,
+    pub directory_remaps: Vec<(String, String)>,
     pub inherit_network: bool,
 }
 
@@ -151,13 +152,44 @@ impl IssuedDependencyOptions {
         self.issue(None, EdgeOption::Network, ty, account)
     }
 
-    pub fn forward_program(
+    pub fn delegate_program(
         &self,
-        program: source_text::SourceSpan,
+        prior: &TerminalStructuralValue,
+        path: &str,
         ty: StructuralTypeId,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
-        self.issue(None, EdgeOption::Program(program), ty, account)
+        package_compilation::build_execution::validate_logical_program_path(path)
+            .map_err(TerminalEffectRejection::new)?;
+        self.issue(
+            Some(prior),
+            EdgeOption::Program(path.to_owned()),
+            ty,
+            account,
+        )
+    }
+
+    pub fn remap_directory(
+        &self,
+        prior: &TerminalStructuralValue,
+        from: &str,
+        to: &str,
+        ty: StructuralTypeId,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
+        package_compilation::build_execution::validate_logical_directory_path(from)
+            .map_err(TerminalEffectRejection::new)?;
+        package_compilation::build_execution::validate_logical_directory_path(to)
+            .map_err(TerminalEffectRejection::new)?;
+        self.issue(
+            Some(prior),
+            EdgeOption::DirectoryRemap {
+                from: from.to_owned(),
+                to: to.to_owned(),
+            },
+            ty,
+            account,
+        )
     }
 
     fn issue(
@@ -218,18 +250,36 @@ impl IssuedDependencyOptions {
         let mut options = RegistrationOptions::default();
         while let Some(index) = node {
             let row = &sets[index];
-            match row.option {
+            match &row.option {
                 EdgeOption::Service(service) => {
-                    applications.insert(service);
+                    applications.insert(*service);
                 }
-                EdgeOption::Program(program) if !options.programs.contains(&program) => {
-                    options.programs.push(program)
+                EdgeOption::Program(path) => {
+                    if options.programs.contains(path) {
+                        return Err(TerminalEffectRejection::new(format!(
+                            "duplicate delegated program path `{path}`"
+                        )));
+                    }
+                    options.programs.push(path.clone());
                 }
-                EdgeOption::Program(_) => {}
+                EdgeOption::DirectoryRemap { from, to } => {
+                    if options
+                        .directory_remaps
+                        .iter()
+                        .any(|(existing_from, _)| existing_from == from)
+                    {
+                        return Err(TerminalEffectRejection::new(format!(
+                            "duplicate child directory remap for `{from}`"
+                        )));
+                    }
+                    options.directory_remaps.push((from.clone(), to.clone()));
+                }
                 EdgeOption::Network => options.inherit_network = true,
             }
             node = row.prior;
         }
+        options.programs.reverse();
+        options.directory_remaps.reverse();
         let mut work: Vec<_> = applications.into_iter().collect();
         let mut services = BTreeSet::new();
         while let Some(id) = work.pop() {

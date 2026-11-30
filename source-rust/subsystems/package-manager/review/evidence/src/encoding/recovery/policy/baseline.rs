@@ -56,6 +56,7 @@ impl PackagePolicyBaseline {
                 | crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
                 | crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
                 | crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
+                | crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS
                 | PACKAGE_POLICY_BASELINE_VERSION
         ) {
             return Err(Error::UnsupportedVersion);
@@ -317,17 +318,20 @@ pub(in crate::encoding::recovery) fn request(
         },
         0 => PackagePolicyRestrictedBuildOperation::ScopedFilesystemExecution,
         1 => PackagePolicyRestrictedBuildOperation::UnscopedFilesystemExecution,
-        2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(build_consent::RestrictedProgramLaunch {
-            owner: super::tag!(reader => {
-                0 => build_consent::ProgramDeclarationOwner::RequestingSource,
-                1 => build_consent::ProgramDeclarationOwner::Package(reader.digest()?),
-                2 => build_consent::ProgramDeclarationOwner::Toolchain(reader.digest()?),
-            }),
-            declaration: reader.string()?, file: reader.string()?, image_sha256: reader.digest()?,
-            readable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
-            writable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
-            timeout_ms: reader.u64()?,
-        })),
+        2 => {
+            if schema < crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH {
+                return Err(Error::InvalidValue);
+            }
+            PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
+                build_consent::RestrictedProgramLaunch {
+                    logical_path: reader.string()?,
+                    image_sha256: reader.digest()?,
+                    readable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
+                    writable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
+                    timeout_ms: reader.u64()?,
+                },
+            ))
+        }
     });
     Ok(PackagePolicyRestrictedBuildRequest {
         operation,

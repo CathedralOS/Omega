@@ -415,15 +415,12 @@ pub(crate) mod build_requests {
         /// Send the borrowed bytes to the fixed peer supplied by this invocation.
         SendDatagram,
         ReceiveDatagram,
-        /// Exact authored nominal declaration in the checked Build source.
-        LaunchProgram {
-            program: source_text::SourceSpan,
-        },
+        /// Launch a granted executable by its canonical logical path.
+        LaunchProgram,
         ArtifactOnly,
         InheritNetwork,
-        ForwardProgram {
-            program: source_text::SourceSpan,
-        },
+        DelegateProgram,
+        RemapDirectory,
         PathDependency,
         BundledDependency,
         GitDependency,

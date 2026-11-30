@@ -3,8 +3,10 @@
 
 mod programs;
 pub use programs::{
-    BuildProgramBinding, BuildProgramInvocation, DelegatedProgram, ForwardedProgramFiles,
-    ProgramOutputBacking, ProgramOutputSink,
+    BuildProgramBinding, BuildProgramInvocation, DEFAULT_PROGRAM_TIMEOUT_MS, ForwardedProgramFiles,
+    MAX_PROGRAM_TIMEOUT_MS, ProgramGrant, ProgramLaunchTable, ProgramOutputBacking,
+    ProgramOutputSink, remap_logical_program_path, validate_logical_directory_path,
+    validate_logical_program_path,
 };
 
 mod build_admission;
@@ -28,17 +30,16 @@ pub use filesystem_scope::runtime::{
 pub use filesystem_scope::runtime_directory::{BuildDirectory, BuildDirectoryMappings};
 pub use filesystem_scope::successor_directory::SuccessorDirectory;
 pub use filesystem_scope::{
-    BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY,
-    BuildMachineExecutionMode, BuildMachineFilesystemAccess, BuildMachineFilesystemScope,
+    BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildMachineExecutionMode,
+    BuildMachineFilesystemAccess, BuildMachineFilesystemScope,
 };
 pub use observation_identity::BuildObservationIdentity;
 pub use observations::*;
 pub use platform_custody::directory_mappings::DirectoryAccess;
 pub use restricted_requests::{
-    BuildNetworkPeer, DatagramAccess, ProgramDeclarationOwner, RestrictedBuildBounds,
-    RestrictedBuildGrant, RestrictedBuildGrantRoot, RestrictedBuildGrants,
-    RestrictedBuildOperation, RestrictedBuildRequest, RestrictedBuildSite, RestrictedBuildSubject,
-    RestrictedProgramLaunch,
+    BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildGrant,
+    RestrictedBuildGrantRoot, RestrictedBuildGrants, RestrictedBuildOperation,
+    RestrictedBuildRequest, RestrictedBuildSite, RestrictedBuildSubject, RestrictedProgramLaunch,
 };
 pub use snapshot_request::{BuildSnapshotCapture, BuildSnapshotRequest};
 

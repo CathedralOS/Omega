@@ -18,7 +18,8 @@ public boundary trait BuildRequestOperations {
     machine register_git_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
     machine input_binding(builder: @BuildPlan, alias: @[u8]) -> PackageBinding reaches none crashes none;
     machine inherit_network() -> DependencyOptions reaches none crashes none;
-    machine forward_program<Program>() -> DependencyOptions reaches none crashes none;
+    machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches none crashes none;
+    machine remap_directory(builder: @BuildPlan, prior: DependencyOptions, from: @[u8], to: @[u8]) -> DependencyOptions reaches none crashes none;
     machine extend_reach(builder: @BuildPlan, prior: DependencyOptions, service: BoundaryServiceReference) -> DependencyOptions reaches none crashes none;
     machine add_binding(builder: @BuildPlan, binding: PackageBinding, max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
     machine validate_binding(builder: @BuildPlan, binding: PackageBinding) reaches none crashes none;

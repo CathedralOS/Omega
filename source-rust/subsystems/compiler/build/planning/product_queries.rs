@@ -75,14 +75,18 @@ impl PlanningSource {
             | TerminalBuildQueryOperation::Entry
             | TerminalBuildQueryOperation::Schema
             | TerminalBuildQueryOperation::Provider => {
-                let author = self.query_authors.as_ref()
+                let author = self
+                    .query_authors
+                    .as_ref()
                     .and_then(|sources| sources.file_at(query.occurrence))
                     .ok_or_else(|| {
                         refusal("Product query lost its authored source occurrence".into())
                     })?;
                 inputs.with_declaration_path(author, query.occurrence.span, &query.path)
             }
-            TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => inputs,
+            TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
+                inputs
+            }
         };
         if self
             .query_declarations
@@ -109,9 +113,10 @@ impl PlanningSource {
             .query_declarations
             .as_ref()
             .expect("the Product declarations were prepared");
-        let authors = self.query_authors.as_deref().ok_or_else(|| {
-            refusal("Product query lost its authored source occurrence".into())
-        })?;
+        let authors = self
+            .query_authors
+            .as_deref()
+            .ok_or_else(|| refusal("Product query lost its authored source occurrence".into()))?;
         let description = describe(source, authors, query).map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);

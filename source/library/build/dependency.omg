@@ -29,6 +29,18 @@ public machine add(builder: @mutable BuildPlan, description: DependencyDescripti
     Build::dependency(builder, description, options)
 }
 
+public machine with_programs(builder: @BuildPlan, paths: @[@[u8]]) -> DependencyOptions reaches BuildRequestOperations {
+    BuildRequestOperations::delegate_programs(builder, DependencyOptions {}, paths)
+}
+
+public machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches BuildRequestOperations {
+    BuildRequestOperations::delegate_programs(builder, prior, paths)
+}
+
+public machine remap_directory(builder: @BuildPlan, prior: DependencyOptions, from: @[u8], to: @[u8]) -> DependencyOptions reaches BuildRequestOperations {
+    BuildRequestOperations::remap_directory(builder, prior, from, to)
+}
+
 machine ceiling(builder: @BuildPlan, services: @[BoundaryServiceReference]) -> DependencyOptions reaches BuildRequestOperations {
     collect(builder, services, 0u64, DependencyOptions {})
 

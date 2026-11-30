@@ -92,7 +92,6 @@ impl BuildSnapshotRequest {
         self.product_source_directory.as_deref()
     }
 
-
     pub fn required_outputs(&self) -> &[Vec<u8>] {
         &self.required_outputs
     }

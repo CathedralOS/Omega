@@ -91,6 +91,7 @@ pub(crate) fn admit_build_program(
                 "Build entry differs from its source-owned selection",
             )]
         })?;
+    let _ = entry_span;
     let mut filesystem_scope = filesystem_scope.clone();
     let (machine, publication) =
         admit_build_machine(invocation, machine_symbol, &mut filesystem_scope)?;
@@ -138,11 +139,9 @@ pub(crate) fn admit_build_program(
         })?;
 
     let programs = crate::host::programs::ProgramInstallation::admit(
-        prepared.source(),
         &produced,
-        package_inputs,
         programs,
-        (&machine.name, entry_span),
+        &machine.name,
         &filesystem_scope,
         &providers.imports,
     )?;

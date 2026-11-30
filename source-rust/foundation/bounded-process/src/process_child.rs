@@ -214,6 +214,21 @@ impl BoundedProcessChild {
         }
     }
 
+    /// Observe the primary child's exit without waiting for surviving descendants.
+    /// Callers must still `terminate` and `try_wait` before `finish`.
+    pub fn try_wait_primary(&mut self) -> io::Result<Option<ExitStatus>> {
+        #[cfg(windows)]
+        {
+            let status = self.child.try_wait_primary()?;
+            if let Some(status) = status {
+                self.status = Some(status);
+            }
+            Ok(status)
+        }
+        #[cfg(not(windows))]
+        self.try_wait()
+    }
+
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.observe_resources {
             if let Some(status) = self.status {

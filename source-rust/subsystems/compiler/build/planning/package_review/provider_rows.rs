@@ -1,8 +1,8 @@
 //! Join stage 01’s admitted provider candidate rows to their exact plan requirements.
 
 use super::declarations::unavailable;
-use diagnostics::Diagnostic;
 use build_providers::plans::{ProviderBinding, ServiceSchema};
+use diagnostics::Diagnostic;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
 
 #[derive(Clone, PartialEq, Eq)]

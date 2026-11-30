@@ -182,7 +182,7 @@ struct BuildPreparations {
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
     package_capture: Option<package_compilation::BuildSnapshotCapture>,
     first_stage_in_package: usize,
-    demanded_programs: Vec<package_compilation::DelegatedProgram>,
+    used_programs: package_compilation::ProgramLaunchTable,
     stages: Vec<(build_declarations::BuildEntryPath, EvaluatedBuild)>,
     files: Vec<std::path::PathBuf>,
     entries: Vec<(
@@ -237,9 +237,15 @@ impl ReturnedPlanningStage {
         let entry = entry.clone();
         let capture = capture.clone();
         let mut preparations = self.preparations;
-        preparations
-            .demanded_programs
-            .extend(self.evaluation.demanded_programs().cloned());
+        for grant in self.evaluation.used_programs().values() {
+            if preparations
+                .used_programs
+                .get(grant.logical_path())
+                .is_none()
+            {
+                let _ = preparations.used_programs.insert(grant.clone());
+            }
+        }
         let evaluated = self
             .evaluation
             .complete_successor(self.returned, &libraries)?;
@@ -282,20 +288,26 @@ impl ReturnedPlanningStage {
             .entries
             .iter()
             .any(|(file, content, inputs, choices, atoms)| {
-                file == &path && content == identity
+                file == &path
+                    && content == identity
                     && inputs == &libraries
                     && choices == &providers
                     && atoms == &enabled_unsafe_atoms
-        }) {
+            })
+        {
             return Err(refusal(format!(
                 "Build successor repeats the same inputs for {}",
                 path.display()
             )));
         }
         preparations.stages.push((entry, evaluated));
-        preparations
-            .entries
-            .push((path.clone(), identity.clone(), libraries.clone(), providers.clone(), enabled_unsafe_atoms.clone()));
+        preparations.entries.push((
+            path.clone(),
+            identity.clone(),
+            libraries.clone(),
+            providers.clone(),
+            enabled_unsafe_atoms.clone(),
+        ));
         Ok(PreparedSuccessor {
             directories,
             issuer,
@@ -316,13 +328,14 @@ impl ReturnedPlanningStage {
     }
 
     /// The exact executable grants consumed by this Build, including preparations.
-    pub fn used_programs(&self) -> Vec<package_compilation::DelegatedProgram> {
-        self.preparations
-            .demanded_programs
-            .iter()
-            .chain(self.evaluation.demanded_programs())
-            .cloned()
-            .collect()
+    pub fn used_programs(&self) -> package_compilation::ProgramLaunchTable {
+        let mut combined = self.preparations.used_programs.clone();
+        for grant in self.evaluation.used_programs().values() {
+            if combined.get(grant.logical_path()).is_none() {
+                let _ = combined.insert(grant.clone());
+            }
+        }
+        combined
     }
 
     pub fn returned(&self) -> &ReturnedBuild {

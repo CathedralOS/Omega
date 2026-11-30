@@ -28,8 +28,7 @@ pub(super) mod runtime_directory;
 pub(super) mod successor_directory;
 
 use super::observations::{
-    BuildActivation, BuildCapturedSourceInventory,
-    BuildRequiredOutputSettlement,
+    BuildActivation, BuildCapturedSourceInventory, BuildRequiredOutputSettlement,
 };
 use crate::BuildCanonicalSourceMetadataIdentity;
 use build_output::{BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty};
@@ -327,6 +326,10 @@ impl BuildMachineFilesystemScope {
         &self.required_outputs
     }
 
+    pub fn directories(&self) -> &super::BuildDirectoryMappings {
+        &self.directories
+    }
+
     /// Before Build entry, resolve the program's file grants against the same
     /// Source and private Output that will serve the call at execution.
     pub fn admit_program_files(&self, read: &[Vec<u8>], write: &[Vec<u8>]) -> Result<(), String> {
@@ -363,16 +366,16 @@ impl BuildMachineFilesystemScope {
     }
 
     pub fn captured_source_inventory(&self) -> Option<BuildCapturedSourceInventory> {
-        self.captured_source_input.as_ref().map(CapturedBuildSourceInput::inventory)
+        self.captured_source_input
+            .as_ref()
+            .map(CapturedBuildSourceInput::inventory)
     }
 
     pub(crate) fn filesystem_access(&self) -> BuildMachineFilesystemAccess {
         let mut read_roots = Vec::new();
         if self.captured_source_input.is_none() {
-            let mut source_root = FilesystemGrantRoot::new(
-                BUILD_SOURCE_ROOT_IDENTITY,
-                self.source_root.clone(),
-            );
+            let mut source_root =
+                FilesystemGrantRoot::new(BUILD_SOURCE_ROOT_IDENTITY, self.source_root.clone());
             if let Some(metadata) = &self.canonical_source_metadata {
                 source_root = source_root.with_canonical_metadata(metadata.clone());
             }

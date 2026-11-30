@@ -375,6 +375,7 @@ impl SourceHost<'_, '_> {
         alias: Option<&str>,
     ) -> Result<ExecutedBuild, PackageCommandError> {
         if backing.programs.is_empty()
+            && backing.directories.is_empty()
             && backing.network.is_none()
             && let Some(i) = self
                 .observed
@@ -581,7 +582,8 @@ impl ProjectInput<'_> {
     }
 }
 
-/// Prepare a project for a single deployment target.
+/// Prepare a project for a single deployment target on the source Build route
+/// without discovering a neighboring `omega.lock`.
 pub fn open_product(
     root: &Path,
     profile: TargetProfile,
@@ -590,7 +592,7 @@ pub fn open_product(
     snapshot: Option<BuildSnapshotRequest>,
 ) -> Deployment {
     open_products(
-        ProjectInput::File(root),
+        ProjectInput::Staged(root),
         &[profile],
         offline,
         false,

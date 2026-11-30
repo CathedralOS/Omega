@@ -1,8 +1,8 @@
 //! Extra runtime directories can retain a live handle or a read-only subtree
 //! of the package bytes admitted to the parent Build.
 use super::BuildMachineFilesystemScope;
-use build_output::{CapturedBuildSourceInput, SourceSnapshotEntry, SourceSnapshotError};
 use build_model::accounting::EvaluationInvocationAccount;
+use build_output::{CapturedBuildSourceInput, SourceSnapshotEntry, SourceSnapshotError};
 use filesystem_authority::FilesystemObservationProvider;
 use platform_custody::{bound_directory::BoundDirectory, directory_mappings::DirectoryMappings};
 use std::io::{self, Read, Write};
@@ -62,7 +62,7 @@ impl BuildDirectory {
         }))
     }
 
-    pub(super) fn subtree(&self, relative: &[u8]) -> io::Result<Self> {
+    pub fn subtree(&self, relative: &[u8]) -> io::Result<Self> {
         if relative.is_empty() {
             return Ok(self.clone());
         }

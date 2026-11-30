@@ -83,7 +83,6 @@ impl std::fmt::Display for UngrantedRestrictedBuildRequest {
 /// for this exact occurrence, source and evaluator.
 pub(crate) struct OccurrenceBuildGrants {
     pub(crate) subject: package_compilation::RestrictedBuildSubject,
-    pub(crate) name: Option<String>,
     pub(crate) phase: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
     deployments: Vec<(
         PackageKeyIdentity,
@@ -96,7 +95,6 @@ impl OccurrenceBuildGrants {
     pub(crate) fn for_phase(phase: crate::transaction::restricted_build::BuildPhaseGrants) -> Self {
         Self {
             subject: package_compilation::RestrictedBuildSubject::Root,
-            name: None,
             phase: Some(phase),
             deployments: Vec::new(),
         }
@@ -154,7 +152,6 @@ impl OccurrenceBuildGrants {
         }
         Some(Self {
             subject: package_compilation::RestrictedBuildSubject::Root,
-            name,
             phase: None,
             deployments,
         })

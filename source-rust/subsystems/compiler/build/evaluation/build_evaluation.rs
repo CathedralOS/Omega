@@ -87,10 +87,8 @@ mod catalog_declaration;
 pub use catalog_declaration::SourceBuildDeclaration;
 
 impl PreparedBuildEvaluation {
-    pub fn demanded_programs(
-        &self,
-    ) -> impl Iterator<Item = &package_compilation::DelegatedProgram> {
-        self.execution.programs.demanded()
+    pub fn used_programs(&self) -> package_compilation::ProgramLaunchTable {
+        self.execution.programs.used_table()
     }
 
     pub fn source_completion_accounting(

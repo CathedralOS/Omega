@@ -193,9 +193,13 @@ fn compile_targets(
     // A check writes nothing, so it can run while the dependency Build
     // rechecks finish; each target settles them before its result is reported.
     let root = arguments.root_path.clone();
+    let mut programs = arguments.programs.clone();
+    programs
+        .pin_bindings()
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let root_inputs = package_manager::project::RootBuildInputs {
         snapshot,
-        programs: arguments.programs.clone(),
+        programs,
         network: arguments.network,
     };
     let subjects: Box<dyn Iterator<Item = (PathBuf, Option<OpenedProduct>)> + '_> =

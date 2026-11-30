@@ -348,10 +348,14 @@ impl PolicySource<'_> {
         }
         let mut qualifications = Vec::new();
         for (position, domain) in &metadata.parameter_qualifications {
-            if let Ok(index) = metadata.structural_parameter_positions.binary_search(position) {
+            if let Ok(index) = metadata
+                .structural_parameter_positions
+                .binary_search(position)
+            {
                 qualifications.push(PackageReviewParameterQualification {
-                    structural_index: u32::try_from(index)
-                        .map_err(|_| unavailable("a requirement's structural parameter position"))?,
+                    structural_index: u32::try_from(index).map_err(|_| {
+                        unavailable("a requirement's structural parameter position")
+                    })?,
                     domain: self.nominal(domain.declaration)?,
                 });
             }
