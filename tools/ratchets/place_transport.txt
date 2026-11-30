@@ -48,6 +48,6 @@
 7 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/selections.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/indices.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow.rs
+1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow/statement.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_identity/callable_identity.rs
