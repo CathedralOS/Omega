@@ -48,26 +48,16 @@ pub(crate) use ::wire::codec_bytes;
 
 pub(crate) use ::wire::digest_encoder;
 
-mod atomic;
-mod blocks;
-pub mod calls;
-pub mod compaction;
-pub mod constraints;
-pub mod control_flow;
+pub mod analysis;
 pub mod effects;
-mod functions;
-pub mod identity;
-pub mod instructions;
-pub mod live_ranges;
-pub mod liveness;
-mod program_contracts;
-pub mod provenance;
-pub mod structural_case;
+pub mod operations;
+pub mod program;
 pub mod test_support;
-pub mod values;
 
-pub use atomic::{AtomicForm, AtomicOperation, AtomicWidth};
-pub use blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
+pub use analysis::{compaction, constraints, live_ranges, liveness};
+pub use operations::{calls, instructions, values};
+pub use program::{control_flow, identity, provenance, structural_case};
+
 pub use calls::normalized_foreign::SelectedNormalizedForeignCall;
 pub use calls::ordinary::{
     FrameStorageSlotId, LocalStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,
@@ -101,7 +91,6 @@ pub use effects::{
     saturating_family_tag, trapping_family_tag, validate_isa_machine_effect_catalog,
     validate_machine_effect_catalog,
 };
-pub use functions::SelectedFunctions;
 pub use identity::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
 pub use instructions::{
     AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, IeeeFloatArithmeticForm,
@@ -123,7 +112,10 @@ pub use liveness::{
     BlockLiveness, EntryDefinition, FunctionLiveness, InstructionLiveness, LivenessPlan,
     LivenessPosition, OperandPosition, SuccessorLiveness,
 };
-pub use program_contracts::SelectedProgramContracts;
+pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
+pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
+pub use program::functions::SelectedFunctions;
+pub use program::program_contracts::SelectedProgramContracts;
 pub use provenance::SelectedInstructionProvenance;
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,

@@ -1,0 +1,599 @@
+//! Encoded operand, implicit-unit, call, and control-effect validation for catalog alternatives.
+
+use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
+
+use super::encoded_memory::validate_encoded_memory_and_stack;
+use super::{
+    MachineAlternativeApplicability, MachineBarrier, MachineEffectDeclaration,
+    MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedMemoryEffect,
+    MachineEncodedStackEffect, MachineEncodedTrapBehavior, MachineSemanticKind,
+    call_roster_matches, has_policy_trap, implicit_roster_matches, touches_external_state,
+};
+use crate::MachineCallEffect::SupervisorNormalReturnV1;
+use crate::MachineTrapBehavior::HostedExitReturnedV1;
+
+pub(super) fn validate_encoded_effects(
+    architecture: target::Architecture,
+    constraint: &RegisterInstructionConstraint,
+    declaration: &MachineEffectDeclaration,
+    applicability: MachineAlternativeApplicability,
+    encoded: &MachineEncodedEffects,
+) -> Result<(), ()> {
+    if let MachineSemanticKind::FloatResultPolicy(form) = declaration.semantic {
+        let input_count = form.operand_count();
+        if constraint.operands.len() != input_count + 1
+            || constraint
+                .operands
+                .iter()
+                .enumerate()
+                .any(|(position, operand)| {
+                    usize::from(operand.operand) != position
+                        || operand.access
+                            != if position < input_count {
+                                RegisterOperandAccess::Use
+                            } else {
+                                RegisterOperandAccess::Def
+                            }
+                })
+        {
+            return Err(());
+        }
+    }
+    if declaration.semantic == MachineSemanticKind::PrivilegedCrash {
+        return if constraint.operands.is_empty()
+            && !constraint.implicit_uses.is_empty()
+            && constraint.implicit_defs == constraint.implicit_uses
+            && !constraint.clobbers.is_empty()
+            && encoded.external_operand_reads.is_empty()
+            && encoded.external_operand_writes.is_empty()
+            && encoded.implicit_unit_uses == constraint.implicit_uses
+            && encoded.implicit_unit_defs == constraint.implicit_defs
+            && encoded.implicit_unit_clobbers == constraint.clobbers
+            && encoded.memory == MachineEncodedMemoryEffect::NoneV1
+            && encoded.stack == MachineEncodedStackEffect::UnchangedV1
+            && encoded.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+            && applicability == MachineAlternativeApplicability::Always
+        {
+            Ok(())
+        } else {
+            Err(())
+        };
+    }
+    if declaration.semantic == MachineSemanticKind::Crash {
+        return if constraint.operands.is_empty()
+            && !constraint.implicit_uses.is_empty()
+            && constraint.implicit_defs == constraint.implicit_uses
+            && constraint.clobbers.is_empty()
+            && encoded.external_operand_reads.is_empty()
+            && encoded.external_operand_writes.is_empty()
+            && encoded.implicit_unit_uses == constraint.implicit_uses
+            && encoded.implicit_unit_defs == constraint.implicit_defs
+            && encoded.implicit_unit_clobbers.is_empty()
+            && encoded.memory == MachineEncodedMemoryEffect::NoneV1
+            && encoded.stack == MachineEncodedStackEffect::UnchangedV1
+            && encoded.trap == MachineEncodedTrapBehavior::ExplicitCrashV1
+            && encoded.control == MachineEncodedControlEffect::CrashV1
+            && applicability == MachineAlternativeApplicability::Always
+        {
+            Ok(())
+        } else {
+            Err(())
+        };
+    }
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::LoadPacked3
+            | MachineSemanticKind::LoadPacked5
+            | MachineSemanticKind::LoadPacked6
+            | MachineSemanticKind::LoadPacked7
+            | MachineSemanticKind::StorePacked
+    ) {
+        let load = declaration.semantic != MachineSemanticKind::StorePacked;
+        if constraint.operands.len() != 3
+            || constraint
+                .operands
+                .iter()
+                .enumerate()
+                .any(|(index, operand)| {
+                    let writes = index == 2 || (load && index == 1);
+                    operand.operand != index as u16
+                        || operand.access
+                            != if writes {
+                                RegisterOperandAccess::Def
+                            } else {
+                                RegisterOperandAccess::Use
+                            }
+                        || operand.early_clobber != writes
+                        || operand.tied_to.is_some()
+                })
+            || encoded.external_operand_reads.as_slice()
+                != if load { &[0][..] } else { &[0, 1][..] }
+            || encoded.external_operand_writes.as_slice()
+                != if load { &[1, 2][..] } else { &[2][..] }
+        {
+            return Err(());
+        }
+    }
+    let canonical = |values: &[u16]| values.windows(2).all(|pair| pair[0] < pair[1]);
+    if !canonical(&encoded.external_operand_reads)
+        || !canonical(&encoded.external_operand_writes)
+        || encoded
+            .implicit_unit_uses
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        || encoded
+            .implicit_unit_defs
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        || encoded
+            .implicit_unit_clobbers
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+    {
+        return Err(());
+    }
+    for operand in &encoded.external_operand_reads {
+        let row = constraint.operand(*operand).ok_or(())?;
+        if !matches!(
+            row.access,
+            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+        ) {
+            return Err(());
+        }
+    }
+    for operand in &encoded.external_operand_writes {
+        let row = constraint.operand(*operand).ok_or(())?;
+        if !matches!(
+            row.access,
+            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+        ) {
+            return Err(());
+        }
+    }
+    if !encoded
+        .external_operand_writes
+        .iter()
+        .copied()
+        .eq(constraint.operands.iter().filter_map(|operand| {
+            matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            )
+            .then_some(operand.operand)
+        }))
+    {
+        return Err(());
+    }
+    let mut contracted_reads = constraint
+        .operands
+        .iter()
+        .filter_map(|operand| {
+            matches!(
+                operand.access,
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+            )
+            .then_some(operand.operand)
+        })
+        .collect::<Vec<u16>>();
+    match declaration.semantic {
+        MachineSemanticKind::ReturnScalar
+        | MachineSemanticKind::ReturnAggregate
+        | MachineSemanticKind::ReturnUnit => contracted_reads.clear(),
+        MachineSemanticKind::ExactSubtractI64 | MachineSemanticKind::WrappingSubtractI64 => {
+            if let MachineAlternativeApplicability::ResultAliasesOperands { left, right, .. } =
+                applicability
+            {
+                contracted_reads.retain(|operand| *operand != left && *operand != right);
+            }
+        }
+        _ => {}
+    }
+    if encoded.external_operand_reads != contracted_reads {
+        return Err(());
+    }
+    let clobbers_match = match applicability {
+        MachineAlternativeApplicability::OptimizationSelected { .. } => constraint
+            .clobbers
+            .iter()
+            .all(|unit| encoded.implicit_unit_clobbers.contains(unit)),
+        _ => encoded.implicit_unit_clobbers == constraint.clobbers,
+    };
+    if encoded.implicit_unit_defs != constraint.implicit_defs || !clobbers_match {
+        return Err(());
+    }
+    let implicit_uses_match = match encoded.control {
+        MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => {
+            encoded.implicit_unit_uses == constraint.implicit_uses
+                || (!encoded.implicit_unit_uses.is_empty()
+                    && encoded
+                        .implicit_unit_uses
+                        .iter()
+                        .all(|unit| constraint.implicit_uses.contains(unit)))
+        }
+        _ => encoded.implicit_unit_uses == constraint.implicit_uses,
+    };
+    if !implicit_uses_match {
+        return Err(());
+    }
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::PackedAddI16x8
+            | MachineSemanticKind::PackedSubI16x8
+            | MachineSemanticKind::PackedShuffleI16x8
+            | MachineSemanticKind::PackedShuffleGeneralI16x8
+            | MachineSemanticKind::PackedAddU8x16
+            | MachineSemanticKind::PackedMinI16x8
+            | MachineSemanticKind::PackedCmpGtI16x8
+            | MachineSemanticKind::PackedBitAndI16x8
+            | MachineSemanticKind::PackedBitAndNotI16x8
+            | MachineSemanticKind::PackedAddU32x4
+            | MachineSemanticKind::PackedUdotU8x16ToU32x4
+            | MachineSemanticKind::PackedBitXorU64x2
+            | MachineSemanticKind::PackedClmulStepU64x2
+    ) && (declaration.memory != crate::MachineMemoryEffect::PackedBinary16BytesV1
+        || !matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::PackedBinary16BytesV1 { .. }
+        )
+        || declaration.call != crate::MachineCallEffect::NoneV1
+        || !constraint.implicit_uses.is_empty()
+        || !constraint.implicit_defs.is_empty()
+        || constraint.clobbers.is_empty())
+    {
+        return Err(());
+    }
+    let expected_unary_memory = match declaration.semantic {
+        MachineSemanticKind::PackedShiftRightArithmeticI16x8
+        | MachineSemanticKind::PackedAbsI16x8 => {
+            Some(crate::MachineMemoryEffect::PackedUnary16To16BytesV1)
+        }
+        MachineSemanticKind::PackedWidenU8x8ToI16x8
+        | MachineSemanticKind::PackedLoadI16x4ZeroExtend => {
+            Some(crate::MachineMemoryEffect::PackedUnary8To16BytesV1)
+        }
+        MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating => {
+            Some(crate::MachineMemoryEffect::PackedUnary16To8BytesV1)
+        }
+        MachineSemanticKind::PackedWidenU8x4ToI16x8 => {
+            Some(crate::MachineMemoryEffect::PackedUnary4To16BytesV1)
+        }
+        MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating => {
+            Some(crate::MachineMemoryEffect::PackedUnary16To4BytesV1)
+        }
+        _ => None,
+    };
+    if let Some(expected_memory) = expected_unary_memory {
+        let encoded_matches = matches!(
+            (declaration.semantic, encoded.memory),
+            (
+                MachineSemanticKind::PackedShiftRightArithmeticI16x8
+                    | MachineSemanticKind::PackedAbsI16x8,
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 { .. },
+            ) | (
+                MachineSemanticKind::PackedWidenU8x8ToI16x8
+                    | MachineSemanticKind::PackedLoadI16x4ZeroExtend,
+                MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 { .. },
+            ) | (
+                MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating,
+                MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 { .. },
+            ) | (
+                MachineSemanticKind::PackedWidenU8x4ToI16x8,
+                MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 { .. },
+            ) | (
+                MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating,
+                MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 { .. },
+            )
+        );
+        if declaration.memory != expected_memory
+            || !encoded_matches
+            || declaration.call != crate::MachineCallEffect::NoneV1
+            || !constraint.implicit_uses.is_empty()
+            || !constraint.implicit_defs.is_empty()
+            || constraint.clobbers.is_empty()
+        {
+            return Err(());
+        }
+    }
+    let expected_vec_mem = match declaration.semantic {
+        MachineSemanticKind::PackedLoad128 => Some((
+            crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
+            true,
+            16_u16,
+        )),
+        MachineSemanticKind::PackedLoad64ZeroExtend => {
+            Some((crate::MachineMemoryEffect::PackedVectorLoadBytesV1, true, 8))
+        }
+        MachineSemanticKind::PackedLoad32ZeroExtend => {
+            Some((crate::MachineMemoryEffect::PackedVectorLoadBytesV1, true, 4))
+        }
+        MachineSemanticKind::PackedStore128 => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            16,
+        )),
+        MachineSemanticKind::PackedStore64 => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            8,
+        )),
+        MachineSemanticKind::PackedStore32 => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            4,
+        )),
+        _ => None,
+    };
+    if let Some((expected_memory, is_load, expected_bytes)) = expected_vec_mem {
+        let encoded_matches = if is_load {
+            matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 { byte_count, .. }
+                    if byte_count == expected_bytes
+            )
+        } else {
+            matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 { byte_count, .. }
+                    if byte_count == expected_bytes
+            )
+        };
+        if declaration.memory != expected_memory
+            || !encoded_matches
+            || declaration.call != crate::MachineCallEffect::NoneV1
+            || !constraint.implicit_uses.is_empty()
+            || !constraint.implicit_defs.is_empty()
+            || !constraint.clobbers.is_empty()
+        {
+            return Err(());
+        }
+    }
+    if declaration.semantic == MachineSemanticKind::CopyBytes
+        && (declaration.memory != crate::MachineMemoryEffect::CopyBytesV1
+            || !matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::CopyBytesV1 { .. }
+            )
+            || declaration.call != crate::MachineCallEffect::NoneV1
+            || !constraint.implicit_uses.is_empty()
+            || !constraint.implicit_defs.is_empty()
+            || constraint.clobbers.is_empty())
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::ZeroBytes
+        && (declaration.memory != crate::MachineMemoryEffect::ZeroBytesV1
+            || !matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::ZeroBytesV1 { .. }
+            )
+            || declaration.call != crate::MachineCallEffect::NoneV1
+            || !constraint.implicit_uses.is_empty()
+            || !constraint.implicit_defs.is_empty()
+            || constraint.clobbers.is_empty())
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::HostedExitProcessI32
+        && (declaration.memory != crate::MachineMemoryEffect::NoneV1
+            || declaration.trap != HostedExitReturnedV1
+            || encoded.memory != MachineEncodedMemoryEffect::NoneV1
+            || encoded.trap != MachineEncodedTrapBehavior::HostedExitReturnedV1
+            || encoded.stack != MachineEncodedStackEffect::UnchangedV1
+            || encoded.control != MachineEncodedControlEffect::HostedExitOrTrapV1
+            || declaration.call != crate::MachineCallEffect::NoneV1)
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::HostedReadByte
+        && (declaration.memory != crate::MachineMemoryEffect::HostedReadByteV1
+            || declaration.trap != crate::MachineTrapBehavior::HostedReadFailureV1
+            || !matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::HostedReadByteV1 { .. }
+            )
+            || encoded.trap != MachineEncodedTrapBehavior::HostedReadFailureV1
+            || encoded.stack != MachineEncodedStackEffect::UnchangedV1
+            || encoded.control != MachineEncodedControlEffect::HostedReadReturnOrTrapV1)
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::HostedWriteByteI32
+        && (declaration.memory != crate::MachineMemoryEffect::HostedWriteByteV1
+            || declaration.trap != crate::MachineTrapBehavior::HostedWriteFailureV1
+            || !matches!(
+                encoded.memory,
+                MachineEncodedMemoryEffect::HostedWriteByteV1 { .. }
+            )
+            || encoded.trap != MachineEncodedTrapBehavior::HostedWriteFailureV1
+            || encoded.stack != MachineEncodedStackEffect::UnchangedV1
+            || encoded.control != MachineEncodedControlEffect::HostedWriteReturnOrTrapV1)
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::InvokeNoNormal {
+        let input_count = constraint
+            .operands
+            .iter()
+            .take_while(|operand| operand.access == RegisterOperandAccess::Use)
+            .count();
+        let (arguments, results) = constraint.operands.split_at(input_count);
+        if results
+            .iter()
+            .any(|operand| operand.access != RegisterOperandAccess::Def)
+            || constraint
+                .operands
+                .iter()
+                .any(|operand| operand.fixed_view.is_none())
+            || !call_roster_matches(encoded, constraint, arguments, results)
+            || encoded.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            || encoded.control != MachineEncodedControlEffect::DirectRelativeCallV1
+        {
+            return Err(());
+        }
+    }
+    if declaration.semantic == MachineSemanticKind::CallAggregate {
+        let arity = constraint
+            .operands
+            .iter()
+            .take_while(|operand| operand.access == RegisterOperandAccess::Use)
+            .count();
+        let (arguments, results) = constraint.operands.split_at(arity);
+        if results.len() > 2
+            || (results.is_empty() && arguments.is_empty())
+            || results.iter().any(|operand| {
+                operand.access != RegisterOperandAccess::Def || operand.fixed_view.is_none()
+            })
+            || !call_roster_matches(encoded, constraint, arguments, results)
+            || encoded.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            || encoded.control != MachineEncodedControlEffect::DirectRelativeCallV1
+        {
+            return Err(());
+        }
+    }
+    if declaration.semantic == MachineSemanticKind::CallScalar {
+        let (result, arguments) = constraint.operands.split_last().ok_or(())?;
+        if result.access != RegisterOperandAccess::Def
+            || arguments
+                .iter()
+                .any(|argument| argument.access != RegisterOperandAccess::Use)
+            || !call_roster_matches(encoded, constraint, arguments, std::slice::from_ref(result))
+            || encoded.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            || encoded.control != MachineEncodedControlEffect::DirectRelativeCallV1
+        {
+            return Err(());
+        }
+    }
+    if declaration.semantic == MachineSemanticKind::CallUnit
+        && (constraint
+            .operands
+            .iter()
+            .any(|operand| operand.access != RegisterOperandAccess::Use)
+            || !call_roster_matches(encoded, constraint, &constraint.operands, &[])
+            || encoded.control != MachineEncodedControlEffect::DirectRelativeCallV1)
+    {
+        return Err(());
+    }
+    if declaration.semantic == MachineSemanticKind::NormalizedForeignCall {
+        let supervisor =
+            constraint.key.family == register_model::RegisterConstraintFamily::SystemCall;
+        let control = if supervisor {
+            if encoded.memory != MachineEncodedMemoryEffect::NoneV1
+                || encoded.stack != MachineEncodedStackEffect::UnchangedV1
+            {
+                return Err(());
+            }
+            MachineEncodedControlEffect::SupervisorCallV1
+        } else if matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::ReadTableFieldV1 { .. }
+        ) {
+            MachineEncodedControlEffect::IndirectExternalCallV1
+        } else {
+            MachineEncodedControlEffect::DirectRelativeCallV1
+        };
+        let arity = constraint
+            .operands
+            .iter()
+            .take_while(|operand| operand.access == RegisterOperandAccess::Use)
+            .count();
+        let (arguments, results) = constraint.operands.split_at(arity);
+        if constraint
+            .operands
+            .iter()
+            .any(|operand| operand.fixed_view.is_none())
+            || results
+                .iter()
+                .any(|operand| operand.access != RegisterOperandAccess::Def)
+            || !call_roster_matches(encoded, constraint, arguments, results)
+            || encoded.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            || encoded.control != control
+        {
+            return Err(());
+        }
+    }
+    if has_policy_trap(declaration.semantic)
+        != (encoded.control == MachineEncodedControlEffect::FallThroughOrTrapV1)
+        || (declaration.semantic == MachineSemanticKind::InstalledInterruptTaskCommit)
+            != (encoded.control == MachineEncodedControlEffect::FallThroughOrStopV1)
+        || has_policy_trap(declaration.semantic)
+            != (encoded.trap == MachineEncodedTrapBehavior::TrappingIntegerV1)
+    {
+        return Err(());
+    }
+    let expected_barrier = match encoded.control {
+        MachineEncodedControlEffect::AtomicRetryUntilCommitV1
+            if matches!(declaration.semantic, MachineSemanticKind::AtomicAccess(form)
+                    if form.operation.retries_until_commit(architecture)) =>
+        {
+            MachineBarrier::ExternalEffect
+        }
+        MachineEncodedControlEffect::AtomicRetryUntilCommitV1 => return Err(()),
+        MachineEncodedControlEffect::CrashV1 | MachineEncodedControlEffect::PrivilegedStopV1 => {
+            return Err(());
+        }
+        MachineEncodedControlEffect::FallThroughOrTrapV1
+        | MachineEncodedControlEffect::FallThroughOrStopV1 => MachineBarrier::ExternalEffect,
+        MachineEncodedControlEffect::HostedReadReturnOrTrapV1
+        | MachineEncodedControlEffect::HostedExitOrTrapV1
+        | MachineEncodedControlEffect::HostedWriteReturnOrTrapV1 => MachineBarrier::ExternalEffect,
+        MachineEncodedControlEffect::FallThroughV1
+            if touches_external_state(declaration.semantic) =>
+        {
+            MachineBarrier::ExternalEffect
+        }
+        MachineEncodedControlEffect::FallThroughV1 => MachineBarrier::None,
+        MachineEncodedControlEffect::DirectRelativeCallV1
+        | MachineEncodedControlEffect::IndirectTableCallOrTrapV1
+        | MachineEncodedControlEffect::IndirectExternalCallV1 => MachineBarrier::Call,
+        MachineEncodedControlEffect::SupervisorCallV1
+            if declaration.semantic == MachineSemanticKind::NormalizedForeignCall
+                && declaration.call == SupervisorNormalReturnV1 =>
+        {
+            MachineBarrier::Call
+        }
+        MachineEncodedControlEffect::SupervisorCallV1 => return Err(()),
+        MachineEncodedControlEffect::ConditionalRelativeBranchV1
+        | MachineEncodedControlEffect::UnconditionalRelativeBranchV1
+        | MachineEncodedControlEffect::ReturnFromActivationStackV1
+        | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. } => {
+            MachineBarrier::ControlFlow
+        }
+    };
+    if declaration.barrier != expected_barrier {
+        return Err(());
+    }
+    let control_shape_matches = match declaration.semantic {
+        MachineSemanticKind::ConditionalBranchNonZero
+        | MachineSemanticKind::ConditionalBranchU64LessThan
+        | MachineSemanticKind::ConditionalBranchI64LessThan => {
+            encoded.control == MachineEncodedControlEffect::ConditionalRelativeBranchV1
+        }
+        MachineSemanticKind::Jump => {
+            encoded.control == MachineEncodedControlEffect::UnconditionalRelativeBranchV1
+        }
+        MachineSemanticKind::ReturnScalar
+        | MachineSemanticKind::ReturnAggregate
+        | MachineSemanticKind::ReturnUnit => matches!(
+            encoded.control,
+            MachineEncodedControlEffect::ReturnFromActivationStackV1
+                | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
+        ),
+        _ => true,
+    };
+    if !control_shape_matches {
+        return Err(());
+    }
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::SaveFloatingControl | MachineSemanticKind::RestoreFloatingControl
+    ) && (!constraint.operands.is_empty()
+        || !encoded.external_operand_reads.is_empty()
+        || !encoded.external_operand_writes.is_empty()
+        || !implicit_roster_matches(encoded, constraint)
+        || encoded.control != MachineEncodedControlEffect::FallThroughV1)
+    {
+        return Err(());
+    }
+    validate_encoded_memory_and_stack(architecture, constraint, declaration, encoded)
+}

@@ -11,10 +11,10 @@
   lazy derivations before handing out `&mut SelectedBlock`.
 */
 
-use super::CopyAffinity;
-use super::SelectedInstructionKind::{Load64, MaterializeI64};
-use super::SelectedStructuralTransport::ScalarReference;
-use super::{
+use crate::CopyAffinity;
+use crate::SelectedInstructionKind::{Load64, MaterializeI64};
+use crate::SelectedStructuralTransport::ScalarReference;
+use crate::{
     SelectedBlock, SelectedInstruction, SelectedInstructionId, SelectedTerminator,
     VirtualRegisterId,
 };
@@ -36,15 +36,15 @@ pub struct BlockEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockSlotEvent {
     Store {
-        slot: super::LocalStorageSlotId,
+        slot: crate::LocalStorageSlotId,
         index: usize,
     },
     FrameAddress {
-        slot: super::LocalStorageSlotId,
+        slot: crate::LocalStorageSlotId,
         register: VirtualRegisterId,
     },
     Invalidate {
-        slot: super::LocalStorageSlotId,
+        slot: crate::LocalStorageSlotId,
     },
 }
 
@@ -57,7 +57,7 @@ pub struct BlockSlotSummary {
 }
 
 impl BlockSlotSummary {
-    fn invalidate(&mut self, slot: super::LocalStorageSlotId) {
+    fn invalidate(&mut self, slot: crate::LocalStorageSlotId) {
         self.events.push(BlockSlotEvent::Invalidate { slot });
     }
 
@@ -171,7 +171,7 @@ impl BlockEntry {
             } else {
                 Vec::new()
             };
-            let terminator = super::terminator_instruction(&self.block.terminator);
+            let terminator = crate::terminator_instruction(&self.block.terminator);
             let mut maximum = terminator.id;
             let mut operand_count = Some(terminator.operands.len());
             for (index, instruction) in self.block.instructions.iter().enumerate() {
@@ -208,7 +208,7 @@ impl BlockEntry {
                 if !instruction.clobbers.is_empty() || !instruction.implicit_defs.is_empty() {
                     unit_writer_indices.push(index);
                 }
-                if instruction.kind == super::SelectedInstructionKind::CopyI64 {
+                if instruction.kind == crate::SelectedInstructionKind::CopyI64 {
                     if let [source, destination] = instruction.operands.as_slice() {
                         if source.virtual_register != destination.virtual_register {
                             copy_affinities.push(CopyAffinity {
@@ -323,7 +323,7 @@ impl BlockEntry {
                 }
             }
             let mut transport_count = Some(0usize);
-            for successor in super::terminator_successors(&self.block.terminator) {
+            for successor in crate::terminator_successors(&self.block.terminator) {
                 let edge_transports = successor
                     .bindings
                     .len()
@@ -340,7 +340,7 @@ impl BlockEntry {
                     .zip(edge_transports)
                     .and_then(|(total, edge)| total.checked_add(edge));
                 for binding in &successor.bindings {
-                    if let super::SelectedValueTransport::Registers {
+                    if let crate::SelectedValueTransport::Registers {
                         argument,
                         parameter,
                     } = binding.transport
@@ -351,15 +351,15 @@ impl BlockEntry {
                 }
                 for binding in &successor.structural_bindings {
                     match binding.transport {
-                        super::SelectedStructuralTransport::WholeValue { argument, .. } => {
+                        crate::SelectedStructuralTransport::WholeValue { argument, .. } => {
                             set_register_bit(&mut referenced_register_bits, argument);
                         }
                         ScalarReference {
-                            base: super::SelectedAddressBase::Register(argument),
+                            base: crate::SelectedAddressBase::Register(argument),
                             ..
                         }
-                        | super::SelectedStructuralTransport::Address {
-                            base: super::SelectedAddressBase::Register(argument),
+                        | crate::SelectedStructuralTransport::Address {
+                            base: crate::SelectedAddressBase::Register(argument),
                             ..
                         } => {
                             set_register_bit(&mut referenced_register_bits, argument);
@@ -368,23 +368,23 @@ impl BlockEntry {
                     }
                 }
                 if let Some(case) = &successor.structural_case {
-                    if let super::SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
+                    if let crate::SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
                     {
                         set_register_bit(&mut referenced_register_bits, pointer);
                     }
                     for payload in &case.payloads {
                         match payload.transport {
-                            super::SelectedCasePayloadTransport::Registers {
+                            crate::SelectedCasePayloadTransport::Registers {
                                 argument,
                                 parameter,
                             } => {
                                 set_register_bit(&mut referenced_register_bits, argument);
                                 set_register_bit(&mut referenced_register_bits, parameter);
                             }
-                            super::SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                            crate::SelectedCasePayloadTransport::Unmaterialized { parameter } => {
                                 set_register_bit(&mut referenced_register_bits, parameter);
                             }
-                            super::SelectedCasePayloadTransport::Unused => {}
+                            crate::SelectedCasePayloadTransport::Unused => {}
                         }
                     }
                 }
@@ -468,8 +468,8 @@ impl BlockEntry {
             };
             for (index, instruction) in self.block.instructions.iter().enumerate() {
                 match instruction.kind {
-                    super::SelectedInstructionKind::Store64 {
-                        slot: super::FrameStorageSlotId::Local(target),
+                    crate::SelectedInstructionKind::Store64 {
+                        slot: crate::FrameStorageSlotId::Local(target),
                         byte_offset,
                     } => {
                         if byte_offset != 0 {
@@ -487,8 +487,8 @@ impl BlockEntry {
                             );
                         }
                     }
-                    super::SelectedInstructionKind::FrameAddress {
-                        slot: super::FrameStorageSlotId::Local(target),
+                    crate::SelectedInstructionKind::FrameAddress {
+                        slot: crate::FrameStorageSlotId::Local(target),
                         byte_offset,
                     } => {
                         if byte_offset != 0 {
@@ -515,8 +515,8 @@ impl BlockEntry {
                             }
                         }
                     }
-                    super::SelectedInstructionKind::HostedReadByte { slot: target }
-                    | super::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
+                    crate::SelectedInstructionKind::HostedReadByte { slot: target }
+                    | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
                         slot_summary.invalidate(target);
                         for operand in &instruction.operands {
                             set_register_bit(
@@ -551,18 +551,18 @@ impl BlockEntry {
                     }
                 }
             }
-            let terminator = super::terminator_instruction(&self.block.terminator);
+            let terminator = crate::terminator_instruction(&self.block.terminator);
             match terminator.kind {
-                super::SelectedInstructionKind::Store64 {
-                    slot: super::FrameStorageSlotId::Local(target),
+                crate::SelectedInstructionKind::Store64 {
+                    slot: crate::FrameStorageSlotId::Local(target),
                     ..
                 }
-                | super::SelectedInstructionKind::FrameAddress {
-                    slot: super::FrameStorageSlotId::Local(target),
+                | crate::SelectedInstructionKind::FrameAddress {
+                    slot: crate::FrameStorageSlotId::Local(target),
                     ..
                 }
-                | super::SelectedInstructionKind::HostedReadByte { slot: target }
-                | super::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
+                | crate::SelectedInstructionKind::HostedReadByte { slot: target }
+                | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
                     slot_summary.invalidate(target);
                 }
                 _ => {}
@@ -583,9 +583,9 @@ impl BlockEntry {
                     );
                 }
             }
-            for successor in super::terminator_successors(&self.block.terminator) {
+            for successor in crate::terminator_successors(&self.block.terminator) {
                 for binding in &successor.bindings {
-                    if let super::SelectedValueTransport::Registers { argument, .. } =
+                    if let crate::SelectedValueTransport::Registers { argument, .. } =
                         binding.transport
                     {
                         set_register_bit(&mut slot_summary.non_load_register_bits, argument);
@@ -593,7 +593,7 @@ impl BlockEntry {
                 }
                 for binding in &successor.structural_bindings {
                     match binding.transport {
-                        super::SelectedStructuralTransport::WholeValue {
+                        crate::SelectedStructuralTransport::WholeValue {
                             destination,
                             argument,
                             ..
@@ -604,15 +604,15 @@ impl BlockEntry {
                         ScalarReference {
                             base, destination, ..
                         }
-                        | super::SelectedStructuralTransport::Address {
+                        | crate::SelectedStructuralTransport::Address {
                             base, destination, ..
                         } => {
                             slot_summary.invalidate(destination);
                             match base {
-                                super::SelectedAddressBase::Local(base_slot) => {
+                                crate::SelectedAddressBase::Local(base_slot) => {
                                     slot_summary.invalidate(base_slot);
                                 }
-                                super::SelectedAddressBase::Register(argument) => {
+                                crate::SelectedAddressBase::Register(argument) => {
                                     set_register_bit(
                                         &mut slot_summary.non_load_register_bits,
                                         argument,
@@ -620,7 +620,7 @@ impl BlockEntry {
                                 }
                             }
                         }
-                        super::SelectedStructuralTransport::Unused => {}
+                        crate::SelectedStructuralTransport::Unused => {}
                     }
                 }
                 if let Some(case) = &successor.structural_case {
@@ -628,7 +628,7 @@ impl BlockEntry {
                         slot_summary.invalidate(case_slot);
                     }
                     for payload in &case.payloads {
-                        if let super::SelectedCasePayloadTransport::Registers { argument, .. } =
+                        if let crate::SelectedCasePayloadTransport::Registers { argument, .. } =
                             payload.transport
                         {
                             set_register_bit(&mut slot_summary.non_load_register_bits, argument);
