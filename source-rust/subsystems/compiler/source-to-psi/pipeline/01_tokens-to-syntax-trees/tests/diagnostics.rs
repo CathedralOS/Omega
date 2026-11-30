@@ -126,6 +126,22 @@ fn module_remains_an_identifier_after_retiring_the_header() {
 }
 
 #[test]
+fn retired_via_native_binding_syntax_is_refused_and_via_remains_an_identifier() {
+    for source in [
+        "machine f() satisfies T::m via ForeignBinding::Syscall(1);",
+        "machine f() satisfies T::m via ForeignBinding::CompilerIntrinsic;",
+        "machine f() satisfies T::m via producer();",
+        "machine f() via ForeignBinding::CompilerIntrinsic;",
+    ] {
+        assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "via");
+    }
+
+    let source = "machine via(via: u8) -> u8 { via }";
+    let tokens = Lexer::new(source).tokenize().expect("tokenize");
+    parse_syntax_trees(&tokens).expect("`via` remains an ordinary identifier");
+}
+
+#[test]
 fn structured_parse_refusal_kinds_distinguish_grammar_families() {
     assert_parse_refusal(
         "machine check(x: u8) -> u8 { transition x { 0 -> 1 1 -> 2 } }",

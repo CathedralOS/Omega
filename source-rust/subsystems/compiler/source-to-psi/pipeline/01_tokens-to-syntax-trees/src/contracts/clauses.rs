@@ -235,7 +235,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("boundary") {
             return Err(input.error_here(
-                "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait`, `boundary machine`, or `boundary operator` declaration and realize exact requirements with `satisfies Trait::requirement via Binding::...`",
+                "trailing `boundary host` and `boundary Name` contract clauses are retired; use a leading `boundary trait`, `boundary machine`, or `boundary operator` declaration and bind native realizations with `Build::bind_native` in `build.omg`",
             ));
         }
 

@@ -7,23 +7,17 @@
 // proven.
 //
 // Checked-provider sample — `DeviceLoan` and `DeviceOrderingEvent` are
-// provider-issued opaque data, so the concrete `LoopbackDeviceLoanProvider`
-// supplies the crossings as target-scoped `via
-// ForeignBinding::CompilerIntrinsic` leaves, selected for
-// `DeviceLoanProvider` through its `provider_defaults` on macos_arm64. The
-// leaves carry no source body: minting extents, loans, and ordering
-// occurrences is provider admission work the toolchain realizes.
+// provider-issued opaque data, and `build.omg` accepts `DeviceLoanProvider`
+// and selects concrete representations for both opaque carriers.
 //
 // The two drivers below check the full protocol — reserve, lend, publish,
 // notify, settle, maintain_cache, complete, acquire, release — including
 // Pending-retry custody. They are deliberately unreachable from the bound
 // entry: the native product carries every accepted `DeviceLoanProvider`
-// requirement plan and the ten intrinsic leaves as checked boundary plans
-// (a requirement lending a linear opaque, `publish(loan: @DeviceLoan)`,
-// included), but the toolchain's closed compiler-intrinsic inventory realizes
-// no device crossing yet, so a reachable driver would stop at provider
-// admission. Native realization of the ten crossings is the next edge; this
-// sample pins the checked contract and the inert entry's native build.
+// requirement plan (a requirement lending a linear opaque,
+// `publish(loan: @DeviceLoan)`, included), while native realization of the
+// ten crossings is still the toolchain's next edge. This sample pins the
+// checked contract and the inert entry's native build.
 //
 // Expected exit: 0.
 
@@ -50,49 +44,6 @@ public DeviceOrderingEventRepresentation satisfies |representation|::OpaqueRepre
     DeviceOrderingEventCarrier
 > { }
 
-// The concrete provider the sample selects: a loopback device authority whose
-// crossings are compiler-intrinsic leaves. Its eventual realization is a
-// copy-and-validate device over its own process-memory pool — reserve mints
-// pool ranges, lend revokes CPU access per direction and records the loan and
-// its ordering state, complete proves borrower release, acquire validates,
-// writes back, and restores `Granted` custody, and release returns the range.
-public data LoopbackDeviceLoanProvider {}
-
-macos_arm64 machine LoopbackDeviceLoanProvider::provider_defaults(defaults: @mutable LoopbackDeviceLoanProvider) {
-    LoopbackDeviceLoanProvider::select_provider::<|device|::DeviceLoanProvider, LoopbackDeviceLoanProvider>(defaults);
-}
-
-macos_arm64 machine LoopbackDeviceLoanProvider::reserve(length: u64) -> |extent|::Extent
-    satisfies |device|::DeviceLoanProvider::reserve
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::release(range: |extent|::Extent in |extent|::Extent::Granted)
-    satisfies |device|::DeviceLoanProvider::release
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::lend_for_read(range: |extent|::Extent in |extent|::Extent::Granted) -> |device|::DeviceLoan
-    satisfies |device|::DeviceLoanProvider::lend_for_read
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::lend_for_write(range: |extent|::Extent in |extent|::Extent::Granted) -> |device|::DeviceLoan
-    satisfies |device|::DeviceLoanProvider::lend_for_write
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::publish(loan: @|device|::DeviceLoan) -> |device|::DeviceOrderingEvent
-    satisfies |device|::DeviceLoanProvider::publish
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::maintain_cache(loan: @|device|::DeviceLoan) -> |device|::DeviceOrderingEvent
-    satisfies |device|::DeviceLoanProvider::maintain_cache
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::notify(publication: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Publication) -> |device|::DeviceOrderingEvent
-    satisfies |device|::DeviceLoanProvider::notify
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::settle(event: |device|::DeviceOrderingEvent)
-    satisfies |device|::DeviceLoanProvider::settle
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::complete(loan: |device|::DeviceLoan) -> |device|::DeviceCompletionAttempt
-    satisfies |device|::DeviceLoanProvider::complete
-    via ForeignBinding::CompilerIntrinsic;
-macos_arm64 machine LoopbackDeviceLoanProvider::acquire(completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion) -> |device|::DeviceAcquisitionAttempt
-    satisfies |device|::DeviceLoanProvider::acquire
-    via ForeignBinding::CompilerIntrinsic;
-
 data DmaHarness {
 }
 
@@ -100,17 +51,17 @@ data DmaHarness {
 // reads, run publication -> notification -> settlement and cache
 // maintenance -> settlement, then complete -> acquire with Pending-retry
 // custody, and release the restored range.
-machine DmaHarness::stage_dma_read(dma_harness: @DmaHarness)
+machine stage_dma_read(dma_harness: @DmaHarness)
 reaches |device|::DeviceLoanProvider
 {
     let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
-    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(range);
+    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(range as + |extent|::Extent::Granted);
     let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication);
+    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
     |device|::DeviceLoanProvider::settle(notification);
     let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
     |device|::DeviceLoanProvider::settle(maintenance);
-    let consumed: |device|::DeviceLoan = loan as |device|::DeviceLoan;
+    let consumed: |device|::DeviceLoan = loan;
     let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
     transition attempt {
         |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
@@ -118,8 +69,7 @@ reaches |device|::DeviceLoanProvider
     }
 
     machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
-        let retry: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(pending);
-        transition retry {
+        transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
@@ -138,17 +88,17 @@ reaches |device|::DeviceLoanProvider
 
 // The exclusive-borrow direction: the same ordering chain, minted under the
 // `DeviceWrites` qualification.
-machine DmaHarness::stage_dma_write(dma_harness: @DmaHarness)
+machine stage_dma_write(dma_harness: @DmaHarness)
 reaches |device|::DeviceLoanProvider
 {
     let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
-    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(range);
+    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(range as + |extent|::Extent::Granted);
     let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication);
+    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
     |device|::DeviceLoanProvider::settle(notification);
     let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
     |device|::DeviceLoanProvider::settle(maintenance);
-    let consumed: |device|::DeviceLoan = loan as |device|::DeviceLoan;
+    let consumed: |device|::DeviceLoan = loan;
     let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
     transition attempt {
         |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
@@ -156,8 +106,7 @@ reaches |device|::DeviceLoanProvider
     }
 
     machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
-        let retry: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(pending);
-        transition retry {
+        transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
@@ -174,6 +123,4 @@ reaches |device|::DeviceLoanProvider
     }
 }
 
-data Main {}
-
-machine Main::main() {}
+public machine entry_main() {}

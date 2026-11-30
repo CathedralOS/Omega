@@ -97,7 +97,6 @@ mod transitions {
     pub(crate) mod targets;
 }
 mod contracts {
-    pub(crate) mod bindings;
     pub(crate) mod clauses;
     pub(crate) mod conformance;
     pub(crate) mod effects;

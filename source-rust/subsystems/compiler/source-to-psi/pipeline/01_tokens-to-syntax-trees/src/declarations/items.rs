@@ -296,17 +296,19 @@ fn parse_declared_item<'tokens, 'source>(
                 "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement",
             ));
         }
-        let has_via = syntax_trees
-            .items
-            .satisfies_clauses(item.satisfies)
-            .iter()
-            .any(|clause| clause.via.is_some() || clause.via_expression.is_valid());
-        if item.bodyless && !has_via && !item.satisfies.is_empty() {
+        if item.admitted_same_stack_bytes != 0 {
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
+                "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
+                rest.current_source_span(),
+            ));
+        }
+        if item.bodyless && !item.satisfies.is_empty() {
             return Err(rest.error_here(
                 "a machine without a body is the ACCEPTED boundary form -- spell it \
                  `boundary machine ...;` (chapter 10: bodyless contracts are trust \
-                 rows, not ordinary machines) -- or an EXTERNAL LEAF \
-                 (`satisfies Requirement via <Binding>;`)",
+                 rows, not ordinary machines); bind native realizations with \
+                 `Build::bind_native` in `build.omg`",
             ));
         }
         return Ok((Item::Machine(item), rest));
@@ -336,7 +338,7 @@ fn parse_declared_item<'tokens, 'source>(
 
     if input.at_keyword(KeywordKind::Library) {
         return Err(input.error_here(
-            "the legacy `library \"...\" calling_convention ... { entry ... }` block is retired; declare an exact boundary-trait requirement and realize it with `satisfies ... via` one producer machine returning `ForeignBinding::DllImport { ... }`",
+            "the legacy `library \"...\" calling_convention ... { entry ... }` block is retired; declare an exact boundary-trait requirement and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`",
         ));
     }
 
@@ -356,16 +358,16 @@ fn parse_declared_item<'tokens, 'source>(
         return Err(input.error_here(
             "authored `provides` declarations are retired (including `host ... provides`): \
              implement a boundary-trait \
-             requirement with a checked `satisfies` adapter or a bodyless external leaf using \
-             `satisfies Trait::method via Binding::Case(...)`",
+             requirement with a checked `satisfies` adapter or bind a native realization with \
+             `Build::bind_native` in `build.omg`",
         ));
     }
 
     if input.at_identifier_then_contextual("provides") {
         return Err(input.error_here(
             "authored `provides` declarations are retired: implement a boundary-trait \
-             requirement with a checked `satisfies` adapter or a bodyless external leaf using \
-             `satisfies Trait::method via Binding::Case(...)`",
+             requirement with a checked `satisfies` adapter or bind a native realization with \
+             `Build::bind_native` in `build.omg`",
         ));
     }
 
