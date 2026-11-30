@@ -1,9 +1,44 @@
-//! Apply encoded frame fragments, place functions and resolve internal calls before object construction.
+//! Apply encoded frame fragments, place functions, and resolve internal calls
+//! before object construction through [`place_function_text`].
+//!
+//! [`place_function_text`] is the single producer entry point for stage 13. It
+//! accepts a sealed [`resolved_layout::ResolvedFunctionLayout`] from stage 12
+//! and returns a [`placed_body::FunctionPlacement`] issued by [`placed_body`].
+//! Independent replay verification enters through
+//! [`validate_optimized_fixed_frame_text_section`] and
+//! [`verify_frame_requirements`].
+//!
+//! Module layout:
+//! - `exit_contract` and `function_realization`: whole-function exit contract and frame-geometry verification.
+//! - `fragment_emission`: project resolved instructions and fixups into framed function coordinates.
+//! - `frame_application` and `relative_branches`: emit frame bytes, widen displaced branches, and check branch spans.
+//! - `text_placement` and `code_layout`: concatenate framed fragments into one text section and resolve internal calls.
+//!
+//! Only a resolved layout issued by stage 12 can enter function placement:
+//! ```compile_fail,E0308
+//! fn skip_layout(raw: machine_code::OptimizedMachineLayout, count: &std::sync::atomic::AtomicU64) {
+//!     let _ = function_layout::place_function_text(raw, count);
+//! }
+//! ```
+//! Only stage 12 imports the layout issuer:
+//! ```compile_fail,E0432
+//! use resolved_layout_issuer::RESOLVER;
+//! ```
+//! Internal placement modules are not part of stage 13's public surface:
+//! ```compile_fail,E0603
+//! use function_layout::code_layout::requested_native_code_layouts;
+//! ```
+//! ```compile_fail,E0603
+//! use function_layout::frame_application::capture_placed_body_evidence;
+//! ```
+//! ```compile_fail,E0603
+//! use function_layout::text_placement::place_fixed_frame;
+//! ```
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
 
-pub mod code_layout;
+mod code_layout;
 mod exit_contract;
 mod fragment_emission;
 mod frame_application;
@@ -13,38 +48,17 @@ mod relative_branches;
 mod test_plans;
 mod text_placement;
 
-pub use exit_contract::{
-    WholeFunctionEntryAssumption, WholeFunctionExitContract, WholeFunctionExitEvidence,
-    WholeFunctionExitLayoutCustody, WholeFunctionExitPolicy, WholeFunctionFrameDisposition,
-    WholeFunctionHardeningPolicy, WholeFunctionReturnEvidence, WholeFunctionReturnMechanism,
-    WholeFunctionReturnValueEvidence,
-};
-pub use frame_application::{
-    FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,
-    FunctionFragmentFrameApplicationError, verify_frame_requirements,
-};
+use machine_code::fragment_origins::ResolvedFragmentEmissionError;
+use placed_body::{FunctionPlacement, PlacedFunctionText, RetainedFrameApplication};
+
+pub use frame_application::{FunctionFragmentFrameApplicationError, verify_frame_requirements};
 pub use function_realization::FunctionRelativeOptimizationRealizationError;
-pub use machine_code::fragment_origins::ResolvedFragmentEmissionError as FunctionFragmentEmissionError;
-pub use placed_body::{
-    CheckedFunctionBranches, FunctionPlacement, PlacedBodyEvidence, PlacedFunctionText,
-    RelativeBranchError, RetainedFrameApplication,
-};
 pub use text_placement::{
     RelocationFreeTextSectionPlacementError, validate_optimized_fixed_frame_text_section,
 };
 
 /// Place the function-relative alternatives and their carried frame bytes into
 /// one closed text section, including internal calls and external relocations.
-///
-/// ```compile_fail,E0308
-/// fn skip_layout(raw: machine_code::OptimizedMachineLayout, count: &std::sync::atomic::AtomicU64) {
-///     let _ = function_layout::place_function_text(raw, count);
-/// }
-/// ```
-/// Only stage 12 imports the layout issuer.
-/// ```compile_fail,E0432
-/// use resolved_layout_issuer::RESOLVER;
-/// ```
 pub fn place_function_text<Contracts>(
     layout: resolved_layout::ResolvedFunctionLayout<Contracts>,
     fragments_entered: &std::sync::atomic::AtomicU64,
@@ -105,7 +119,7 @@ pub fn place_function_text<Contracts>(
 #[derive(Debug)]
 pub enum FunctionTextLayoutError {
     Realization(FunctionRelativeOptimizationRealizationError),
-    Fragment(FunctionFragmentEmissionError),
+    Fragment(ResolvedFragmentEmissionError),
     Frame(FunctionFragmentFrameApplicationError),
     Placement(RelocationFreeTextSectionPlacementError),
 }

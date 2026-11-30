@@ -1,0 +1,418 @@
+use super::instructions::*;
+use super::*;
+
+pub(crate) fn check_exits(
+    program: &FunctionExitLayout<'_>,
+) -> Result<WholeFunctionExitContract, WholeFunctionExitContractError> {
+    let layout_custody = program.custody;
+    let selected_plan = program.fragment_origins;
+    let machine = program.frame_demands;
+    let physical = program.physical;
+    let encoding = &program.exit_requirements.encoding;
+    let layout = program.layout;
+    let frame_inputs = Some((program.frame, program.protocol));
+    use WholeFunctionExitContractError::{
+        BlockRosterMismatch, FunctionRosterMismatch, InstructionRosterMismatch, InvalidConvention,
+        MissingInstruction, NonReturnControlEffect, NonReturnStackEffect, OffsetOverflow,
+        RootMismatch,
+    };
+    if encoding.machine != machine.plan
+        || *layout.machine() != machine.plan
+        || *layout.pre_layout() != encoding.pre_layout
+        || selected_plan.target != machine.target
+        || layout.target() != machine.target
+        || machine.physical_register_model != physical.identity()
+    {
+        return Err(RootMismatch);
+    }
+
+    if encoding.frame.as_ref() != frame_inputs.map(|(frame, _)| frame) {
+        return Err(RootMismatch);
+    }
+    let target = machine.target;
+    let (frameless_policy, convention, stack_name, link_name, entry_assumption) =
+        target_contract_inputs(physical, target, &program.exit_requirements.abi)?;
+    let (ordinary_policy, frame_disposition) = match frame_inputs {
+        None => (frameless_policy, WholeFunctionFrameDisposition::FramelessV1),
+        Some((frame, protocol)) => {
+            if frame.post_allocation_machine != machine.plan
+                || frame.register_environment != machine.register_environment
+                || frame.physical_register_model != machine.physical_register_model
+                || frame.target != target
+                || protocol.frame_layout != *frame
+                || protocol.target != target
+            {
+                return Err(RootMismatch);
+            }
+            let policy = match frameless_policy {
+                WholeFunctionExitPolicy::MicrosoftX64FramelessLeafV1 => {
+                    WholeFunctionExitPolicy::MicrosoftX64CanonicalFixedFrameV1
+                }
+                WholeFunctionExitPolicy::SystemVAMD64FramelessLeafV1 => {
+                    WholeFunctionExitPolicy::SystemVAMD64CanonicalFixedFrameV1
+                }
+                WholeFunctionExitPolicy::Aapcs64FramelessLeafV1 => {
+                    WholeFunctionExitPolicy::Aapcs64CanonicalFixedFrameV1
+                }
+                WholeFunctionExitPolicy::DarwinAapcs64FramelessLeafV1 => {
+                    WholeFunctionExitPolicy::DarwinAapcs64CanonicalFixedFrameV1
+                }
+                _ => return Err(WholeFunctionExitContractError::UnsupportedTargetPolicy),
+            };
+            (
+                policy,
+                WholeFunctionFrameDisposition::CanonicalFixedFrameV1 {
+                    layout: Arc::clone(frame),
+                    protocol: Arc::clone(protocol),
+                },
+            )
+        }
+    };
+    if convention.result_views.len() != 1 || convention.stack_alignment == 0 {
+        return Err(InvalidConvention);
+    }
+    let stack_pointer = view(physical, stack_name)?.id;
+    let result_view = convention.result_views[0];
+    let link_register = link_name
+        .map(|name| view(physical, name).map(|view| view.id))
+        .transpose()?;
+    let entry_assumption = match (entry_assumption, link_register) {
+        (EntryAssumptionKind::ActivationStack, None) => {
+            WholeFunctionEntryAssumption::CallerReturnAddressAtStackPointerV1
+        }
+        (EntryAssumptionKind::LinkRegister, Some(link_register)) => {
+            WholeFunctionEntryAssumption::CallerLinkRegisterV1 { link_register }
+        }
+        _ => return Err(InvalidConvention),
+    };
+
+    let encoded = &encoding.decoded;
+    let layout_rows = unique_layout_rows(layout)?;
+    let machine_functions = program
+        .exit_requirements
+        .functions
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect::<BTreeMap<_, _>>();
+    let layout_functions = layout
+        .functions()
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect::<BTreeMap<_, _>>();
+    if machine_functions.len() != selected_plan.functions.len()
+        || layout_functions.len() != selected_plan.functions.len()
+    {
+        return Err(RootMismatch);
+    }
+
+    let callee_saved = convention
+        .callee_saved
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let stack_units = view(physical, stack_name)?
+        .units
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let link_units = link_name
+        .map(|name| view(physical, name).map(|view| view.units.iter().copied().collect()))
+        .transpose()?
+        .unwrap_or_default();
+
+    let frame_functions = frame_inputs
+        .map(|(frame, _)| {
+            frame
+                .functions
+                .iter()
+                .map(|function| (function.machine, function))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .unwrap_or_default();
+    let protocol_functions = frame_inputs
+        .map(|(_, protocol)| {
+            protocol
+                .functions
+                .iter()
+                .map(|function| (function.machine, function))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .unwrap_or_default();
+    if frame_inputs.is_some()
+        && (frame_functions.len() != selected_plan.functions.len()
+            || protocol_functions.len() != selected_plan.functions.len())
+    {
+        return Err(RootMismatch);
+    }
+    let mut functions = Vec::with_capacity(selected_plan.functions.len());
+    for function in selected_plan.functions.iter() {
+        let function_frame = frame_inputs
+            .map(|_| {
+                frame_functions
+                    .get(&function.machine)
+                    .copied()
+                    .ok_or(FunctionRosterMismatch(function.machine))
+            })
+            .transpose()?;
+        if frame_inputs.is_some() && !protocol_functions.contains_key(&function.machine) {
+            return Err(FunctionRosterMismatch(function.machine));
+        }
+        let (allowed_callee_saved, allow_link_write) = frame_permissions(physical, function_frame)?;
+        let mut modified_callee_saved = BTreeSet::new();
+        let machine_function = machine_functions
+            .get(&function.machine)
+            .ok_or(FunctionRosterMismatch(function.machine))?;
+        let layout_function = layout_functions
+            .get(&function.machine)
+            .ok_or(FunctionRosterMismatch(function.machine))?;
+        let machine_blocks = machine_function
+            .blocks
+            .iter()
+            .map(|block| (block.block, block))
+            .collect::<BTreeMap<_, _>>();
+        let layout_blocks = layout_function
+            .blocks
+            .iter()
+            .map(|block| (block.block, block))
+            .collect::<BTreeMap<_, _>>();
+        if machine_blocks.len() != function.blocks.len()
+            || layout_blocks.len() != function.blocks.len()
+        {
+            return Err(FunctionRosterMismatch(function.machine));
+        }
+
+        let mut returns = Vec::new();
+        let mut process_exits = Vec::new();
+        let mut crashes = Vec::new();
+        for block in &function.blocks {
+            let machine_block = machine_blocks
+                .get(&block.id)
+                .ok_or(BlockRosterMismatch(block.id))?;
+            let _layout_block = layout_blocks
+                .get(&block.id)
+                .ok_or(BlockRosterMismatch(block.id))?;
+            if machine_block.instructions.len() != block.instructions.len() {
+                return Err(BlockRosterMismatch(block.id));
+            }
+            for (origin, machine_instruction) in
+                block.instructions.iter().zip(&machine_block.instructions)
+            {
+                let instruction = &machine_instruction.source;
+                let control = origin.control.as_ref().map_err(|_| RootMismatch)?;
+                let return_edge = match control {
+                    Control::Return { psi_return_edge } => Some(*psi_return_edge),
+                    _ => None,
+                };
+                if origin.id != instruction.id {
+                    return Err(InstructionRosterMismatch(instruction.id));
+                }
+                if machine_instruction.instruction != instruction.id {
+                    return Err(InstructionRosterMismatch(instruction.id));
+                }
+                let instruction_key = (function.machine, instruction.id);
+                let encoding_row = &machine_instruction.encoding;
+                let (resolved_block, resolved_row) = layout_rows
+                    .get(&instruction_key)
+                    .ok_or(MissingInstruction(instruction.id))?;
+                let relaxed_less_than_alternative = matches!(
+                    layout_custody,
+                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1
+                ) && (instruction.comparison_branch
+                    == Some(machine_instruction.alternative.key.family))
+                    && machine_instruction.alternative.key.variant == 0
+                    && resolved_row.alternative.family
+                        == machine_instruction.alternative.key.family
+                    && resolved_row.alternative.variant == 1;
+                if resolved_block.block != block.id
+                    || encoding_row.alternative != machine_instruction.alternative.key
+                    || (resolved_row.alternative != machine_instruction.alternative.key
+                        && !relaxed_less_than_alternative)
+                {
+                    return Err(InstructionRosterMismatch(instruction.id));
+                }
+                validate_preservation_writes(
+                    machine_instruction,
+                    encoding_row,
+                    &callee_saved,
+                    &link_units,
+                    &allowed_callee_saved,
+                    allow_link_write,
+                    instruction.id,
+                    &mut modified_callee_saved,
+                    encoded,
+                )?;
+                if matches!(
+                    control,
+                    Control::EliminateEmpty { .. }
+                        | Control::Crash { .. }
+                        | Control::OperationTrap { .. }
+                ) {
+                    let end = resolved_block
+                        .offset
+                        .checked_add(resolved_block.byte_count)
+                        .ok_or(OffsetOverflow)?;
+                    validate_trap(
+                        physical,
+                        instruction,
+                        machine_instruction,
+                        encoding_row,
+                        resolved_row,
+                        end,
+                        encoded,
+                    )?;
+                    if let Control::Crash { psi_edge, cause } = control {
+                        crashes.push(machine_code::WholeFunctionCrashEvidence {
+                            block: block.id,
+                            psi_edge: *psi_edge,
+                            cause: *cause,
+                            instruction: instruction.id,
+                            offset: resolved_row.offset,
+                            bytes: resolved_row.bytes.clone(),
+                        });
+                    }
+                } else if let Control::HostedExitProcess { completion_edge } = control {
+                    if machine_instruction
+                        .unit_defs
+                        .iter()
+                        .chain(&machine_instruction.unit_clobbers)
+                        .any(|unit| stack_units.contains(unit))
+                        || transformed_implicit_writes_any(encoding_row, &stack_units, encoded)
+                    {
+                        return Err(NonReturnStackEffect(instruction.id));
+                    }
+                    let end = resolved_block
+                        .offset
+                        .checked_add(resolved_block.byte_count)
+                        .ok_or(OffsetOverflow)?;
+                    validate_process_exit(
+                        physical,
+                        instruction,
+                        machine_instruction,
+                        encoding_row,
+                        resolved_row,
+                        end,
+                        encoded,
+                    )?;
+                    process_exits.push(machine_code::WholeFunctionProcessExitEvidence {
+                        block: block.id,
+                        completion_edge: *completion_edge,
+                        instruction: instruction.id,
+                        offset: resolved_row.offset,
+                        bytes: resolved_row.bytes.clone(),
+                    });
+                } else if let Some(psi_return_edge) = return_edge {
+                    let layout_block_end = resolved_block
+                        .offset
+                        .checked_add(resolved_block.byte_count)
+                        .ok_or(OffsetOverflow)?;
+                    returns.push(validate_return(
+                        target,
+                        stack_pointer,
+                        link_register,
+                        block.id,
+                        psi_return_edge,
+                        instruction,
+                        machine_instruction,
+                        encoding_row,
+                        resolved_row,
+                        layout_block_end,
+                        encoded,
+                    )?);
+                } else {
+                    if instruction.call.is_some() {
+                        if function_frame.is_none() {
+                            return Err(NonReturnControlEffect(instruction.id));
+                        }
+                        validate_internal_call(
+                            target,
+                            physical,
+                            stack_pointer,
+                            instruction.id,
+                            instruction
+                                .call
+                                .ok_or(NonReturnControlEffect(instruction.id))?,
+                            encoding_row,
+                            resolved_row,
+                            encoded,
+                        )?;
+                        continue;
+                    }
+                    if instruction.foreign.is_some() {
+                        if function_frame.is_none()
+                            && instruction
+                                .foreign
+                                .ok_or(NonReturnControlEffect(instruction.id))?
+                                .family
+                                != register_model::RegisterConstraintFamily::SystemCall
+                        {
+                            return Err(NonReturnControlEffect(instruction.id));
+                        }
+                        validate_normalized_foreign_call(
+                            &program.exit_requirements.abi,
+                            stack_pointer,
+                            instruction.id,
+                            instruction
+                                .foreign
+                                .ok_or(NonReturnControlEffect(instruction.id))?,
+                            encoding_row,
+                            resolved_row,
+                            encoded,
+                        )?;
+                        continue;
+                    }
+                    if machine_instruction
+                        .unit_defs
+                        .iter()
+                        .chain(&machine_instruction.unit_clobbers)
+                        .any(|unit| stack_units.contains(unit))
+                        || transformed_implicit_writes_any(encoding_row, &stack_units, encoded)
+                    {
+                        return Err(NonReturnStackEffect(instruction.id));
+                    }
+                    validate_current_non_return(
+                        instruction.id,
+                        &instruction.non_return,
+                        encoding_row,
+                        resolved_row,
+                        encoded,
+                    )?;
+                }
+            }
+        }
+        if function_frame.is_some() && modified_callee_saved != allowed_callee_saved {
+            return Err(WholeFunctionExitContractError::FramePreservationMismatch(
+                function.machine,
+            ));
+        }
+        functions.push(WholeFunctionExitEvidence {
+            machine: function.machine,
+            entry_block: function.entry_block,
+            body_stack_delta: 0,
+            modified_callee_saved_units: modified_callee_saved.into_iter().collect(),
+            returns,
+            process_exits,
+            crashes,
+        });
+    }
+
+    let contract = WholeFunctionExitContract {
+        post_allocation_machine: Arc::clone(&machine.plan),
+        register_environment: machine.register_environment,
+        physical_register_model: machine.physical_register_model,
+        pre_layout: encoding.pre_layout.clone(),
+        resolved_layout: Arc::clone(layout),
+        layout_custody,
+        target,
+        policy: ordinary_policy,
+        frame: frame_disposition,
+        hardening: WholeFunctionHardeningPolicy::NoAdditionalEntryExitHardeningV1,
+        entry_assumption,
+        stack_pointer,
+        stack_alignment: convention.stack_alignment,
+        red_zone_bytes: convention.red_zone_bytes,
+        result_view,
+        callee_saved_units: convention.callee_saved.clone(),
+        functions: Box::new(functions),
+    };
+    Ok(contract)
+}
