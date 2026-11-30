@@ -66,7 +66,7 @@ impl<'a> Prover<'a> {
         let mut pending = Vec::new();
         collect_proposition_values(goal, &mut pending);
         let mut visited: Vec<ValueId> = Vec::new();
-        let mut equalities: Vec<ProofNode> = Vec::new();
+        let mut equalities: Vec<Arc<ProofNode>> = Vec::new();
         let mut landed = false;
         while let Some(value) = pending.pop() {
             if visited.contains(&value) {
@@ -84,7 +84,7 @@ impl<'a> Prover<'a> {
                 && let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
                 && let Some(equality) = self.landing_equality(value, integer)
             {
-                equalities.push(equality);
+                equalities.push(Arc::new(equality));
                 landed = true;
                 continue;
             }
@@ -99,7 +99,7 @@ impl<'a> Prover<'a> {
                 continue;
             }
             collect_term_values(term, &mut pending);
-            equalities.push(fact.proof(&self.facts));
+            equalities.push(fact.proof_arc(&self.facts));
         }
         if (!landed && !closed_only) || equalities.is_empty() {
             return None;
@@ -114,22 +114,24 @@ impl<'a> Prover<'a> {
             return None;
         }
         let premise = if target == Proposition::Truth {
-            primitive(Proposition::Truth, PrimitiveJudgment::Truth)
+            Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
         } else if let Some(index) = self.exact_fact(&target) {
-            self.facts[index].proof(&self.facts)
+            self.facts[index].proof_arc(&self.facts)
         } else {
-            self.reflexive(target.clone())
-                .or_else(|| self.closed(target.clone()))
-                .or_else(|| {
-                    (!closed_only)
-                        .then(|| self.prove_direct_subgoal(&target).ok())
-                        .flatten()
-                })?
+            Arc::new(
+                self.reflexive(target.clone())
+                    .or_else(|| self.closed(target.clone()))
+                    .or_else(|| {
+                        (!closed_only)
+                            .then(|| self.prove_direct_subgoal(&target).ok())
+                            .flatten()
+                    })?,
+            )
         };
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(premise),
+                premise,
                 equalities,
             },
         ))
@@ -192,16 +194,16 @@ impl<'a> Prover<'a> {
                 .map(|&index| self.facts[equations[index]].proposition()),
         )
         .ok()?;
-        let equalities: Vec<ProofNode> = self
+        let equalities: Vec<Arc<ProofNode>> = self
             .transport
             .selected
             .iter()
-            .map(|&index| self.facts[equations[index]].proof(&self.facts))
+            .map(|&index| self.facts[equations[index]].proof_arc(&self.facts))
             .collect();
         let premise = if target == Proposition::Truth {
-            primitive(Proposition::Truth, PrimitiveJudgment::Truth)
+            Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
         } else if let Some(index) = self.exact_fact(&target) {
-            self.facts[index].proof(&self.facts)
+            self.facts[index].proof_arc(&self.facts)
         } else {
             // Result equations and qualification aliases can expose identical
             // open expressions. The kernel checks reflexivity without changing
@@ -213,31 +215,33 @@ impl<'a> Prover<'a> {
             // unchanged"), so a mathematical comparison whose values are
             // all fixed to literals arrives here closed and not yet
             // decided. The kernel evaluates it.
-            self.reflexive(target.clone())
-                .or_else(|| self.closed(target.clone()))
-                .or_else(|| self.equivalent_integer_equality(&target))
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| self.sum_order(&target))
-                        .flatten()
-                })
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| self.multiple_remainder(&target))
-                        .flatten()
-                })
-                // An exact copied value may expose an open relation. Reuse
-                // ordinary proof rules only when its denotation has changed.
-                .or_else(|| {
-                    (target != *goal)
-                        .then(|| self.prove_direct_subgoal(&target).ok())
-                        .flatten()
-                })?
+            Arc::new(
+                self.reflexive(target.clone())
+                    .or_else(|| self.closed(target.clone()))
+                    .or_else(|| self.equivalent_integer_equality(&target))
+                    .or_else(|| {
+                        (!self.floor_only())
+                            .then(|| self.sum_order(&target))
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        (!self.floor_only())
+                            .then(|| self.multiple_remainder(&target))
+                            .flatten()
+                    })
+                    // An exact copied value may expose an open relation. Reuse
+                    // ordinary proof rules only when its denotation has changed.
+                    .or_else(|| {
+                        (target != *goal)
+                            .then(|| self.prove_direct_subgoal(&target).ok())
+                            .flatten()
+                    })?,
+            )
         };
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(premise),
+                premise,
                 equalities,
             },
         ))

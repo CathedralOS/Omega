@@ -429,10 +429,10 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Option<Bound> {
         let subject = &ScalarTerm::value(output, ScalarType::Integer(integer));
-        let equation = node(
+        let equation = Arc::new(node(
             self.axioms.get(axiom)?.clone(),
             ProofRule::SemanticAxiom { index: axiom },
-        );
+        ));
         if let Proposition::LessOrEqual(left, right) = &image.conclusion {
             let limit = match direction {
                 Direction::Upper => right,
@@ -444,7 +444,7 @@ impl<'a> Prover<'a> {
                 proof: node(
                     Self::oriented(subject, limit.clone(), direction),
                     ProofRule::ValueEqualityTransport {
-                        premise: Box::new(image),
+                        premise: Arc::new(image),
                         equalities: vec![equation],
                     },
                 ),
@@ -466,7 +466,7 @@ impl<'a> Prover<'a> {
         let transported = node(
             on_output,
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(image),
+                premise: Arc::new(image),
                 equalities: vec![equation],
             },
         );
@@ -689,15 +689,15 @@ impl<'a> Prover<'a> {
                     if actual != needed {
                         continue;
                     }
-                    let premise = self.compound_order_fact(end);
+                    let premise = self.compound_order_fact_arc(end);
                     let equalities = selected
                         .iter()
-                        .map(|&pos| self.compound_order_fact(values[pos]))
+                        .map(|&pos| self.compound_order_fact_arc(values[pos]))
                         .collect();
                     node(
                         wanted,
                         ProofRule::ValueEqualityTransport {
-                            premise: Box::new(premise),
+                            premise,
                             equalities,
                         },
                     )

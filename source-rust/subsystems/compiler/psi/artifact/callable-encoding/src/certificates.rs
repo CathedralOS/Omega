@@ -78,8 +78,8 @@ impl TermEncoding for CertificateTable {
                 premise,
                 equalities,
             } => {
-                premises.push(premise);
-                premises.extend(equalities.iter());
+                premises.push(premise.as_ref());
+                premises.extend(equalities.iter().map(std::sync::Arc::as_ref));
             }
             ProofRule::PredicateDenotation { premise } => {
                 premises.push(premise);
@@ -465,8 +465,8 @@ fn read_proof_row(
             read_node(reader, children, total, |children| {
                 let mut children = children.into_iter();
                 R::ValueEqualityTransport {
-                    premise: Box::new(children.next().expect("checked child count")),
-                    equalities: children.collect(),
+                    premise: std::sync::Arc::new(children.next().expect("checked child count")),
+                    equalities: children.map(std::sync::Arc::new).collect(),
                 }
             })
         }

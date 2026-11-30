@@ -42,6 +42,7 @@ assumptions (entry `requires`, callee `ensures`) and semantic axioms
 
 use std::cmp::Ordering;
 use std::hash::BuildHasher;
+use std::sync::Arc;
 
 /// The prover's indexes hash propositions and terms only to choose
 /// candidates; exact equality still decides every match. They need no

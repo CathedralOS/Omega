@@ -46,6 +46,7 @@ divisor (`multiple_remainder_bound`), another provisional rule
 */
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use proof_admission::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitness,
@@ -599,8 +600,8 @@ impl Prover<'_> {
             Some(index) => node(
                 goal.clone(),
                 ProofRule::ValueEqualityTransport {
-                    premise: Box::new(finite),
-                    equalities: vec![self.facts[index].proof(&self.facts)],
+                    premise: Arc::new(finite),
+                    equalities: vec![self.facts[index].proof_arc(&self.facts)],
                 },
             ),
             None => finite,
@@ -1003,13 +1004,13 @@ impl Prover<'_> {
             return None;
         }
         let literal = ScalarTerm::integer(*scalar_type, lower.literal).ok()?;
-        let fixed = node(
+        let fixed = Arc::new(node(
             Proposition::Equal(divisor.clone(), literal.clone()),
             ProofRule::IntegerOrderAntisymmetry {
                 forward: Box::new(upper.proof),
                 backward: Box::new(lower.proof),
             },
-        );
+        ));
         let target =
             ScalarTerm::exact_integer_remainder(*scalar_type, dividend.clone(), literal).ok()?;
         let witness = IntegerAffineWitness {
@@ -1019,10 +1020,10 @@ impl Prover<'_> {
             literal_axioms: Vec::new(),
         };
         let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
-        let equation = node(
+        let equation = Arc::new(node(
             self.axioms.get(axiom)?.clone(),
             ProofRule::SemanticAxiom { index: axiom },
-        );
+        ));
         let mut best: Option<Bound> = None;
         for root_direction in [Direction::Upper, Direction::Lower] {
             let Ok(root_bound) = self.evidence(dividend, root_direction) else {
@@ -1068,14 +1069,14 @@ impl Prover<'_> {
                     proof: node(
                         conclusion,
                         ProofRule::ValueEqualityTransport {
-                            premise: Box::new(node(
+                            premise: Arc::new(node(
                                 image,
                                 ProofRule::IntegerAffineBound {
                                     root_bound: Box::new(root_bound),
                                     witness: witness.clone(),
                                 },
                             )),
-                            equalities: vec![equation.clone(), fixed.clone()],
+                            equalities: vec![Arc::clone(&equation), Arc::clone(&fixed)],
                         },
                     ),
                 });

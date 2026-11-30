@@ -820,7 +820,7 @@ impl Denotation {
         &mut self,
         prem: &Proposition,
         mut ev: TermHandle,
-        eq_nodes: &[ProofNode],
+        eq_nodes: &[std::sync::Arc<ProofNode>],
         eq_evs: &[TermHandle],
         concl: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {

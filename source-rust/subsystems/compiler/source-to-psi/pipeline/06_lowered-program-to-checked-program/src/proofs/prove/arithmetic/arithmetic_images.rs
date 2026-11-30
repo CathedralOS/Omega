@@ -499,7 +499,7 @@ impl<'a> Prover<'a> {
                         premise = node(
                             aligned,
                             ProofRule::ValueEqualityTransport {
-                                premise: Box::new(premise),
+                                premise: Arc::new(premise),
                                 equalities,
                             },
                         );
@@ -577,7 +577,7 @@ impl<'a> Prover<'a> {
         retained: &Proposition,
         aligned: &Proposition,
         transport: &mut crate::known::TransportInputs,
-    ) -> Option<Vec<ProofNode>> {
+    ) -> Option<Vec<Arc<ProofNode>>> {
         crate::known::Known::transport_inputs(
             &self.facts,
             &self.equations,
@@ -597,7 +597,7 @@ impl<'a> Prover<'a> {
             transport
                 .selected
                 .iter()
-                .map(|&index| self.facts[self.equations[index]].proof(&self.facts))
+                .map(|&index| self.facts[self.equations[index]].proof_arc(&self.facts))
                 .collect()
         })
     }

@@ -529,8 +529,11 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
     let transport = |equation: &Proposition| ProofNode {
         conclusion: expected.clone(),
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(assumption_proof(original.clone(), 0)),
-            equalities: vec![semantic_axiom_proof(equation.clone(), 0)],
+            premise: std::sync::Arc::new(assumption_proof(original.clone(), 0)),
+            equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
+                equation.clone(),
+                0,
+            ))],
         },
     };
     crate::accept_certificate(
@@ -597,8 +600,11 @@ fn mathematical_leaf_order_expands_only_cited_exact_scalar_definitions() {
     let transport = |equation: &Proposition| ProofNode {
         conclusion: expected.clone(),
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(assumption_proof(original.clone(), 0)),
-            equalities: vec![semantic_axiom_proof(equation.clone(), 0)],
+            premise: std::sync::Arc::new(assumption_proof(original.clone(), 0)),
+            equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
+                equation.clone(),
+                0,
+            ))],
         },
     };
     crate::accept_certificate(

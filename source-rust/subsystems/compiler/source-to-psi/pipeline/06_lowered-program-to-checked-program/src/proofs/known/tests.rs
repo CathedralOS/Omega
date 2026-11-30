@@ -591,3 +591,85 @@ fn symmetric_value_equalities_do_not_cycle_definitions() {
     );
     check_all(&known, &context, &assumptions, &axioms);
 }
+
+#[test]
+fn chained_transport_facts_share_arc_nodes_in_linear_work() {
+    let depth = 24usize;
+    let value_count = (depth + 1) * 2;
+    let cond_count = depth * 2;
+    let mut rows = Vec::with_capacity(value_count + cond_count);
+    let mut context_types = Vec::with_capacity(value_count + cond_count);
+    let value_ids: Vec<ValueId> = (1..=(value_count as u64))
+        .map(|id| ValueId::new(id).unwrap())
+        .collect();
+    let cond_ids: Vec<ValueId> = ((value_count as u64 + 1)..=((value_count + cond_count) as u64))
+        .map(|id| ValueId::new(id).unwrap())
+        .collect();
+    for (pos, &id) in value_ids.iter().chain(cond_ids.iter()).enumerate() {
+        rows.push((
+            id,
+            ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter {
+                    position: pos as u32,
+                },
+                rigid: None,
+            },
+        ));
+        context_types.push((id, ScalarType::Boolean));
+    }
+    let values = IdTable::from_rows(rows).unwrap();
+    let context = PropositionContext::from_value_types(context_types).unwrap();
+    let a = |i: usize| ScalarTerm::value(value_ids[i * 2], ScalarType::Boolean);
+    let b = |i: usize| ScalarTerm::value(value_ids[i * 2 + 1], ScalarType::Boolean);
+    let cond_a = |i: usize| ScalarTerm::value(cond_ids[i * 2], ScalarType::Boolean);
+    let cond_b = |i: usize| ScalarTerm::value(cond_ids[i * 2 + 1], ScalarType::Boolean);
+    let yes = ScalarTerm::Boolean(true);
+    // Diamond transport chain: `cond_a_k == (a_{k+1} == (a_k == b_k))` and
+    // `cond_b_k == (b_{k+1} == (a_k == b_k))` with `cond_*_k == true` down to
+    // `a_0 == true, b_0 == true`. Each derived `a_{k+1} == true` and
+    // `b_{k+1} == true` transports through both `a_k == true` and `b_k == true`
+    // (2^24 unshared paths).
+    let mut assumptions = Vec::with_capacity(2 + cond_count);
+    let mut axioms = Vec::with_capacity(cond_count);
+    assumptions.push(Proposition::Equal(a(0), yes.clone()));
+    assumptions.push(Proposition::Equal(b(0), yes.clone()));
+    for k in 0..depth {
+        let eq_prev = ScalarTerm::BooleanEqual {
+            left: Box::new(a(k)),
+            right: Box::new(b(k)),
+        };
+        axioms.push(Proposition::Equal(
+            cond_a(k),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(a(k + 1)),
+                right: Box::new(eq_prev.clone()),
+            },
+        ));
+        axioms.push(Proposition::Equal(
+            cond_b(k),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(b(k + 1)),
+                right: Box::new(eq_prev),
+            },
+        ));
+        assumptions.push(Proposition::Equal(cond_a(k), yes.clone()));
+        assumptions.push(Proposition::Equal(cond_b(k), yes.clone()));
+    }
+    let known = Known::new(&context, &assumptions, &axioms, &values);
+    let final_eq = Proposition::Equal(a(depth), yes);
+    let final_fact = known
+        .facts
+        .iter()
+        .find(|fact| fact.proposition() == &final_eq)
+        .expect("normalization derives final diamond value == true");
+    let mut work = FactProofWork::default();
+    let proof = final_fact.proof_with_work(&known.facts, &mut work);
+    assert!(
+        work.nodes < depth * 12,
+        "shared transport diamond should materialize in linear work, got {} nodes",
+        work.nodes
+    );
+    proof_admission::accept_certificate(&context, &final_eq, &assumptions, &axioms, &proof)
+        .unwrap();
+}

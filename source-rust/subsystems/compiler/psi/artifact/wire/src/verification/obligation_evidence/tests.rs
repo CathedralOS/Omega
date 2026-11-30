@@ -363,8 +363,8 @@ fn complete_certificate_rules_and_witness_fields_round_trip() {
     let child = || Box::new(truth());
     let rules = vec![
         ProofRule::ValueEqualityTransport {
-            premise: child(),
-            equalities: vec![truth(), truth()],
+            premise: truth().into(),
+            equalities: vec![truth().into(), truth().into()],
         },
         ProofRule::PredicateDenotation { premise: child() },
         ProofRule::Primitive(PrimitiveJudgment::Truth),

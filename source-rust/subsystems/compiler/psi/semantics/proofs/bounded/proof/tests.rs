@@ -38,11 +38,62 @@ fn transport_certificate() -> (PropositionContext, Vec<Proposition>, ProofNode) 
     let proof = ProofNode {
         conclusion: Proposition::LessOrEqual(destination, ceiling),
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(semantic_axiom_proof(axioms[0].clone(), 0)),
-            equalities: vec![semantic_axiom_proof(axioms[1].clone(), 1)],
+            premise: std::sync::Arc::new(semantic_axiom_proof(axioms[0].clone(), 0)),
+            equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
+                axioms[1].clone(),
+                1,
+            ))],
         },
     };
     (context, axioms, proof)
+}
+
+#[test]
+fn shared_transport_diamond_dag_verifies_in_linear_time() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let count: u64 = 32;
+    let context = PropositionContext::from_value_types(
+        (1..=count + 1).map(|id| (ValueId::new(id).unwrap(), scalar_type)),
+    )
+    .unwrap();
+    let var = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type);
+    let zero = ScalarTerm::integer(integer, IntegerValue::Unsigned(0)).unwrap();
+    let mut assumptions = Vec::new();
+    // Assumption 0: v1 == 0; assumption i (1..count): v_{i+1} == v_i.
+    assumptions.push(Proposition::Equal(var(1), zero.clone()));
+    for i in 1..count {
+        assumptions.push(Proposition::Equal(var(i + 1), var(i)));
+    }
+    let mut current = std::sync::Arc::new(assumption_proof(assumptions[0].clone(), 0));
+    let mut chain = vec![current.clone()];
+    for i in 1..count {
+        // Each step cites BOTH the direct step `v_{i+1} == v_i` AND every
+        // earlier derived `v_j == 0` node via shared `Arc` — an exponential
+        // 2^31 tree without DAG memoization.
+        let step_eq = std::sync::Arc::new(assumption_proof(
+            assumptions[usize::try_from(i).unwrap()].clone(),
+            usize::try_from(i).unwrap(),
+        ));
+        let mut equalities = chain.clone();
+        equalities.push(step_eq.clone());
+        let next = std::sync::Arc::new(ProofNode {
+            conclusion: Proposition::Equal(var(i + 1), zero.clone()),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: current.clone(),
+                equalities,
+            },
+        });
+        chain.push(next.clone());
+        current = next;
+    }
+    let goal = current.conclusion.clone();
+    let accepted = accept_certificate(&context, &goal, &assumptions, &[], &current).unwrap();
+    assert!(matches!(
+        accepted.mathematical_core,
+        MathematicalCoreDecision::Judged(_)
+    ));
+    assert_eq!(accepted.assumptions.len(), usize::try_from(count).unwrap());
 }
 
 #[test]

@@ -870,8 +870,8 @@ fn weaken_closed_proof(
                 premise,
                 equalities,
             } => {
-                pending.push(premise);
-                pending.extend(equalities);
+                pending.push(std::sync::Arc::make_mut(premise));
+                pending.extend(equalities.iter_mut().map(std::sync::Arc::make_mut));
             }
             R::EqualityTransitivity {
                 left_equals_middle: first,

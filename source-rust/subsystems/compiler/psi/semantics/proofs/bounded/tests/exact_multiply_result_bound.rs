@@ -175,11 +175,11 @@ fn onto_value(
     let transported = ProofNode {
         conclusion: math_order(subject_term.clone(), side, endpoint),
         rule: ProofRule::ValueEqualityTransport {
-            premise: Box::new(term_bound),
-            equalities: vec![ProofNode {
+            premise: std::sync::Arc::new(term_bound),
+            equalities: vec![std::sync::Arc::new(ProofNode {
                 conclusion: equation.clone(),
                 rule: ProofRule::SemanticAxiom { index: 0 },
-            }],
+            })],
         },
     };
     ProofNode {

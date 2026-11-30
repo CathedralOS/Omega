@@ -152,7 +152,7 @@ impl<'a> Prover<'a> {
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise: Box::new(proof),
+                premise: Arc::new(proof),
                 equalities,
             },
         ))
@@ -163,7 +163,7 @@ impl<'a> Prover<'a> {
         operand: &ScalarTerm,
         depth: usize,
         seen: &mut Vec<usize>,
-        equalities: &mut Vec<ProofNode>,
+        equalities: &mut Vec<Arc<ProofNode>>,
     ) -> ScalarTerm {
         if let ScalarTerm::IntegerExactCast {
             source_type,
@@ -194,7 +194,7 @@ impl<'a> Prover<'a> {
             {
                 if !seen.contains(&fact_index) {
                     seen.push(fact_index);
-                    equalities.push(fact.proof(&self.facts));
+                    equalities.push(fact.proof_arc(&self.facts));
                 }
                 return self.unfold_exact_arithmetic_operand(alias, depth, seen, equalities);
             }
@@ -218,7 +218,7 @@ impl<'a> Prover<'a> {
         };
         if !seen.contains(&fact_index) {
             seen.push(fact_index);
-            equalities.push(fact.proof(&self.facts));
+            equalities.push(fact.proof_arc(&self.facts));
         }
         let left = self.unfold_exact_arithmetic_operand(left, depth - 1, seen, equalities);
         let right = self.unfold_exact_arithmetic_operand(right, depth - 1, seen, equalities);
@@ -723,11 +723,11 @@ impl<'a> Prover<'a> {
                 }
                 match rhs {
                     ScalarTerm::Value { id: alias_id, .. } if *alias_id != cur_id => {
-                        equalities.push(fact.proof(&prover.facts));
+                        equalities.push(fact.proof_arc(&prover.facts));
                         cur_id = *alias_id;
                     }
                     ScalarTerm::ExactIntegerAdd { left, right, .. } => {
-                        equalities.push(fact.proof(&prover.facts));
+                        equalities.push(fact.proof_arc(&prover.facts));
                         break (
                             true,
                             left.as_ref().clone(),
@@ -736,7 +736,7 @@ impl<'a> Prover<'a> {
                         );
                     }
                     ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
-                        equalities.push(fact.proof(&prover.facts));
+                        equalities.push(fact.proof_arc(&prover.facts));
                         break (
                             false,
                             left.as_ref().clone(),
@@ -768,7 +768,7 @@ impl<'a> Prover<'a> {
                     expanded.clone(),
                 ),
                 ProofRule::ValueEqualityTransport {
-                    premise: Box::new(closed_eq),
+                    premise: Arc::new(closed_eq),
                     equalities,
                 },
             );

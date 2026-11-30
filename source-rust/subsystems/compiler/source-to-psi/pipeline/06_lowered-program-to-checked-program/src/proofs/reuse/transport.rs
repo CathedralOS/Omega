@@ -468,6 +468,20 @@ impl Transport<'_> {
         self.node(node, shared).map(Box::new)
     }
 
+    pub(super) fn shared_node(
+        &self,
+        node: &std::sync::Arc<ProofNode>,
+        shared: &mut std::collections::HashMap<usize, std::sync::Arc<ProofNode>>,
+    ) -> Result<std::sync::Arc<ProofNode>, Option<Refusal>> {
+        let ptr = std::sync::Arc::as_ptr(node) as usize;
+        if let Some(existing) = shared.get(&ptr) {
+            return Ok(existing.clone());
+        }
+        let built = std::sync::Arc::new(self.node(node, shared)?);
+        shared.insert(ptr, built.clone());
+        Ok(built)
+    }
+
     pub(super) fn nodes(
         &self,
         children: &[ProofNode],
@@ -509,8 +523,11 @@ impl Transport<'_> {
                 premise,
                 equalities,
             } => ProofRule::ValueEqualityTransport {
-                premise: self.boxed_node(premise, shared)?,
-                equalities: self.nodes(equalities, shared)?,
+                premise: self.shared_node(premise, shared)?,
+                equalities: equalities
+                    .iter()
+                    .map(|equality| self.shared_node(equality, shared))
+                    .collect::<Result<Vec<_>, _>>()?,
             },
             ProofRule::PredicateDenotation { premise } => ProofRule::PredicateDenotation {
                 premise: self.boxed_node(premise, shared)?,
@@ -538,20 +555,10 @@ impl Transport<'_> {
             ProofRule::ConjunctionElimination {
                 conjunction,
                 conjunct,
-            } => {
-                let ptr = std::sync::Arc::as_ptr(conjunction) as usize;
-                let moved = if let Some(existing) = shared.get(&ptr) {
-                    existing.clone()
-                } else {
-                    let built = std::sync::Arc::new(self.node(conjunction, shared)?);
-                    shared.insert(ptr, built.clone());
-                    built
-                };
-                ProofRule::ConjunctionElimination {
-                    conjunction: moved,
-                    conjunct: *conjunct,
-                }
-            }
+            } => ProofRule::ConjunctionElimination {
+                conjunction: self.shared_node(conjunction, shared)?,
+                conjunct: *conjunct,
+            },
             ProofRule::DisjunctionIntroduction { disjunct, index } => {
                 ProofRule::DisjunctionIntroduction {
                     disjunct: self.boxed_node(disjunct, shared)?,

@@ -132,7 +132,8 @@ enum Origin {
 pub(crate) struct Fact<'source> {
     proposition: Cow<'source, Proposition>,
     origin: Origin,
-    /// Conjuncts in this scope may cite the same proof of their whole premise.
+    /// Conjuncts and derived transport chains in this scope share one cached
+    /// `Arc<ProofNode>` per fact so proof materialization stays linear.
     conjunction_proof: OnceCell<Arc<ProofNode>>,
     /// The index of a whole semantic axiom, cited by definition-bound rules.
     pub(crate) axiom: Option<usize>,
@@ -239,9 +240,24 @@ impl Fact<'_> {
         false
     }
 
-    /// Expand a selected derivation. The checker visits the parent for every use of a conjunct.
+    /// Expand a selected derivation. Shared conjunction and transport origins
+    /// reuse one cached `Arc<ProofNode>` per fact so chains stay linear.
     pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
         self.proof_with_work(facts, &mut FactProofWork::default())
+    }
+
+    pub(crate) fn proof_arc(&self, facts: &[Fact]) -> Arc<ProofNode> {
+        self.proof_arc_with_work(facts, &mut FactProofWork::default())
+    }
+
+    pub(crate) fn proof_arc_with_work(
+        &self,
+        facts: &[Fact],
+        work: &mut FactProofWork,
+    ) -> Arc<ProofNode> {
+        self.conjunction_proof
+            .get_or_init(|| Arc::new(self.proof_with_work(facts, work)))
+            .clone()
     }
 
     pub(crate) fn proof_with_work(&self, facts: &[Fact], work: &mut FactProofWork) -> ProofNode {
@@ -252,10 +268,7 @@ impl Fact<'_> {
                 unreachable!("conjunction construction is complete before proof selection")
             }
             Origin::Conjunction { parent, conjunct } => ProofRule::ConjunctionElimination {
-                conjunction: facts[*parent]
-                    .conjunction_proof
-                    .get_or_init(|| Arc::new(facts[*parent].proof_with_work(facts, work)))
-                    .clone(),
+                conjunction: facts[*parent].proof_arc_with_work(facts, work),
                 conjunct: *conjunct,
             },
             Origin::TypedIntegerIdentity { premise } => {
@@ -296,10 +309,10 @@ impl Fact<'_> {
                 premise,
                 equalities,
             } => ProofRule::ValueEqualityTransport {
-                premise: Box::new(facts[*premise].proof_with_work(facts, work)),
+                premise: facts[*premise].proof_arc_with_work(facts, work),
                 equalities: equalities
                     .iter()
-                    .map(|&index| facts[index].proof_with_work(facts, work))
+                    .map(|&index| facts[index].proof_arc_with_work(facts, work))
                     .collect(),
             },
         };

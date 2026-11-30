@@ -205,8 +205,8 @@ impl<'a> Prover<'a> {
             proof: node(
                 goal,
                 ProofRule::ValueEqualityTransport {
-                    premise: Box::new(bound.proof),
-                    equalities: vec![equality],
+                    premise: Arc::new(bound.proof),
+                    equalities: vec![Arc::new(equality)],
                 },
             ),
         })
@@ -732,6 +732,26 @@ impl<'a> Prover<'a> {
         #[cfg(not(test))]
         {
             self.facts[index].proof(&self.facts)
+        }
+    }
+
+    pub(in crate::proofs::prove) fn compound_order_fact_arc(
+        &mut self,
+        index: usize,
+    ) -> Arc<ProofNode> {
+        #[cfg(test)]
+        {
+            let mut work = crate::known::FactProofWork::default();
+            let proof = self.facts[index].proof_arc_with_work(&self.facts, &mut work);
+            self.activity.compound_order_fact_nodes = self
+                .activity
+                .compound_order_fact_nodes
+                .saturating_add(work.nodes);
+            proof
+        }
+        #[cfg(not(test))]
+        {
+            self.facts[index].proof_arc(&self.facts)
         }
     }
 
