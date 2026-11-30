@@ -5,8 +5,8 @@
 use super::callback_thunks::PlannedPrivateBody;
 use crate::driver::compile_body::PreparedPhysicalBody;
 use diagnostics::Diagnostic;
-use frame_planning::stack_demand::StackDemand;
 use image_emission::callback_stack::{self, CallbackStackBody};
+use machine_code::physical_stack::StackDemand;
 use provider_admission::realization_error;
 
 pub(super) fn plan(
