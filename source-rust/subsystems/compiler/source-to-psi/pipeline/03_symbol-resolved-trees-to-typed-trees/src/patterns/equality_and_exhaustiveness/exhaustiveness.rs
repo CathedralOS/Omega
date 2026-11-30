@@ -1,0 +1,2531 @@
+use crate::expressions::call_results::declared_call_return;
+use crate::source_resolved as resolved;
+use crate::tables::resolved_expressions;
+use arena::HandleSpan;
+use diagnostics::Diagnostic;
+use resolved::SymbolResolvedTrees;
+use resolved::data::{DataDefinition, DataMember, DataVariant};
+use resolved::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, TableNamePath};
+use resolved::name::DiagnosticName;
+use resolved::statement::{StatementNode, TransitionGuardNode};
+use resolved::types::TypeReference;
+use symbols::SymbolHandle;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lowerer::TypingCohort;
+    use resolved::expression::TableBinaryExpression;
+    use resolved::statement::{TableTransition, TransitionTargetNode};
+
+    fn resolve(text: &str) -> SymbolResolvedTrees {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add("coverage/main.omg".into(), text.to_owned())
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        crate::resolution::resolve(request).unwrap()
+    }
+
+    #[test]
+    fn separately_evaluated_calls_do_not_prove_dispatch_coverage() {
+        for text in [
+            "machine flag<const B: bool>() -> bool { B } machine uncovered() { transition { flag::<false>() == true -> {}, flag::<true>() == false -> {} } }",
+            "machine flag() -> bool { false } machine uncovered() { transition { flag() == true -> {}, flag() == false -> {} } }",
+            "machine number() -> u32 { 0u32 } machine uncovered() { transition { number() == 0u32 -> {}, number() != 0u32 -> {} } }",
+        ] {
+            let program = resolve(text);
+            let error =
+                validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+                    .expect_err("separate invocations do not name one unchanged subject");
+            assert!(error.message.contains("can fall through"), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn capturing_a_call_result_or_adding_a_wildcard_closes_coverage() {
+        for text in [
+            "machine flag() -> bool { false } machine covered() { let value: bool = flag(); transition { value == true -> {}, value == false -> {} } }",
+            "machine flag() -> bool { false } machine covered() { transition flag() { true -> {}, false -> {} } }",
+            "machine flag() -> bool { false } machine covered() { transition { flag() == true -> {}, _ -> {} } }",
+            "machine covered(value: u32) { transition { value == 0u32 -> {}, value != 0u32 -> {} } }",
+        ] {
+            let program = resolve(text);
+            crate::lower_symbol_resolved_trees(&program)
+                .expect("one captured value or wildcard has exhaustive coverage");
+        }
+    }
+
+    #[test]
+    fn coverage_distinguishes_conversion_targets_and_builtin_policies() {
+        for text in [
+            "machine uncovered(value: u16) { transition { 0 == (value as u8) -> {}, 0 != (value as u16) -> {} } }",
+            "machine uncovered(value: u8) { transition { 255 == (value +% 1u8) -> {}, 255 != (value +| 1u8) -> {} } }",
+        ] {
+            let program = resolve(text);
+            validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+                .expect_err("different conversions or unselected computations need a capture");
+        }
+        for text in [
+            "machine covered(value: u8) { transition { 0 == (value as u16) -> {}, 0 != (value as u16) -> {} } }",
+            "machine covered(value: u8) { transition { 0 == (value +% 1u8) -> {}, 0 != (value +% 1u8) -> {} } }",
+            "machine covered(value: u8) { transition { 0 == (value * 0u8) -> {}, 0 != (value * 0u8) -> {} } }",
+        ] {
+            let program = resolve(text);
+            crate::lower_symbol_resolved_trees(&program)
+                .expect("the same builtin computation covers its complement");
+        }
+    }
+
+    #[test]
+    fn coverage_uses_copied_values_and_versions_memory_reads_across_calls() {
+        let prefix = "machine flip(value: @mutable bool) -> bool { $value = false; false } ";
+        let program = resolve(&format!(
+            "{prefix} machine uncovered(value: @mutable bool) {{ transition {{ value == true -> {{}}, flip(value) == true -> {{}}, value == false -> {{}} }} }}"
+        ));
+        validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect_err("the call can change the pointee between alternatives");
+        for body in [
+            "machine covered(value: @mutable bool, captured: bool) { transition { captured == true -> {}, flip(value) == true -> {}, captured == false -> {} } }",
+            "machine covered(value: @mutable bool) { transition { $value == true -> {}, $value == false -> {}, flip(value) == true -> {} } }",
+            "machine covered(value: @mutable bool) { transition { flip(value) == true -> {}, $value == true -> {}, $value == false -> {} } }",
+        ] {
+            let program = resolve(&format!("{prefix}{body}"));
+            crate::lower_symbol_resolved_trees(&program)
+                .expect("snapshots, complete prefixes and fresh complete suffixes cover arrivals");
+        }
+    }
+
+    #[test]
+    fn dispatch_checks_both_values_of_a_dereferenced_boolean() {
+        let complete = "machine encode(value: @bool) -> u64 { transition $value { true -> 1u64, false -> 0u64 } }";
+        crate::lower_symbol_resolved_trees(&resolve(complete))
+            .expect("a shared Boolean has two possible values");
+
+        let missing = complete.replace(", false -> 0u64", "");
+        let error = crate::lower_symbol_resolved_trees(&resolve(&missing))
+            .expect_err("the false value still needs an arm");
+        assert!(error.message.contains("can fall through"), "{error:?}");
+    }
+
+    #[test]
+    fn unchanged_fields_and_captured_fields_keep_boolean_coverage() {
+        for body in [
+            "machine covered(flags: @Flags) { transition { flags.flag == true -> {}, flags.flag == false -> {} } }",
+            "machine covered(flags: @Flags) { transition flags.flag { true -> {}, false -> {} } }",
+            "machine covered(flags: @Flags) { let captured: bool = flags.flag; transition { captured == true -> {}, captured == false -> {} } }",
+        ] {
+            let program = resolve(&format!("data Flags {{ flag: bool; }} {body}"));
+            crate::lower_symbol_resolved_trees(&program)
+                .unwrap_or_else(|error| panic!("{body}: {error:?}"));
+        }
+    }
+
+    #[test]
+    fn shared_fields_remain_unchanged_across_an_unrelated_call() {
+        for source in [
+            "data Flags { flag: bool; } machine covered(flags: @Flags) { transition { flags.flag == true -> {}, noise() == true -> {}, flags.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Outer { inner: Flags; } machine covered(flags: @Outer) { transition { flags.inner.flag == true -> {}, noise() == true -> {}, flags.inner.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Outer { inner: @Flags; } machine covered(flags: @Outer) { transition { flags.inner.flag == true -> {}, noise() == true -> {}, flags.inner.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Outer { good: bool; other: @mutable Flags; } machine covered(flags: @Outer) { transition { flags.good == true -> {}, noise() == true -> {}, flags.good == false -> {} } }",
+            "machine covered(flag: @bool) { transition { $flag == true -> {}, noise() == true -> {}, $flag == false -> {} } }",
+            "machine covered(flags: @[bool; 2]) { transition { flags[0u64] == true -> {}, noise() == true -> {}, flags[0u64] == false -> {} } }",
+            "machine covered(flags: @[bool]) requires 0u64 < flags.length { transition { flags[0u64] == true -> {}, noise() == true -> {}, flags[0u64] == false -> {} } }",
+            "data Flags { flag: bool; } domain Flags::Seen; machine covered(flags: @Flags in Seen) { transition { flags.flag == true -> {}, noise() == true -> {}, flags.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Holder<T> { flag: bool; other: T; } machine covered(flags: @Holder<@mutable Flags>) { transition { flags.flag == true -> {}, noise() == true -> {}, flags.flag == false -> {} } }",
+        ] {
+            let program = resolve(&format!("machine noise() -> bool {{ false }} {source}"));
+            crate::lower_symbol_resolved_trees(&program)
+                .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        }
+    }
+
+    #[test]
+    fn shared_outer_storage_does_not_freeze_an_exclusive_reference_path() {
+        for source in [
+            "data Flags { flag: bool; } machine flip(flags: @mutable Flags) -> bool { flags.flag = true; false } machine uncovered(flags: @mutable Flags) { transition { flags.flag == true -> {}, flip(flags) == true -> {}, flags.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Outer { inner: @mutable Flags; } machine flip(flags: @Outer) -> bool { flags.inner.flag = true; false } machine uncovered(flags: @Outer) { transition { flags.inner.flag == true -> {}, flip(flags) == true -> {}, flags.inner.flag == false -> {} } }",
+            "data Flags { flag: bool; } data Outer { inner: @Flags; } machine replace(flags: @mutable Outer, other: @Flags) -> bool { flags.inner = other; false } machine uncovered(flags: @mutable Outer, other: @Flags) { transition { flags.inner.flag == true -> {}, replace(flags, other) == true -> {}, flags.inner.flag == false -> {} } }",
+            "machine change(index: @mutable u64) -> bool { $index = 1u64; false } machine uncovered(flags: @[bool; 2]) { let mutable index: u64 = 0u64; transition { flags[index] == true -> {}, change(@mutable index) == true -> {}, flags[index] == false -> {} } }",
+            "data Flags { flag: bool; } data Holder<T> { inner: T; } machine noise() -> bool { false } machine uncovered(flags: @Holder<@mutable Flags>) { transition { flags.inner.flag == true -> {}, noise() == true -> {}, flags.inner.flag == false -> {} } }",
+        ] {
+            let program = resolve(source);
+            let error =
+                validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+                    .expect_err(
+                        "mutable storage, reference carriers and selectors retain their versions",
+                    );
+            assert!(
+                error.message.contains("can fall through"),
+                "{source}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opaque_and_atomic_carriers_do_not_gain_shared_stability() {
+        let program = resolve(
+            "boundary data External; machine inspect(external: @External, atomic: @AtomicBool) {}",
+        );
+        let machine = &program.machines[0];
+        let state = program.machine_state(program.machine_state_handles(machine.states)[0]);
+        let scope = DispatchScope {
+            program: &program,
+            machine,
+            state,
+            bindings: Vec::new(),
+        };
+        let bindings = coverage_bindings(&scope);
+        assert_eq!(bindings.len(), 2);
+        assert!(
+            bindings
+                .iter()
+                .all(|binding| !binding.shared && !binding.snapshot)
+        );
+    }
+
+    #[test]
+    fn borrowed_case_captures_keep_their_storage_version() {
+        let mut program = resolve(
+            "data Mode { case First; case Second; } machine change(value: @mutable Mode) -> bool { $value = Mode::First; false } machine uncovered(value: @mutable Mode) { transition { value in Mode::First -> {}, change(value) == true -> {}, value in Mode::Second -> {} } }",
+        );
+        validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect_err("the call changes the case between borrowed reads");
+
+        // A saved structural subject retains the borrowed place; its capture
+        // identity does not snapshot the referent's case. Use the ordinary
+        // capture producer with the same resolved borrowed subject.
+        let expressions = &mut program.tables.bodies.expressions;
+        let memberships = expressions
+            .iter_expressions()
+            .filter_map(|(handle, node)| match node {
+                ExpressionNode::Membership(membership) => Some((handle, membership.value)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(memberships.len(), 2);
+        let capture = expressions.insert_match_subject(memberships[0].1);
+        for (membership, _) in memberships {
+            let saved = expressions.insert(ExpressionNode::SavedSubject(
+                resolved::expression::TableSavedSubject {
+                    capture,
+                    ..Default::default()
+                },
+            ));
+            let ExpressionNode::Membership(membership) = expressions.expression_mut(membership)
+            else {
+                unreachable!();
+            };
+            membership.value = saved;
+        }
+        validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect_err("a borrowed capture cannot freeze the referent's case");
+    }
+
+    #[test]
+    fn constants_boolean_captures_and_builtin_indices_keep_coverage() {
+        for text in [
+            "const YES: bool = true; const NO: bool = false; machine covered(a: bool, b: bool) { transition { a == YES && b == YES -> {}, a == YES && b == NO -> {}, a == NO -> {} } }",
+            "const ENABLED: bool = true; machine covered() { transition { ENABLED == true -> {} } }",
+            "const COUNT: u32 = 1u32; machine covered() { transition { COUNT == 0u32 -> {}, COUNT != 0u32 -> {} } }",
+            "machine covered<const COUNT: u32>() { transition { COUNT == 0u32 -> {}, COUNT != 0u32 -> {} } }",
+            "machine covered() { transition true { true -> {}, false -> {} } }",
+            "machine covered(left: u32, right: u32) { transition (left == right) { true -> {}, false -> {} } }",
+            "machine covered(items: @[bool; 2]) { transition { items[0u64] == true -> {}, items[0u64] == false -> {} } }",
+            "machine covered(items: @[bool; 2]) { transition items[0u64] { true -> {}, false -> {} } }",
+        ] {
+            let program = resolve(text);
+            crate::lower_symbol_resolved_trees(&program)
+                .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        }
+    }
+
+    #[test]
+    fn an_authored_indexer_is_an_effectful_guard_evaluation() {
+        let program = resolve(
+            "data Buffer { flag: bool; } machine [] select(buffer: @mutable Buffer, index: u64) -> bool { buffer.flag = true; false } machine uncovered(buffer: @mutable Buffer) { transition { buffer.flag == true -> {}, buffer[0u64] -> {}, buffer.flag == false -> {} } }",
+        );
+        validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect_err("index syntax can invoke the authored machine and change the field");
+    }
+
+    #[test]
+    fn a_complete_prefix_does_not_enumerate_later_storage_versions() {
+        let suffix = "flip(value) == true -> {}, value == true -> {}, ".repeat(20);
+        let program = resolve(&format!(
+            "machine flip(value: @mutable bool) -> bool {{ value = false; false }} machine covered(value: @mutable bool) {{ transition {{ value == true -> {{}}, value == false -> {{}}, {suffix} }} }}"
+        ));
+        validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect("the first pair covers every arrival before the later guards");
+    }
+
+    #[test]
+    fn partial_matrix_search_retains_exact_witnesses_and_bounds_work() {
+        let mut program = resolve("machine matrix(left: bool, right: bool) {}");
+        let machine = &program.machines[0];
+        let state_handle = program.machine_state_handles(machine.states)[0];
+        let parameters = program.state_parameters(program.machine_state(state_handle).parameters);
+        let symbols = [parameters[0].symbol, parameters[1].symbol];
+        let subjects = symbols.map(|symbol| {
+            program
+                .tables
+                .bodies
+                .expressions
+                .insert(ExpressionNode::Name(TableNamePath {
+                    symbol,
+                    head_symbol: symbol,
+                    ..Default::default()
+                }))
+        });
+        let mut scope = DispatchScope {
+            program: &program,
+            machine: &program.machines[0],
+            state: program.machine_state(state_handle),
+            bindings: Vec::new(),
+        };
+        scope.bindings = coverage_bindings(&scope);
+        let boolean = |position: usize, value| FiniteConstraint::Bool {
+            subject: subjects[position],
+            epoch: 0,
+            value,
+        };
+        let mut arms = vec![
+            vec![boolean(0, false)],
+            vec![boolean(0, true), boolean(1, false)],
+        ];
+        let axes = finite_axes(&scope, &arms, &[]);
+        assert!(
+            matches!(first_uncovered_assignment(&scope, &axes, &arms), MatrixCoverage::Uncovered(values) if values == [1, 1])
+        );
+        arms.push(vec![boolean(0, true), boolean(1, true)]);
+        assert!(matches!(
+            first_uncovered_assignment(&scope, &axes, &arms),
+            MatrixCoverage::Complete
+        ));
+        let expensive = vec![(0..65_537).map(|_| boolean(0, true)).collect()];
+        assert!(matches!(
+            first_uncovered_assignment(&scope, &axes, &expensive),
+            MatrixCoverage::TooLarge
+        ));
+    }
+
+    fn dispatches(groups: &[&[Option<bool>]], retained_continuation: bool) -> SymbolResolvedTrees {
+        let mut program = resolve("machine dispatch_test(selected: bool) {}");
+        let machine = &program.machines[0];
+        let state_handle = program.machine_state_handles(machine.states)[0];
+        let state = program.machine_state(state_handle);
+        let subject_symbol = program.state_parameters(state.parameters)[0].symbol;
+        let expressions = &mut program.tables.bodies.expressions;
+        let mut members = HandleSpan::empty();
+        expressions.push_name_path_member(&mut members, DiagnosticName::generated("selected"));
+        let subject = expressions.insert(ExpressionNode::Name(TableNamePath {
+            members,
+            symbol: subject_symbol,
+            head_symbol: subject_symbol,
+            ..Default::default()
+        }));
+        let terminal = program
+            .tables
+            .bodies
+            .statements
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let mut statement_nodes = HandleSpan::empty();
+        for group in groups {
+            for (arm_position, value) in group.iter().enumerate() {
+                let guard = match value {
+                    None => TransitionGuardNode::Always,
+                    Some(value) => {
+                        let expressions = &mut program.tables.bodies.expressions;
+                        let expected = expressions.insert(ExpressionNode::Boolean(*value));
+                        TransitionGuardNode::When(expressions.insert(ExpressionNode::Binary(
+                            TableBinaryExpression {
+                                left: subject,
+                                operator: BinaryOperator::Equal,
+                                right: expected,
+                                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                negation: false,
+                            },
+                        )))
+                    }
+                };
+                let statement = program
+                    .tables
+                    .bodies
+                    .statements
+                    .insert(StatementNode::Transition(TableTransition {
+                        guard,
+                        target: terminal,
+                        continuation: if retained_continuation {
+                            terminal
+                        } else {
+                            Default::default()
+                        },
+                        ends_dispatch: arm_position + 1 == group.len(),
+                        ..Default::default()
+                    }));
+                statement_nodes.push_contiguous(statement);
+            }
+        }
+        let state = program
+            .tables
+            .declarations
+            .machine_states
+            .get_mut(state_handle);
+        state.name = DiagnosticName::generated("dispatch_test");
+        state.statement_nodes = statement_nodes;
+        program
+    }
+
+    #[test]
+    fn dispatch_continuation_does_not_supply_a_missing_boolean_arm() {
+        for retained_continuation in [false, true] {
+            let missing = dispatches(&[&[Some(true)]], retained_continuation);
+            let error =
+                validate_case_dispatch_exhaustiveness_in(&missing, &TypingCohort::default())
+                    .expect_err("the false input has no selected arm");
+            assert!(
+                error
+                    .message
+                    .contains("transition dispatch in `dispatch_test` can fall through"),
+                "{error:?}"
+            );
+            for arms in [&[Some(true), Some(false)][..], &[Some(true), None][..]] {
+                validate_case_dispatch_exhaustiveness_in(
+                    &dispatches(&[arms], retained_continuation),
+                    &TypingCohort::default(),
+                )
+                .expect("a complete pair or wildcard covers the same subject");
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_continuation_cannot_borrow_the_next_dispatchs_wildcard() {
+        let program = dispatches(&[&[Some(true)], &[None]], true);
+        let error = validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+            .expect_err("each authored dispatch owes its own coverage");
+        assert!(
+            error
+                .message
+                .contains("no arm matches when every guard is false"),
+            "{error:?}"
+        );
+        validate_case_dispatch_exhaustiveness_in(
+            &dispatches(&[&[Some(true), Some(false)], &[None]], true),
+            &TypingCohort::default(),
+        )
+        .expect("two independently complete dispatches remain valid");
+    }
+
+    #[test]
+    fn uninhabited_payload_cases_need_no_arm_when_proved_empty_but_not_when_open_or_inhabited() {
+        let valid = resolve(
+            r#"
+data Impossible requires false {}
+data Wrap { inner: Impossible; }
+data Outcome<T, E> {
+case Ok(value: T);
+case Err(error: E);
+}
+data Detailed {
+case Live(value: u32);
+case Multi(code: u32, dead: Impossible);
+case Nested(wrapper: Wrap);
+}
+machine closed_generic(subject: Outcome<u32, Impossible>) {
+transition subject {
+    Outcome::Ok { value } -> {},
+}
+}
+machine closed_detailed(subject: Detailed) {
+transition subject {
+    Detailed::Live { value } -> {},
+}
+}
+"#,
+        );
+        validate_case_dispatch_exhaustiveness_in(&valid, &TypingCohort::default())
+            .expect("proved-empty payloads need no arm in closed transition dispatches");
+
+        let open_generic = resolve(
+            r#"
+data Outcome<T, E> {
+case Ok(value: T);
+case Err(error: E);
+}
+machine open<T, E>(subject: Outcome<T, E>) {
+transition subject {
+    Outcome::Ok { value } -> {},
+}
+}
+"#,
+        );
+        let error =
+            validate_case_dispatch_exhaustiveness_in(&open_generic, &TypingCohort::default())
+                .expect_err("an unconstrained type parameter is not proved uninhabited");
+        assert!(
+            error.message.contains("Outcome::Err"),
+            "open generic should report missing Outcome::Err: {error:?}"
+        );
+
+        let inhabited_empty = resolve(
+            r#"
+data EmptyRecord {}
+data Outcome<T, E> {
+case Ok(value: T);
+case Err(error: E);
+}
+machine inhabited(subject: Outcome<u32, EmptyRecord>) {
+transition subject {
+    Outcome::Ok { value } -> {},
+}
+}
+"#,
+        );
+        let error =
+            validate_case_dispatch_exhaustiveness_in(&inhabited_empty, &TypingCohort::default())
+                .expect_err("an ordinary zero-field record without requires false is inhabited");
+        assert!(
+            error.message.contains("Outcome::Err"),
+            "inhabited empty record should still require Outcome::Err: {error:?}"
+        );
+    }
+}
+
+pub(crate) fn validate_case_dispatch_exhaustiveness_in(
+    program: &SymbolResolvedTrees,
+    cohort: &crate::lowerer::TypingCohort<'_>,
+) -> Result<(), Diagnostic> {
+    for (ordinal, machine) in program.machines.iter().enumerate() {
+        if ordinal < cohort.machines && !cohort.completes(machine.symbol) {
+            continue;
+        }
+        for state_handle in program.machine_state_handles(machine.states) {
+            let state = program.machine_state(*state_handle);
+            let mut scope = DispatchScope {
+                program,
+                machine,
+                state,
+                bindings: Vec::new(),
+            };
+            scope.bindings = coverage_bindings(&scope);
+            let statements = program.state_body(state);
+            let location = if machine.name.as_str().rsplit("::").next() == Some(state.name.as_str())
+            {
+                machine.name.as_str().to_owned()
+            } else {
+                format!("{}::{}", machine.name, state.name)
+            };
+
+            let mut run = Vec::new();
+            for statement in statements {
+                match statement {
+                    StatementNode::Transition(transition) => {
+                        run.push(&transition.guard);
+                        if transition.ends_dispatch {
+                            check_dispatch_run(&scope, &run, &location)?;
+                            run.clear();
+                        }
+                    }
+                    _ => {
+                        check_dispatch_run(&scope, &run, &location)?;
+                        run.clear();
+                    }
+                }
+            }
+            check_dispatch_run(&scope, &run, &location)?;
+        }
+    }
+
+    Ok(())
+}
+
+enum ArmShape {
+    Default,
+    Finite(Vec<FiniteConstraint>),
+    UncountedCase(CaseClaim),
+    Compare {
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+        negated: bool,
+    },
+    Opaque,
+}
+
+enum FiniteConstraint {
+    Case(CaseClaim),
+    Bool {
+        subject: ExpressionHandle,
+        epoch: usize,
+        value: bool,
+    },
+}
+
+struct CaseClaim {
+    data_index: usize,
+    subject: ExpressionHandle,
+    epoch: usize,
+    covered: Option<Vec<usize>>,
+}
+
+enum LeafContribution {
+    Tags {
+        data_index: usize,
+        variants: Vec<usize>,
+    },
+    Predicate {
+        data_index: usize,
+    },
+    NotCase,
+}
+
+struct DispatchScope<'a> {
+    program: &'a SymbolResolvedTrees,
+    machine: &'a resolved::machine::Machine,
+    state: &'a resolved::state::State,
+    bindings: Vec<CoverageBinding>,
+}
+
+fn check_dispatch_run(
+    scope: &DispatchScope<'_>,
+    run: &[&TransitionGuardNode],
+    location: &str,
+) -> Result<(), Diagnostic> {
+    let program = scope.program;
+    if run.is_empty() {
+        return Ok(());
+    }
+    // Target or continuation metadata cannot prove that a guard matches.
+    // Only the arms inside this authored dispatch contribute coverage.
+    let mut finite_arms: Vec<Vec<FiniteConstraint>> = Vec::new();
+    let mut uncounted_claims: Vec<CaseClaim> = Vec::new();
+    let mut compare_arms: Vec<(ExpressionHandle, ExpressionHandle, usize, usize, bool)> =
+        Vec::new();
+    let mut has_opaque_arm = false;
+    let mut epoch = 1;
+    let subject_epoch = |subject, epoch| {
+        if unchanged_subject(scope, subject) {
+            0
+        } else {
+            epoch
+        }
+    };
+
+    for guard in run {
+        if let TransitionGuardNode::When(expression) = guard
+            && guard_may_change_storage(scope, *expression)
+        {
+            // Keep old constraints: an earlier complete prefix still covers
+            // every arrival. Later memory reads receive a new storage epoch;
+            // immutable scalar snapshots retain their captured identity.
+            epoch += 1;
+            has_opaque_arm = true;
+            continue;
+        }
+        match classify_arm(scope, guard) {
+            ArmShape::Default => return Ok(()),
+            ArmShape::Finite(mut constraints) => {
+                for constraint in &mut constraints {
+                    match constraint {
+                        FiniteConstraint::Case(claim) => {
+                            claim.epoch = subject_epoch(claim.subject, epoch)
+                        }
+                        FiniteConstraint::Bool {
+                            subject,
+                            epoch: subject_version,
+                            ..
+                        } => *subject_version = subject_epoch(*subject, epoch),
+                    }
+                }
+                finite_arms.push(constraints);
+            }
+            ArmShape::UncountedCase(mut claim) => {
+                claim.epoch = subject_epoch(claim.subject, epoch);
+                uncounted_claims.push(claim);
+            }
+            ArmShape::Compare {
+                left,
+                right,
+                negated,
+            } => compare_arms.push((
+                left,
+                right,
+                subject_epoch(left, epoch),
+                subject_epoch(right, epoch),
+                negated,
+            )),
+            ArmShape::Opaque => has_opaque_arm = true,
+        }
+    }
+
+    let compare_pair_closes =
+        compare_arms
+            .iter()
+            .any(|(left, right, left_epoch, right_epoch, negated)| {
+                !*negated
+                    && compare_arms.iter().any(
+                        |(
+                            other_left,
+                            other_right,
+                            other_left_epoch,
+                            other_right_epoch,
+                            other_negated,
+                        )| {
+                            *other_negated
+                                && left_epoch == other_left_epoch
+                                && right_epoch == other_right_epoch
+                                && same_coverage_subject(scope, *left, *other_left)
+                                && same_coverage_subject(scope, *right, *other_right)
+                        },
+                    )
+            });
+    if compare_pair_closes {
+        return Ok(());
+    }
+
+    let axes = finite_axes(scope, &finite_arms, &uncounted_claims);
+    if !axes.is_empty() {
+        match first_uncovered_assignment(scope, &axes, &finite_arms) {
+            MatrixCoverage::Complete => return Ok(()),
+            MatrixCoverage::TooLarge => {
+                return Err(Diagnostic::error(format!(
+                    "transition pattern matrix in `{location}` is too large for the exhaustiveness proof; add a `_` arm"
+                )));
+            }
+            MatrixCoverage::Uncovered(assignment) => {
+                if axes
+                    .iter()
+                    .all(|axis| matches!(axis.kind, FiniteAxisKind::Bool))
+                {
+                    return Err(Diagnostic::error(format!(
+                        "transition dispatch in `{location}` can fall through: no arm matches when every guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the `true`/`false` pair)"
+                    )));
+                }
+                if axes.len() == 1
+                    && let FiniteAxisKind::Case { data_index } = axes[0].kind
+                {
+                    let data_definition = &program.data_definitions[data_index];
+                    let mut covered = vec![true; case_count(program, data_definition)];
+                    for variant in &axes[0].possible_cases {
+                        covered[*variant] = false;
+                    }
+                    for constraints in &finite_arms {
+                        for constraint in constraints {
+                            if let FiniteConstraint::Case(claim) = constraint
+                                && claim.data_index == data_index
+                                && claim.epoch == axes[0].epoch
+                                && same_coverage_subject(scope, axes[0].subject, claim.subject)
+                                && let Some(variants) = &claim.covered
+                            {
+                                for variant in variants {
+                                    covered[*variant] = true;
+                                }
+                            }
+                        }
+                    }
+                    let type_name = data_definition.name.as_str();
+                    if !uncounted_claims.is_empty() || has_opaque_arm {
+                        return Err(Diagnostic::error(format!(
+                            "match over `{type_name}` is not exhaustive: it relies on arms the compiler cannot count (predicate domains, guarded patterns, or value compares); add a `_` arm"
+                        )));
+                    }
+                    let uncovered = uncovered_case_names(program, data_definition, &covered);
+                    return Err(Diagnostic::error(format!(
+                        "match over `{type_name}` does not cover {}; add an arm or `_`",
+                        uncovered
+                            .iter()
+                            .map(|case| format!("`{type_name}::{case}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
+
+                if !uncounted_claims.is_empty() || has_opaque_arm {
+                    return Err(Diagnostic::error(format!(
+                        "transition pattern matrix in `{location}` is not exhaustive: it relies on arms the compiler cannot count (predicate domains, guarded patterns, or value compares); add a `_` arm"
+                    )));
+                }
+                return Err(Diagnostic::error(format!(
+                    "transition pattern matrix in `{location}` does not cover {}; add an arm or `_`",
+                    format_assignment(program, &axes, &assignment)
+                )));
+            }
+        }
+    }
+
+    Err(Diagnostic::error(format!(
+        "transition dispatch in `{location}` can fall through: no arm matches when every \
+     guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the \
+     `true`/`false` pair)"
+    )))
+}
+
+struct FiniteAxis {
+    subject: ExpressionHandle,
+    epoch: usize,
+    kind: FiniteAxisKind,
+    possible_cases: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum FiniteAxisKind {
+    Case { data_index: usize },
+    Bool,
+}
+
+enum MatrixCoverage {
+    Complete,
+    Uncovered(Vec<usize>),
+    TooLarge,
+}
+
+fn guard_may_change_storage(scope: &DispatchScope<'_>, root: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let expressions = &program.tables.bodies.expressions;
+    let mut pending = vec![root];
+    while let Some(expression) = pending.pop() {
+        match expressions.expression(expression) {
+            ExpressionNode::Call(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Match(_)
+            | ExpressionNode::Block(_) => {
+                return true;
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                pending.extend(expressions.expression_handles(*elements));
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                pending.extend(
+                    expressions
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .map(|field| field.value),
+                );
+            }
+            ExpressionNode::Binary(binary) => {
+                if binary.operator.is_comparison() {
+                    if !builtin_operand(scope, binary.left) || !builtin_operand(scope, binary.right)
+                    {
+                        return true;
+                    }
+                } else if !builtin_binary_subject(scope, binary) {
+                    return true;
+                }
+                pending.extend([binary.left, binary.right]);
+            }
+            ExpressionNode::Unary(unary) => pending.push(unary.operand),
+            ExpressionNode::Cast(cast) => {
+                if builtin_conversion_type(program, cast).is_none() {
+                    return true;
+                }
+                pending.push(cast.value);
+            }
+            ExpressionNode::Member(member) => {
+                if !live_symbol(program, coverage_member_symbol(scope, member)) {
+                    return true;
+                }
+                pending.push(member.receiver);
+            }
+            ExpressionNode::Indexed(indexed) => {
+                if builtin_index_element_type(scope, indexed).is_none() {
+                    return true;
+                }
+                pending.extend([indexed.collection, indexed.index]);
+            }
+            ExpressionNode::Membership(membership) => pending.push(membership.value),
+            ExpressionNode::Borrow(borrow) => pending.push(borrow.target),
+            ExpressionNode::Range(range) => pending.extend(
+                [range.start, range.end]
+                    .into_iter()
+                    .filter(|child| child.is_valid()),
+            ),
+            // Saved subjects were evaluated by their capture, not by this guard.
+            ExpressionNode::SavedSubject(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Name(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
+        }
+    }
+    false
+}
+
+/// Prepare binding evidence once for this scope. Storage versions can then
+/// retain copied scalars without rescanning declarations per guard.
+struct CoverageBinding {
+    symbol: (u32, u32),
+    primitive: bool,
+    snapshot: bool,
+    shared: bool,
+}
+
+fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBinding> {
+    let program = scope.program;
+    let parameters = program.state_parameters(scope.state.parameters);
+    let binding = |symbol, reference: &TypeReference, mutable: bool| CoverageBinding {
+        symbol: symbol_key(symbol),
+        primitive: comparison_primitive_type(program, reference).is_some(),
+        snapshot: live_symbol(program, symbol)
+            && !mutable
+            && scalar_value_type(program, reference).is_some(),
+        shared: live_symbol(program, symbol)
+            && !mutable
+            && shared_read_type(program, reference, false),
+    };
+    let mut bindings = parameters
+        .iter()
+        .map(|parameter| {
+            binding(
+                parameter.symbol,
+                &parameter.type_reference,
+                parameter.is_mutable,
+            )
+        })
+        .chain(
+            program
+                .state_locals(scope.state)
+                .map(|(local, declared_type)| {
+                    let inferred = (local.is_operand_capture || local.type_is_inferred)
+                        .then(|| subject_declared_type(scope, local.initial_value))
+                        .flatten();
+                    binding(
+                        local.symbol,
+                        inferred.as_ref().unwrap_or(declared_type),
+                        local.is_mutable,
+                    )
+                }),
+        )
+        .chain(
+            program
+                .machine_type_parameters(scope.machine)
+                .iter()
+                .filter_map(|parameter| match &parameter.kind {
+                    resolved::data::TypeParameterKind::Const { type_reference }
+                    | resolved::data::TypeParameterKind::Value { type_reference } => {
+                        Some(binding(parameter.symbol, type_reference, false))
+                    }
+                    _ => None,
+                }),
+        )
+        .collect::<Vec<_>>();
+    bindings.sort_unstable_by_key(|binding| binding.symbol);
+    let mut unique = Vec::with_capacity(bindings.len());
+    for group in bindings.chunk_by(|left, right| left.symbol == right.symbol) {
+        if let [binding] = group {
+            unique.push(CoverageBinding {
+                symbol: binding.symbol,
+                primitive: binding.primitive,
+                snapshot: binding.snapshot,
+                shared: binding.shared,
+            });
+        }
+    }
+    unique
+}
+
+fn comparison_primitive_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+) -> Option<symbols::PrimitiveType> {
+    loop {
+        match reference {
+            TypeReference::Reference(reference_) => {
+                reference = program.child_type_reference(reference_.referee)
+            }
+            _ => return reference.primitive_type(&program.symbols),
+        }
+    }
+}
+
+fn builtin_operand(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let bindings = &scope.bindings;
+    let expressions = &program.tables.bodies.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Boolean(_) | ExpressionNode::Integer(_) | ExpressionNode::Float(_) => true,
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && if let Ok(position) = bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                {
+                    (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                        && bindings[position].primitive
+                } else {
+                    live_symbol(program, path.symbol)
+                        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
+                        && program
+                            .const_declaration(path.symbol)
+                            .and_then(|declaration| declaration.declared_type.as_ref())
+                            .is_some_and(|declared_type| {
+                                declared_type.primitive_type(&program.symbols).is_some()
+                            })
+                }
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            builtin_operand(scope, expressions.match_subject(saved.capture).subject)
+        }
+        // Only a saved subject uses this signature query: the call has
+        // already run once before its capture, never while testing a guard.
+        ExpressionNode::Call(call) => declared_call_return(program, call.target_symbol)
+            .is_some_and(|reference| reference.primitive_type(&program.symbols).is_some()),
+        ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+            subject_declared_type(scope, expression)
+                .is_some_and(|reference| comparison_primitive_type(program, &reference).is_some())
+        }
+        ExpressionNode::Cast(cast) => builtin_conversion_type(program, cast).is_some(),
+        ExpressionNode::Unary(unary) => builtin_operand(scope, unary.operand),
+        ExpressionNode::Binary(binary) => {
+            builtin_binary_subject(scope, binary)
+                && builtin_operand(scope, binary.left)
+                && builtin_operand(scope, binary.right)
+        }
+        _ => false,
+    }
+}
+
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn scalar_value_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+) -> Option<symbols::PrimitiveType> {
+    loop {
+        match reference {
+            TypeReference::Constrained(constrained) => {
+                reference = program.child_type_reference(constrained.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            _ => return reference.primitive_type(&program.symbols),
+        }
+    }
+}
+
+/// Copies and ordinary reads protected by an existing shared loan remain
+/// unchanged across calls. Exclusive and unknown storage retains its epoch.
+fn unchanged_subject(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    let bindings = &scope.bindings;
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::String(_) => true,
+        ExpressionNode::SavedSubject(saved) => {
+            saved.capture.is_valid()
+                && subject_declared_type(
+                    scope,
+                    program
+                        .tables
+                        .bodies
+                        .expressions
+                        .match_subject(saved.capture)
+                        .subject,
+                )
+                .is_some_and(|reference| scalar_value_type(program, &reference).is_some())
+                || shared_subject(scope, expression)
+        }
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && if let Ok(position) = bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                {
+                    (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                        && (bindings[position].snapshot || bindings[position].shared)
+                } else {
+                    live_symbol(program, path.symbol)
+                        && program.symbols.get(path.symbol).kind == symbols::SymbolKind::Const
+                        && program
+                            .const_declaration(path.symbol)
+                            .and_then(|declaration| declaration.declared_type.as_ref())
+                            .is_some_and(|declared_type| {
+                                scalar_value_type(program, declared_type).is_some()
+                            })
+                }
+        }
+        ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => shared_subject(scope, expression),
+        ExpressionNode::Cast(cast) => {
+            builtin_conversion_type(program, cast).is_some() && unchanged_subject(scope, cast.value)
+        }
+        ExpressionNode::Unary(unary) => unchanged_subject(scope, unary.operand),
+        ExpressionNode::Binary(binary) => {
+            builtin_binary_subject(scope, binary)
+                && unchanged_subject(scope, binary.left)
+                && unchanged_subject(scope, binary.right)
+        }
+        _ => false,
+    }
+}
+
+/// Follow the selected storage path, not every field reachable from its
+/// root. A stored exclusive reference cancels the outer shared guarantee;
+/// it does not invalidate an unrelated ordinary sibling field.
+fn shared_subject(scope: &DispatchScope<'_>, expression: ExpressionHandle) -> bool {
+    let program = scope.program;
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Name(path) => {
+            !path.static_application.is_valid()
+                && (!path.head_symbol.is_valid() || path.head_symbol == path.symbol)
+                && scope
+                    .bindings
+                    .binary_search_by_key(&symbol_key(path.symbol), |binding| binding.symbol)
+                    .ok()
+                    .is_some_and(|position| scope.bindings[position].shared)
+        }
+        ExpressionNode::Member(member) => {
+            shared_subject(scope, member.receiver)
+                && live_symbol(program, coverage_member_symbol(scope, member))
+                && selected_member_type(scope, member)
+                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+        }
+        ExpressionNode::Indexed(indexed) => {
+            shared_subject(scope, indexed.collection)
+                && unchanged_subject(scope, indexed.index)
+                && builtin_index_element_type(scope, indexed)
+                    .is_some_and(|reference| shared_read_type(program, &reference, true))
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            saved.capture.is_valid()
+                && shared_subject(
+                    scope,
+                    program
+                        .tables
+                        .bodies
+                        .expressions
+                        .match_subject(saved.capture)
+                        .subject,
+                )
+        }
+        // Forming a fresh borrow or reevaluating a call is not a loan that
+        // remains live between two alternatives. Opaque access stays unknown.
+        _ => false,
+    }
+}
+
+/// Reference access belongs to the resolved type. Preserve a shared path
+/// through ordinary inline storage, but never across an exclusive reference
+/// or an opaque/atomic/external storage carrier without stability evidence.
+fn shared_read_type<'program>(
+    program: &'program SymbolResolvedTrees,
+    mut reference: &'program TypeReference,
+    mut shared: bool,
+) -> bool {
+    loop {
+        match reference {
+            TypeReference::Reference(borrow) => {
+                if borrow.access.is_exclusive() {
+                    return false;
+                }
+                shared = true;
+                reference = program.child_type_reference(borrow.referee);
+            }
+            TypeReference::Constrained(constrained) => {
+                reference = program.child_type_reference(constrained.base_type);
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            TypeReference::Named { symbol, .. } if shared && live_symbol(program, *symbol) => {
+                if reference.primitive_type(&program.symbols).is_some() {
+                    return true;
+                }
+                return ordinary_data_owner(program, *symbol).is_some();
+            }
+            TypeReference::Generic(application) if shared => {
+                return ordinary_data_owner(program, application.base_symbol).is_some();
+            }
+            TypeReference::FixedArray(_) | TypeReference::Slice(_) => return shared,
+            _ => return false,
+        }
+    }
+}
+
+fn ordinary_data_owner(
+    program: &SymbolResolvedTrees,
+    symbol: SymbolHandle,
+) -> Option<&DataDefinition> {
+    if !live_symbol(program, symbol) {
+        return None;
+    }
+    let position = program
+        .resolution_indexes
+        .data_definition_position(&program.data_definitions, symbol)?;
+    let data = &program.data_definitions[position as usize];
+    (data.symbol == symbol
+        && data.supply_mode == language_core::DataSupplyMode::CheckedShape
+        && data.quotient.is_none())
+    .then_some(data)
+}
+
+fn selected_member_type(
+    scope: &DispatchScope<'_>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<TypeReference> {
+    let program = scope.program;
+    let field = field_declared_type(scope, member.member_symbol).or_else(|| {
+        nominal_member_field(scope, member).map(|field| field.type_reference.clone())
+    })?;
+    let TypeReference::Named { symbol, .. } = &field else {
+        return Some(field);
+    };
+    let Some(receiver) = subject_declared_type(scope, member.receiver) else {
+        return Some(field);
+    };
+    let mut carrier = &receiver;
+    loop {
+        match carrier {
+            TypeReference::Reference(borrow) => {
+                carrier = program.child_type_reference(borrow.referee)
+            }
+            TypeReference::Constrained(qualified) => {
+                carrier = program.child_type_reference(qualified.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => carrier = expansion,
+            TypeReference::Generic(application) => {
+                let Some(owner) = ordinary_data_owner(program, application.base_symbol) else {
+                    return Some(field);
+                };
+                let parameters = program.data_type_parameters(owner.type_parameters);
+                let arguments = program.child_type_references(application.arguments);
+                // A field declared as T has the type supplied for that
+                // exact parameter in this receiver's application.
+                if let Some(index) = parameters
+                    .iter()
+                    .position(|parameter| parameter.symbol == *symbol)
+                {
+                    if parameters.len() != arguments.len() {
+                        return None;
+                    }
+                    return arguments.get(index).cloned();
+                }
+                return Some(field);
+            }
+            _ => return Some(field),
+        }
+    }
+}
+
+fn nominal_member_field<'program>(
+    scope: &DispatchScope<'program>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let receiver = subject_declared_type(scope, member.receiver)?;
+    let mut carrier = &receiver;
+    loop {
+        match carrier {
+            TypeReference::Reference(borrow) => {
+                carrier = scope.program.child_type_reference(borrow.referee)
+            }
+            TypeReference::Constrained(qualified) => {
+                carrier = scope.program.child_type_reference(qualified.base_type)
+            }
+            TypeReference::AliasUse { expansion, .. } => carrier = expansion,
+            TypeReference::Generic(application) => {
+                // The base owns fixed fields regardless of unused arguments.
+                // A field depending on unresolved T supplies no access proof;
+                // do not recover polarity through the looser case lookup.
+                let owner = ordinary_data_owner(scope.program, application.base_symbol)?;
+                return declared_field_in(scope.program, owner, member);
+            }
+            _ => return declared_member_field(scope, member),
+        }
+    }
+}
+
+fn builtin_binary_subject(
+    scope: &DispatchScope<'_>,
+    binary: &resolved::expression::TableBinaryExpression,
+) -> bool {
+    // A qualified operand may select an authored operation during typing;
+    // an unqualified builtin operand cannot acquire a foreign operator.
+    // Explicit policy/logical/bitwise operations also have builtin meaning.
+    binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+        || matches!(
+            binary.operator,
+            BinaryOperator::And
+                | BinaryOperator::Or
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight
+        )
+        || builtin_operand(scope, binary.left) && builtin_operand(scope, binary.right)
+}
+
+fn builtin_conversion_type(
+    program: &SymbolResolvedTrees,
+    cast: &resolved::expression::TableCastExpression,
+) -> Option<symbols::PrimitiveType> {
+    if cast.form != language_core::cast_form::CastForm::Value
+        || !cast.semantic_domain.is_empty()
+        || cast.semantic_domain_symbol.is_valid()
+        || !cast.semantic_domain_arguments.is_empty()
+    {
+        return None;
+    }
+    let types = &program.tables.declarations.child_type_references;
+    types
+        .is_valid(cast.target_type)
+        .then(|| types.get(cast.target_type).primitive_type(&program.symbols))
+        .flatten()
+}
+
+fn finite_axes(
+    scope: &DispatchScope<'_>,
+    arms: &[Vec<FiniteConstraint>],
+    uncounted_claims: &[CaseClaim],
+) -> Vec<FiniteAxis> {
+    let mut axes = Vec::new();
+    for constraint in arms.iter().flatten() {
+        match constraint {
+            FiniteConstraint::Case(claim) => push_axis(
+                scope,
+                &mut axes,
+                claim.subject,
+                claim.epoch,
+                FiniteAxisKind::Case {
+                    data_index: claim.data_index,
+                },
+            ),
+            FiniteConstraint::Bool { subject, epoch, .. } => {
+                push_axis(scope, &mut axes, *subject, *epoch, FiniteAxisKind::Bool)
+            }
+        }
+    }
+    for claim in uncounted_claims {
+        push_axis(
+            scope,
+            &mut axes,
+            claim.subject,
+            claim.epoch,
+            FiniteAxisKind::Case {
+                data_index: claim.data_index,
+            },
+        );
+    }
+    axes
+}
+
+fn push_axis(
+    scope: &DispatchScope<'_>,
+    axes: &mut Vec<FiniteAxis>,
+    subject: ExpressionHandle,
+    epoch: usize,
+    kind: FiniteAxisKind,
+) {
+    let program = scope.program;
+    if axes.iter().any(|axis| {
+        axis.epoch == epoch
+            && axis_kinds_equal(axis.kind, kind)
+            && same_coverage_subject(scope, axis.subject, subject)
+    }) {
+        return;
+    }
+    let possible_cases = match kind {
+        FiniteAxisKind::Case { data_index } => {
+            possible_case_indexes(scope, subject, &program.data_definitions[data_index])
+        }
+        FiniteAxisKind::Bool => Vec::new(),
+    };
+    axes.push(FiniteAxis {
+        subject,
+        epoch,
+        kind,
+        possible_cases,
+    });
+}
+
+fn possible_case_indexes(
+    scope: &DispatchScope<'_>,
+    subject: ExpressionHandle,
+    definition: &DataDefinition,
+) -> Vec<usize> {
+    let program = scope.program;
+    let bindings = subject_type_bindings(scope, subject, definition);
+    program
+        .data_members(definition.members)
+        .iter()
+        .filter_map(|member| match member {
+            DataMember::Variant(variant) => Some(variant),
+            DataMember::Field(_) => None,
+        })
+        .enumerate()
+        .filter_map(|(variant_index, variant)| {
+            (!variant_is_impossible(program, variant, &bindings, &mut Vec::new()))
+                .then_some(variant_index)
+        })
+        .collect()
+}
+
+fn subject_type_bindings(
+    scope: &DispatchScope<'_>,
+    subject: ExpressionHandle,
+    definition: &DataDefinition,
+) -> Vec<(SymbolHandle, TypeReference)> {
+    let program = scope.program;
+    let Some(declared) = subject_declared_type(scope, subject) else {
+        return Vec::new();
+    };
+    let mut current = &declared;
+    loop {
+        match current {
+            TypeReference::Reference(reference) => {
+                current = program.child_type_reference(reference.referee);
+            }
+            TypeReference::Constrained(constrained) => {
+                current = program.child_type_reference(constrained.base_type);
+            }
+            TypeReference::AliasUse { expansion, .. } => current = expansion,
+            TypeReference::Generic(generic) if generic.base_symbol == definition.symbol => {
+                return bind_type_parameters(
+                    program,
+                    definition,
+                    program.child_type_references(generic.arguments),
+                    &[],
+                );
+            }
+            _ => return Vec::new(),
+        }
+    }
+}
+
+fn bind_type_parameters(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    arguments: &[TypeReference],
+    outer: &[(SymbolHandle, TypeReference)],
+) -> Vec<(SymbolHandle, TypeReference)> {
+    let parameters = program.data_type_parameters(definition.type_parameters);
+    if parameters.len() != arguments.len() {
+        return Vec::new();
+    }
+    parameters
+        .iter()
+        .zip(arguments)
+        .filter(|(parameter, _)| matches!(parameter.kind, resolved::data::TypeParameterKind::Type))
+        .map(|(parameter, argument)| (parameter.symbol, substitute_type_reference(argument, outer)))
+        .collect()
+}
+
+fn substitute_type_reference(
+    reference: &TypeReference,
+    bindings: &[(SymbolHandle, TypeReference)],
+) -> TypeReference {
+    if let TypeReference::Named { symbol, .. } = reference
+        && let Some((_, bound)) = bindings.iter().find(|(param, _)| *param == *symbol)
+    {
+        return bound.clone();
+    }
+    reference.clone()
+}
+
+fn facts_contain_false(
+    program: &SymbolResolvedTrees,
+    facts: arena::HandleSpan<resolved::domain::ProofFact>,
+) -> bool {
+    program.proof_facts(facts).iter().any(|fact| match fact {
+        resolved::domain::ProofFact::Expression(expression) => {
+            match program.tables.bodies.expressions.expression(*expression) {
+                ExpressionNode::Integer(literal) => literal.decimal_value_i128() == Some(0),
+                ExpressionNode::Boolean(value) => !*value,
+                _ => false,
+            }
+        }
+        resolved::domain::ProofFact::Membership(_) => false,
+    })
+}
+
+fn variant_is_impossible(
+    program: &SymbolResolvedTrees,
+    variant: &DataVariant,
+    bindings: &[(SymbolHandle, TypeReference)],
+    visiting: &mut Vec<SymbolHandle>,
+) -> bool {
+    if facts_contain_false(program, variant.requires_facts) {
+        return true;
+    }
+    program
+        .data_payload_fields(variant.payload)
+        .iter()
+        .filter(|field| !field.relevance.is_erased())
+        .any(|field| type_is_proved_uninhabited(program, &field.type_reference, bindings, visiting))
+}
+
+fn type_is_proved_uninhabited(
+    program: &SymbolResolvedTrees,
+    reference: &TypeReference,
+    bindings: &[(SymbolHandle, TypeReference)],
+    visiting: &mut Vec<SymbolHandle>,
+) -> bool {
+    match reference {
+        TypeReference::AliasUse { expansion, .. } => {
+            type_is_proved_uninhabited(program, expansion, bindings, visiting)
+        }
+        TypeReference::Constrained(constrained) => type_is_proved_uninhabited(
+            program,
+            program.child_type_reference(constrained.base_type),
+            bindings,
+            visiting,
+        ),
+        TypeReference::FixedArray(array) => {
+            matches!(array.length, resolved::types::FixedArrayLength::Literal(n) if n > 0)
+                && type_is_proved_uninhabited(
+                    program,
+                    program.child_type_reference(array.element_type),
+                    bindings,
+                    visiting,
+                )
+        }
+        TypeReference::Named { symbol, .. } => {
+            if let Some((_, bound)) = bindings.iter().find(|(param, _)| *param == *symbol) {
+                return type_is_proved_uninhabited(program, bound, &[], visiting);
+            }
+            let Some(definition) = program.data_definition_by_symbol(*symbol) else {
+                return false;
+            };
+            data_is_proved_uninhabited(program, definition, &[], visiting)
+        }
+        TypeReference::Generic(generic) => {
+            let Some(definition) = program.data_definition_by_symbol(generic.base_symbol) else {
+                return false;
+            };
+            let child_bindings = bind_type_parameters(
+                program,
+                definition,
+                program.child_type_references(generic.arguments),
+                bindings,
+            );
+            data_is_proved_uninhabited(program, definition, &child_bindings, visiting)
+        }
+        TypeReference::Reference(_)
+        | TypeReference::Slice(_)
+        | TypeReference::Callable { .. }
+        | TypeReference::ConstExpression(_)
+        | TypeReference::Unit => false,
+    }
+}
+
+fn data_is_proved_uninhabited(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    bindings: &[(SymbolHandle, TypeReference)],
+    visiting: &mut Vec<SymbolHandle>,
+) -> bool {
+    if facts_contain_false(program, definition.requires_facts) {
+        return true;
+    }
+    if visiting.contains(&definition.symbol) {
+        return false;
+    }
+    visiting.push(definition.symbol);
+    let members = program.data_members(definition.members);
+    let mut has_fields = false;
+    let mut has_variants = false;
+    let mut any_field_empty = false;
+    let mut all_variants_empty = true;
+    for member in members {
+        match member {
+            DataMember::Field(field) => {
+                has_fields = true;
+                if !field.relevance.is_erased()
+                    && type_is_proved_uninhabited(
+                        program,
+                        &field.type_reference,
+                        bindings,
+                        visiting,
+                    )
+                {
+                    any_field_empty = true;
+                    break;
+                }
+            }
+            DataMember::Variant(variant) => {
+                has_variants = true;
+                if all_variants_empty
+                    && !variant_is_impossible(program, variant, bindings, visiting)
+                {
+                    all_variants_empty = false;
+                }
+            }
+        }
+    }
+    visiting.pop();
+    any_field_empty || (!has_fields && has_variants && all_variants_empty)
+}
+
+fn axis_kinds_equal(left: FiniteAxisKind, right: FiniteAxisKind) -> bool {
+    match (left, right) {
+        (FiniteAxisKind::Bool, FiniteAxisKind::Bool) => true,
+        (FiniteAxisKind::Case { data_index: left }, FiniteAxisKind::Case { data_index: right }) => {
+            left == right
+        }
+        _ => false,
+    }
+}
+
+fn first_uncovered_assignment(
+    scope: &DispatchScope<'_>,
+    axes: &[FiniteAxis],
+    arms: &[Vec<FiniteConstraint>],
+) -> MatrixCoverage {
+    const MAX_MATRIX_WORK: usize = 65_536;
+    let arities = axes
+        .iter()
+        .map(|axis| match axis.kind {
+            FiniteAxisKind::Case { .. } => axis.possible_cases.len(),
+            FiniteAxisKind::Bool => 2,
+        })
+        .collect::<Vec<_>>();
+    if arities.contains(&0) {
+        return MatrixCoverage::Complete;
+    }
+    // Bind each constraint to its exact subject/version once, before search.
+    // A malformed/unbound arm contributes no coverage.
+    let prepared = arms
+        .iter()
+        .filter_map(|arm| {
+            arm.iter()
+                .map(|constraint| {
+                    constraint_axis(scope, axes, constraint).map(|axis| (axis, constraint))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .collect::<Vec<_>>();
+    let mut assignment = vec![usize::MAX; axes.len()];
+    let mut depth = 0;
+    let mut work = 0;
+    loop {
+        work += 1;
+        if work > MAX_MATRIX_WORK {
+            return MatrixCoverage::TooLarge;
+        }
+        let mut covered = false;
+        let mut pending = false;
+        for arm in &prepared {
+            let mut possible = true;
+            let mut decided = true;
+            for (axis, constraint) in arm {
+                work += 1;
+                if work > MAX_MATRIX_WORK {
+                    return MatrixCoverage::TooLarge;
+                }
+                let value = assignment[*axis];
+                if value == usize::MAX {
+                    decided = false;
+                } else if !constraint_matches(&axes[*axis], value, constraint) {
+                    possible = false;
+                    break;
+                }
+            }
+            if possible && decided {
+                covered = true;
+                break;
+            }
+            pending |= possible;
+        }
+        if !covered && !pending {
+            // All arms are already impossible under this prefix, so any
+            // completion is an actual uncovered assignment.
+            for value in &mut assignment[depth..] {
+                *value = 0;
+            }
+            return MatrixCoverage::Uncovered(assignment);
+        }
+        if !covered {
+            assignment[depth] = 0;
+            depth += 1;
+            continue;
+        }
+        // A satisfied arm covers every completion of this prefix. Explicit
+        // work frames avoid enumerating later storage epochs (or using the
+        // host stack) once an earlier dispatch prefix is already exhaustive.
+        loop {
+            if depth == 0 {
+                return MatrixCoverage::Complete;
+            }
+            depth -= 1;
+            assignment[depth] += 1;
+            if assignment[depth] < arities[depth] {
+                depth += 1;
+                break;
+            }
+            assignment[depth] = usize::MAX;
+        }
+    }
+}
+
+fn constraint_axis(
+    scope: &DispatchScope<'_>,
+    axes: &[FiniteAxis],
+    constraint: &FiniteConstraint,
+) -> Option<usize> {
+    let (subject, epoch, kind) = match constraint {
+        FiniteConstraint::Case(claim) => (
+            claim.subject,
+            claim.epoch,
+            FiniteAxisKind::Case {
+                data_index: claim.data_index,
+            },
+        ),
+        FiniteConstraint::Bool { subject, epoch, .. } => (*subject, *epoch, FiniteAxisKind::Bool),
+    };
+    axes.iter().position(|axis| {
+        axis.epoch == epoch
+            && axis_kinds_equal(axis.kind, kind)
+            && same_coverage_subject(scope, axis.subject, subject)
+    })
+}
+
+fn constraint_matches(axis: &FiniteAxis, value: usize, constraint: &FiniteConstraint) -> bool {
+    match constraint {
+        FiniteConstraint::Case(claim) => claim
+            .covered
+            .as_ref()
+            .is_some_and(|variants| variants.contains(&axis.possible_cases[value])),
+        FiniteConstraint::Bool {
+            value: expected, ..
+        } => value == usize::from(*expected),
+    }
+}
+
+fn format_assignment(
+    program: &SymbolResolvedTrees,
+    axes: &[FiniteAxis],
+    assignment: &[usize],
+) -> String {
+    let cells = axes
+        .iter()
+        .zip(assignment)
+        .map(|(axis, value)| match axis.kind {
+            FiniteAxisKind::Bool => format!("`{}`", value != &0),
+            FiniteAxisKind::Case { data_index } => {
+                let definition = &program.data_definitions[data_index];
+                let variant = axis.possible_cases.get(*value).copied().unwrap_or(*value);
+                let case = program
+                    .data_members(definition.members)
+                    .iter()
+                    .filter_map(|member| match member {
+                        DataMember::Variant(variant) => Some(variant.name.as_str()),
+                        DataMember::Field(_) => None,
+                    })
+                    .nth(variant)
+                    .unwrap_or("<unknown>");
+                format!("`{}::{case}`", definition.name.as_str())
+            }
+        })
+        .collect::<Vec<_>>();
+    if cells.len() == 1 {
+        cells[0].clone()
+    } else {
+        format!("({})", cells.join(", "))
+    }
+}
+
+fn boolean_value(program: &SymbolResolvedTrees, expression: ExpressionHandle) -> Option<bool> {
+    use application_identity::const_value::{DecodedCanonicalConstValue, decode_declaration_value};
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Boolean(value) => Some(*value),
+        ExpressionNode::Name(path) => {
+            let declaration = program.const_declaration(path.symbol)?;
+            let encoding = declaration.evaluated_value.as_ref()?.encoding()?;
+            match decode_declaration_value(encoding)? {
+                DecodedCanonicalConstValue::Boolean(value) => Some(value),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn closed_boolean_guard(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+) -> Option<bool> {
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Equal => {
+            Some(boolean_value(program, binary.left)? == boolean_value(program, binary.right)?)
+        }
+        _ => boolean_value(program, expression),
+    }
+}
+
+fn boolean_constraint(
+    program: &SymbolResolvedTrees,
+    binary: &resolved::expression::TableBinaryExpression,
+) -> Option<FiniteConstraint> {
+    if binary.operator != BinaryOperator::Equal {
+        return None;
+    }
+    [(binary.left, binary.right), (binary.right, binary.left)]
+        .into_iter()
+        .find_map(|(subject, pattern)| {
+            boolean_value(program, pattern).map(|value| FiniteConstraint::Bool {
+                subject,
+                epoch: 0,
+                value,
+            })
+        })
+}
+
+fn classify_arm(scope: &DispatchScope<'_>, guard: &TransitionGuardNode) -> ArmShape {
+    let program = scope.program;
+    let TransitionGuardNode::When(expression) = guard else {
+        return ArmShape::Default;
+    };
+
+    let mut conjuncts = Vec::new();
+    flatten_binary(program, *expression, BinaryOperator::And, &mut conjuncts);
+
+    if let [conjunct] = conjuncts[..] {
+        if let Some(claim) = classify_membership_union(scope, conjunct) {
+            return if claim.covered.is_some() {
+                ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
+            } else {
+                ArmShape::UncountedCase(claim)
+            };
+        }
+        if let Some(value) = closed_boolean_guard(program, conjunct) {
+            return if value {
+                ArmShape::Default
+            } else {
+                ArmShape::Opaque
+            };
+        }
+        if let ExpressionNode::Binary(binary) =
+            program.tables.bodies.expressions.expression(conjunct)
+        {
+            if let Some(constraint) = boolean_constraint(program, binary) {
+                return ArmShape::Finite(vec![constraint]);
+            }
+            if matches!(
+                binary.operator,
+                BinaryOperator::Equal | BinaryOperator::NotEqual
+            ) {
+                return ArmShape::Compare {
+                    left: binary.left,
+                    right: binary.right,
+                    negated: binary.operator == BinaryOperator::NotEqual,
+                };
+            }
+        }
+        return ArmShape::Opaque;
+    }
+
+    let mut constraints = Vec::new();
+    let mut first_case_claim = None;
+    let mut countable = true;
+    for conjunct in conjuncts {
+        if let Some(claim) = classify_membership_union(scope, conjunct) {
+            if first_case_claim.is_none() {
+                first_case_claim = Some(CaseClaim {
+                    data_index: claim.data_index,
+                    subject: claim.subject,
+                    epoch: 0,
+                    covered: None,
+                });
+            }
+            if claim.covered.is_none() {
+                countable = false;
+            }
+            constraints.push(FiniteConstraint::Case(claim));
+            continue;
+        }
+        if boolean_value(program, conjunct) == Some(true) {
+            continue;
+        }
+        if let ExpressionNode::Binary(binary) =
+            program.tables.bodies.expressions.expression(conjunct)
+            && let Some(constraint) = boolean_constraint(program, binary)
+        {
+            constraints.push(constraint);
+        } else {
+            countable = false;
+        }
+    }
+    if countable && !constraints.is_empty() {
+        ArmShape::Finite(constraints)
+    } else if let Some(claim) = first_case_claim {
+        ArmShape::UncountedCase(claim)
+    } else {
+        ArmShape::Opaque
+    }
+}
+
+fn classify_membership_union(
+    scope: &DispatchScope<'_>,
+    expression: ExpressionHandle,
+) -> Option<CaseClaim> {
+    let program = scope.program;
+    let mut leaves = Vec::new();
+    flatten_binary(program, expression, BinaryOperator::Or, &mut leaves);
+
+    let expressions = &program.tables.bodies.expressions;
+    let mut subject = ExpressionHandle::invalid();
+    let mut data_index: Option<usize> = None;
+    let mut variants: Vec<usize> = Vec::new();
+    let mut countable = true;
+
+    for leaf in leaves {
+        let ExpressionNode::Membership(membership) = expressions.expression(leaf) else {
+            return None;
+        };
+
+        if subject.is_valid() {
+            if !same_coverage_subject(scope, subject, membership.value) {
+                countable = false;
+            }
+        } else {
+            subject = membership.value;
+        }
+
+        match classify_membership_leaf(scope, membership) {
+            LeafContribution::Tags {
+                data_index: leaf_data,
+                variants: leaf_variants,
+            } => match data_index {
+                None => {
+                    data_index = Some(leaf_data);
+                    variants.extend(leaf_variants);
+                }
+                Some(existing) if existing == leaf_data => variants.extend(leaf_variants),
+                Some(_) => countable = false,
+            },
+            LeafContribution::Predicate {
+                data_index: leaf_data,
+            } => {
+                data_index.get_or_insert(leaf_data);
+                countable = false;
+            }
+            LeafContribution::NotCase => countable = false,
+        }
+    }
+
+    let data_index = data_index?;
+    Some(CaseClaim {
+        data_index,
+        subject,
+        epoch: 0,
+        covered: countable.then_some(variants),
+    })
+}
+
+fn classify_membership_leaf(
+    scope: &DispatchScope<'_>,
+    membership: &resolved::expression::TableMembershipExpression,
+) -> LeafContribution {
+    let program = scope.program;
+    if membership.domain_symbol.is_valid() {
+        return classify_declared_domain(scope, membership.domain_symbol);
+    }
+
+    let subject_data = subject_data_index(scope, membership.value);
+    match find_case(program, subject_data, membership) {
+        Some((data_index, variant)) => LeafContribution::Tags {
+            data_index,
+            variants: vec![variant],
+        },
+        None => LeafContribution::NotCase,
+    }
+}
+
+fn classify_declared_domain(
+    scope: &DispatchScope<'_>,
+    domain_symbol: SymbolHandle,
+) -> LeafContribution {
+    let program = scope.program;
+    let Some(domain) = program.domain_definition_by_symbol(domain_symbol) else {
+        return LeafContribution::NotCase;
+    };
+
+    let resolved::types::TypeReference::Named {
+        symbol: target,
+        name,
+        ..
+    } = &domain.target_type
+    else {
+        return LeafContribution::NotCase;
+    };
+    let data_index = if target.is_valid() {
+        program
+            .data_definitions
+            .iter()
+            .position(|definition| definition.symbol == *target)
+    } else {
+        data_definition_index(program, name)
+    };
+    let Some(data_index) = data_index else {
+        return LeafContribution::NotCase;
+    };
+    if case_count(program, &program.data_definitions[data_index]) == 0 {
+        return LeafContribution::NotCase;
+    }
+
+    let [resolved::domain::ProofFact::Expression(case_union)] = program.proof_facts(domain.facts)
+    else {
+        return LeafContribution::Predicate { data_index };
+    };
+
+    let mut leaves = Vec::new();
+    flatten_binary(program, *case_union, BinaryOperator::Or, &mut leaves);
+
+    let expressions = &program.tables.bodies.expressions;
+    let mut variants = Vec::new();
+    for leaf in leaves {
+        let ExpressionNode::Membership(leaf_membership) = expressions.expression(leaf) else {
+            return LeafContribution::Predicate { data_index };
+        };
+        if !is_domain_subject(program, domain, leaf_membership.value) {
+            return LeafContribution::Predicate { data_index };
+        }
+        if leaf_membership.domain_symbol.is_valid() {
+            return LeafContribution::Predicate { data_index };
+        }
+        match find_case(program, Some(data_index), leaf_membership) {
+            Some((leaf_data, variant)) if leaf_data == data_index => variants.push(variant),
+            _ => return LeafContribution::Predicate { data_index },
+        }
+    }
+
+    LeafContribution::Tags {
+        data_index,
+        variants,
+    }
+}
+
+fn is_domain_subject(
+    program: &SymbolResolvedTrees,
+    domain: &resolved::domain::DomainDefinition,
+    expression: ExpressionHandle,
+) -> bool {
+    matches!(
+        program.tables.bodies.expressions.expression(expression),
+        ExpressionNode::Name(path)
+            if domain.subject_symbol.is_valid()
+                && path.symbol == domain.subject_symbol
+                && path.head_symbol == domain.subject_symbol
+                && path.members.count() == 1
+                && program.tables.bodies.expressions.name_path_member_symbols(path.member_symbols)
+                    == [domain.subject_symbol]
+    )
+}
+
+fn find_case(
+    program: &SymbolResolvedTrees,
+    subject_data: Option<usize>,
+    membership: &resolved::expression::TableMembershipExpression,
+) -> Option<(usize, usize)> {
+    let subject_index = |data_index| match subject_data {
+        Some(subject_index)
+            if generic_base_symbol(&program.data_definitions[subject_index])
+                == Some(program.data_definitions[data_index].symbol) =>
+        {
+            subject_index
+        }
+        _ => data_index,
+    };
+    if membership.case_type_symbol.is_valid() {
+        let data_index = program
+            .data_definitions
+            .iter()
+            .position(|definition| definition.symbol == membership.case_type_symbol)?;
+        let variant = variant_index(program, &program.data_definitions[data_index], |variant| {
+            variant.symbol == membership.case_symbol
+        })?;
+        return Some((subject_index(data_index), variant));
+    }
+    let members = resolved_expressions(program).name_path_members(membership.domain);
+    let [type_name, case_name] = members else {
+        return None;
+    };
+    let data_index = data_definition_index(program, type_name)?;
+    let variant = variant_index(program, &program.data_definitions[data_index], |variant| {
+        variant.name.as_str() == case_name.as_str()
+    })?;
+    Some((subject_index(data_index), variant))
+}
+
+pub(crate) fn data_definition_index(
+    program: &SymbolResolvedTrees,
+    type_name: &DiagnosticName,
+) -> Option<usize> {
+    if type_name.is_source_backed() {
+        let symbol = program
+            .symbols
+            .find_top_level_by_name_and_kinds_from_source(
+                type_name.as_str(),
+                &[symbols::SymbolKind::Data],
+                type_name.source_span(),
+            )?;
+        return program
+            .data_definitions
+            .iter()
+            .position(|definition| definition.symbol == symbol);
+    }
+    program
+        .data_definitions
+        .iter()
+        .position(|definition| definition.name.as_str() == type_name.as_str())
+}
+
+fn variant_index(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    matches: impl Fn(&DataVariant) -> bool,
+) -> Option<usize> {
+    program
+        .data_members(definition.members)
+        .iter()
+        .filter_map(|member| match member {
+            DataMember::Variant(variant) => Some(variant),
+            DataMember::Field(_) => None,
+        })
+        .position(matches)
+}
+
+fn case_count(program: &SymbolResolvedTrees, definition: &DataDefinition) -> usize {
+    program
+        .data_members(definition.members)
+        .iter()
+        .filter(|member| matches!(member, DataMember::Variant(_)))
+        .count()
+}
+
+fn uncovered_case_names(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    covered: &[bool],
+) -> Vec<String> {
+    program
+        .data_members(definition.members)
+        .iter()
+        .filter_map(|member| match member {
+            DataMember::Variant(variant) => Some(variant.name.as_str().to_owned()),
+            DataMember::Field(_) => None,
+        })
+        .zip(covered.iter())
+        .filter_map(|(name, covered)| (!covered).then_some(name))
+        .collect()
+}
+
+fn flatten_binary(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    operator: BinaryOperator,
+    leaves: &mut Vec<ExpressionHandle>,
+) {
+    if let ExpressionNode::Binary(binary) = program.tables.bodies.expressions.expression(expression)
+        && binary.operator == operator
+    {
+        let (left, right) = (binary.left, binary.right);
+        flatten_binary(program, left, operator, leaves);
+        flatten_binary(program, right, operator, leaves);
+        return;
+    }
+    leaves.push(expression);
+}
+
+fn same_coverage_subject(
+    scope: &DispatchScope<'_>,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> bool {
+    let program = scope.program;
+    // An expression handle names syntax, not one runtime evaluation. In
+    // particular, even the same call node can run again in another guard.
+    if !program.tables.bodies.expressions.expression_is_valid(left)
+        || !program.tables.bodies.expressions.expression_is_valid(right)
+    {
+        return false;
+    }
+
+    let expressions = &program.tables.bodies.expressions;
+    match (expressions.expression(left), expressions.expression(right)) {
+        (ExpressionNode::Boolean(left), ExpressionNode::Boolean(right)) => left == right,
+        (ExpressionNode::Integer(left), ExpressionNode::Integer(right)) => left == right,
+        (ExpressionNode::Float(left), ExpressionNode::Float(right)) => left == right,
+        (ExpressionNode::String(left), ExpressionNode::String(right)) => left == right,
+        (ExpressionNode::Name(left), ExpressionNode::Name(right)) => {
+            live_symbol(program, left.symbol)
+                && left.symbol == right.symbol
+                && left.head_symbol == right.head_symbol
+                && (left.head_symbol == left.symbol
+                    || left.members.count() == left.member_symbols.count()
+                        && right.members.count() == right.member_symbols.count()
+                        && expressions
+                            .name_path_member_symbols(left.member_symbols)
+                            .iter()
+                            .all(|symbol| live_symbol(program, *symbol)))
+                && expressions.name_path_member_symbols(left.member_symbols)
+                    == expressions.name_path_member_symbols(right.member_symbols)
+                && !left.static_application.is_valid()
+                && !right.static_application.is_valid()
+                && left.reserved_result_of == right.reserved_result_of
+        }
+        (ExpressionNode::Member(left), ExpressionNode::Member(right)) => {
+            let left_symbol = coverage_member_symbol(scope, left);
+            live_symbol(program, left_symbol)
+                && left_symbol == coverage_member_symbol(scope, right)
+                && left.case_variant == right.case_variant
+                && same_coverage_subject(scope, left.receiver, right.receiver)
+        }
+        (ExpressionNode::Indexed(left), ExpressionNode::Indexed(right)) => {
+            builtin_index_element_type(scope, left).is_some()
+                && same_coverage_subject(scope, left.collection, right.collection)
+                && same_coverage_subject(scope, left.index, right.index)
+        }
+        (ExpressionNode::Unary(left), ExpressionNode::Unary(right)) => {
+            left.operator == right.operator
+                && same_coverage_subject(scope, left.operand, right.operand)
+        }
+        (ExpressionNode::Binary(left), ExpressionNode::Binary(right)) => {
+            builtin_binary_subject(scope, left)
+                && left.operator == right.operator
+                && left.policy == right.policy
+                && same_coverage_subject(scope, left.left, right.left)
+                && same_coverage_subject(scope, left.right, right.right)
+        }
+        (ExpressionNode::Membership(left), ExpressionNode::Membership(right)) => {
+            left.domain_symbol == right.domain_symbol
+                && left.case_type_symbol == right.case_type_symbol
+                && left.case_symbol == right.case_symbol
+                && (live_symbol(program, left.domain_symbol)
+                    || live_symbol(program, left.case_type_symbol)
+                        && live_symbol(program, left.case_symbol))
+                && same_coverage_subject(scope, left.value, right.value)
+        }
+        (ExpressionNode::SavedSubject(left), ExpressionNode::SavedSubject(right)) => {
+            left.capture.is_valid()
+                && left.capture == right.capture
+                && left.component == right.component
+                && left.pattern_head == right.pattern_head
+        }
+        (ExpressionNode::Cast(left), ExpressionNode::Cast(right)) => {
+            builtin_conversion_type(program, left)
+                .is_some_and(|left_type| Some(left_type) == builtin_conversion_type(program, right))
+                && left.domain == right.domain
+                && same_coverage_subject(scope, left.value, right.value)
+        }
+        // A call's declaration and complete application identify what runs,
+        // never the value of two separate invocations. Bind its result or
+        // use a dispatch capture before asking coverage to share it.
+        (ExpressionNode::Call(_), ExpressionNode::Call(_)) => false,
+        _ => false,
+    }
+}
+
+fn live_symbol(program: &SymbolResolvedTrees, symbol: SymbolHandle) -> bool {
+    program.symbols.symbols().nodes().is_valid(symbol)
+}
+
+fn subject_data_index(scope: &DispatchScope<'_>, subject: ExpressionHandle) -> Option<usize> {
+    let type_reference = subject_declared_type(scope, subject);
+    type_reference
+        .as_ref()
+        .and_then(|t| data_index_for_type(scope.program, t))
+}
+
+fn subject_declared_type(
+    scope: &DispatchScope<'_>,
+    subject: ExpressionHandle,
+) -> Option<TypeReference> {
+    let expressions = &scope.program.tables.bodies.expressions;
+
+    match expressions.expression(subject) {
+        ExpressionNode::Member(member) => selected_member_type(scope, member),
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Unary(resolved::expression::TableUnaryExpression {
+            operator: resolved::expression::UnaryOperator::LogicalNot,
+            ..
+        })
+        | ExpressionNode::Binary(resolved::expression::TableBinaryExpression {
+            operator:
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::And
+                | BinaryOperator::Or,
+            ..
+        }) => Some(TypeReference::Named {
+            symbol: scope
+                .program
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Bool)?,
+            name: DiagnosticName::generated("bool"),
+            supplied_operand_owner: Default::default(),
+        }),
+        ExpressionNode::Unary(unary)
+            if unary.operator == resolved::expression::UnaryOperator::Dereference =>
+        {
+            let TypeReference::Reference(reference) = subject_declared_type(scope, unary.operand)?
+            else {
+                return None;
+            };
+            Some(
+                scope
+                    .program
+                    .child_type_reference(reference.referee)
+                    .clone(),
+            )
+        }
+        ExpressionNode::Indexed(indexed) => builtin_index_element_type(scope, indexed),
+        ExpressionNode::Name(path) => name_declared_type(scope, path),
+        ExpressionNode::Call(call) if call.target_symbol.is_valid() => {
+            declared_call_return(scope.program, call.target_symbol).cloned()
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            subject_declared_type(scope, expressions.match_subject(saved.capture).subject)
+        }
+        _ => None,
+    }
+}
+
+fn builtin_index_element_type(
+    scope: &DispatchScope<'_>,
+    indexed: &resolved::expression::TableIndexedExpression,
+) -> Option<TypeReference> {
+    let collection = subject_declared_type(scope, indexed.collection)?;
+    let mut reference = &collection;
+    loop {
+        match reference {
+            TypeReference::Reference(borrow) => {
+                reference = scope.program.child_type_reference(borrow.referee)
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            TypeReference::FixedArray(array) => {
+                let element = scope.program.child_type_reference(array.element_type);
+                return (element.primitive_type(&scope.program.symbols).is_some()
+                    && builtin_operand(scope, indexed.index))
+                .then(|| element.clone());
+            }
+            TypeReference::Slice(slice) => {
+                let element = scope.program.child_type_reference(slice.element_type);
+                return (element.primitive_type(&scope.program.symbols).is_some()
+                    && builtin_operand(scope, indexed.index))
+                .then(|| element.clone());
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn coverage_member_symbol(
+    scope: &DispatchScope<'_>,
+    member: &resolved::expression::TableMemberExpression,
+) -> SymbolHandle {
+    if live_symbol(scope.program, member.member_symbol) {
+        member.member_symbol
+    } else {
+        declared_member_field(scope, member)
+            .or_else(|| nominal_member_field(scope, member))
+            .map_or_else(SymbolHandle::invalid, |field| field.symbol)
+    }
+}
+
+/// Typing supplies a receiver's selected carrier when resolution could not
+/// name its member yet. Coverage and type discovery use that same unique
+/// field declaration, never the member's leaf spelling as an identity.
+fn declared_member_field<'program>(
+    scope: &DispatchScope<'program>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let program = scope.program;
+    let receiver = subject_declared_type(scope, member.receiver)?;
+    let definition = &program.data_definitions[data_index_for_type(program, &receiver)?];
+    declared_field_in(program, definition, member)
+}
+
+fn declared_field_in<'program>(
+    program: &'program SymbolResolvedTrees,
+    definition: &DataDefinition,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let mut fields = program
+        .data_members(definition.members)
+        .iter()
+        .filter_map(|member_| match member_ {
+            DataMember::Field(field) if field.name == member.member => Some(field),
+            _ => None,
+        });
+    match (fields.next(), fields.next()) {
+        (Some(field), None)
+            if !member.member_symbol.is_valid() || member.member_symbol == field.symbol =>
+        {
+            Some(field)
+        }
+        _ => None,
+    }
+}
+
+fn name_declared_type(scope: &DispatchScope<'_>, path: &TableNamePath) -> Option<TypeReference> {
+    for symbol in [path.symbol, path.head_symbol] {
+        if !symbol.is_valid() {
+            continue;
+        }
+        let parameters = scope.program.state_parameters(scope.state.parameters);
+        if let Some(position) = scope
+            .program
+            .resolution_indexes
+            .parameter_position(parameters, symbol)
+            && let Some(parameter) = parameters.get(position as usize)
+            && parameter.symbol == symbol
+        {
+            return Some(parameter.type_reference.clone());
+        }
+        if let Some((local, declared_type)) = scope.program.state_local(scope.state, symbol) {
+            if local.is_operand_capture || local.type_is_inferred {
+                return subject_declared_type(scope, local.initial_value)
+                    .or_else(|| Some(declared_type.clone()));
+            }
+            return Some(declared_type.clone());
+        }
+        if let Some(declaration) = scope.program.const_declaration(symbol) {
+            return declaration.declared_type.clone();
+        }
+        if let Some(type_reference) = field_declared_type(scope, symbol) {
+            return Some(type_reference);
+        }
+    }
+    None
+}
+
+fn field_declared_type(scope: &DispatchScope<'_>, symbol: SymbolHandle) -> Option<TypeReference> {
+    if !symbol.is_valid() {
+        return None;
+    }
+    for owned in scope.program.machine_owned_data(scope.machine.owned_data) {
+        if owned.symbol == symbol {
+            return Some(owned.type_reference.clone());
+        }
+    }
+    if !live_symbol(scope.program, symbol) {
+        return None;
+    }
+    let parent = scope.program.symbols.get(symbol).parent;
+    if !live_symbol(scope.program, parent) {
+        return None;
+    }
+    let owner = if scope.program.symbols.get(parent).kind == symbols::SymbolKind::Variant {
+        scope.program.symbols.get(parent).parent
+    } else {
+        parent
+    };
+    let position = scope
+        .program
+        .resolution_indexes
+        .data_definition_position(&scope.program.data_definitions, owner)?;
+    let definition = &scope.program.data_definitions[position as usize];
+    if definition.symbol != owner {
+        return None;
+    }
+    for member in scope.program.data_members(definition.members) {
+        match member {
+            DataMember::Field(field) if field.symbol == symbol && parent == owner => {
+                return Some(field.type_reference.clone());
+            }
+            DataMember::Variant(variant) if variant.symbol == parent => {
+                return scope
+                    .program
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .find(|field| field.symbol == symbol)
+                    .map(|field| field.type_reference.clone());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn data_index_for_type(
+    program: &SymbolResolvedTrees,
+    type_reference: &TypeReference,
+) -> Option<usize> {
+    match type_reference {
+        TypeReference::Named { symbol, .. } => program
+            .resolution_indexes
+            .data_definition_position(&program.data_definitions, *symbol)
+            .map(|position| position as usize),
+        TypeReference::Generic(generic) => program.data_definitions.iter().position(|definition| {
+            matches!(
+                &definition.generic_instance,
+                Some(TypeReference::Generic(instance))
+                    if instance.base_symbol == generic.base_symbol
+                        && type_arguments_equal(
+                            program,
+                            instance.arguments,
+                            generic.arguments,
+                        )
+            )
+        }),
+        TypeReference::Reference(reference) => {
+            data_index_for_type(program, program.child_type_reference(reference.referee))
+        }
+        TypeReference::Constrained(constrained) => {
+            data_index_for_type(program, program.child_type_reference(constrained.base_type))
+        }
+        _ => None,
+    }
+}
+
+fn generic_base_symbol(definition: &DataDefinition) -> Option<SymbolHandle> {
+    match &definition.generic_instance {
+        Some(TypeReference::Generic(application)) => Some(application.base_symbol),
+        _ => None,
+    }
+}
+
+fn type_arguments_equal(
+    program: &SymbolResolvedTrees,
+    left: HandleSpan<TypeReference>,
+    right: HandleSpan<TypeReference>,
+) -> bool {
+    let left = program.child_type_references(left);
+    let right = program.child_type_references(right);
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(left, right)| type_references_equal(program, left, right))
+}
+
+fn type_references_equal(
+    program: &SymbolResolvedTrees,
+    left: &TypeReference,
+    right: &TypeReference,
+) -> bool {
+    match (left, right) {
+        (TypeReference::Named { symbol: left, .. }, TypeReference::Named { symbol: right, .. }) => {
+            left == right
+        }
+        (TypeReference::Generic(left), TypeReference::Generic(right)) => {
+            left.base_symbol == right.base_symbol
+                && type_arguments_equal(program, left.arguments, right.arguments)
+        }
+        (TypeReference::Reference(left), TypeReference::Reference(right)) => type_references_equal(
+            program,
+            program.child_type_reference(left.referee),
+            program.child_type_reference(right.referee),
+        ),
+        (TypeReference::Constrained(left), TypeReference::Constrained(right)) => {
+            type_references_equal(
+                program,
+                program.child_type_reference(left.base_type),
+                program.child_type_reference(right.base_type),
+            )
+        }
+        _ => left == right,
+    }
+}
