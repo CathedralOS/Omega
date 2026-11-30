@@ -1511,7 +1511,9 @@ fn served_trait_parameters(
         match parameter.kind {
             TypeParameterKind::Type
             | TypeParameterKind::Machine {
-                contract: crate::source_state::data::MachineParameterContract::RequirementIdentity,
+                contract:
+                    crate::source_state::data::MachineParameterContract::RequirementIdentity
+                    | crate::source_state::data::MachineParameterContract::Structural(_),
             } => {}
             TypeParameterKind::Const { type_reference }
                 if crate::source_state::canonical_const_carrier_is_supported(

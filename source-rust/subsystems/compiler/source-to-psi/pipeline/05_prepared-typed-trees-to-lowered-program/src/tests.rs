@@ -2315,7 +2315,10 @@ fn settle_both(
                 Step::Crash(guarded, cause) => crash_arm(guarded.then(yes), cause),
                 Step::Refuse => Statement::discard(expression(
                     ExpressionKind::Call {
-                        callee: crate::body::CallTarget::Boundary { boundary: id(1) },
+                        callee: crate::body::CallTarget::Boundary {
+                            boundary: id(1),
+                            installed_interrupt: None,
+                        },
                         arguments: Vec::new(),
                         designated: None,
                         required_contract: None,

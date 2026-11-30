@@ -219,7 +219,7 @@ impl crate::TerminalModule {
         use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
         let declaration = CoreVocabularyCatalog::declaration(CoreVocabulary::UnsafeAtom(atom))
             .ok_or("missing Core unsafe declaration")?;
-        let expected = marker_application(declaration.declaration);
+        let expected = core_marker_service_application(declaration.declaration);
         if self
             .interfaces
             .services
@@ -244,7 +244,7 @@ impl crate::TerminalModule {
             let name = CoreVocabularyCatalog::declaration(role)
                 .ok_or("missing Core unsafe declaration")?
                 .declaration;
-            let expected = marker_application(name);
+            let expected = core_marker_service_application(name);
             let mut matches = self
                 .interfaces
                 .services
@@ -311,7 +311,7 @@ impl crate::TerminalModule {
                 atom(CoordinateTag::Path, name),
             ],
         );
-        let application = marker_application(name);
+        let application = core_marker_service_application(name);
         if self.identities.text(schema.declaration) != Some(declaration.as_str())
             || self.identities.text(service.identity) != Some(application.as_str())
             || surface.trait_package_identity.is_some()
@@ -339,7 +339,10 @@ impl crate::TerminalModule {
                         == Some(surface.identity_text(ancestor.application))
                     && self.identities.text(parent.identity)
                         == Some(
-                            marker_application(surface.identity_text(ancestor.trait_name)).as_str(),
+                            core_marker_service_application(
+                                surface.identity_text(ancestor.trait_name),
+                            )
+                            .as_str(),
                         ) => {}
             _ => return Err("Core service differs from its exact parent declaration".into()),
         }
@@ -355,7 +358,8 @@ impl crate::TerminalModule {
             return Err("service schema selection has an absent identity".into());
         }
         let mut rows = self
-            .interfaces.service_schemas
+            .interfaces
+            .service_schemas
             .iter()
             .filter(|row| row.declaration == declaration && row.application == application);
         let (Some(row), None) = (rows.next(), rows.next()) else {
@@ -416,7 +420,8 @@ impl crate::TerminalModule {
         target: &str,
     ) -> Result<&TerminalProgramEntryContract, String> {
         let mut rows = self
-            .interfaces.program_entry_contracts
+            .interfaces
+            .program_entry_contracts
             .iter()
             .filter(|row| row.target == target);
         let (Some(row), None) = (rows.next(), rows.next()) else {
@@ -480,7 +485,7 @@ impl crate::TerminalModule {
     }
 }
 
-fn marker_application(name: &str) -> String {
+pub fn core_marker_service_application(name: &str) -> String {
     use application_identity::type_identity::encoding::{CoordinateTag, atom, bare, compound};
     use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
     let declared = compound(
@@ -574,11 +579,14 @@ mod tests {
             identity: application,
             parents: vec![],
         });
-        module.interfaces.service_schemas.push(TerminalServiceSchema {
-            declaration,
-            application,
-            surface: Arc::new(surface),
-        });
+        module
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration,
+                application,
+                surface: Arc::new(surface),
+            });
         module
     }
 
@@ -683,12 +691,18 @@ mod tests {
             let mut module = fixture(FilesystemService::MetadataQuery);
             match case {
                 0 => module.interfaces.services.clear(),
-                1 => module.interfaces.services.push(module.interfaces.services[0].clone()),
+                1 => module
+                    .interfaces
+                    .services
+                    .push(module.interfaces.services[0].clone()),
                 2 => module.interfaces.services[0].parents.push(id()),
-                3 => module.interfaces.services[0].parents.push(ServiceId::new(99).unwrap()),
+                3 => module.interfaces.services[0]
+                    .parents
+                    .push(ServiceId::new(99).unwrap()),
                 4 => module.interfaces.service_schemas.clear(),
                 5 => module
-                    .interfaces.service_schemas
+                    .interfaces
+                    .service_schemas
                     .push(module.interfaces.service_schemas[0].clone()),
                 6 => {
                     let mut other = module.interfaces.service_schemas[0].clone();

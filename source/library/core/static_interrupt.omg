@@ -105,7 +105,7 @@ public boundary machine X86StaticInterruptScope::run<
 requires GdtEntries >= 2 && GdtEntries <= 8192
 requires machine Valid(accepted: bool, table: @Table) -> bool reaches none terminates;
 reaches |assembly|::MachineControl + |assembly|::PortIo
-invokes StaticInterruptTableValidation invokes StaticInterruptWork
+invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
 crashes Trap
 ensures result == false;
 
@@ -116,10 +116,9 @@ ensures result == false;
 // occurrence establishes the live invocation; these helpers add no reachable
 // runtime failure to the semantic handler.
 public boundary machine view_static_interrupt_context<'arrival, Context>(
-    acknowledgement: @'arrival |interrupt|::InterruptAcknowledgement
+    acknowledgement: @'arrival |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 ) -> @'arrival Context
-requires acknowledgement in |interrupt|::InterruptAcknowledgement::Pending
-reaches none;
+reaches none crashes none;
 
 // This private permit keeps completion tied to one active invocation across the
 // ordinary controller body. Neither it nor its opaque acknowledgement is a
@@ -136,14 +135,13 @@ public StaticInterruptCompletionPermitRepresentation satisfies
 boundary machine begin_static_interrupt_completion<
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete
 >(
-    acknowledgement: @|interrupt|::InterruptAcknowledgement
+    acknowledgement: @|interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 ) -> StaticInterruptCompletionPermit
-requires acknowledgement in |interrupt|::InterruptAcknowledgement::Pending
-reaches none;
+reaches none crashes none;
 
 boundary machine finish_static_interrupt_completion(
     permit: StaticInterruptCompletionPermit
-) reaches none;
+) reaches none crashes none;
 
 // Authenticate the selected controller operation, run it, then commit this debt
 // as complete. A failed or nonreturning controller body cannot authorize IRET.
@@ -153,6 +151,7 @@ public machine complete_installed_interrupt<
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes Trap
 {
     let permit: StaticInterruptCompletionPermit =
         begin_static_interrupt_completion::<Completion>(@acknowledgement);

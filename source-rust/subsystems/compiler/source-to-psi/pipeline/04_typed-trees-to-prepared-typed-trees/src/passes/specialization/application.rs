@@ -76,15 +76,17 @@ pub(super) fn serve(
             .preparable_bodyless_declaration(applied.target)
             .map_err(unserved)?
             .is_some()
-        && !program
-            .sealed_callable(declaration)
-            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
     {
         installed_interrupts::prepare_registrar(program, site, &applied)?;
-        program
-            .prepare_bodyless_callable_application(applied.application, applied.target)
-            .map_err(unserved)?;
-        return Ok(());
+        if !program
+            .sealed_callable(declaration)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        {
+            program
+                .prepare_bodyless_callable_application(applied.application, applied.target)
+                .map_err(unserved)?;
+            return Ok(());
+        }
     }
     if program.trait_machine_signature(applied.target).is_some() {
         return apply_requirement(program, site, &applied, &arguments);

@@ -3182,15 +3182,25 @@ pub(crate) mod installed_interrupts {
         selected: semantic_vocabulary::ServiceId,
         published_reach: &[semantic_vocabulary::ServiceId],
     ) -> Result<(), CodecError> {
-        let required = language_core::static_interrupts::StaticInterruptOperation::Install
-            .required_service_identity();
+        let Some(required) = language_core::static_interrupts::StaticInterruptOperation::Install
+            .required_service_identity()
+        else {
+            return malformed("interrupt installation lost its exact core control service");
+        };
+        let applied = required
+            .strip_prefix("toolchain::")
+            .map(terminal_psi::core_marker_service_application);
         let identity = module
             .interfaces
             .services
             .iter()
             .find(|service| service.id == selected)
             .and_then(|service| module.identities.text(service.identity));
-        if required.is_none() || identity != required || !published_reach.contains(&selected) {
+        let matches = identity == Some(required)
+            || applied
+                .as_deref()
+                .is_some_and(|expected| identity == Some(expected));
+        if !matches || !published_reach.contains(&selected) {
             return malformed("interrupt installation lost its exact core control service");
         }
         Ok(())

@@ -2594,7 +2594,13 @@ impl<'t> Program<'t> {
                     unserved("a static callback binding has no exact selected machine")
                 })?;
             if typed.machine_callable_parameters(selected).is_empty() {
-                self.machine(selected.symbol)?;
+                if let Some((declaring_trait, _)) = typed.trait_machine_signature(signature.symbol)
+                    && declaring_trait.is_boundary
+                {
+                    self.provider(selected.symbol, declaring_trait.symbol, signature.symbol)?;
+                } else {
+                    self.machine(selected.symbol)?;
+                }
             }
             bounds.push((binding.parameter, bound));
         }

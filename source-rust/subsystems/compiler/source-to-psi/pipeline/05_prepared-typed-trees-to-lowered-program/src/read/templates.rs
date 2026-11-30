@@ -153,10 +153,30 @@ impl<'t> Program<'t> {
     }
 
     /// The declared signature of a machine parameter of a generic
-    /// mathematical machine.
+    /// mathematical machine or of a trait schema being read.
     pub(super) fn callable_parameter(&self, symbol: SymbolHandle) -> Option<&'t StateSignature> {
         let typed = self.typed;
-        if !self.mathematical || !typed.symbols.symbols().nodes().is_valid(symbol) {
+        if !typed.symbols.symbols().nodes().is_valid(symbol)
+            || typed.symbols.get(symbol).kind != symbols::SymbolKind::MachineParameter
+        {
+            return None;
+        }
+        if self.reading_schema {
+            let parent = typed.symbols.get(symbol).parent;
+            if let Some(trait_def) = typed.trait_definition_by_symbol(parent) {
+                return typed
+                    .trait_type_parameters(trait_def)
+                    .iter()
+                    .find(|parameter| parameter.symbol == symbol)
+                    .and_then(|parameter| match &parameter.kind {
+                        TypeParameterKind::Machine {
+                            contract: MachineParameterContract::Structural(signature),
+                        } => Some(signature),
+                        _ => None,
+                    });
+            }
+        }
+        if !self.mathematical {
             return None;
         }
         typed.machines().iter().find_map(|machine| {

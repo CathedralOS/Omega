@@ -177,6 +177,7 @@ impl Program<'_> {
             let (signature, _) = self.boundary_signature(context, &declared)?;
             let envelope = self.signature_envelope(context, &declared)?;
             let binders = self.application_binders_for(context, target)?;
+            self.closed_callback_requirements(context, target)?;
             let declaration = crate::declare::intrinsic_boundary_source(typed, target, &binders)
                 .map_err(|reason| crate::read::unavailable(context, reason))?;
             let id = self.boundaries.rows.push(BoundarySource {

@@ -229,8 +229,22 @@ WorkFirst satisfies |static_interrupt|::StaticInterruptWork<First> {
 WorkSecond satisfies |static_interrupt|::StaticInterruptWork<Second> {
     machine run(context: @Second) -> Never { spin() }
 }
+boundary trait SinkAck {
+    machine finish(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches none
+    crashes none;
+}
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
-    machine complete() {}
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches none
+    crashes none
+    {
+        SinkAck::finish(acknowledgement);
+    }
 }
 
 machine install<
@@ -426,4 +440,268 @@ crashes Trap {
             trees.deferred_refusal(machine.symbol)
         );
     }
+}
+
+#[test]
+fn installed_interrupt_scope_and_helpers_lower_check_and_validate() {
+    use super::super::build_purpose::{package, roster, symbol};
+    use crate::RouteVerdict;
+    use terminal_psi::CheckedBoundaryExecution;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("interrupt.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("never.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("representation.omg"),
+        core!("run.omg"),
+        core!("static_interrupt.omg"),
+    ];
+    let source = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/static_interrupt.omg;
+use {omega}/language/core/interrupt.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/never.omg;
+
+data InterruptContext { ticks: AtomicU32; }
+
+boundary trait FatalVector {
+    machine enter() -> |never|::Never reaches none crashes none;
+}
+boundary trait TimerVector {
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches <= |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap;
+}
+
+machine halt_forever() -> |never|::Never reaches none crashes none { halt_forever() }
+FatalHandler satisfies FatalVector {
+    machine enter() -> |never|::Never reaches none crashes none { halt_forever() }
+}
+
+boundary trait SinkAck {
+    machine finish(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches none
+    crashes none;
+}
+Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches none
+    crashes none
+    {
+        SinkAck::finish(acknowledgement);
+    }
+}
+
+TimerHandler satisfies TimerVector {
+    machine enter(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap
+    {
+        let ctx: @InterruptContext =
+            |static_interrupt|::view_static_interrupt_context::<InterruptContext>(@acknowledgement);
+        let ticks: u32 = ctx.ticks.load(Receive);
+        ctx.ticks.store(ticks, Publish);
+        |static_interrupt|::complete_installed_interrupt::<Ack::complete>(acknowledgement);
+    }
+}
+
+public data InterruptTable { value: u64; }
+TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none terminates
+    {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
+            entries: entries, entry_count: 1, size_fixed: 24, size_is_dynamic: false, align: 8
+        };
+        let with_fatal: |layout|::LayoutPlan = |layout|::layout_plan_place_private::<FatalSlot>(base, 8);
+        |layout|::layout_plan_place_private::<TimerSlot>(with_fatal, 16)
+    }
+}
+FatalSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, FatalVector::enter> {}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, TimerVector::enter> {}
+
+boundary trait Registrar {
+    machine install<
+        const Fatal: FatalVector::enter,
+        const Timer: TimerVector::enter
+    >(table: @mutable InterruptTable)
+    reaches none
+    crashes none;
+}
+
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none crashes none terminates {
+    !accepted || table.value == 1u64
+}
+Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {
+    machine validate(table: @InterruptTable) -> bool reaches none crashes none ensures valid_table(result, table) {
+        transition table.value == 1u64 {
+            true -> true,
+            false -> false
+        }
+    }
+}
+Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {
+    machine run(context: @InterruptContext) -> |never|::Never
+    reaches |assembly|::MachineControl + |assembly|::PortIo
+    crashes Trap
+    {
+        halt_forever()
+    }
+}
+
+machine main(
+    table: @mutable InterruptTable,
+    gdt: @mutable [u64; 2],
+    task_state: @[u8; 104],
+    stacks: @mutable [|static_interrupt|::StaticInterruptStack],
+    arrivals: @[|static_interrupt|::StaticInterruptArrival],
+    context: @InterruptContext
+) -> bool
+reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes Trap
+{
+    |static_interrupt|::X86StaticInterruptScope::run::<
+        Registrar::install::<FatalHandler::enter, TimerHandler::enter>,
+        TimerSlot,
+        InterruptTable,
+        InterruptContext,
+        valid_table,
+        Validator::validate,
+        Work::run,
+        Ack::complete,
+        2
+    >(table, gdt, task_state, stacks, arrivals, context)
+}
+"#;
+
+    let run = |text: &str| {
+        let program = frontier_with_core(text, "", DependencyScope::Product, &core);
+        let prepared = crate::preparation::prepare_typed_trees(program, &[], &[]).unwrap();
+        let entry = symbol(prepared.trees(), "main");
+        let lowered = crate::lowering::prepare_compilation(
+            &prepared,
+            roster(&[entry], &[Some(package())], DependencyScope::Product),
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .expect("fixture must lower to checker input");
+        crate::judge_compilation(lowered.program)
+    };
+
+    let mut verdicts = run(source);
+    let accepted = match verdicts.remove(0) {
+        Ok(RouteVerdict::Accepted(accepted)) => accepted,
+        other => panic!("positive static interrupt fixture must accept: {other:?}"),
+    };
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "all compilation forms must accept: {verdicts:?}"
+    );
+    let module = &accepted.elaboration.module;
+    let executions: Vec<_> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter_map(|row| row.declaration.as_ref().map(|decl| decl.execution))
+        .collect();
+    assert!(executions.contains(&CheckedBoundaryExecution::StaticInterruptInstall));
+    assert!(executions.contains(&CheckedBoundaryExecution::StaticInterruptContext));
+    assert!(executions.contains(&CheckedBoundaryExecution::StaticInterruptBeginCompletion));
+    assert!(executions.contains(&CheckedBoundaryExecution::StaticInterruptFinishCompletion));
+
+    assert_eq!(module.interfaces.installed_interrupt_registrations.len(), 1);
+    let registration = &module.interfaces.installed_interrupt_registrations[0];
+    assert_eq!(registration.callbacks.len(), 2);
+    assert_eq!(registration.callbacks[0].static_machine_ordinal, 0);
+    assert_eq!(registration.callbacks[1].static_machine_ordinal, 1);
+    assert!(
+        registration
+            .callbacks
+            .iter()
+            .all(|cb| cb.entry_admitted && cb.boundary.is_some())
+    );
+
+    let scope_ordinals: Vec<u32> = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .filter(|cb| {
+            cb.registrar_machine == registration.machine && cb.registrar == registration.operation
+        })
+        .map(|cb| {
+            assert!(!cb.entry_admitted);
+            assert!(cb.boundary.is_none());
+            cb.static_machine_ordinal
+        })
+        .collect();
+    assert_eq!(scope_ordinals, vec![1, 2, 3]);
+
+    let begin_callbacks: Vec<_> = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .filter(|cb| {
+            !(cb.registrar_machine == registration.machine
+                && cb.registrar == registration.operation)
+        })
+        .collect();
+    assert_eq!(begin_callbacks.len(), 1);
+    assert_eq!(begin_callbacks[0].static_machine_ordinal, 0);
+    assert!(!begin_callbacks[0].entry_admitted);
+    assert!(begin_callbacks[0].boundary.is_none());
+
+    let encoded =
+        terminal_codec::encode_module(module).expect("static interrupt module must encode");
+    let decoded = terminal_codec::decode_module(&encoded)
+        .expect("static interrupt module must pass full wire validation");
+    assert_eq!(
+        decoded.interfaces.installed_interrupt_registrations.len(),
+        1
+    );
+
+    // Negative twin: GdtEntries = 1 violates `requires GdtEntries >= 2 && GdtEntries <= 8192`.
+    let bad_gdt = source
+        .replace("gdt: @mutable [u64; 2],", "gdt: @mutable [u64; 1],")
+        .replace("        2\n    >", "        1\n    >");
+    let bad_verdicts = run(&bad_gdt);
+    assert!(
+        bad_verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_))),
+        "GdtEntries = 1 must be refused by the lowered-form checker: {bad_verdicts:?}"
+    );
 }

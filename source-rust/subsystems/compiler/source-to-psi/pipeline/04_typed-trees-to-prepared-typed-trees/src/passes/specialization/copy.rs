@@ -122,13 +122,20 @@ fn copied_parts(
         && program
             .sealed_callable(symbol)
             .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header());
+    let attached_namespace_only = sealed_header
+        && machine.attached_data_symbol.is_valid()
+        && program
+            .data_definition_by_symbol(machine.attached_data_symbol)
+            .is_some_and(|data| {
+                data.type_parameters.is_empty() && data.lifetime_parameters.is_empty()
+            });
     let plain = ((machine.body_is_present
         && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
         || sealed_header)
         && machine.owned_data.is_empty()
         && machine.satisfies.is_empty()
         && program.signature_invokes.span(machine.invokes).is_some()
-        && !machine.attached_data_symbol.is_valid()
+        && (!machine.attached_data_symbol.is_valid() || attached_namespace_only)
         && !machine.attached_data_application.is_valid()
         && !machine.generic_data_template.is_valid()
         && machine.target.is_none()

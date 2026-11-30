@@ -113,6 +113,28 @@ impl TypedTrees {
                         return Err("the boundary service type parameter received a value");
                     }
                 }
+                TypeParameterKind::Machine { .. } => {
+                    let valid = self
+                        .static_operand_from_type_reference(*argument)
+                        .is_ok_and(|operand| {
+                            operand.symbol.is_valid()
+                                && self.symbols.symbols().nodes().is_valid(operand.symbol)
+                                && (self
+                                    .machine_by_own_or_state_symbol(operand.symbol)
+                                    .is_some()
+                                    || self.trait_machine_signature(operand.symbol).is_some()
+                                    || self
+                                        .data_type_parameter_by_symbol(operand.symbol)
+                                        .is_some_and(|binder| {
+                                            matches!(binder.kind, TypeParameterKind::Machine { .. })
+                                        }))
+                        });
+                    if !valid {
+                        return Err(
+                            "the boundary service machine parameter requires a machine or machine parameter",
+                        );
+                    }
+                }
                 _ => return Err("the applied service has an unsupported binder kind"),
             }
         }

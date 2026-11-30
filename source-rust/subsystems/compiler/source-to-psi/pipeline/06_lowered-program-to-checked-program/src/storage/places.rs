@@ -1556,17 +1556,19 @@ impl<'a> Storage<'a> {
                     .position
                     .checked_sub(1)
                     .ok_or_else(|| storage.foreign(concerns, "a write has no formation point"))?;
-                let call_write = if matches!(row.stored, Stored::Established) {
-                    let kind = &storage.operation(row.operation, concerns)?.kind;
-                    kind.declared_invocation().is_some() || kind.callable_invocation().is_some()
-                } else {
-                    false
-                };
-                if (call_write || matches!(row.stored, Stored::Value(_)))
+                let operation_kind = &storage.operation(row.operation, concerns)?.kind;
+                let call_write = matches!(row.stored, Stored::Established)
+                    && (operation_kind.declared_invocation().is_some()
+                        || operation_kind.callable_invocation().is_some());
+                let atomic_write = matches!(row.stored, Stored::Established)
+                    && matches!(operation_kind, OperationKind::AtomicAccess { .. });
+                if (call_write || atomic_write || matches!(row.stored, Stored::Value(_)))
                     && let Some(at) = storage.descriptor_position((row.block, before))
                     && matches!(
                         storage.provider_referent(references, &row.destination, at, concerns)?,
-                        Some((_, StructuralAccess::MutableBorrow))
+                        Some((_, access))
+                            if access == StructuralAccess::MutableBorrow
+                                || (atomic_write && access == StructuralAccess::SharedBorrow)
                     )
                     && storage.provider_scalar_contents(&row.destination, concerns, call_write)?
                 {
@@ -4424,6 +4426,9 @@ impl<'a> Storage<'a> {
         })?;
         match shape {
             Some(Shape::Scalar(scalar)) => Ok(provider_value_scalar(scalar)),
+            Some(Shape::Atomic(cell)) => Ok(cell.is_supported()
+                && cell.bounds().is_none()
+                && provider_value_scalar(cell.scalar_type())),
             Some(Shape::Typed(owner)) => {
                 self.provider_value_type(owner, concerns, whole_record, &mut Vec::new())
             }
@@ -4444,6 +4449,11 @@ impl<'a> Storage<'a> {
         }
         if let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape {
             return Ok(provider_value_scalar(scalar));
+        }
+        if let StructuralTypeShape::AtomicCell(cell) = declaration.shape {
+            return Ok(cell.is_supported()
+                && cell.bounds().is_none()
+                && provider_value_scalar(cell.scalar_type()));
         }
         let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
             return Ok(false);
@@ -4569,8 +4579,20 @@ impl<'a> Storage<'a> {
                 loans::ExternalReferent::Provider if tail.is_empty() => {
                     let declaration = self.declaration(referent, concerns)?;
                     declaration.quotient_carrier.is_none()
-                        && matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(scalar)
-                            if terminal_semantics::reference_storage_byte_width(scalar).is_some())
+                        && match declaration.shape {
+                            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                                terminal_semantics::reference_storage_byte_width(scalar).is_some()
+                            }
+                            StructuralTypeShape::AtomicCell(cell) => {
+                                cell.is_supported()
+                                    && cell.bounds().is_none()
+                                    && terminal_semantics::reference_storage_byte_width(
+                                        cell.scalar_type(),
+                                    )
+                                    .is_some()
+                            }
+                            _ => false,
+                        }
                 }
                 loans::ExternalReferent::Provider => {
                     original.segments[..crossing]
