@@ -1,0 +1,440 @@
+//! Coverage-subject identity, declared type lookup, and type-reference comparison.
+
+use arena::HandleSpan;
+use symbols::SymbolHandle;
+
+use super::DispatchScope;
+use super::storage_stability::{
+    builtin_binary_subject, builtin_conversion_type, builtin_operand, nominal_member_field,
+    selected_member_type,
+};
+use crate::expressions::call_results::declared_call_return;
+use crate::source_resolved as resolved;
+use resolved::SymbolResolvedTrees;
+use resolved::data::{DataDefinition, DataMember};
+use resolved::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, TableNamePath};
+use resolved::name::DiagnosticName;
+use resolved::types::TypeReference;
+
+pub(super) fn flatten_binary(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    operator: BinaryOperator,
+    leaves: &mut Vec<ExpressionHandle>,
+) {
+    if let ExpressionNode::Binary(binary) = program.tables.bodies.expressions.expression(expression)
+        && binary.operator == operator
+    {
+        let (left, right) = (binary.left, binary.right);
+        flatten_binary(program, left, operator, leaves);
+        flatten_binary(program, right, operator, leaves);
+        return;
+    }
+    leaves.push(expression);
+}
+
+pub(super) fn same_coverage_subject(
+    scope: &DispatchScope<'_>,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> bool {
+    let program = scope.program;
+    // An expression handle names syntax, not one runtime evaluation. In
+    // particular, even the same call node can run again in another guard.
+    if !program.tables.bodies.expressions.expression_is_valid(left)
+        || !program.tables.bodies.expressions.expression_is_valid(right)
+    {
+        return false;
+    }
+
+    let expressions = &program.tables.bodies.expressions;
+    match (expressions.expression(left), expressions.expression(right)) {
+        (ExpressionNode::Boolean(left), ExpressionNode::Boolean(right)) => left == right,
+        (ExpressionNode::Integer(left), ExpressionNode::Integer(right)) => left == right,
+        (ExpressionNode::Float(left), ExpressionNode::Float(right)) => left == right,
+        (ExpressionNode::String(left), ExpressionNode::String(right)) => left == right,
+        (ExpressionNode::Name(left), ExpressionNode::Name(right)) => {
+            live_symbol(program, left.symbol)
+                && left.symbol == right.symbol
+                && left.head_symbol == right.head_symbol
+                && (left.head_symbol == left.symbol
+                    || left.members.count() == left.member_symbols.count()
+                        && right.members.count() == right.member_symbols.count()
+                        && expressions
+                            .name_path_member_symbols(left.member_symbols)
+                            .iter()
+                            .all(|symbol| live_symbol(program, *symbol)))
+                && expressions.name_path_member_symbols(left.member_symbols)
+                    == expressions.name_path_member_symbols(right.member_symbols)
+                && !left.static_application.is_valid()
+                && !right.static_application.is_valid()
+                && left.reserved_result_of == right.reserved_result_of
+        }
+        (ExpressionNode::Member(left), ExpressionNode::Member(right)) => {
+            let left_symbol = coverage_member_symbol(scope, left);
+            live_symbol(program, left_symbol)
+                && left_symbol == coverage_member_symbol(scope, right)
+                && left.case_variant == right.case_variant
+                && same_coverage_subject(scope, left.receiver, right.receiver)
+        }
+        (ExpressionNode::Indexed(left), ExpressionNode::Indexed(right)) => {
+            builtin_index_element_type(scope, left).is_some()
+                && same_coverage_subject(scope, left.collection, right.collection)
+                && same_coverage_subject(scope, left.index, right.index)
+        }
+        (ExpressionNode::Unary(left), ExpressionNode::Unary(right)) => {
+            left.operator == right.operator
+                && same_coverage_subject(scope, left.operand, right.operand)
+        }
+        (ExpressionNode::Binary(left), ExpressionNode::Binary(right)) => {
+            builtin_binary_subject(scope, left)
+                && left.operator == right.operator
+                && left.policy == right.policy
+                && same_coverage_subject(scope, left.left, right.left)
+                && same_coverage_subject(scope, left.right, right.right)
+        }
+        (ExpressionNode::Membership(left), ExpressionNode::Membership(right)) => {
+            left.domain_symbol == right.domain_symbol
+                && left.case_type_symbol == right.case_type_symbol
+                && left.case_symbol == right.case_symbol
+                && (live_symbol(program, left.domain_symbol)
+                    || live_symbol(program, left.case_type_symbol)
+                        && live_symbol(program, left.case_symbol))
+                && same_coverage_subject(scope, left.value, right.value)
+        }
+        (ExpressionNode::SavedSubject(left), ExpressionNode::SavedSubject(right)) => {
+            left.capture.is_valid()
+                && left.capture == right.capture
+                && left.component == right.component
+                && left.pattern_head == right.pattern_head
+        }
+        (ExpressionNode::Cast(left), ExpressionNode::Cast(right)) => {
+            builtin_conversion_type(program, left)
+                .is_some_and(|left_type| Some(left_type) == builtin_conversion_type(program, right))
+                && left.domain == right.domain
+                && same_coverage_subject(scope, left.value, right.value)
+        }
+        // A call's declaration and complete application identify what runs,
+        // never the value of two separate invocations. Bind its result or
+        // use a dispatch capture before asking coverage to share it.
+        (ExpressionNode::Call(_), ExpressionNode::Call(_)) => false,
+        _ => false,
+    }
+}
+
+pub(super) fn live_symbol(program: &SymbolResolvedTrees, symbol: SymbolHandle) -> bool {
+    program.symbols.symbols().nodes().is_valid(symbol)
+}
+
+pub(super) fn subject_data_index(
+    scope: &DispatchScope<'_>,
+    subject: ExpressionHandle,
+) -> Option<usize> {
+    let type_reference = subject_declared_type(scope, subject);
+    type_reference
+        .as_ref()
+        .and_then(|t| data_index_for_type(scope.program, t))
+}
+
+pub(super) fn subject_declared_type(
+    scope: &DispatchScope<'_>,
+    subject: ExpressionHandle,
+) -> Option<TypeReference> {
+    let expressions = &scope.program.tables.bodies.expressions;
+
+    match expressions.expression(subject) {
+        ExpressionNode::Member(member) => selected_member_type(scope, member),
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Unary(resolved::expression::TableUnaryExpression {
+            operator: resolved::expression::UnaryOperator::LogicalNot,
+            ..
+        })
+        | ExpressionNode::Binary(resolved::expression::TableBinaryExpression {
+            operator:
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::And
+                | BinaryOperator::Or,
+            ..
+        }) => Some(TypeReference::Named {
+            symbol: scope
+                .program
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Bool)?,
+            name: DiagnosticName::generated("bool"),
+            supplied_operand_owner: Default::default(),
+        }),
+        ExpressionNode::Unary(unary)
+            if unary.operator == resolved::expression::UnaryOperator::Dereference =>
+        {
+            let TypeReference::Reference(reference) = subject_declared_type(scope, unary.operand)?
+            else {
+                return None;
+            };
+            Some(
+                scope
+                    .program
+                    .child_type_reference(reference.referee)
+                    .clone(),
+            )
+        }
+        ExpressionNode::Indexed(indexed) => builtin_index_element_type(scope, indexed),
+        ExpressionNode::Name(path) => name_declared_type(scope, path),
+        ExpressionNode::Call(call) if call.target_symbol.is_valid() => {
+            declared_call_return(scope.program, call.target_symbol).cloned()
+        }
+        ExpressionNode::SavedSubject(saved) => {
+            subject_declared_type(scope, expressions.match_subject(saved.capture).subject)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn builtin_index_element_type(
+    scope: &DispatchScope<'_>,
+    indexed: &resolved::expression::TableIndexedExpression,
+) -> Option<TypeReference> {
+    let collection = subject_declared_type(scope, indexed.collection)?;
+    let mut reference = &collection;
+    loop {
+        match reference {
+            TypeReference::Reference(borrow) => {
+                reference = scope.program.child_type_reference(borrow.referee)
+            }
+            TypeReference::AliasUse { expansion, .. } => reference = expansion,
+            TypeReference::FixedArray(array) => {
+                let element = scope.program.child_type_reference(array.element_type);
+                return (element.primitive_type(&scope.program.symbols).is_some()
+                    && builtin_operand(scope, indexed.index))
+                .then(|| element.clone());
+            }
+            TypeReference::Slice(slice) => {
+                let element = scope.program.child_type_reference(slice.element_type);
+                return (element.primitive_type(&scope.program.symbols).is_some()
+                    && builtin_operand(scope, indexed.index))
+                .then(|| element.clone());
+            }
+            _ => return None,
+        }
+    }
+}
+
+pub(super) fn coverage_member_symbol(
+    scope: &DispatchScope<'_>,
+    member: &resolved::expression::TableMemberExpression,
+) -> SymbolHandle {
+    if live_symbol(scope.program, member.member_symbol) {
+        member.member_symbol
+    } else {
+        declared_member_field(scope, member)
+            .or_else(|| nominal_member_field(scope, member))
+            .map_or_else(SymbolHandle::invalid, |field| field.symbol)
+    }
+}
+
+/// Typing supplies a receiver's selected carrier when resolution could not
+/// name its member yet. Coverage and type discovery use that same unique
+/// field declaration, never the member's leaf spelling as an identity.
+pub(super) fn declared_member_field<'program>(
+    scope: &DispatchScope<'program>,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let program = scope.program;
+    let receiver = subject_declared_type(scope, member.receiver)?;
+    let definition = &program.data_definitions[data_index_for_type(program, &receiver)?];
+    declared_field_in(program, definition, member)
+}
+
+pub(super) fn declared_field_in<'program>(
+    program: &'program SymbolResolvedTrees,
+    definition: &DataDefinition,
+    member: &resolved::expression::TableMemberExpression,
+) -> Option<&'program resolved::data::DataField> {
+    let mut fields = program
+        .data_members(definition.members)
+        .iter()
+        .filter_map(|member_| match member_ {
+            DataMember::Field(field) if field.name == member.member => Some(field),
+            _ => None,
+        });
+    match (fields.next(), fields.next()) {
+        (Some(field), None)
+            if !member.member_symbol.is_valid() || member.member_symbol == field.symbol =>
+        {
+            Some(field)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn name_declared_type(
+    scope: &DispatchScope<'_>,
+    path: &TableNamePath,
+) -> Option<TypeReference> {
+    for symbol in [path.symbol, path.head_symbol] {
+        if !symbol.is_valid() {
+            continue;
+        }
+        let parameters = scope.program.state_parameters(scope.state.parameters);
+        if let Some(position) = scope
+            .program
+            .resolution_indexes
+            .parameter_position(parameters, symbol)
+            && let Some(parameter) = parameters.get(position as usize)
+            && parameter.symbol == symbol
+        {
+            return Some(parameter.type_reference.clone());
+        }
+        if let Some((local, declared_type)) = scope.program.state_local(scope.state, symbol) {
+            if local.is_operand_capture || local.type_is_inferred {
+                return subject_declared_type(scope, local.initial_value)
+                    .or_else(|| Some(declared_type.clone()));
+            }
+            return Some(declared_type.clone());
+        }
+        if let Some(declaration) = scope.program.const_declaration(symbol) {
+            return declaration.declared_type.clone();
+        }
+        if let Some(type_reference) = field_declared_type(scope, symbol) {
+            return Some(type_reference);
+        }
+    }
+    None
+}
+
+pub(super) fn field_declared_type(
+    scope: &DispatchScope<'_>,
+    symbol: SymbolHandle,
+) -> Option<TypeReference> {
+    if !symbol.is_valid() {
+        return None;
+    }
+    for owned in scope.program.machine_owned_data(scope.machine.owned_data) {
+        if owned.symbol == symbol {
+            return Some(owned.type_reference.clone());
+        }
+    }
+    if !live_symbol(scope.program, symbol) {
+        return None;
+    }
+    let parent = scope.program.symbols.get(symbol).parent;
+    if !live_symbol(scope.program, parent) {
+        return None;
+    }
+    let owner = if scope.program.symbols.get(parent).kind == symbols::SymbolKind::Variant {
+        scope.program.symbols.get(parent).parent
+    } else {
+        parent
+    };
+    let position = scope
+        .program
+        .resolution_indexes
+        .data_definition_position(&scope.program.data_definitions, owner)?;
+    let definition = &scope.program.data_definitions[position as usize];
+    if definition.symbol != owner {
+        return None;
+    }
+    for member in scope.program.data_members(definition.members) {
+        match member {
+            DataMember::Field(field) if field.symbol == symbol && parent == owner => {
+                return Some(field.type_reference.clone());
+            }
+            DataMember::Variant(variant) if variant.symbol == parent => {
+                return scope
+                    .program
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .find(|field| field.symbol == symbol)
+                    .map(|field| field.type_reference.clone());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(super) fn data_index_for_type(
+    program: &SymbolResolvedTrees,
+    type_reference: &TypeReference,
+) -> Option<usize> {
+    match type_reference {
+        TypeReference::Named { symbol, .. } => program
+            .resolution_indexes
+            .data_definition_position(&program.data_definitions, *symbol)
+            .map(|position| position as usize),
+        TypeReference::Generic(generic) => program.data_definitions.iter().position(|definition| {
+            matches!(
+                &definition.generic_instance,
+                Some(TypeReference::Generic(instance))
+                    if instance.base_symbol == generic.base_symbol
+                        && type_arguments_equal(
+                            program,
+                            instance.arguments,
+                            generic.arguments,
+                        )
+            )
+        }),
+        TypeReference::Reference(reference) => {
+            data_index_for_type(program, program.child_type_reference(reference.referee))
+        }
+        TypeReference::Constrained(constrained) => {
+            data_index_for_type(program, program.child_type_reference(constrained.base_type))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn generic_base_symbol(definition: &DataDefinition) -> Option<SymbolHandle> {
+    match &definition.generic_instance {
+        Some(TypeReference::Generic(application)) => Some(application.base_symbol),
+        _ => None,
+    }
+}
+
+pub(super) fn type_arguments_equal(
+    program: &SymbolResolvedTrees,
+    left: HandleSpan<TypeReference>,
+    right: HandleSpan<TypeReference>,
+) -> bool {
+    let left = program.child_type_references(left);
+    let right = program.child_type_references(right);
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(left, right)| type_references_equal(program, left, right))
+}
+
+pub(super) fn type_references_equal(
+    program: &SymbolResolvedTrees,
+    left: &TypeReference,
+    right: &TypeReference,
+) -> bool {
+    match (left, right) {
+        (TypeReference::Named { symbol: left, .. }, TypeReference::Named { symbol: right, .. }) => {
+            left == right
+        }
+        (TypeReference::Generic(left), TypeReference::Generic(right)) => {
+            left.base_symbol == right.base_symbol
+                && type_arguments_equal(program, left.arguments, right.arguments)
+        }
+        (TypeReference::Reference(left), TypeReference::Reference(right)) => type_references_equal(
+            program,
+            program.child_type_reference(left.referee),
+            program.child_type_reference(right.referee),
+        ),
+        (TypeReference::Constrained(left), TypeReference::Constrained(right)) => {
+            type_references_equal(
+                program,
+                program.child_type_reference(left.base_type),
+                program.child_type_reference(right.base_type),
+            )
+        }
+        _ => left == right,
+    }
+}
