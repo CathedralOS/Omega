@@ -6,19 +6,19 @@ use {omega}/language/core/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "omega" };
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../subsystems/source"
+        location: "../subsystems/source"
     }));
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../subsystems/compiler/foundation"
+        location: "../subsystems/compiler/foundation"
     }));
     let source_to_psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../subsystems/compiler/source-to-psi"
+        location: "../subsystems/compiler/source-to-psi"
     }));
     let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../subsystems/compiler/psi-to-native"
+        location: "../subsystems/compiler/psi-to-native"
     }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../subsystems/interpreter"
+        location: "../subsystems/interpreter"
     }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 2] = [
