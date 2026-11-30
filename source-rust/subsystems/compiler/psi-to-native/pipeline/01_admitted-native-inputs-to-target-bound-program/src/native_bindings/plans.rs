@@ -69,7 +69,7 @@ fn evaluate(
             )
         }
     };
-    let mut closure = crate::digest_encoder::DomainDigestEncoder::new(
+    let mut closure = ::wire::digest_encoder::DomainDigestEncoder::new(
         b"omega.native-build-producer-closure.v1\0",
     );
     closure.raw(
@@ -99,14 +99,14 @@ fn evaluate(
         usage.result_storage_cells,
         usage.result_payload_bytes,
     )?;
-    let mut evaluation = crate::digest_encoder::DomainDigestEncoder::new(
+    let mut evaluation = ::wire::digest_encoder::DomainDigestEncoder::new(
         b"omega.native-build-binding-evaluation.v1\0",
     );
     evaluation.raw(&supply.evaluation.identity_digest());
     evaluation.raw(&source_occurrence_digest);
     evaluation.raw(&binding_digest.as_bytes());
     let evaluation = EvaluatedBindingEvaluationDigest::from_bytes(evaluation.finish())?;
-    let mut materialization = crate::digest_encoder::DomainDigestEncoder::new(
+    let mut materialization = ::wire::digest_encoder::DomainDigestEncoder::new(
         b"omega.native-build-binding-materialization.v1\0",
     );
     materialization.bytes(target.target_name().as_bytes());

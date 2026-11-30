@@ -1,6 +1,6 @@
 //! Select the native providers for one published program and target.
 use crate::target_supply::MissingTargetSupplies;
-use crate::{SelectedExecution, SelectedProviderResult};
+use crate::SelectedExecution;
 use diagnostics::Diagnostic;
 use provider_demand::ProviderDemandInputs;
 
@@ -81,31 +81,12 @@ pub fn select_published_providers<Publisher>(
 }
 
 impl<Publisher> PublishedSelection<Publisher, SelectedExecution> {
-    pub fn bind_folded_entry(
+    pub(crate) fn bind_folded_entry(
         &mut self,
         original: &terminal_codec::CanonicalTerminalArtifact,
         evidence: Option<&terminal_codec::EvidenceSeals>,
     ) -> Result<(), String> {
         self.plans.bind_folded_entry(original, evidence)
-    }
-
-    pub fn with_folded_program(
-        &self,
-        artifact: terminal_codec::TerminalArtifactView<'_>,
-    ) -> Result<Self, String> {
-        Ok(Self {
-            plans: self.plans.with_folded_program(artifact)?,
-            authorization: self.authorization.clone(),
-            publisher: self.publisher.clone(),
-        })
-    }
-
-    pub fn into_result(self) -> PublishedSelection<Publisher, SelectedProviderResult> {
-        PublishedSelection {
-            plans: self.plans.into_result(),
-            authorization: self.authorization,
-            publisher: self.publisher,
-        }
     }
 }
 
@@ -116,10 +97,13 @@ fn plan_provider_inputs(
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
 ) -> Result<SelectedExecution, TargetPreparationError> {
-    use crate::{NativeProgramPlanningError, execution::TargetPlanningRefusal};
+    use crate::execution::{NativeProgramPlanningError, TargetPlanningRefusal};
     let (profile, logical, bodies, labels, origins, review, has_bound_applications) = match demand {
         ProviderDemandInputs::Unscoped { artifact, roots } => {
-            return Ok(crate::plan_unscoped_execution(artifact.view(), &roots)?);
+            return Ok(crate::execution::plan_unscoped_execution(
+                artifact.view(),
+                &roots,
+            )?);
         }
         ProviderDemandInputs::Target {
             profile,

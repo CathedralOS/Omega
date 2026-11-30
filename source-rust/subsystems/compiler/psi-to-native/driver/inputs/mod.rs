@@ -9,7 +9,7 @@ pub(crate) mod scalars;
 use super::request::NativeCompileRequest;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use provider_realization::native_execution::PreparedNativeExecution;
+use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
 
 pub(crate) struct PreparedNativeCompilation<'input> {
@@ -31,10 +31,11 @@ pub(crate) fn check_target_inputs(
     receipts: &mut Vec<native_scalar_inputs::EvaluationReceipt>,
 ) -> Result<CheckedTargetInputs, Vec<Diagnostic>> {
     let proposal = retained.native_realization_proposal();
-    let execution = provider_realization::native_execution::prepare_program(
-        proposal,
-        retained.authorization(),
-    )?;
+    let execution =
+        provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+            proposal,
+            authorization: retained.authorization(),
+        })?;
     let scalars = scalars::complete(
         retained.shared_artifact(),
         proposal,

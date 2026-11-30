@@ -82,7 +82,7 @@ pub fn plan_root_provisions(
     input: AdmittedRuntimeInput<'_>,
     installation: Option<&psi_provider_selections::AdmittedProviderSelections>,
     host: Vec<TerminalRuntimeHostProvision>,
-    execution: &provider_realization::native_execution::PreparedNativeExecution,
+    execution: &target_bound_program::PreparedNativeExecution,
     native: NativeBindingRuntimeInputs<'_>,
 ) -> Result<NativeRuntimePlan<NativeForeignAdapterRequest>, String> {
     let admitted = NativeRuntimePlan::admit(

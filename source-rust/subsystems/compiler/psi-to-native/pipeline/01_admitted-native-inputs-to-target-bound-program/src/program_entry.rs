@@ -6,7 +6,6 @@ mod calling_plans;
 mod published;
 mod visible_parameters;
 pub use calling_plans::{ProgramEntryCallingPlanRequest, entry_calling_policy};
-pub use program_entry_contracts::ProgramEntryPhysicalContractPackageSourceDigest;
 pub use published::{PublishedEntryNomination, plan_published_entry_calling_conventions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +39,8 @@ impl SelectedCompilerProgramEntry {
         if body.result != terminal_psi::TerminalMachineResult::Unit {
             return Err(refuse("the selected program entry must return Unit".into()));
         }
-        let visible = visible_parameters::from_terminal(module, body, checked, slot)
-            .map_err(refuse)?;
+        let visible =
+            visible_parameters::from_terminal(module, body, checked, slot).map_err(refuse)?;
         let declaration = module
             .identities
             .text(checked.machine.identity())
@@ -49,8 +48,14 @@ impl SelectedCompilerProgramEntry {
             .ok_or_else(|| {
                 refuse("the selected entry lost its nominal declaration identity".into())
             })?;
-        if module.identities.text(checked.callable).is_none_or(str::is_empty) {
-            return Err(refuse("selected entry lost its checked callable identity".into()));
+        if module
+            .identities
+            .text(checked.callable)
+            .is_none_or(str::is_empty)
+        {
+            return Err(refuse(
+                "selected entry lost its checked callable identity".into(),
+            ));
         }
         let signature =
             program_entry_contracts::SelectedProgramEntrySignature::from_checked_declaration(
@@ -181,15 +186,22 @@ impl SelectedCompilerProgramEntry {
                         "physical entry adapter lost its selecting owner",
                     )]
                 })?;
-                let mut choices = module.interfaces.provider_selections.iter().filter(|choice| {
-                    choice.target == plans.storage_entry.target_slot().owner.target_name()
-                        && module.identities.text(choice.provider_declaration) == Some(owner)
-                        && module
-                            .service_schema(choice.schema_declaration, choice.schema_application)
-                            .is_ok_and(|schema| {
-                                schema.surface.as_ref() == plan.schema.declaration.as_ref()
-                            })
-                });
+                let mut choices = module
+                    .interfaces
+                    .provider_selections
+                    .iter()
+                    .filter(|choice| {
+                        choice.target == plans.storage_entry.target_slot().owner.target_name()
+                            && module.identities.text(choice.provider_declaration) == Some(owner)
+                            && module
+                                .service_schema(
+                                    choice.schema_declaration,
+                                    choice.schema_application,
+                                )
+                                .is_ok_and(|schema| {
+                                    schema.surface.as_ref() == plan.schema.declaration.as_ref()
+                                })
+                    });
                 if choices.next().is_none() || choices.next().is_some() {
                     return Err(vec![Diagnostic::error(
                         "physical entry adapter has no unique explicit source provider choice",
@@ -203,15 +215,17 @@ impl SelectedCompilerProgramEntry {
                         "selected physical entry adapter is absent",
                     )]);
                 }
-                let header = target_provider_admission::selected_checked_adapter_header(plan, row, module)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                let header =
+                    target_provider_admission::selected_checked_adapter_header(plan, row, module)
+                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
                 if !header.supplies_checked_body || header.type_parameter_count != 0 {
                     return Err(vec![Diagnostic::error(
                         "physical entry adapter must have a checked source body",
                     )]);
                 }
-                let rows = target_provider_admission::selected_provider_candidate_rows(plan, module)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                let rows =
+                    target_provider_admission::selected_provider_candidate_rows(plan, module)
+                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
                 let candidates = rows
                     .iter()
                     .find(|candidate| candidate.row == row)

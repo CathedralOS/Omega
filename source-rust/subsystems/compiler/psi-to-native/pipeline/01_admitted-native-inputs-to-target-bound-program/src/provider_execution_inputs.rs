@@ -3,10 +3,10 @@
 //! input associated with the canonical program; the evaluator cannot load source.
 use crate::calling_policy_plans::CallingProgram;
 use crate::target_supply::TargetSupplyExecutionInputs;
-use host_provider_inputs::ProviderExecutionOrigins;
-use diagnostics::Diagnostic;
-use semantic_vocabulary::BoundaryMachineId;
 use declaration_scope::DeclarationSelectionAuthority;
+use diagnostics::Diagnostic;
+use host_provider_inputs::ProviderExecutionOrigins;
+use semantic_vocabulary::BoundaryMachineId;
 use std::sync::Arc;
 
 pub(crate) fn plan_inputs_and_review(
@@ -127,7 +127,8 @@ pub(crate) fn plan_inputs_and_review(
             ));
         }
         let schema =
-            direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(module, boundary).map_err(refuse)?;
+            direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(module, boundary)
+                .map_err(refuse)?;
         let declaration = module
             .boundary_machine(boundary)
             .ok_or_else(|| refuse("native binding lost its actual requirement".into()))?;
@@ -178,7 +179,8 @@ pub(crate) fn plan_inputs_and_review(
         &calling, &terminal, profile, authority,
     )?;
     let provider_schemas = module
-        .interfaces.provider_selections
+        .interfaces
+        .provider_selections
         .iter()
         .filter(|choice| choice.target == profile.target_name())
         .map(|choice| (choice.schema_declaration, choice.schema_application))
@@ -187,7 +189,8 @@ pub(crate) fn plan_inputs_and_review(
         policies.plan(&native_bindings, &requirements, &provider_schemas, None)?;
     let review = review.map(|requirements| {
         crate::package_review::prepare(&calling, requirements, |bindings| {
-            policies.plan(bindings, &[], &[], Some(&settled))
+            policies
+                .plan(bindings, &[], &[], Some(&settled))
                 .map(|(_, result)| result.applications)
         })
     });
@@ -195,12 +198,16 @@ pub(crate) fn plan_inputs_and_review(
     let mut evaluated_native_bindings = Vec::with_capacity(native_bindings.len());
     for supply in native_bindings {
         let evaluated = supply.binding;
-        let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(module, supply.boundary)
-            .map_err(refuse)?;
-        let abi = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(module, supply.boundary)
-            .map_err(refuse)?
-            .identity(&module.identities)
-            .map_err(refuse)?;
+        let schema =
+            direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(module, supply.boundary)
+                .map_err(refuse)?;
+        let abi = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(
+            module,
+            supply.boundary,
+        )
+        .map_err(refuse)?
+        .identity(&module.identities)
+        .map_err(refuse)?;
         let boundary = module
             .boundary_machine(supply.boundary)
             .ok_or_else(|| refuse("native binding lost its exact boundary".into()))?;
@@ -229,7 +236,8 @@ pub(crate) fn plan_inputs_and_review(
         let binding = match &evaluated {
             build_providers::plans::EvaluatedNativeBinding::FunctionField(field) => {
                 calling_conventions::ExternalBindingKind::FunctionField(
-                    native_binding_admission::resolve_function_field(module, boundary, field).map_err(refuse)?
+                    native_binding_admission::resolve_function_field(module, boundary, field)
+                        .map_err(refuse)?,
                 )
             }
             build_providers::plans::EvaluatedNativeBinding::Import(import) => {
@@ -257,8 +265,8 @@ pub(crate) fn plan_inputs_and_review(
     let (permission_identities, mut permissions) =
         package_authority_permissions(&semantic_bindings).map_err(refuse)?;
     let mut identities = permission_identities.into_builder();
-    let schemas = crate::compiler_primitive_schemas(module).map_err(refuse)?;
-    let primitives = crate::direct_compiler_primitive_leaves(
+    let schemas = direct_boundary_bindings::compiler_primitive_schemas(module).map_err(refuse)?;
+    let primitives = crate::provider_rows::direct_compiler_primitive_leaves(
         module,
         &schemas,
         profile.target_name(),

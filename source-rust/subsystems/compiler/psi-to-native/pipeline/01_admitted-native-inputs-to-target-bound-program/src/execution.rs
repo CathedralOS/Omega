@@ -107,6 +107,7 @@ pub(super) fn plan_published_target_execution(
 ///
 /// A caller that holds only the module pays for one identity hash here; the
 /// published path passes its artifact's sealed identity instead.
+#[cfg(feature = "test-support")]
 pub fn plan_target_execution(
     module: &TerminalModule,
     target: target::TargetProfile,

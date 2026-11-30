@@ -1,7 +1,6 @@
 //! A target-specific canonical artifact commits the exact providers used by scalar evaluation.
-use target_provider_admission::{SelectedCheckedInvocationRow, selected_checked_invocation_rows};
-use build_providers::plans::ProviderPlan;
 use std::sync::Arc;
+use target_provider_admission::{SelectedCheckedInvocationRow, selected_checked_invocation_rows};
 use terminal_codec::{CanonicalTerminalArtifact, EvidenceSeals};
 use terminal_semantics::ModuleAnalyses;
 
@@ -9,7 +8,6 @@ use terminal_semantics::ModuleAnalyses;
 pub struct FoldedTargetProgram {
     original: terminal_psi::TerminalPsiIdentity,
     artifact: Arc<CanonicalTerminalArtifact>,
-    evidence: Option<Arc<EvidenceSeals>>,
 }
 impl FoldedTargetProgram {
     pub(crate) fn close(
@@ -17,7 +15,12 @@ impl FoldedTargetProgram {
         accepted_evidence: Option<&EvidenceSeals>,
         folded: terminal_psi::FoldedConstantClosure,
     ) -> Result<Self, String> {
-        if original.semantic_module().scalars.folded_constants.target.is_some()
+        if original
+            .semantic_module()
+            .scalars
+            .folded_constants
+            .target
+            .is_some()
             || !original.optimization().selections().is_empty()
         {
             return Err("folded constant custody requires an unbound portable product".into());
@@ -63,14 +66,13 @@ impl FoldedTargetProgram {
             .map_err(|error| error.to_string())?;
         let artifact = match original.publication_metadata() {
             Some(metadata) => artifact
-                .with_publication(Arc::clone(metadata), evidence.clone())
+                .with_publication(Arc::clone(metadata), evidence)
                 .map_err(|error| error.to_string())?,
             None => artifact,
         };
         Ok(Self {
             original: prior.identity(),
             artifact: Arc::new(artifact),
-            evidence,
         })
     }
     pub fn original(&self) -> terminal_psi::TerminalPsiIdentity {
@@ -78,9 +80,6 @@ impl FoldedTargetProgram {
     }
     pub fn artifact(&self) -> &Arc<CanonicalTerminalArtifact> {
         &self.artifact
-    }
-    pub fn evidence(&self) -> Option<&Arc<EvidenceSeals>> {
-        self.evidence.as_ref()
     }
 }
 
@@ -227,22 +226,6 @@ fn selected_bodies(
     selected
 }
 
-/// Independently reconstruct a received artifact's scalar closure from the selected plans.
-pub(crate) fn folded_constant_dependencies(
-    module: &terminal_psi::TerminalModule,
-    target: &str,
-    plans: &[ProviderPlan],
-    roots: &[semantic_vocabulary::MachineId],
-) -> Result<terminal_psi::FoldedConstantClosure, String> {
-    if roots.is_empty() || module.scalars.scalar_applications.declarations().is_empty() {
-        return Ok(Default::default());
-    }
-    let rows = selected_checked_invocation_rows(plans, module)?;
-    let analyses = terminal_semantics::synchronous_calls::call_analyses(module)?;
-    let reached = scalar_boundaries(&analyses, target, roots, &selected_bodies(&rows))?;
-    folded_dependencies_for_rows(module, target, rows, &reached)
-}
-
 fn folded_dependencies_for_rows(
     module: &terminal_psi::TerminalModule,
     target: &str,
@@ -286,7 +269,7 @@ fn folded_dependencies_for_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{FoldedEntryReach, folded_constant_dependencies};
+    use super::FoldedEntryReach;
     use terminal_codec::{CanonicalTerminalArtifact, build_identity_optimization_execution_record};
 
     #[test]
@@ -301,9 +284,5 @@ mod tests {
             FoldedEntryReach::capture(program.view(), analyses.as_ref(), target, &[], false)
                 .is_err()
         );
-        let roots = [];
-        let closure =
-            folded_constant_dependencies(program.semantic_module(), target, &[], &roots).unwrap();
-        assert_eq!(closure, terminal_psi::FoldedConstantClosure::default());
     }
 }

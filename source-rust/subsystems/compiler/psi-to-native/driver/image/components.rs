@@ -5,9 +5,7 @@ pub(crate) use settlement::ComponentCall;
 use crate::driver::inputs::components::VerifiedSuppliers;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
-use provider_realization::published_application::{
-    NativeApplicationSettings, bind_component_export,
-};
+use provider_realization::NativeApplicationSettings;
 use std::sync::Arc;
 use target_bound_proposal::{
     ComponentImport, RetainedTerminalArtifact, TerminalNativeRealizationProposal,
@@ -24,7 +22,7 @@ pub(crate) struct Export<'a> {
 pub(crate) fn bind<'a>(
     receiver: &'a TerminalNativeRealizationProposal,
     receiver_module: &terminal_psi::TerminalModule,
-    execution: &provider_realization::native_execution::PreparedNativeExecution,
+    execution: &target_bound_program::PreparedNativeExecution,
     suppliers: &VerifiedSuppliers,
 ) -> Result<Vec<Export<'a>>, Vec<Diagnostic>> {
     let mut exports = Vec::new();
@@ -74,16 +72,17 @@ pub(crate) fn bind<'a>(
             {
                 continue;
             }
-            let (retained, permissions) = bind_component_export(
-                &supplier.selection,
-                selected,
-                NativeApplicationSettings {
-                    application: Default::default(),
-                    optimizations: &supplier.optimizations,
-                    x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
-                },
-                &effective_exclusions,
-            )?;
+            let (retained, permissions) =
+                provider_realization::bind(provider_realization::ComponentExportBinding {
+                    selection: &supplier.selection,
+                    selected,
+                    settings: NativeApplicationSettings {
+                        application: Default::default(),
+                        optimizations: &supplier.optimizations,
+                        x86_scalar_fma_provider: supplier.x86_scalar_fma_provider,
+                    },
+                    behavior_exclusions: &effective_exclusions,
+                })?;
             exports.push(Export {
                 import,
                 index,
@@ -189,10 +188,11 @@ pub(crate) fn emit<'a>(
             )?);
             continue;
         }
-        let execution = provider_realization::native_execution::prepare_program(
-            proposal,
-            retained.authorization(),
-        )?;
+        let execution =
+            provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+                proposal,
+                authorization: retained.authorization(),
+            })?;
         let scalars = crate::driver::inputs::scalars::complete(
             artifact,
             proposal,
