@@ -320,7 +320,6 @@ fn a_record_domain_catalog_keeps_the_declared_predicate_and_its_presence() {
         &bodies,
         &components,
         crate::body::Signatures {
-            inferred_inputs: None,
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             declarations: &program.declarations,
