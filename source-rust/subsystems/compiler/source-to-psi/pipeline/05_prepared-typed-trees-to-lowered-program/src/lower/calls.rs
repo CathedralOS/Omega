@@ -79,7 +79,12 @@ pub(crate) fn publish_write_frames(
     // Commit each checked body's published write frame into its public contract
     // commitment so widening the write frame changes interface identity even
     // when the authored header is unchanged.
-    let mut updated_contracts: Vec<(MachineId, [u8; 32])> = Vec::new();
+    let mut updated_contracts: Vec<(
+        MachineId,
+        terminal_psi::TerminalIdentityIndex,
+        [u8; 32],
+        [u8; 32],
+    )> = Vec::new();
     for machine in &module.machines {
         if machine.blocks.is_empty() {
             continue;
@@ -96,13 +101,78 @@ pub(crate) fn publish_write_frames(
         })?;
         let committed =
             terminal_psi::commit_published_write_frame(declaration.contract, portable.as_deref());
-        updated_contracts.push((machine.id, committed));
+        updated_contracts.push((
+            machine.id,
+            declaration.semantic_declaration,
+            declaration.contract,
+            committed,
+        ));
     }
-    for (id, committed) in updated_contracts {
+    for (id, semantic_declaration, old_contract, committed) in updated_contracts {
         if let Some(machine) = module.machines.iter_mut().find(|m| m.id == id)
             && let Some(declaration) = &mut machine.declaration
         {
             declaration.contract = committed;
+        }
+        // Keep closed-reach machine arguments (such as OwnedActivation::Prepare's
+        // selected worker, static-callback arguments, and closed conformances)
+        // aligned with the machine's updated contract commitment.
+        let update_args = |args: &mut [terminal_psi::ClosedReachArgument]| -> bool {
+            let mut changed = false;
+            for arg in args {
+                if let terminal_psi::ClosedReachArgument::Machine {
+                    identity,
+                    contract_commitment,
+                } = arg
+                    && *identity == semantic_declaration
+                    && *contract_commitment == old_contract
+                {
+                    *contract_commitment = committed;
+                    changed = true;
+                }
+            }
+            changed
+        };
+        for boundary in &mut module.interfaces.boundary_machines {
+            if let Some(declaration) = &mut boundary.declaration {
+                update_args(&mut declaration.method_arguments);
+            }
+        }
+        for machine in &mut module.machines {
+            if let Some(app) = &mut machine.contract.closed_reach_application {
+                for param in app
+                    .capture
+                    .iter_mut()
+                    .flat_map(|capture| &mut capture.telescope)
+                    .chain(&mut app.telescope)
+                {
+                    if let terminal_psi::ClosedReachParameter::Machine(binding) = param
+                        && binding.selected_identity == semantic_declaration
+                        && binding.selected_contract_commitment == old_contract
+                    {
+                        binding.selected_contract_commitment = committed;
+                    }
+                }
+                for call in &mut app.calls {
+                    if let Some(call_app) = &mut call.application {
+                        update_args(&mut call_app.arguments);
+                    }
+                }
+            }
+        }
+        for conformance in &mut module.proofs.closed_conformance_applications {
+            let mut changed = false;
+            for applied in &mut conformance.static_applications {
+                if update_args(&mut applied.method_arguments) {
+                    changed = true;
+                }
+            }
+            if changed {
+                conformance.commitment = terminal_psi::closed_conformance_application_commitment(
+                    &module.identities,
+                    conformance,
+                );
+            }
         }
     }
     if !generic_callable_declarations.is_empty() {
