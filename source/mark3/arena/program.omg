@@ -41,6 +41,16 @@ public const DECL_TRAIT: u8 = 5;            // `trait Name<...> { ... }`
 public const DECL_BOUNDARY: u8 = 6;         // `boundary trait Name<...> { ... }`
 public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<...> { ... }`
 public const DECL_DOMAIN: u8 = 8;           // `domain Carrier::Name [requires ...] [dropped by ...];`
+public const DECL_MATH_DEF: u8 = 9;         // Top-level `let f(x: A): R = expr;` or `boundary let`
+public const DECL_CALLABLE_ALIAS: u8 = 10;  // `data H = machine(...) requires ... ensures ...;`
+
+// Proof-specific decl flags (stored in ProgramArena.decl_proof_flags[]):
+public const FLAG_IS_THEOREM: u8 = 16;      // Fact-only proof machine (0 emitted bytes)
+public const FLAG_IS_AXIOM: u8 = 32;        // `boundary let` assumption (noncomputable)
+
+// Binding erasure flags (stored in ProgramArena.param_flags[] / member_flags[]):
+public const PARAM_ERASED: u8 = 1;
+public const MEMBER_ERASED: u8 = 1;
 
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
@@ -81,6 +91,7 @@ public const GPARAM_TYPE: u8 = 2;       // `T` or `T [copy]` / `T [linear]`
 public const GPARAM_CONST: u8 = 3;      // `const N: u64`
 public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
 public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
+public const GPARAM_CALLABLE: u8 = 6;   // Universal hypothesis generic param (`Step: CallableAlias`)
 
 public const BOUND_NONE: u8 = 0;
 public const BOUND_COPY: u8 = 1;
@@ -120,6 +131,12 @@ public const CHK_TERM_NONNEGATIVE: u8 = 53;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
+public const CHK_ERASED_FLOW_TO_RUNTIME: u8 = 57;
+public const CHK_MATH_TYPE_IN_RUNTIME: u8 = 58;
+public const CHK_THEOREM_UNPROVED: u8 = 59;
+public const CHK_LEMMA_PRECOND: u8 = 60;
+public const CHK_INDUCTION_STEP_FAIL: u8 = 61;
+public const CHK_QUANTIFIER_FAIL: u8 = 62;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -260,6 +277,7 @@ public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;
 public const TYF_NEVER: u8 = 32;
 public const TYF_WRITE: u8 = 64;
+public const TYF_ERASED: u8 = 128; // Zero-runtime proof-only type (Prop, Int, Nat, Rat, Squash)
 
 public data TypeEntry [copy] {
     kind: u8;        // TYK_* constant; 0 = None (ZII).
@@ -500,6 +518,10 @@ public data ProgramArena {
     qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
     qual_type_count: u64;      // Always <= 127.
     has_data_cleanup: u8;      // 1 if any DECL_DATA declared `dropped by`.
+    proof_import_id: u64;      // Import index of `{omega}/language/core/foundation.omg as <alias>` (0 if none).
+    decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
+    param_flags: [u8; 1024];     // Parallel PARAM_ERASED per ParamId.
+    member_flags: [u8; 512];     // Parallel MEMBER_ERASED per MemberId.
     effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
     term: TermTable;           // Flat 1D SoA M10 termination & call-graph table (O(active) reset).
 
@@ -766,7 +788,12 @@ public machine seed_builtin_types(prog: @mutable ProgramArena) {
     prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
     prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
     prog.types[18] = TypeEntry { kind: TYK_BORROW, flags: TYF_WRITE,  copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_WRITE
-    prog.type_count = 18;
+    prog.types[19] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_PROP
+    prog.types[20] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED | TYF_SIGNED, copy_kind: COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 0, align: 1 }; // TY_INT
+    prog.types[21] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NAT
+    prog.types[22] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED | TYF_SIGNED, copy_kind: COPY_COPY, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 0, align: 1 }; // TY_RAT
+    prog.types[23] = TypeEntry { kind: TYK_PRIM,   flags: TYF_ERASED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_SQUASH
+    prog.type_count = 23;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -782,7 +809,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 18 {
+    transition prog.type_count < 23 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -1155,9 +1182,10 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.sat_row_count = 0;
     prog.qual_type_count = 0;
     prog.has_data_cleanup = 0;
+    prog.proof_import_id = 0;
     prog.dirty_bucket_count = 0;
-    match prog.type_count >= 18 {
-        true -> { prog.type_count = 18; },
+    match prog.type_count >= 23 {
+        true -> { prog.type_count = 23; },
         _ -> seed_builtin_types(prog)
     };
     match prog.domain_count >= 3 {
@@ -1235,6 +1263,7 @@ public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -
     requires prog.param_count < 1023 {
         let next: u64 = prog.param_count + 1;
         prog.params[next] = p;
+        prog.param_flags[next] = 0;
         prog.param_count = next;
         true
     }
@@ -1249,6 +1278,7 @@ public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64)
     requires prog.member_count < 511 {
         let next: u64 = prog.member_count + 1;
         prog.members[next] = m;
+        prog.member_flags[next] = 0;
         prog.member_count = next;
         true
     }
@@ -1263,6 +1293,7 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
     requires prog.decl_count < 511 {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
+        prog.decl_proof_flags[next] = 0;
         prog.decl_count = next;
         true
     }

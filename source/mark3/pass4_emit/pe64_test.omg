@@ -662,6 +662,7 @@ public machine run_all(
         && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
         && run_m9_domains_and_cleanup(ts, prog, mono, ir, cs, out, img)
         && run_m10_termination(ts, prog, mono, ir, cs, out, img)
+        && run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -908,6 +909,45 @@ machine test_pe64_m10_termination_and_zero_overhead(
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_zero_bytes && ok_n
+}
+
+machine test_pe64_m11_proof_kernel_and_zero_bytes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 274] = "data Cert{val:u32;tag [erased]:Int;} machine mono(x:u64) requires x<10 ensures x+1<=10{} machine add_ok(x:u64,w [erased]:u64)->u64 requires x==w && x<=100 ensures result<=101{x+1} machine main()->u64{let c:Cert=Cert{val:4,tag:embed(4u32)};mono(5);add_ok(5,5)+(c.val as u64)}";
+    let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+    let len_p: u64 = out.len;
+
+    // Verify 0 emitted bytes for proof machine (`mono`), `[erased]` param (`w`), and `[erased]` field (`tag`):
+    let no_pr: [u8; 156] = "data Cert{val:u32;} machine add_ok(x:u64)->u64 requires x<=100 ensures result<=101{x+1} machine main()->u64{let c:Cert=Cert{val:4};add_ok(5)+(c.val as u64)}";
+    let ok_no: bool = |pe64|::compile_program_to_pe64_mono(@no_pr[..], ts, prog, mono, ir, cs, out, img) && img.ok;
+    let len_no: u64 = out.len;
+    let ok_zero_bytes: bool = ok_p && ok_no && len_p > 0 && len_p == len_no;
+
+    // Negative: unproved theorem rejected during PE64 compile:
+    let neg: [u8; 78] = "machine false_law(x:u64) requires x<100 ensures x+1<x{} machine main()->u64{0}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_zero_bytes && ok_n
+}
+
+machine run_m11_proof_kernel(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m11_proof_kernel_and_zero_bytes(ts, prog, mono, ir, cs, out, img)
 }
 
 machine run_m10_termination(

@@ -1242,13 +1242,205 @@ machine test_check_m10_missing_measure_and_process_exit(
     ok7n && ok8p && ok8n
 }
 
+// M11 Group 44: [erased] param & ABI erasure + [erased] record field (0-byte layout) + flow-to-runtime twins (T1, T2).
+machine test_check_m11_erased_param_and_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t1_p: [u8; 70] = "machine add_ok(x:u64,w [erased]:u64)->u64 requires x==w && x<=100{x+1}";
+    let ok1p: bool = compile_and_check(@t1_p[..], ts, prog, mono, ir, cs);
+
+    let t1_na: [u8; 45] = "machine bad_ret(x:u64,w [erased]:u64)->u64{w}";
+    let ok1na: bool = !compile_and_check(@t1_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ERASED_FLOW_TO_RUNTIME;
+
+    let t1_nb: [u8; 72] = "machine bad_br(x:u64,w [erased]:u64)->u64{transition w==0{true->1,_->2}}";
+    let ok1nb: bool = !compile_and_check(@t1_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ERASED_FLOW_TO_RUNTIME;
+
+    let t2_p: [u8; 71] = "data Cert{val:u32;tag [erased]:Int;} machine read_v(c:Cert)->u32{c.val}";
+    let ok2p: bool = compile_and_check_mono(@t2_p[..], ts, prog, mono, ir, cs)
+        && prog.decls[1].byte_size == 4 && prog.decls[1].align == 4;
+
+    let t2_n: [u8; 82] = "data Cert{val:u32;tag [erased]:u32;} machine bad_f(c:Cert)->u32{let y:u32=c.tag;y}";
+    let ok2n: bool = !compile_and_check_mono(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ERASED_FLOW_TO_RUNTIME;
+
+    transition {
+        !ok1p -> 101,
+        !ok1na -> 102,
+        !ok1nb -> 103,
+        !ok2p -> 104,
+        !ok2n -> 105,
+        _ -> 0
+    }
+}
+
+// M11 Group 45: Int/Nat/Rat + embed in specs + runtime exclusion + Nat sub & Rat div obligations (T3, T4).
+machine test_check_m11_math_types_and_embed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t3_p: [u8; 98] = "machine sum_safe(a:u32,b:u32)->u64 ensures embed(result)==embed(a)+embed(b){(a as u64)+(b as u64)}";
+    let ok3p: bool = compile_and_check(@t3_p[..], ts, prog, mono, ir, cs);
+
+    let t3_na: [u8; 26] = "machine bad(x:Int)->u64{0}";
+    let ok3na: bool = !compile_and_check(@t3_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_MATH_TYPE_IN_RUNTIME;
+
+    let t3_nb: [u8; 47] = "machine bad_e(a:u32)->u64{let k:Int=embed(a);0}";
+    let ok3nb: bool = !compile_and_check(@t3_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_MATH_TYPE_IN_RUNTIME;
+
+    let t4_p: [u8; 180] = "machine nat_sub(n [erased]:Nat) requires n>=1 ensures n>=1{let m [erased]:Nat=n-1;} machine rat_div(a [erased]:Int,d [erased]:Int) requires d>0 ensures d>0{let q [erased]:Rat=a/d;}";
+    let ok4p: bool = compile_and_check_mono(@t4_p[..], ts, prog, mono, ir, cs);
+
+    let t4_na: [u8; 56] = "machine bad_sub(n [erased]:Nat){let m [erased]:Nat=n-1;}";
+    let ok4na: bool = !compile_and_check(@t4_na[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_THEOREM_UNPROVED;
+
+    let t4_nb: [u8; 71] = "machine bad_div(a [erased]:Int,d [erased]:Int){let q [erased]:Rat=a/d;}";
+    let ok4nb: bool = !compile_and_check(@t4_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_THEOREM_UNPROVED;
+
+    transition {
+        !ok3p -> 111,
+        !ok3na -> 112,
+        !ok3nb -> 113,
+        !ok4p -> 114,
+        !ok4na -> 115,
+        !ok4nb -> 116,
+        _ -> 0
+    }
+}
+
+// M11 Group 46: Proof machines ("theorems") + lemma citation + unproved ensures / lemma precond (T5, T6).
+machine test_check_m11_theorems_and_lemmas(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t5_p: [u8; 104] = "machine mono(x:u64) requires x<10 ensures x+1<=10{} machine use_m(k:u64)->u64 requires k<10{mono(k);k+1}";
+    let ok5p: bool = compile_and_check_mono(@t5_p[..], ts, prog, mono, ir, cs)
+        && (prog.decl_proof_flags[1] & |arena|::FLAG_IS_THEOREM) != 0;
+
+    let t5_n: [u8; 88] = "machine mono(x:u64) requires x<10 ensures x+1<=10{} machine bad_m(k:u64)->u64{mono(k);0}";
+    let ok5n: bool = !compile_and_check_mono(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_LEMMA_PRECOND;
+
+    let t6_p: [u8; 52] = "machine inc_gt(x:u64) requires x<100 ensures x+1>x{}";
+    let ok6p: bool = compile_and_check(@t6_p[..], ts, prog, mono, ir, cs);
+
+    let t6_n: [u8; 55] = "machine false_law(x:u64) requires x<100 ensures x+1<x{}";
+    let ok6n: bool = !compile_and_check(@t6_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_THEOREM_UNPROVED;
+
+    transition {
+        !ok5p -> 121,
+        !ok5n -> 122,
+        !ok6p -> 123,
+        !ok6n -> 124,
+        _ -> 0
+    }
+}
+
+// M11 Group 47: Universal hypothesis (`Step: Alias`) + `Witness`/`Squash` elimination (T7, T8).
+machine test_check_m11_quantifiers_and_squash(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t7_p: [u8; 209] = "data Pos=machine(x:u8) requires x!=0 ensures x>0; machine nz_pos(x:u8) requires x!=0 ensures x>0{} machine use_pos<Step:Pos>(n:u8) requires n!=0 ensures n>0{Step(n);} machine main()->u8{use_pos::<nz_pos>(5);0}";
+    let ok7p: bool = compile_and_check_mono(@t7_p[..], ts, prog, mono, ir, cs);
+
+    let t7_na: [u8; 210] = "data Pos=machine(x:u8) requires x!=0 ensures x>0; machine bad_pos(x:u8) requires x>5 ensures x>0{} machine use_pos<Step:Pos>(n:u8) requires n!=0 ensures n>0{Step(n);} machine main()->u8{use_pos::<bad_pos>(5);0}";
+    let ok7na: bool = !compile_and_check_mono(@t7_na[..], ts, prog, mono, ir, cs) && mono.err_code == |chk|::CHK_QUANTIFIER_FAIL;
+
+    let t7_nb: [u8; 183] = "data Pos=machine(x:u8) requires x!=0 ensures x>0; machine nz_pos(x:u8) requires x!=0 ensures x>0{} machine bad_use<Step:Pos>(n:u8){Step(n);} machine main()->u8{bad_use::<nz_pos>(5);0}";
+    let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_LEMMA_PRECOND;
+
+    let t8_p: [u8; 163] = "use {omega}/language/core/foundation.omg as proof; machine elim_ok(s:|proof|::Squash<u64>)->|proof|::Squash<u64>{let w [erased]:u64=Squash::elim(s);Squash::new(w)}";
+    let ok8p: bool = compile_and_check(@t8_p[..], ts, prog, mono, ir, cs);
+
+    let t8_n: [u8; 122] = "use {omega}/language/core/foundation.omg as proof; machine elim_bad(s [erased]:|proof|::Squash<u64>)->u64{Squash::elim(s)}";
+    let ok8n: bool = !compile_and_check(@t8_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_QUANTIFIER_FAIL;
+
+    transition {
+        !ok7p -> 131,
+        !ok7na -> 132,
+        !ok7nb -> 133,
+        !ok8p -> 134,
+        !ok8n -> 135,
+        _ -> 0
+    }
+}
+
+// M11 Group 48: Nat induction (`terminates by n`) & structural sum induction (`struct_subterm_of`) (T9, T10).
+machine test_check_m11_nat_and_structural_induction(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u64 {
+    let t9_p: [u8; 141] = "machine done() ensures 0==0{} machine sum_bound(n [erased]:Nat) terminates by n ensures n>=0{transition n==0{true->done(),_->sum_bound(n-1)}}";
+    let ok9p: bool = compile_and_check_mono(@t9_p[..], ts, prog, mono, ir, cs);
+
+    let t9_n: [u8; 72] = "machine bad_ind(n [erased]:Nat) terminates by n ensures n>=0{bad_ind(n)}";
+    let ok9n: bool = !compile_and_check(@t9_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_INDUCTION_STEP_FAIL;
+
+    let t10_p: [u8; 192] = "data Peano{case Zero;case Succ{prev:Peano};} machine done() ensures 0==0{} machine p_ind(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_ind(prev)}}";
+    let ok10p: bool = compile_and_check_mono(@t10_p[..], ts, prog, mono, ir, cs);
+
+    let t10_n: [u8; 189] = "data Peano{case Zero;case Succ{prev:Peano};} machine done() ensures 0==0{} machine p_bad(p:Peano) terminates by p ensures 0==0{transition p{Peano::Zero->done(),Peano::Succ{prev}->p_bad(p)}}";
+    let ok10n: bool = !compile_and_check_mono(@t10_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_INDUCTION_STEP_FAIL;
+
+    transition {
+        !ok9p -> 141,
+        !ok9n -> 142,
+        !ok10p -> 143,
+        !ok10n -> 144,
+        _ -> 0
+    }
+}
+
+machine run_m11_proof_kernel(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    let r44: u64 = test_check_m11_erased_param_and_field(ts, prog, mono, ir, cs);
+    transition r44 != 0 {
+        true -> r44,
+        _ -> step45(ts, prog, mono, ir, cs)
+    }
+    machine step45(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r45: u64 = test_check_m11_math_types_and_embed(ts, prog, mono, ir, cs);
+        transition r45 != 0 {
+            true -> r45,
+            _ -> step46(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step46(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r46: u64 = test_check_m11_theorems_and_lemmas(ts, prog, mono, ir, cs);
+        transition r46 != 0 {
+            true -> r46,
+            _ -> step47(ts, prog, mono, ir, cs)
+        }
+    }
+    machine step47(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+        let r47: u64 = test_check_m11_quantifiers_and_squash(ts, prog, mono, ir, cs);
+        transition r47 != 0 {
+            true -> r47,
+            _ -> test_check_m11_nat_and_structural_induction(ts, prog, mono, ir, cs)
+        }
+    }
+}
+
 machine run_m10_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     transition {
         !test_check_m10_self_recursion_and_signed_measure(ts, prog, mono, ir, cs) -> 40,
         !test_check_m10_mutual_scc_and_lex_tuple(ts, prog, mono, ir, cs) -> 41,
         !test_check_m10_increasing_to_and_callees(ts, prog, mono, ir, cs) -> 42,
         !test_check_m10_missing_measure_and_process_exit(ts, prog, mono, ir, cs) -> 43,
-        _ -> 0
+        _ -> run_m11_proof_kernel(ts, prog, mono, ir, cs)
     }
 }
 

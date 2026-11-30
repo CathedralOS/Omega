@@ -66,6 +66,11 @@ public const TY_I32: u16 = 15;       // Signed 32-bit integer.
 public const TY_I64: u16 = 16;       // Signed 64-bit integer.
 public const TY_NEVER: u16 = 17;        // Bottom type `Never` (uninhabited, 0 bytes).
 public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
+public const TY_PROP: u16 = 19;         // |proof|::Strict<v> (0 bytes, TYF_ERASED).
+public const TY_INT: u16 = 20;          // Mathematical unbounded signed Int (0 bytes, TYF_ERASED).
+public const TY_NAT: u16 = 21;          // Mathematical unbounded Nat >= 0 (0 bytes, TYF_ERASED).
+public const TY_RAT: u16 = 22;          // Mathematical exact Rat (0 bytes, TYF_ERASED).
+public const TY_SQUASH: u16 = 23;       // |proof|::Squash<T> (0 bytes, TYF_ERASED).
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
@@ -157,6 +162,22 @@ public machine is_borrow_type(ty: u16) -> bool {
         8  -> true,
         18 -> true,
         _  -> false
+    }
+}
+
+public machine is_math_type(ty: u16) -> bool {
+    ty >= TY_PROP && ty <= TY_SQUASH
+}
+
+public machine is_math_num_type(ty: u16) -> bool {
+    ty == TY_INT || ty == TY_NAT || ty == TY_RAT
+}
+
+public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+    transition {
+        ty >= TY_PROP && ty <= TY_SQUASH -> true,
+        ty > 0 && ty < 256 -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
+        _ -> false
     }
 }
 
@@ -377,6 +398,8 @@ public const PLACE_NONE: u8 = 0;
 public const PLACE_PARAM: u8 = 1;
 public const PLACE_LOCAL: u8 = 2;
 
+public const PLACE_ERASED: u8 = 1;
+
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
 public const VAL_READ_PLACE: u8 = 2;
@@ -446,6 +469,54 @@ public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm
 public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
 public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
 public const OP_RANK_CHECK: u8 = 63;       // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
+public const OP_EMBED: u8 = 64;            // INST_ERASED: dst = ValId(TY_INT), arg0 = comp_int ValId
+public const OP_MATH_BINOP: u8 = 65;       // INST_ERASED: dst = ValId, arg0 = lhs, arg1 = rhs, imm = MATH_OP_*
+public const OP_LEMMA_CALL: u8 = 66;       // INST_ERASED: arg0 = callee_decl, arg1 = first_call_arg, imm = arg_count
+public const OP_PROOF_ASSERT: u8 = 67;     // INST_ERASED: arg0 = PropId, imm = ASSERT_KIND_* (0=ensures,1=precond,2=ind,3=quant)
+public const OP_PROOF_ASSUME: u8 = 68;     // INST_ERASED: arg0 = PropId
+public const OP_SQUASH_INTRO: u8 = 69;     // INST_ERASED: dst = ValId(TY_SQUASH), arg0 = witness ValId
+public const OP_SQUASH_ELIM: u8 = 70;      // INST_ERASED: dst = ValId(witness), arg0 = squash ValId (strict goal only)
+
+public const MATH_OP_ADD: u64 = 1; // Int/Nat/Rat +
+public const MATH_OP_SUB: u64 = 2; // Int/Nat/Rat - (Nat checks rhs <= lhs)
+public const MATH_OP_MUL: u64 = 3; // Int/Nat/Rat *
+public const MATH_OP_DIV: u64 = 4; // Exact Rat / (checks rhs != 0, result TY_RAT)
+public const MATH_OP_ID: u64  = 5; // |proof|::Identity::<T>(arg0, arg1)
+
+public const ASSERT_KIND_ENSURES: u64 = 0;
+public const ASSERT_KIND_PRECOND: u64 = 1;
+public const ASSERT_KIND_IND: u64     = 2;
+public const ASSERT_KIND_QUANT: u64   = 3;
+
+public const MAX_PROPS: u64 = 256;
+
+public const PROP_NONE: u8      = 0;
+public const PROP_TRUE: u8      = 1;
+public const PROP_FALSE: u8     = 2;
+public const PROP_CMP: u8       = 3;  // a = lhs ValId, b = rhs ValId, aux = CMP_*
+public const PROP_AND: u8       = 4;  // a = left PropId, b = right PropId
+public const PROP_OR: u8        = 5;  // a = left PropId, b = right PropId
+public const PROP_NOT: u8       = 6;  // a = child PropId
+public const PROP_IMPLIES: u8   = 7;  // a = premise PropId, b = concl PropId
+public const PROP_FORALL: u8    = 8;  // a = binder PlaceId/var, b = body PropId, aux = domain TypeId
+public const PROP_EXISTS: u8    = 9;  // a = witness ValId, b = body PropId, aux = domain TypeId
+public const PROP_CALL_PRED: u8 = 10; // a = DECL_MATH_DEF DeclId, b = first_call_arg, aux = arg_count
+
+public const CMP_EQ: u16  = 1;
+public const CMP_NEQ: u16 = 2;
+public const CMP_LT: u16  = 3;
+public const CMP_LE: u16  = 4;
+public const CMP_GT: u16  = 5;
+public const CMP_GE: u16  = 6;
+public const CMP_ID: u16  = 7;
+
+public data ProofArena {
+    prop_kind: [u8; 256];   // PROP_*
+    prop_aux: [u16; 256];   // CMP_* / TypeId / arg_count
+    prop_a: [u32; 256];     // Left operand (ValId / PropId / DeclId)
+    prop_b: [u32; 256];     // Right operand (ValId / PropId / arg_slice)
+    prop_count: u16;        // Always <= 255
+}
 
 public const FIELD_WHOLE: u64 = 18446744073709551615;
 public const ACCESS_SHARED: u64 = 1;
@@ -501,6 +572,7 @@ public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
+    place_flags: [u8; 128];    // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
     dirty_bucket_count: u64;   // Always <= 128.
@@ -527,6 +599,9 @@ public data FlatIR {
     // Machine signature metadata:
     decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
     ret_type: u16; // Expected return TypeId from ProgramArena.Decl.
+
+    // Flat 1D SoA M11 proof proposition arena (O(1) reset per machine):
+    proof: ProofArena;
 
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
@@ -743,6 +818,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.call_arg_count = 0;
     ir.decl_id = 0;
     ir.ret_type = TY_NONE;
+    ir.proof.prop_count = 0;
     ir.err_pos = 0;
     ir.err_kind = 0;
     ir.ok = false;
@@ -810,6 +886,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
             field_count: fc
         };
         ir.place_consumed[next] = 0;
+        ir.place_flags[next] = 0;
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + cslots;
@@ -818,6 +895,61 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 {
         _ = fail_ir(ir, pos);
         0
+    }
+}
+
+// Allocate an [erased] place with 0 frame bytes (byte_offset = 0) and 1 Pass 3 check_slot.
+public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots {
+        true -> write_ep(ir, p, fc, cslots),
+        _ -> fail_ep(ir, err_pos)
+    }
+    machine write_ep(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+        let next: u64 = ir.place_count + 1;
+        let cslot: u64 = ir.check_slots + 1;
+        ir.places[next] = Place {
+            kind: p.kind,
+            mutable_flag: p.mutable_flag,
+            copy_kind: p.copy_kind,
+            lifetime_origin: p.lifetime_origin,
+            type_id: p.type_id,
+            elem_type: p.elem_type,
+            name_start: p.name_start,
+            name_len: p.name_len,
+            byte_offset: 0,
+            check_slot: cslot,
+            field_count: fc
+        };
+        ir.place_consumed[next] = 0;
+        ir.place_flags[next] = PLACE_ERASED;
+        ir.place_count = next;
+        ir.check_slots = ir.check_slots + cslots;
+        next
+    }
+    machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32) -> u16 {
+    let cur: u64 = ir.proof.prop_count as u64;
+    transition cur < 255 {
+        true -> write_pr(ir, kind, aux, a, b, cur),
+        _ -> 0
+    }
+    machine write_pr(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32, cur: u64) -> u16
+    requires cur < 255 {
+        let next: u64 = cur + 1;
+        ir.proof.prop_kind[next] = kind;
+        ir.proof.prop_aux[next] = aux;
+        ir.proof.prop_a[next] = a;
+        ir.proof.prop_b[next] = b;
+        ir.proof.prop_count = next as u16;
+        next as u16
     }
 }
 

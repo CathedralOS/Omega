@@ -100,6 +100,12 @@ public const CHK_TERM_NONNEGATIVE: u8 = 53;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
+public const CHK_ERASED_FLOW_TO_RUNTIME: u8 = 57;
+public const CHK_MATH_TYPE_IN_RUNTIME: u8 = 58;
+public const CHK_THEOREM_UNPROVED: u8 = 59;
+public const CHK_LEMMA_PRECOND: u8 = 60;
+public const CHK_INDUCTION_STEP_FAIL: u8 = 61;
+public const CHK_QUANTIFIER_FAIL: u8 = 62;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -188,6 +194,14 @@ public data CheckState {
     term_edge_count: u8;
     term_called_nonterm: u8;
 
+    // M11 proof kernel & erasure state (flat 1D SoA, O(active) reset):
+    val_erased: [u8; 512];         // 1 = erased / proof-only / squash-derived value
+    struct_subterm_of: [u16; 512]; // Parent sum PlaceId if ValId is a strict structural subterm (T10)
+    place_subterm_of: [u16; 128];  // Propagated parent sum PlaceId for locals holding a structural subterm
+    assumed_props: [u16; 64];      // Active PropIds assumed along the current path
+    assumed_prop_count: u8;        // <= 64
+    is_theorem: u8;                // 1 if active machine has FLAG_IS_THEOREM
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -227,6 +241,8 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.entry_rank_arity = 0;
     cs.term_edge_count = 0;
     cs.term_called_nonterm = 0;
+    cs.assumed_prop_count = 0;
+    cs.is_theorem = 0;
     cs.dirty_places = 0;
     cs.dirty_vals = 0;
     cs.dirty_loans = 0;
@@ -243,10 +259,10 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
     machine do_p4(cs: @mutable CheckState, i: u64, lim: u64)
     requires i <= 124 {
-        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_tag_mask[i] = 0; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.slice_len_val[i] = 0;
-        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_tag_mask[i + 1] = 0; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.slice_len_val[i + 1] = 0;
-        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_tag_mask[i + 2] = 0; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.slice_len_val[i + 2] = 0;
-        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_tag_mask[i + 3] = 0; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.slice_len_val[i + 3] = 0;
+        cs.place_live[i] = 0; cs.place_val[i] = 0; cs.place_lo[i] = 0; cs.place_hi[i] = 0; cs.place_lo_neg[i] = 0; cs.place_hi_neg[i] = 0; cs.place_tag_mask[i] = 0; cs.place_state[i] = 0; cs.place_init_mask[i] = 0; cs.place_linear_mask[i] = 0; cs.place_rest_mask[i] = 0; cs.place_loan_id[i] = 0; cs.slice_len_val[i] = 0; cs.place_subterm_of[i] = 0;
+        cs.place_live[i + 1] = 0; cs.place_val[i + 1] = 0; cs.place_lo[i + 1] = 0; cs.place_hi[i + 1] = 0; cs.place_lo_neg[i + 1] = 0; cs.place_hi_neg[i + 1] = 0; cs.place_tag_mask[i + 1] = 0; cs.place_state[i + 1] = 0; cs.place_init_mask[i + 1] = 0; cs.place_linear_mask[i + 1] = 0; cs.place_rest_mask[i + 1] = 0; cs.place_loan_id[i + 1] = 0; cs.slice_len_val[i + 1] = 0; cs.place_subterm_of[i + 1] = 0;
+        cs.place_live[i + 2] = 0; cs.place_val[i + 2] = 0; cs.place_lo[i + 2] = 0; cs.place_hi[i + 2] = 0; cs.place_lo_neg[i + 2] = 0; cs.place_hi_neg[i + 2] = 0; cs.place_tag_mask[i + 2] = 0; cs.place_state[i + 2] = 0; cs.place_init_mask[i + 2] = 0; cs.place_linear_mask[i + 2] = 0; cs.place_rest_mask[i + 2] = 0; cs.place_loan_id[i + 2] = 0; cs.slice_len_val[i + 2] = 0; cs.place_subterm_of[i + 2] = 0;
+        cs.place_live[i + 3] = 0; cs.place_val[i + 3] = 0; cs.place_lo[i + 3] = 0; cs.place_hi[i + 3] = 0; cs.place_lo_neg[i + 3] = 0; cs.place_hi_neg[i + 3] = 0; cs.place_tag_mask[i + 3] = 0; cs.place_state[i + 3] = 0; cs.place_init_mask[i + 3] = 0; cs.place_linear_mask[i + 3] = 0; cs.place_rest_mask[i + 3] = 0; cs.place_loan_id[i + 3] = 0; cs.slice_len_val[i + 3] = 0; cs.place_subterm_of[i + 3] = 0;
         transition { _ -> clear_places(cs, i + 4, lim) }
     }
     machine do_p(cs: @mutable CheckState, i: u64, lim: u64)
@@ -264,6 +280,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.place_rest_mask[i] = 0;
         cs.place_loan_id[i] = 0;
         cs.slice_len_val[i] = 0;
+        cs.place_subterm_of[i] = 0;
         transition { _ -> clear_places(cs, i + 1, lim) }
     }
 
@@ -276,10 +293,10 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
     machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
     requires i <= 508 {
-        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0;
-        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0;
-        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0;
-        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0;
+        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0;
+        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0;
+        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0;
+        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0;
         transition { _ -> clear_vals(cs, i + 4, lim) }
     }
     machine do_v(cs: @mutable CheckState, i: u64, lim: u64)
@@ -287,6 +304,8 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.val_known[i] = 0;
         cs.val_tag_place[i] = 0;
         cs.val_loan_id[i] = 0;
+        cs.val_erased[i] = 0;
+        cs.struct_subterm_of[i] = 0;
         transition { _ -> clear_vals(cs, i + 1, lim) }
     }
 
@@ -477,6 +496,9 @@ machine carrier_max(ty: u16) -> u64 {
         14 -> 32767,
         15 -> 2147483647,
         16 -> 9223372036854775807,
+        20 -> 18446744073709551615, // TY_INT
+        21 -> 18446744073709551615, // TY_NAT
+        22 -> 18446744073709551615, // TY_RAT
         _  -> width_carrier_max(ty)
     }
     machine width_carrier_max(ty: u16) -> u64 {
@@ -504,6 +526,8 @@ machine carrier_min(ty: u16) -> SmInt {
         14 -> SmInt { neg: 1, mag: 32768 },
         15 -> SmInt { neg: 1, mag: 2147483648 },
         16 -> SmInt { neg: 1, mag: 9223372036854775808 },
+        20 -> SmInt { neg: 1, mag: 9223372036854775808 }, // TY_INT
+        22 -> SmInt { neg: 1, mag: 9223372036854775808 }, // TY_RAT
         _  -> width_carrier_min(ty)
     }
     machine width_carrier_min(ty: u16) -> SmInt {
@@ -1129,6 +1153,9 @@ machine check_const_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u6
         transition ins.type_id {
             5  -> write_pos(dst, imm, cs),
             12 -> write_pos(dst, imm, cs),
+            20 -> write_pos(dst, imm, cs),
+            21 -> write_pos(dst, imm, cs),
+            22 -> write_pos(dst, imm, cs),
             2  -> match imm <= 1 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
             3  -> match imm <= 255 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
             9  -> match imm <= 65535 { true -> write_pos(dst, imm, cs), _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok) },
@@ -2171,11 +2198,22 @@ machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState) {
     }
     machine update_pv(vid: u64, slot: u64, cs: @mutable CheckState)
     requires vid < 512, slot < 128 {
+        let p_lo: SmInt = SmInt { neg: cs.place_lo_neg[slot], mag: cs.place_lo[slot] };
+        let p_hi: SmInt = SmInt { neg: cs.place_hi_neg[slot], mag: cs.place_hi[slot] };
+        let v_lo: SmInt = SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
+        let v_hi: SmInt = SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
+        let n_lo: SmInt = sm_max(p_lo, v_lo);
+        let n_hi: SmInt = sm_min(p_hi, v_hi);
         cs.place_val[slot] = vid;
-        cs.place_lo[slot] = cs.val_lo[vid];
-        cs.place_hi[slot] = cs.val_hi[vid];
-        cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
-        cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
+        cs.place_lo_neg[slot] = n_lo.neg;
+        cs.place_lo[slot] = n_lo.mag;
+        cs.place_hi_neg[slot] = n_hi.neg;
+        cs.place_hi[slot] = n_hi.mag;
+        cs.val_lo_neg[vid] = n_lo.neg;
+        cs.val_lo[vid] = n_lo.mag;
+        cs.val_hi_neg[vid] = n_hi.neg;
+        cs.val_hi[vid] = n_hi.mag;
+        cs.blk_dead = match !sm_le(n_lo, n_hi) { true -> 1, _ -> cs.blk_dead };
     }
 }
 
@@ -3703,15 +3741,24 @@ machine check_case_payload_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
     let pid: u64 = ins.arg0;
     let tag: u64 = ins.arg1;
     transition dst > 0 && dst < 512 && pid > 0 && pid <= ir.place_count && pid < 128 && tag < 64 {
-        true -> verify(ins, idx, dst, pid, tag, cs),
+        true -> verify(ir, ins, idx, dst, pid, tag, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine verify(ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, cs: @mutable CheckState) -> bool
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128, tag < 64 {
+        let same_sum: bool = |fir|::is_data_type(ins.type_id) && ins.type_id == ir.places[pid].type_id;
         transition cs.place_tag_mask[pid] == (1u64 << tag) {
-            true -> set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs),
+            true -> commit_cp(ins, dst, pid, same_sum, cs),
             _ -> reject(cs, CHK_WRONG_TAG, idx, ins.src_tok)
         }
+    }
+    machine commit_cp(ins: |fir|::Inst, dst: u64, pid: u64, same_sum: bool, cs: @mutable CheckState) -> bool
+    requires dst < 512, pid < 128 {
+        match same_sum {
+            true -> { cs.struct_subterm_of[dst] = pid as u16; },
+            _ -> {}
+        };
+        set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs)
     }
 }
 
@@ -3733,17 +3780,31 @@ machine check_assume_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @m
     }
 }
 
-machine check_assert_inst(ins: |fir|::Inst, idx: u64, err_code: u8, cs: @mutable CheckState) -> bool {
+machine check_assert_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, err_code: u8, cs: @mutable CheckState) -> bool {
     transition ins.arg0 > 0 && ins.arg0 < 512 {
-        true -> verify(ins, idx, ins.arg0, err_code, cs),
+        true -> verify(ir, ins, idx, ins.arg0, err_code, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine verify(ins: |fir|::Inst, idx: u64, cv: u64, err_code: u8, cs: @mutable CheckState) -> bool
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cv: u64, err_code: u8, cs: @mutable CheckState) -> bool
     requires cv < 512 {
-        transition cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1 {
+        let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
+        transition (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1) || eq_ok {
             true -> true,
             _ -> reject(cs, err_code, idx, ins.src_tok)
         }
+    }
+    machine is_cmp_eq_struct_ok(ir: @|fir|::FlatIR, cs: @CheckState, cv: u64) -> bool
+    requires cv < 512 {
+        let di: u64 = ir.vals[cv].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < 512 {
+            true -> chk_di(ir, cs, di),
+            _ -> false
+        }
+    }
+    machine chk_di(ir: @|fir|::FlatIR, cs: @CheckState, di: u64) -> bool
+    requires di < 512 {
+        let ci: |fir|::Inst = ir.insts[di];
+        ci.op == |fir|::OP_CMP_EQ && vals_struct_equiv(ir, cs, ci.arg0, ci.arg1)
     }
 }
 
@@ -3884,14 +3945,24 @@ machine prove_val_lt(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> boo
     machine check_inst(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, b: u64, da: u64, db: u64) -> bool
     requires a < 512, b < 512, da < 512 {
         let ia: |fir|::Inst = ir.insts[da];
-        let sub_dec: bool = ia.op == |fir|::OP_SUB_TRAP && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg1, 1);
+        let sub_dec: bool = (ia.op == |fir|::OP_SUB_TRAP || (ia.op == |fir|::OP_MATH_BINOP && ia.imm == |fir|::MATH_OP_SUB)) && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg1, 1);
         let div_dec: bool = ia.op == |fir|::OP_DIV_TRAP && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg0, 1) && val_lo_ge(cs, ia.arg1, 2);
         let shr_dec: bool = ia.op == |fir|::OP_SHR && same_val_source(ir, ia.arg0, b) && val_lo_ge(cs, ia.arg0, 1) && val_lo_ge(cs, ia.arg1, 1);
         transition {
             sub_dec || div_dec || shr_dec -> true,
             ia.op == |fir|::OP_SUB_TRAP && db > 0 && db < 512 -> check_sub_pair(cs, ir, ia.arg0, ia.arg1, db),
+            db > 0 && db < 512 -> check_b_inc(cs, ir, a, db),
             _ -> false
         }
+    }
+    // `a < a + k` (or `k + a`) when `k >= 1` and addition is non-wrapping (OP_ADD_TRAP imm==0 or OP_MATH_BINOP ADD).
+    machine check_b_inc(cs: @CheckState, ir: @|fir|::FlatIR, a: u64, db: u64) -> bool
+    requires a < 512, db < 512 {
+        let ib: |fir|::Inst = ir.insts[db];
+        let is_add: bool = (ib.op == |fir|::OP_ADD_TRAP && ib.imm == 0)
+            || (ib.op == |fir|::OP_MATH_BINOP && ib.imm == |fir|::MATH_OP_ADD);
+        is_add && ((same_val_source(ir, ib.arg0, a) && val_lo_ge(cs, ib.arg1, 1))
+            || (same_val_source(ir, ib.arg1, a) && val_lo_ge(cs, ib.arg0, 1)))
     }
     // For IncreasingTo / BoundedDistance: `lim_a - cur_a < lim_b - cur_b` when `lim_a == lim_b` and `cur_b < cur_a`.
     machine check_sub_pair(cs: @CheckState, ir: @|fir|::FlatIR, lim_a: u64, cur_a: u64, db: u64) -> bool
@@ -4014,10 +4085,11 @@ machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
     }
     machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
     requires rv < 512, k < 4 {
-        let nn_ok: bool = cs.val_known[rv] == 1 && match fv == 0 {
+        let is_sum_r: bool = |fir|::is_data_type(ir.vals[rv].type_id);
+        let nn_ok: bool = is_sum_r || (cs.val_known[rv] == 1 && match fv == 0 {
             true -> cs.val_lo_neg[rv] == 0,
             _ -> prove_val_le(cs, ir, fv, rv)
-        };
+        });
         transition nn_ok {
             true -> commit(rv, k, fv, cs),
             _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
@@ -4036,82 +4108,595 @@ machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
     }
 }
 
+machine val_read_place(ir: @|fir|::FlatIR, vid: u64) -> u64 {
+    transition vid > 0 && vid < 512 {
+        true -> chk_def(ir, ir.vals[vid].def_inst),
+        _ -> 0
+    }
+    machine chk_def(ir: @|fir|::FlatIR, di: u64) -> u64 {
+        transition di > 0 && di <= ir.inst_count && di < 512 {
+            true -> read_arg(ir, di),
+            _ -> 0
+        }
+    }
+    machine read_arg(ir: @|fir|::FlatIR, di: u64) -> u64
+    requires di < 512 {
+        match ir.insts[di].op == |fir|::OP_READ { true -> ir.insts[di].arg0, _ -> 0 }
+    }
+}
+
+machine prove_struct_subterm(cs: @CheckState, ir: @|fir|::FlatIR, nv: u64, ev: u64) -> bool {
+    transition nv > 0 && nv < 512 && ev > 0 && ev < 512 && |fir|::is_data_type(ir.vals[ev].type_id) {
+        true -> chk_st(cs, ir, nv, ev),
+        _ -> false
+    }
+    machine chk_st(cs: @CheckState, ir: @|fir|::FlatIR, nv: u64, ev: u64) -> bool
+    requires nv < 512, ev < 512 {
+        let ep: u64 = val_read_place(ir, ev);
+        ep > 0 && (cs.struct_subterm_of[nv] as u64) == ep
+    }
+}
+
 machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     let callee: u64 = ins.arg0;
     let first_a: u64 = ins.arg1;
     let eid: u64 = ins.imm >> 8;
     let arity: u64 = ins.imm & 255;
+    let fail_code: u8 = match cs.is_theorem != 0 { true -> CHK_INDUCTION_STEP_FAIL, _ -> CHK_TERM_NO_DECREASE };
     transition {
         arity == 0 || arity > 4 || (arity as u8) != cs.entry_rank_arity -> reject(cs, CHK_TERM_MISSING_MEASURE, idx, ins.src_tok),
         first_a == 0 || first_a >= 128 || first_a + arity > 128 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
-        _ -> check_nn(ir, ins, idx, callee, first_a, eid, arity, 0, cs)
+        _ -> check_nn(ir, ins, idx, callee, first_a, eid, arity, 0, fail_code, cs)
     }
-    machine check_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine check_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, first_a < 128, first_a + arity <= 128 {
         transition k < arity {
-            true -> step_nn(ir, ins, idx, callee, first_a, eid, arity, k, cs),
-            _ -> check_lex(ir, ins, idx, callee, first_a, eid, arity, 0, cs)
+            true -> step_nn(ir, ins, idx, callee, first_a, eid, arity, k, fail_code, cs),
+            _ -> check_lex(ir, ins, idx, callee, first_a, eid, arity, 0, fail_code, cs)
         }
     }
-    machine step_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine step_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 128, first_a + arity <= 128 {
         let ca_i: u64 = first_a + k;
         transition ca_i < 128 {
-            true -> do_nn(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, cs),
+            true -> do_nn(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, fail_code, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine do_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine do_nn(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 128, ca_i < 128, first_a + arity <= 128 {
         let nv: u64 = ir.call_args[ca_i];
         let fv: u64 = cs.entry_rank_floor[k];
-        let ok: bool = nv > 0 && nv < 512 && cs.val_known[nv] == 1 && match fv == 0 {
+        let is_sum_n: bool = nv > 0 && nv < 512 && |fir|::is_data_type(ir.vals[nv].type_id);
+        let ok: bool = is_sum_n || (nv > 0 && nv < 512 && cs.val_known[nv] == 1 && match fv == 0 {
             true -> cs.val_lo_neg[nv] == 0,
             _ -> prove_val_le(cs, ir, fv, nv)
-        };
+        });
         transition ok {
-            true -> check_nn(ir, ins, idx, callee, first_a, eid, arity, k + 1, cs),
+            true -> check_nn(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
             _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
         }
     }
-    machine check_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine check_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, first_a < 128, first_a + arity <= 128 {
         transition k < arity {
-            true -> step_lex(ir, ins, idx, callee, first_a, eid, arity, k, cs),
-            _ -> finish_preserve(ir, ins, idx, callee, eid, cs)
+            true -> step_lex(ir, ins, idx, callee, first_a, eid, arity, k, fail_code, cs),
+            _ -> finish_preserve(ir, ins, idx, callee, eid, fail_code, cs)
         }
     }
-    machine step_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine step_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 128, first_a + arity <= 128 {
         let ca_i: u64 = first_a + k;
         transition ca_i < 128 {
-            true -> do_lex(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, cs),
+            true -> do_lex(ir, ins, idx, callee, first_a, ca_i, eid, arity, k, fail_code, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine do_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, cs: @mutable CheckState) -> bool
+    machine do_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 128, ca_i < 128, first_a + arity <= 128 {
         let nv: u64 = ir.call_args[ca_i];
         let ev: u64 = cs.entry_rank_val[k];
         transition {
+            prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
             prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
-            prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, cs),
-            _ -> reject(cs, CHK_TERM_NO_DECREASE, idx, ins.src_tok)
+            prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+            _ -> reject(cs, fail_code, idx, ins.src_tok)
         }
     }
     machine finish_strict(eid: u64, cs: @mutable CheckState) -> bool {
         record_term_edge(cs, eid, |arena|::EDGE_STRICT);
         true
     }
-    machine finish_preserve(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, eid: u64, cs: @mutable CheckState) -> bool {
+    machine finish_preserve(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, eid: u64, fail_code: u8, cs: @mutable CheckState) -> bool {
         transition callee == ir.decl_id {
-            true -> reject(cs, CHK_TERM_NO_DECREASE, idx, ins.src_tok),
+            true -> reject(cs, fail_code, idx, ins.src_tok),
             _ -> commit_pres(eid, cs)
         }
     }
     machine commit_pres(eid: u64, cs: @mutable CheckState) -> bool {
         record_term_edge(cs, eid, |arena|::EDGE_PRESERVE);
         true
+    }
+}
+
+// --- M11 Mathematical Proof Kernel & Strict Erasure Boundary Checkers ---
+
+machine is_val_er(cs: @CheckState, vid: u64) -> bool {
+    transition vid > 0 && vid < 512 {
+        true -> read_er(cs, vid),
+        _ -> false
+    }
+    machine read_er(cs: @CheckState, vid: u64) -> bool
+    requires vid < 512 {
+        cs.val_erased[vid] != 0
+    }
+}
+
+machine is_data_field_erased(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, f_idx: u64) -> bool {
+    transition pid > 0 && pid < 128 {
+        true -> chk_d(prog, |fir|::data_decl_id(|fir|::strip_domains(prog, ir.places[pid].type_id)), f_idx),
+        _ -> false
+    }
+    machine chk_d(prog: @|arena|::ProgramArena, did: u64, f_idx: u64) -> bool {
+        transition did > 0 && did < 512 {
+            true -> chk_m(prog, prog.decls[did].first_member, f_idx),
+            _ -> false
+        }
+    }
+    machine chk_m(prog: @|arena|::ProgramArena, fm: u64, f_idx: u64) -> bool {
+        transition fm < 512 && f_idx < 512 && fm + f_idx < 512 {
+            true -> ((prog.member_flags[fm + f_idx] & |arena|::MEMBER_ERASED) != 0),
+            _ -> false
+        }
+    }
+}
+
+// Enforce the strict one-way erasure boundary on non-INST_ERASED instructions (acyclic).
+machine check_runtime_erased_flow(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+requires idx < 512 {
+    let is_er_inst: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+    transition is_er_inst || cs.blk_dead != 0 {
+        true -> true,
+        _ -> chk_rt(prog, ir, ins, idx, cs)
+    }
+    machine chk_rt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        transition ins.op {
+            3  -> chk_store_rt(prog, ir, ins, idx, cs), // OP_STORE
+            6  -> match ins.arg0 > 0 && is_val_er(cs, ins.arg0) { true -> reject(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok), _ -> true }, // OP_RETURN
+            13 -> chk_call_rt(prog, ir, ins, idx, cs), // OP_CALL
+            15 -> chk_fwrite_rt(prog, ir, ins, idx, cs), // OP_FIELD_WRITE
+            25 -> match is_val_er(cs, ins.arg0) || is_val_er(cs, ins.arg1) || is_val_er(cs, ins.imm) { true -> reject(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok), _ -> true }, // OP_SELECT
+            64 -> reject(cs, CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok), // OP_EMBED in runtime
+            70 -> reject(cs, CHK_QUANTIFIER_FAIL, idx, ins.src_tok), // OP_SQUASH_ELIM in runtime
+            _  -> true
+        }
+    }
+    machine chk_store_rt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let pid: u64 = ins.dst;
+        transition pid > 0 && pid < 128 {
+            true -> do_st(prog, ir, ins, idx, pid, cs),
+            _ -> true
+        }
+    }
+    machine do_st(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, cs: @mutable CheckState) -> bool
+    requires pid < 128 {
+        let p_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0;
+        let ty_er: bool = |fir|::is_erased_type(prog, ir.places[pid].type_id);
+        transition {
+            !p_er && ty_er -> reject(cs, CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
+            !p_er && is_val_er(cs, ins.arg0) -> reject(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
+            _ -> true
+        }
+    }
+    machine chk_fwrite_rt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let f_er: bool = is_data_field_erased(prog, ir, ins.dst, ins.arg1) || |fir|::is_erased_type(prog, ins.type_id);
+        transition !f_er && is_val_er(cs, ins.arg0) {
+            true -> reject(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
+            _ -> true
+        }
+    }
+    machine chk_call_rt(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+        let cid: u64 = ins.arg0;
+        transition cid > 0 && cid < 512 {
+            true -> walk_ca(prog, ir, prog.decls[cid].first_param, ins.arg1, ins.imm, 0, idx, ins.src_tok, cs),
+            _ -> true
+        }
+    }
+    machine walk_ca(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fp: u64, fa: u64, cnt: u64, k: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        transition k < cnt && k < 16 && fp < 1024 && fp + k < 1024 && fa < 128 && fa + k < 128 {
+            true -> step_ca(prog, ir, fp, fa, cnt, k, fp + k, fa + k, idx, pos, cs),
+            _ -> true
+        }
+    }
+    machine step_ca(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fp: u64, fa: u64, cnt: u64, k: u64, pslot: u64, aslot: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires k < 16, pslot < 1024, aslot < 128 {
+        let p_er: bool = (prog.param_flags[pslot] & |arena|::PARAM_ERASED) != 0;
+        let av: u64 = ir.call_args[aslot];
+        transition !p_er && is_val_er(cs, av) {
+            true -> reject(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, pos),
+            _ -> walk_ca(prog, ir, fp, fa, cnt, k + 1, idx, pos, cs)
+        }
+    }
+}
+
+// Propagate val_erased taint & structural subterm parent across reads/stores/ops (acyclic).
+machine propagate_val_erased(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, cs: @mutable CheckState) {
+    let op: u8 = ins.op;
+    let dst: u64 = ins.dst;
+    match op == |fir|::OP_STORE && dst > 0 && dst < 128 && ins.arg0 > 0 && ins.arg0 < 512 {
+        true -> { cs.place_subterm_of[dst] = cs.struct_subterm_of[ins.arg0]; },
+        _ -> {}
+    };
+    match op == |fir|::OP_READ && dst > 0 && dst < 512 && ins.arg0 > 0 && ins.arg0 < 128 {
+        true -> {
+            cs.struct_subterm_of[dst] = cs.place_subterm_of[ins.arg0];
+            match (ir.place_flags[ins.arg0] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, ins.type_id) {
+                true -> { cs.val_erased[dst] = 1; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    match op == |fir|::OP_FIELD_READ && dst > 0 && dst < 512 {
+        true -> match is_data_field_erased(prog, ir, ins.arg0, ins.arg1) || |fir|::is_erased_type(prog, ins.type_id) {
+            true -> { cs.val_erased[dst] = 1; },
+            _ -> {}
+        },
+        _ -> {}
+    };
+    let is_val_op: bool = dst > 0 && dst < 512 && op != |fir|::OP_STORE && op != |fir|::OP_FIELD_WRITE && op != |fir|::OP_INDEX_WRITE && op != |fir|::OP_MAKE_CASE && op != |fir|::OP_READ && op != |fir|::OP_FIELD_READ;
+    match is_val_op {
+        true -> prop_op(prog, ins, dst, cs),
+        _ -> {}
+    };
+    machine prop_op(prog: @|arena|::ProgramArena, ins: |fir|::Inst, dst: u64, cs: @mutable CheckState)
+    requires dst < 512 {
+        let t: bool = |fir|::is_erased_type(prog, ins.type_id)
+            || (ins.op != |fir|::OP_CALL && ins.op != |fir|::OP_LEMMA_CALL && (is_val_er(cs, ins.arg0) || is_val_er(cs, ins.arg1)));
+        match t {
+            true -> { cs.val_erased[dst] = 1; },
+            _ -> {}
+        };
+    }
+}
+
+// Unwrap OP_EMBED and widening OP_CAST to find canonical source ValId / PlaceId for algebraic equivalence.
+machine unwrap_math_val(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> u64 {
+    transition vid > 0 && vid < 512 && depth < 6 {
+        true -> step(ir, vid, depth),
+        _ -> vid
+    }
+    machine step(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> u64
+    requires vid < 512, depth < 6 {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < 512 {
+            true -> chk_i(ir, vid, ir.insts[di], depth),
+            _ -> vid
+        }
+    }
+    machine chk_i(ir: @|fir|::FlatIR, vid: u64, ins: |fir|::Inst, depth: u64) -> u64
+    requires depth < 6 {
+        transition ins.op == |fir|::OP_EMBED || ins.op == |fir|::OP_CAST {
+            true -> unwrap_math_val(ir, ins.arg0, depth + 1),
+            _ -> vid
+        }
+    }
+}
+
+machine vals_struct_equiv(ir: @|fir|::FlatIR, cs: @CheckState, a0: u64, b0: u64) -> bool {
+    let a: u64 = unwrap_math_val(ir, a0, 0);
+    let b: u64 = unwrap_math_val(ir, b0, 0);
+    let pa: u64 = val_read_place(ir, a);
+    let pb: u64 = val_read_place(ir, b);
+    transition {
+        a == b && a > 0 -> true,
+        pa > 0 && pa == pb -> true,
+        a > 0 && a < 512 && b > 0 && b < 512 -> chk_const_or_bin(ir, cs, a, b),
+        _ -> false
+    }
+    machine chk_const_or_bin(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let same_c: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1
+            && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]
+            && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]
+            && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
+        transition same_c {
+            true -> true,
+            _ -> chk_bin_eq(ir, cs, a, b)
+        }
+    }
+    machine chk_bin_eq(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let da: u64 = ir.vals[a].def_inst;
+        let db: u64 = ir.vals[b].def_inst;
+        transition da > 0 && da < 512 && db > 0 && db < 512 {
+            true -> cmp_insts(ir, cs, ir.insts[da], ir.insts[db]),
+            _ -> false
+        }
+    }
+    machine bin_kind(ins: |fir|::Inst) -> u64 {
+        transition ins.op {
+            4  -> |fir|::MATH_OP_ADD,
+            5  -> |fir|::MATH_OP_SUB,
+            19 -> |fir|::MATH_OP_MUL,
+            65 -> ins.imm,
+            _  -> 0
+        }
+    }
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @CheckState, ia: |fir|::Inst, ib: |fir|::Inst) -> bool {
+        let ka: u64 = bin_kind(ia);
+        let kb: u64 = bin_kind(ib);
+        let ua0: u64 = unwrap_math_val(ir, ia.arg0, 0);
+        let ua1: u64 = unwrap_math_val(ir, ia.arg1, 0);
+        let ub0: u64 = unwrap_math_val(ir, ib.arg0, 0);
+        let ub1: u64 = unwrap_math_val(ir, ib.arg1, 0);
+        let eq_p: bool = (ua0 == ub0 || (val_read_place(ir, ua0) > 0 && val_read_place(ir, ua0) == val_read_place(ir, ub0)))
+            && (ua1 == ub1 || (val_read_place(ir, ua1) > 0 && val_read_place(ir, ua1) == val_read_place(ir, ub1)));
+        ka > 0 && ka == kb && eq_p
+    }
+}
+
+machine check_embed_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst: u64 = ins.dst;
+    let src: u64 = ins.arg0;
+    transition dst > 0 && dst < 512 && src > 0 && src < 512 && idx < 512 {
+        true -> do_emb(ir, ins, idx, dst, src, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_emb(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, src: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src < 512, idx < 512 {
+        let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        transition {
+            !is_er -> reject(cs, CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
+            cs.val_known[src] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            _ -> commit_emb(dst, src, cs)
+        }
+    }
+    machine commit_emb(dst: u64, src: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, src < 512 {
+        cs.val_erased[dst] = 1;
+        let lo: SmInt = SmInt { neg: cs.val_lo_neg[src], mag: cs.val_lo[src] };
+        let hi: SmInt = SmInt { neg: cs.val_hi_neg[src], mag: cs.val_hi[src] };
+        set_val_bounds(dst, lo, hi, cs)
+    }
+}
+
+machine check_math_binop_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst: u64 = ins.dst;
+    let a: u64 = ins.arg0;
+    let b: u64 = ins.arg1;
+    transition dst > 0 && dst < 512 && a > 0 && a < 512 && b > 0 && b < 512 {
+        true -> do_mb(ir, ins, idx, dst, a, b, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_mb(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a: u64, b: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, a < 512, b < 512 {
+        let alo: SmInt = SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] };
+        let ahi: SmInt = SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
+        let blo: SmInt = SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] };
+        let bhi: SmInt = SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] };
+        let mop: u64 = ins.imm;
+        let is_nat: bool = ins.type_id == |fir|::TY_NAT;
+        let nz_b: bool = (blo.neg == 0 && blo.mag > 0) || bhi.neg == 1;
+        transition {
+            cs.val_known[a] != 1 || cs.val_known[b] != 1 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            mop == |fir|::MATH_OP_SUB && is_nat && !prove_val_le(cs, ir, b, a) -> reject(cs, CHK_THEOREM_UNPROVED, idx, ins.src_tok),
+            mop == |fir|::MATH_OP_DIV && !nz_b -> reject(cs, CHK_THEOREM_UNPROVED, idx, ins.src_tok),
+            _ -> commit_mb(dst, mop, is_nat, alo, ahi, blo, bhi, cs)
+        }
+    }
+    machine commit_mb(dst: u64, mop: u64, is_nat: bool, alo: SmInt, ahi: SmInt, blo: SmInt, bhi: SmInt, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_erased[dst] = 1;
+        let unb_lo: SmInt = match is_nat { true -> SmInt { neg: 0, mag: 0 }, _ -> SmInt { neg: 1, mag: 9223372036854775808 } };
+        let unb_hi: SmInt = SmInt { neg: 0, mag: 18446744073709551615 };
+        let r_lo_opt: SmOpt = match mop {
+            1 -> sm_add_checked(alo, blo),
+            2 -> sm_sub_checked(alo, bhi),
+            3 -> sm_mul_checked(alo, blo),
+            _ -> SmOpt { ok: false, val: unb_lo }
+        };
+        let r_hi_opt: SmOpt = match mop {
+            1 -> sm_add_checked(ahi, bhi),
+            2 -> sm_sub_checked(ahi, blo),
+            3 -> sm_mul_checked(ahi, bhi),
+            _ -> SmOpt { ok: false, val: unb_hi }
+        };
+        let out_lo: SmInt = match r_lo_opt.ok {
+            true -> match is_nat && r_lo_opt.val.neg == 1 { true -> SmInt { neg: 0, mag: 0 }, _ -> r_lo_opt.val },
+            _ -> unb_lo
+        };
+        let out_hi: SmInt = match r_hi_opt.ok { true -> r_hi_opt.val, _ -> unb_hi };
+        set_val_bounds(dst, out_lo, out_hi, cs)
+    }
+}
+
+machine check_lemma_call_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst: u64 = ins.dst;
+    transition dst > 0 && dst < 512 {
+        true -> mark_lc(dst, cs),
+        _ -> true
+    }
+    machine mark_lc(dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_erased[dst] = 1;
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+    }
+}
+
+// Non-recursive leaf proposition checker over ProofArena (acyclic).
+machine check_prop_atom(cs: @CheckState, ir: @|fir|::FlatIR, prop_id: u64) -> bool {
+    transition prop_id > 0 && prop_id <= (ir.proof.prop_count as u64) && prop_id < 256 {
+        true -> step_a(cs, ir, prop_id),
+        _ -> false
+    }
+    machine step_a(cs: @CheckState, ir: @|fir|::FlatIR, pid: u64) -> bool
+    requires pid < 256 {
+        let k: u8 = ir.proof.prop_kind[pid];
+        let aux: u16 = ir.proof.prop_aux[pid];
+        let a: u64 = ir.proof.prop_a[pid] as u64;
+        let b: u64 = ir.proof.prop_b[pid] as u64;
+        transition k {
+            1 -> true,
+            2 -> (cs.blk_dead != 0),
+            3 -> check_cmp_prop(cs, ir, aux, a, b),
+            _ -> has_assumed_prop(cs, pid)
+        }
+    }
+    machine check_cmp_prop(cs: @CheckState, ir: @|fir|::FlatIR, cmp: u16, a: u64, b: u64) -> bool {
+        transition a > 0 && a < 512 && b > 0 && b < 512 {
+            true -> eval_cmp(cs, ir, cmp, a, b),
+            _ -> false
+        }
+    }
+    machine eval_cmp(cs: @CheckState, ir: @|fir|::FlatIR, cmp: u16, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 {
+        let alo: SmInt = SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] };
+        let ahi: SmInt = SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
+        let blo: SmInt = SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] };
+        let bhi: SmInt = SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] };
+        transition cmp {
+            1 -> (vals_struct_equiv(ir, cs, a, b) || (sm_eq(alo, ahi) && sm_eq(blo, bhi) && sm_eq(alo, blo))), // CMP_EQ
+            2 -> (sm_lt(ahi, blo) || sm_lt(bhi, alo)),                                                          // CMP_NEQ
+            3 -> prove_val_lt(cs, ir, a, b),                                                                    // CMP_LT
+            4 -> prove_val_le(cs, ir, a, b),                                                                    // CMP_LE
+            5 -> prove_val_lt(cs, ir, b, a),                                                                    // CMP_GT
+            6 -> prove_val_le(cs, ir, b, a),                                                                    // CMP_GE
+            7 -> vals_struct_equiv(ir, cs, a, b),                                                               // CMP_ID
+            _ -> false
+        }
+    }
+    machine has_assumed_prop(cs: @CheckState, pid: u64) -> bool {
+        walk_ap(cs, pid, 0)
+        machine walk_ap(cs: @CheckState, pid: u64, i: u64) -> bool {
+            transition i < (cs.assumed_prop_count as u64) && i < 64 {
+                true -> step_ap(cs, pid, i),
+                _ -> false
+            }
+        }
+        machine step_ap(cs: @CheckState, pid: u64, i: u64) -> bool
+        requires i < 64 {
+            transition (cs.assumed_props[i] as u64) == pid {
+                true -> true,
+                _ -> walk_ap(cs, pid, i + 1)
+            }
+        }
+    }
+}
+
+// Bounded propositional & algebraic proof checker over ProofArena (strictly acyclic, zero call recursion).
+machine check_prop(cs: @CheckState, ir: @|fir|::FlatIR, prop_id: u64) -> bool {
+    transition prop_id > 0 && prop_id <= (ir.proof.prop_count as u64) && prop_id < 256 {
+        true -> step_p(cs, ir, prop_id),
+        _ -> false
+    }
+    machine step_p(cs: @CheckState, ir: @|fir|::FlatIR, pid: u64) -> bool
+    requires pid < 256 {
+        let k: u8 = ir.proof.prop_kind[pid];
+        let a: u64 = ir.proof.prop_a[pid] as u64;
+        let b: u64 = ir.proof.prop_b[pid] as u64;
+        transition k {
+            4 -> (check_prop_atom(cs, ir, a) && check_prop_atom(cs, ir, b)), // PROP_AND
+            5 -> (check_prop_atom(cs, ir, a) || check_prop_atom(cs, ir, b)), // PROP_OR
+            _ -> check_prop_atom(cs, ir, pid)
+        }
+    }
+}
+
+machine check_proof_assert_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let err_code: u8 = match ins.imm {
+        1 -> CHK_LEMMA_PRECOND,
+        2 -> CHK_INDUCTION_STEP_FAIL,
+        3 -> CHK_QUANTIFIER_FAIL,
+        _ -> CHK_THEOREM_UNPROVED
+    };
+    let val_ok: bool = ins.arg1 > 0 && ins.arg1 < 512 && chk_bool_val(cs, ins.arg1);
+    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0);
+    transition ok {
+        true -> true,
+        _ -> reject(cs, err_code, idx, ins.src_tok)
+    }
+    machine chk_bool_val(cs: @CheckState, cv: u64) -> bool
+    requires cv < 512 {
+        cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1
+    }
+}
+
+machine check_proof_assume_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, cs: @mutable CheckState) -> bool {
+    let cnt: u64 = cs.assumed_prop_count as u64;
+    match ins.arg0 > 0 && ins.arg0 < 256 && cnt < 64 {
+        true -> push_ap(cs, ins.arg0, cnt),
+        _ -> {}
+    };
+    match ins.arg1 > 0 && ins.arg1 < 512 {
+        true -> { tighten_branch(ir, ins.arg1, true, cs); },
+        _ -> {}
+    };
+    true
+    machine push_ap(cs: @mutable CheckState, pid: u64, cnt: u64)
+    requires pid < 256, cnt < 64 {
+        cs.assumed_props[cnt] = pid as u16;
+        cs.assumed_prop_count = (cnt + 1) as u8;
+    }
+}
+
+machine check_squash_intro_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst: u64 = ins.dst;
+    transition dst > 0 && dst < 512 {
+        true -> commit_sq(dst, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine commit_sq(dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_erased[dst] = 1;
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs)
+    }
+}
+
+machine check_squash_elim_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let dst: u64 = ins.dst;
+    let is_er: bool = idx < 512 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+    let strict_goal: bool = cs.is_theorem != 0 || ir.ret_type == |fir|::TY_PROP || ir.ret_type == |fir|::TY_SQUASH;
+    transition {
+        !is_er || !strict_goal -> reject(cs, CHK_QUANTIFIER_FAIL, idx, ins.src_tok),
+        dst > 0 && dst < 512 -> commit_se(ins, dst, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine commit_se(ins: |fir|::Inst, dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 {
+        cs.val_erased[dst] = 1;
+        set_val_bounds(dst, carrier_min(ins.type_id), carrier_max_sm(ins.type_id), cs)
+    }
+}
+
+// Check machine signature for non-erased math types in runtime positions (T3 negative twin).
+machine check_machine_proof_sig(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+    transition cs.is_theorem != 0 {
+        true -> true,
+        _ -> chk_ret_and_params(prog, ir, cs)
+    }
+    machine chk_ret_and_params(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+        transition |fir|::is_erased_type(prog, ir.ret_type) {
+            true -> reject(cs, CHK_MATH_TYPE_IN_RUNTIME, 0, 0),
+            _ -> walk_p(prog, ir, 1, cs)
+        }
+    }
+    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckState) -> bool {
+        transition pid <= ir.place_count && pid < 128 {
+            true -> step_p(prog, ir, pid, cs),
+            _ -> true
+        }
+    }
+    machine step_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckState) -> bool
+    requires pid < 128 {
+        let p: |fir|::Place = ir.places[pid];
+        let bad: bool = p.kind == |fir|::PLACE_PARAM
+            && (ir.place_flags[pid] & |fir|::PLACE_ERASED) == 0
+            && |fir|::is_erased_type(prog, p.type_id);
+        transition bad {
+            true -> reject(cs, CHK_MATH_TYPE_IN_RUNTIME, 0, p.name_start),
+            _ -> walk_p(prog, ir, pid + 1, cs)
+        }
     }
 }
 
@@ -4163,8 +4748,8 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         45 -> check_get_tag_inst(ir, ins, idx, cs),                // OP_GET_TAG
         46 -> check_case_payload_inst(ir, ins, idx, cs),           // OP_CASE_PAYLOAD
         48 -> check_assume_inst(ir, ins, idx, cs),                 // OP_ASSUME
-        49 -> check_assert_inst(ins, idx, CHK_CALL_PRECOND, cs),   // OP_ASSERT_REQ
-        50 -> check_assert_inst(ins, idx, CHK_POSTCOND, cs),       // OP_ASSERT_ENS
+        49 -> check_assert_inst(ir, ins, idx, CHK_CALL_PRECOND, cs), // OP_ASSERT_REQ
+        50 -> check_assert_inst(ir, ins, idx, CHK_POSTCOND, cs),     // OP_ASSERT_ENS
         51 -> check_move_inst(prog, ir, ins, idx, cs),             // OP_MOVE
         52 -> check_borrow_field_inst(ir, ins, idx, cs),           // OP_BORROW_FIELD
         53 -> check_reborrow_inst(ir, ins, idx, cs),               // OP_REBORROW
@@ -4178,11 +4763,31 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         61 -> check_domain_assert_inst(ins, idx, cs),              // OP_DOMAIN_ASSERT
         62 -> check_rank_capture_inst(ir, ins, idx, cs),           // OP_RANK_CAPTURE
         63 -> check_rank_check_inst(ir, ins, idx, cs),             // OP_RANK_CHECK
+        64 -> check_embed_inst(ir, ins, idx, cs),                  // OP_EMBED
+        65 -> check_math_binop_inst(ir, ins, idx, cs),             // OP_MATH_BINOP
+        66 -> check_lemma_call_inst(ins, idx, cs),                 // OP_LEMMA_CALL
+        67 -> check_proof_assert_inst(ir, ins, idx, cs),           // OP_PROOF_ASSERT
+        68 -> check_proof_assume_inst(ir, ins, cs),                // OP_PROOF_ASSUME
+        69 -> check_squash_intro_inst(ins, idx, cs),               // OP_SQUASH_INTRO
+        70 -> check_squash_elim_inst(ir, ins, idx, cs),            // OP_SQUASH_ELIM
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }
 
-// Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, OP_UNREACHABLE, dead path, or end-of-block (2-state loop).
+// Standalone acyclic wrapper: run erasure gate + instruction checker + NLL expiry + taint propagation.
+machine check_and_prop_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+requires idx < 512 {
+    let ok: bool = check_runtime_erased_flow(prog, ir, ins, idx, cs)
+        && dispatch_check_inst(prog, ir, ins, idx, cs)
+        && (cs.loan_count == 0 || expire_nll_loans(ir, uses, idx, cs));
+    match ok {
+        true -> propagate_val_erased(prog, ir, ins, cs),
+        _ -> {}
+    };
+    ok
+}
+
+// Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, OP_UNREACHABLE, dead path, or end-of-block (strict 2-state loop).
 machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < 32 {
         true -> start_b(prog, ir, uses, blk_id, cs),
@@ -4216,24 +4821,27 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, use
         let ins: |fir|::Inst = ir.insts[idx];
         transition {
             ins.op == |fir|::OP_UNREACHABLE -> err_out(cs, CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
-            ins.op == |fir|::OP_BRANCH -> check_br(ins, idx, cs),
+            ins.op == |fir|::OP_BRANCH -> check_br(ir, ins, idx, cs),
             ins.op == |fir|::OP_JUMP   -> BlockOutcome { ok: true, term_kind: TERM_JUMP, cond_val: 0, true_blk: ins.arg0, false_blk: 0 },
-            dispatch_check_inst(prog, ir, ins, idx, cs) && (cs.loan_count == 0 || expire_nll_loans(ir, uses, idx, cs)) -> walk(prog, ir, uses, idx + 1, end_idx, cs),
+            check_and_prop_inst(prog, ir, uses, ins, idx, cs) -> walk(prog, ir, uses, idx + 1, end_idx, cs),
             _ -> BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }
 
-    machine check_br(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> BlockOutcome {
+    machine check_br(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> BlockOutcome
+    requires idx < 512 {
         transition ins.arg0 > 0 && ins.arg0 < 512 {
-            true -> check_br_known(ins, idx, ins.arg0, cs),
+            true -> check_br_known(ir, ins, idx, ins.arg0, cs),
             _ -> err_out(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
 
-    machine check_br_known(ins: |fir|::Inst, idx: u64, cv: u64, cs: @mutable CheckState) -> BlockOutcome
-    requires cv < 512 {
-        transition cs.val_known[cv] == 1 {
-            true -> BlockOutcome { ok: true, term_kind: TERM_BRANCH, cond_val: cv, true_blk: ins.arg1, false_blk: ins.imm },
+    machine check_br_known(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cv: u64, cs: @mutable CheckState) -> BlockOutcome
+    requires idx < 512, cv < 512 {
+        let is_er_br: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        transition {
+            !is_er_br && cs.val_erased[cv] != 0 -> err_out(cs, CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
+            cs.val_known[cv] == 1 -> BlockOutcome { ok: true, term_kind: TERM_BRANCH, cond_val: cv, true_blk: ins.arg1, false_blk: ins.imm },
             _ -> err_out(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }
@@ -4969,6 +5577,7 @@ public machine check_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::F
     reset_check_state(cs);
     cs.dirty_places = ir_max_p(ir);
     cs.dirty_vals = ir.val_count;
+    cs.is_theorem = match ir.decl_id > 0 && ir.decl_id < 512 && (prog.decl_proof_flags[ir.decl_id] & |arena|::FLAG_IS_THEOREM) != 0 { true -> 1, _ -> 0 };
     seed_effect_ceilings(prog, ir.decl_id, cs);
     let mutable uses: NllUses;
     match ir.has_borrow != 0 {
@@ -4977,9 +5586,12 @@ public machine check_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::F
     };
     let ok: bool = match !ir.ok || ir.block_count == 0 || ir.block_count >= 32 {
         true -> reject(cs, CHK_BAD_IR, 0, ir.err_pos),
-        _ -> match ir.block_count == 1 {
-            true -> run_single_block(prog, ir, @uses, cs),
-            _ -> run_cfg_blocks(prog, ir, @uses, cs)
+        _ -> match !check_machine_proof_sig(prog, ir, cs) {
+            true -> false,
+            _ -> match ir.block_count == 1 {
+                true -> run_single_block(prog, ir, @uses, cs),
+                _ -> run_cfg_blocks(prog, ir, @uses, cs)
+            }
         }
     };
     match ok {
