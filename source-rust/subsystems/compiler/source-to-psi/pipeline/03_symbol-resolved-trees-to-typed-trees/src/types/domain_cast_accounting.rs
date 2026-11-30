@@ -263,6 +263,13 @@ impl PreparedCasts {
             .map(|(position, run)| (run[0].0, position))
     }
 
+    pub(crate) fn run_handles(
+        &self,
+        position: usize,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        self.runs[position].iter().map(|(handle, _, _)| *handle)
+    }
+
     pub(crate) fn account(
         &self,
         position: usize,

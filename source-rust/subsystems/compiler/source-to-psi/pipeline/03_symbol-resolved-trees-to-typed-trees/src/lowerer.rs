@@ -2097,6 +2097,7 @@ pub(crate) fn close_typed_cohort(
         cohort.typed_expressions,
         cohort.typed_type_references,
         true,
+        None,
     )?;
     let bound_expressions = lowerer.typed_trees.expression_table.expression_count();
     let bound_types = lowerer
@@ -2122,20 +2123,8 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort,
         false,
+        None,
     )?;
-    // Each pass below that reads operand owners gets a table built from the
-    // program as it is where the pass reads them. Construction destinations
-    // and qualification casts build theirs inside the pass, after their own
-    // writes. The owner walk reads nearly every typed-trees field, each of
-    // these passes writes some of them, and typed trees keep no revision, so
-    // a table built for an earlier pass answers later queries wrongly. On
-    // popcount, one table built before constructor preparation and reused by
-    // the later passes answered 12,784 expression queries in each of them
-    // with no owner where a fresh walk found one, and a missing owner drops
-    // the deferred refusal that owner should carry.
-    let collect_owners = |program: &TypedTrees| {
-        crate::expressions::operand_owners::CohortOperandOwners::collect(program, cohort)
-    };
     // This pass builds its table at its first deferral, if it has one.
     crate::types::type_reference::normalize_const_argument_carriers_in_cohort(
         lowerer.source_trees,
@@ -2167,30 +2156,53 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &lowerer.typed_trees,
     )?;
-    let owners = collect_owners(&lowerer.typed_trees);
+    // One operand-owner table serves every pass below: built on the first
+    // owner query and kept current by propagating newly attached expression,
+    // type, statement, proof-fact and application edges through the shared
+    // `TypedReferences` traversal.
+    let mut owners = crate::expressions::operand_owners::CohortOperandOwners::deferred();
     crate::declarations::constructor_applications::prepare_in_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
-        &owners,
+        &mut owners,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(
+        &lowerer.typed_trees,
+        cohort,
+        "after constructor_applications",
+    );
     typed_trees::data_applications::prepare_from(
         &mut lowerer.typed_trees,
         cohort.typed_type_references,
     )
     .map_err(Diagnostic::error)?;
+    owners.sync_applications(&lowerer.typed_trees);
+    #[cfg(test)]
+    owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after data_applications");
     let cast_destinations = crate::expressions::construction_destinations::prepare_in_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        &mut owners,
         false,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(
+        &lowerer.typed_trees,
+        cohort,
+        "after construction_destinations (first)",
+    );
     crate::expressions::qualification_casts::normalize_qualification_casts_in_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        &mut owners,
         &cast_destinations,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after qualification_casts");
     // Finish any remaining unannotated constants whose initializer type was
     // established by constructor or domain-cast preparation, and refuse any
     // constant whose initializer still has no determined type.
@@ -2198,7 +2210,10 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort,
         true,
+        Some(&mut owners),
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after constant_initializers");
     // A projected assignment can acquire its receiving type only after a
     // domain cast on its reference has settled. Keep the ordinary landing
     // pass here as well; already prepared constructors retain their identity.
@@ -2206,8 +2221,15 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        &mut owners,
         true,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(
+        &lowerer.typed_trees,
+        cohort,
+        "after construction_destinations (final)",
+    );
     if !(cohort.generic_application_origins > 0
         && cohort.generic_application_origins
             == lowerer
@@ -2223,10 +2245,11 @@ pub(crate) fn close_typed_cohort(
     }
     crate::expressions::equality_preparation::prepare_in_cohort(
         &mut lowerer.typed_trees,
-        cohort.typed_expressions,
-        cohort.conformances,
-        collect_owners,
+        cohort,
+        &mut owners,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after equality_preparation");
     crate::declarations::items::provider_defaults::finalize_provider_default_calls_in_cohort(
         &mut lowerer.typed_trees,
         cohort,
@@ -2245,14 +2268,22 @@ pub(crate) fn close_typed_cohort(
         bound_expressions,
         bound_types,
         !(static_contexts_walked_program || applied_signatures_walk_program),
+        Some(&mut owners),
     )?);
     crate::expressions::runtime_callables::admit_types(&lowerer.typed_trees, &callable_admission)?;
-    let owners = collect_owners(&lowerer.typed_trees);
+    #[cfg(test)]
+    owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after runtime_callables");
     crate::declarations::constructor_applications::retain_projection_types_in_cohort(
         &mut lowerer.typed_trees,
-        cohort.typed_expressions,
-        &owners,
+        cohort,
+        &mut owners,
     )?;
+    #[cfg(test)]
+    owners.assert_covers_fresh(
+        &lowerer.typed_trees,
+        cohort,
+        "after retain_projection_types",
+    );
     crate::types::type_reference::direct::check_fixed_array_extent_carriers(
         &lowerer.typed_trees,
         cohort.typed_type_references,
@@ -2262,7 +2293,7 @@ pub(crate) fn close_typed_cohort(
     crate::types::typing_queries::defer_unbound_calls_in_cohort(
         &mut lowerer.typed_trees,
         cohort,
-        collect_owners,
+        &mut owners,
     )?;
     crate::expressions::package_escapes::check_cohort(
         lowerer.source_trees, &lowerer.typed_trees, cohort,

@@ -1914,6 +1914,228 @@ impl ProgramOperandOwners {
     ) -> impl Iterator<Item = SymbolHandle> + '_ {
         self.expressions.owners(expression)
     }
+
+    /// Re-walk the outgoing edges of `expression` under every owner that
+    /// already reaches it, recording newly attached types and subexpressions.
+    pub fn propagate_expression(&mut self, program: &TypedTrees, expression: ExpressionHandle) {
+        self.propagate_expressions(program, [expression]);
+    }
+
+    /// Re-walk the outgoing edges of each expression in `expressions` under
+    /// every owner that already reaches it, reusing one scratch buffer.
+    pub fn propagate_expressions(
+        &mut self,
+        program: &TypedTrees,
+        expressions: impl IntoIterator<Item = ExpressionHandle>,
+    ) {
+        let mut owners = Vec::new();
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for expression in expressions {
+            if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
+                continue;
+            }
+            owners.clear();
+            owners.extend(propagator.owners.expressions.owners(expression));
+            for &owner in &owners {
+                propagator.reset(owner);
+                visit_expression_children(program, &mut propagator, expression);
+            }
+        }
+    }
+
+    /// Re-walk the outgoing edges of `reference` (including any newly retained
+    /// applied data view) under every owner that already reaches it.
+    pub fn propagate_type_reference(
+        &mut self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+    ) {
+        if !reference.is_valid()
+            || !program
+                .type_reference_table
+                .contains_type_reference(reference)
+        {
+            return;
+        }
+        let owners = self.types.owners(reference).collect::<Vec<_>>();
+        if owners.is_empty() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for owner in owners {
+            propagator.reset(owner);
+            visit_type_reference_children(program, &mut propagator, reference, None);
+        }
+    }
+
+    /// Visit a newly attached type reference under `owner`.
+    pub fn propagate_type_under(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        reference: TypeReferenceHandle,
+    ) {
+        if !owner.is_valid() || !reference.is_valid() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        propagator.reset(owner);
+        visit_type_reference(program, &mut propagator, reference);
+    }
+
+    /// Visit a newly created or updated statement under `owner`.
+    pub fn propagate_statement_under(
+        &mut self,
+        program: &TypedTrees,
+        owner: SymbolHandle,
+        statement: &StatementNode,
+    ) {
+        if !owner.is_valid() {
+            return;
+        }
+        let mut propagator = OperandOwnerPropagator::new(self);
+        propagator.reset(owner);
+        visit_statement(program, &mut propagator, statement);
+    }
+
+    /// Visit an updated proof fact under each declaration that owns it.
+    pub fn propagate_proof_fact_under(
+        &mut self,
+        program: &TypedTrees,
+        owners: impl IntoIterator<Item = SymbolHandle>,
+        fact: &ProofFact,
+    ) {
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for owner in owners {
+            if !owner.is_valid() {
+                continue;
+            }
+            propagator.reset(owner);
+            visit_proof_fact(program, &mut propagator, fact);
+        }
+    }
+
+    /// Propagate applied data views and applied domain applications appended
+    /// since `first_data_definition` and `first_domain_application`.
+    pub fn propagate_new_applications(
+        &mut self,
+        program: &TypedTrees,
+        selection: &DeclarationSelection,
+        first_data_definition: usize,
+        first_domain_application: usize,
+    ) {
+        let mut owners = Vec::new();
+        let mut propagator = OperandOwnerPropagator::new(self);
+        for (_, definition) in program
+            .tables
+            .data_definitions
+            .iter_from(first_data_definition)
+        {
+            let Some(reference) = definition.generic_instance else {
+                continue;
+            };
+            if !reference.is_valid()
+                || !program
+                    .type_reference_table
+                    .contains_type_reference(reference)
+            {
+                continue;
+            }
+            owners.clear();
+            owners.extend(propagator.owners.types.owners(reference));
+            for &owner in &owners {
+                propagator.reset(owner);
+                visit_type_reference_children(program, &mut propagator, reference, None);
+            }
+        }
+        let mut position = first_domain_application;
+        while let Some(application) = program.applied_domain_applications.get(position) {
+            position += 1;
+            if selection.contains(application.declaration) {
+                propagator.reset(application.declaration);
+                visit_applied_domain_application(program, &mut propagator, application);
+            }
+        }
+    }
+}
+
+/*
+    Incremental counterpart to `TypeOccurrences { operand_owners_only: true }`.
+    Both walks share the same `TypedReferences` traversal and applied-data hook,
+    writing directly into one `ProgramOperandOwners` table.
+*/
+struct OperandOwnerPropagator<'owners> {
+    owners: &'owners mut ProgramOperandOwners,
+    owner: SymbolHandle,
+    outer_owners: Vec<SymbolHandle>,
+    seen_mathematical_types: ScopedOccurrences<crate::source_state::mathematical::MathematicalType>,
+}
+
+impl<'owners> OperandOwnerPropagator<'owners> {
+    fn new(owners: &'owners mut ProgramOperandOwners) -> Self {
+        Self {
+            owners,
+            owner: SymbolHandle::invalid(),
+            outer_owners: Vec::new(),
+            seen_mathematical_types: ScopedOccurrences::default(),
+        }
+    }
+
+    fn reset(&mut self, owner: SymbolHandle) {
+        self.owner = owner;
+        self.outer_owners.clear();
+    }
+}
+
+impl Extend<SymbolHandle> for OperandOwnerPropagator<'_> {
+    fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, _: Symbols) {}
+}
+
+impl TypedReferences for OperandOwnerPropagator<'_> {
+    fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        visit_applied_data_members(program, self, reference);
+    }
+
+    fn collects_symbols(&self) -> bool {
+        false
+    }
+
+    fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
+        self.outer_owners.push(self.owner);
+        if owner.is_valid() {
+            self.owner = owner;
+        }
+    }
+
+    fn leave_lexical_scope(&mut self) {
+        if let Some(owner) = self.outer_owners.pop() {
+            self.owner = owner;
+        }
+    }
+
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        self.owners.types.insert(self.owner, reference)
+    }
+
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        self.owners.expressions.insert(self.owner, expression)
+    }
+
+    fn mathematical_type(&mut self, reference: MathematicalTypeHandle) -> bool {
+        self.seen_mathematical_types.insert(self.owner, reference)
+    }
+}
+
+fn visit_applied_data_members(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    reference: TypeReferenceHandle,
+) {
+    if let Some(data) = program.data_application_definition(reference) {
+        for field in program.data_member_fields(program.data_members(data)) {
+            visit_type_reference(program, retained, field.type_reference);
+        }
+    }
 }
 
 /// Each lexical owner that visited an exact arena handle, in first-visit order.
@@ -2059,6 +2281,176 @@ mod scoped_occurrence_tests {
         assert_eq!(seen.owners(other).collect::<Vec<_>>(), [first]);
         let unseen = TypeReferenceHandle::from_parts(40, 1);
         assert_eq!(seen.owners(unseen).count(), 0);
+    }
+
+    #[test]
+    fn incremental_propagation_matches_fresh_walk_across_attached_edges() {
+        use super::{
+            DeclarationSelection, ExpressionNode, TypedTrees, collect_program_operand_owners,
+        };
+        use crate::source_state::{
+            data::{DataDefinition, DataField, DataMember},
+            machine::Machine,
+            state::State,
+            statement::StatementNode,
+        };
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("holder")),
+                (SymbolKind::Machine, SymbolNameRef::Static("bystander")),
+                (SymbolKind::Data, SymbolNameRef::Static("Boxed")),
+            ],
+        );
+        let (holder, bystander, data_symbol) = (
+            declarations.handle_at(0),
+            declarations.handle_at(1),
+            declarations.handle_at(2),
+        );
+        let holder_state = symbols
+            .insert_children(
+                holder,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0);
+        let bystander_state = symbols
+            .insert_children(
+                bystander,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0);
+        let field_symbol = symbols
+            .insert_children(
+                data_symbol,
+                [(SymbolKind::Field, SymbolNameRef::Static("size"))],
+            )
+            .handle_at(0);
+
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let literal = program
+            .expression_table
+            .insert(ExpressionNode::String(b"ab".to_vec().into()));
+        let mut holder_machine = Machine {
+            symbol: holder,
+            ..Default::default()
+        };
+        let mut entry = State {
+            symbol: holder_state,
+            ..Default::default()
+        };
+        program.statement_table.push_statement(
+            &mut entry.statement_nodes,
+            StatementNode::Expression(literal),
+        );
+        program.push_machine_state(&mut holder_machine, entry);
+        program.push_machine(holder_machine);
+
+        let mut other_machine = Machine {
+            symbol: bystander,
+            ..Default::default()
+        };
+        program.push_machine_state(
+            &mut other_machine,
+            State {
+                symbol: bystander_state,
+                ..Default::default()
+            },
+        );
+        program.push_machine(other_machine);
+
+        let mut owners = collect_program_operand_owners(&program);
+        assert_eq!(
+            owners.expression_owners(literal).collect::<Vec<_>>(),
+            [holder]
+        );
+
+        // Replace the string literal with an array literal carrying a constructed generic type.
+        let elem = program.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(97),
+        ));
+        let elems = program.expression_table.insert_expression_handles([elem]);
+        *program.expression_table.expression_mut(literal) = ExpressionNode::ArrayLiteral(elems);
+        let generic_args = program
+            .type_reference_table
+            .insert_type_reference_handles([]);
+        let applied_type = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: data_symbol,
+                base_name: crate::source_state::name::Identifier::generated("Boxed"),
+                arguments: generic_args,
+                lifetime_arguments: Vec::new(),
+            });
+        program
+            .expression_table
+            .set_constructed_value_type_reference(literal, applied_type);
+        owners.propagate_expressions(&program, [literal]);
+
+        // Attach a DataApplication view whose field embeds a new const expression.
+        let first_data = program.tables.data_definitions.len();
+        let first_domain = program.applied_domain_applications.iter().len();
+        let field_const_expr = program.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(2),
+        ));
+        let field_type = program
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(field_const_expr));
+        let members = program
+            .tables
+            .data_members
+            .insert_many([DataMember::Field(DataField {
+                symbol: field_symbol,
+                name: crate::source_state::name::Identifier::generated("size"),
+                type_reference: field_type,
+                ..Default::default()
+            })]);
+        program.retain_data_application_definition(
+            applied_type,
+            DataDefinition {
+                symbol: data_symbol,
+                generic_instance: Some(applied_type),
+                members,
+                ..Default::default()
+            },
+            true,
+        );
+        owners.propagate_new_applications(
+            &program,
+            &DeclarationSelection::all(),
+            first_data,
+            first_domain,
+        );
+
+        let fresh = collect_program_operand_owners(&program);
+        for expr in [literal, elem, field_const_expr] {
+            assert_eq!(
+                owners.expression_owners(expr).collect::<Vec<_>>(),
+                fresh.expression_owners(expr).collect::<Vec<_>>(),
+                "expression {expr:?} owners must match fresh walk",
+            );
+        }
+        for ty in [applied_type, field_type] {
+            assert_eq!(
+                owners.type_owners(ty).collect::<Vec<_>>(),
+                fresh.type_owners(ty).collect::<Vec<_>>(),
+                "type {ty:?} owners must match fresh walk",
+            );
+        }
+        assert_eq!(owners.expression_owners(elem).collect::<Vec<_>>(), [holder]);
+        assert_eq!(
+            owners
+                .expression_owners(field_const_expr)
+                .collect::<Vec<_>>(),
+            [holder]
+        );
     }
 }
 
@@ -2280,12 +2672,8 @@ impl Extend<SymbolHandle> for TypeOccurrences {
 
 impl TypedReferences for TypeOccurrences {
     fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
-        if self.operand_owners_only
-            && let Some(data) = program.data_application_definition(reference)
-        {
-            for field in program.data_member_fields(program.data_members(data)) {
-                visit_type_reference(program, self, field.type_reference);
-            }
+        if self.operand_owners_only {
+            visit_applied_data_members(program, self, reference);
         }
     }
 
@@ -3639,19 +4027,7 @@ fn visit_declarations_with_sidecars(
         if !retained.inferred_type_references() || !retained.declaration(application.declaration) {
             continue;
         }
-        for argument in &application.arguments {
-            visit_type_reference(program, retained, *argument);
-        }
-        let Some(Ok(theory)) = &application.theory else {
-            continue;
-        };
-        visit_type_reference(program, retained, theory.target_type);
-        visit_proof_facts(program, retained, theory.facts);
-        visit_domain_establishment_routes(retained, &theory.establishment_routes);
-        retained.extend(theory.content_projections.iter().copied());
-        if let Some(selection) = &theory.cleanup_selection {
-            visit_cleanup_selection(program, retained, selection);
-        }
+        visit_applied_domain_application(program, retained, application);
     }
 
     for application in &program.applied_data_cleanup_selections {
@@ -3671,6 +4047,26 @@ fn visit_declarations_with_sidecars(
                 visit_type_reference(program, retained, field.type_reference);
             }
         }
+    }
+}
+
+fn visit_applied_domain_application(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    application: &crate::source_state::domain::AppliedDomainApplication,
+) {
+    for argument in &application.arguments {
+        visit_type_reference(program, retained, *argument);
+    }
+    let Some(Ok(theory)) = &application.theory else {
+        return;
+    };
+    visit_type_reference(program, retained, theory.target_type);
+    visit_proof_facts(program, retained, theory.facts);
+    visit_domain_establishment_routes(retained, &theory.establishment_routes);
+    retained.extend(theory.content_projections.iter().copied());
+    if let Some(selection) = &theory.cleanup_selection {
+        visit_cleanup_selection(program, retained, selection);
     }
 }
 
@@ -4043,6 +4439,20 @@ fn visit_type_reference_with_described_head<R: TypedReferences>(
     type_reference: TypeReferenceHandle,
     described: Option<SymbolHandle>,
 ) {
+    if !type_reference.is_valid()
+        || (described.is_none() && !retained.type_reference(type_reference))
+    {
+        return;
+    }
+    visit_type_reference_children(program, retained, type_reference, described);
+}
+
+fn visit_type_reference_children<R: TypedReferences>(
+    program: &TypedTrees,
+    retained: &mut R,
+    type_reference: TypeReferenceHandle,
+    described: Option<SymbolHandle>,
+) {
     let name = |retained: &mut R, symbol| {
         if described == Some(symbol) {
             retained.declaration_description_dependency(symbol);
@@ -4050,11 +4460,6 @@ fn visit_type_reference_with_described_head<R: TypedReferences>(
             visit_type_name(program, retained, type_reference, symbol);
         }
     };
-    if !type_reference.is_valid()
-        || (described.is_none() && !retained.type_reference(type_reference))
-    {
-        return;
-    }
     retained.applied_data_members(program, type_reference);
     let extent_argument = program
         .type_reference_table
@@ -4194,6 +4599,14 @@ pub fn visit_expression(
     if !expression.is_valid() || !retained.expression(expression) {
         return;
     }
+    visit_expression_children(program, retained, expression);
+}
+
+fn visit_expression_children(
+    program: &TypedTrees,
+    retained: &mut impl TypedReferences,
+    expression: ExpressionHandle,
+) {
     if retained.derived_declaration_references() {
         visit_type_reference(
             program,

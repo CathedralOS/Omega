@@ -1441,26 +1441,18 @@ pub(crate) mod construction_destinations {
         machine_frontier: usize,
         completed_machines: &[SymbolHandle],
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
-        let mut completed = completed_machines
-            .iter()
-            .map(|symbol| crate::lowerer::symbol_key(*symbol))
-            .collect::<Vec<_>>();
-        completed.sort_unstable();
-        prepare_inner(
-            source,
-            program,
-            expression_frontier,
-            machine_frontier,
-            &completed,
-            &CohortOperandOwners::full,
-            true,
-        )
+        let mut cohort =
+            crate::lowerer::TypingCohort::for_machines(machine_frontier, completed_machines);
+        cohort.typed_expressions = expression_frontier;
+        let mut owners = CohortOperandOwners::full(program);
+        prepare_in_cohort(source, program, &cohort, &mut owners, true)
     }
 
     pub(crate) fn prepare_in_cohort(
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
         cohort: &crate::lowerer::TypingCohort<'_>,
+        owners: &mut CohortOperandOwners,
         final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut completed = cohort
@@ -1472,24 +1464,24 @@ pub(crate) mod construction_destinations {
         prepare_inner(
             source,
             program,
+            cohort,
             cohort.typed_expressions,
             cohort.typed_machines,
             &completed,
-            &|program| CohortOperandOwners::collect(program, cohort),
+            owners,
             final_pass,
         )
     }
 
-    /// `collect_owners` builds an owner table for the program as it is when
-    /// called. This pass writes the program before it lands values and again
-    /// before it defers, so each of those steps builds its own table.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_inner(
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
+        cohort: &crate::lowerer::TypingCohort<'_>,
         expression_frontier: usize,
         machine_frontier: usize,
         completed: &[(u32, u32)],
-        collect_owners: &dyn Fn(&TypedTrees) -> CohortOperandOwners,
+        owners: &mut CohortOperandOwners,
         final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
@@ -1595,7 +1587,12 @@ pub(crate) mod construction_destinations {
                                 && local.initial_value.is_valid()
                                 && local.role.has_ordinary_initializer() =>
                         {
-                            inferred_locals.push((statement, state.symbol, local.initial_value));
+                            inferred_locals.push((
+                                statement,
+                                machine.symbol,
+                                state.symbol,
+                                local.initial_value,
+                            ));
                         }
                         StatementNode::Assignment(assignment) => {
                             if needs_destination(program, assignment.value) {
@@ -1678,13 +1675,14 @@ pub(crate) mod construction_destinations {
         // Operator selection can supply an initializer's type only after all
         // declarations are available. Publish each result in statement order
         // so later locals can read the type of an earlier operand.
-        for (handle, owner, initializer) in inferred_locals {
+        for (handle, machine, owner, initializer) in inferred_locals {
             if let Some(reference) =
                 crate::types::typing_queries::declared_expression_type(program, owner, initializer)
                 && let StatementNode::LocalData(local) =
                     program.statement_table.statement_mut(handle)
             {
                 local.type_reference = reference;
+                owners.propagate_type_under(program, machine, reference);
             }
         }
 
@@ -1766,76 +1764,89 @@ pub(crate) mod construction_destinations {
                 destinations.push((argument, reference, call.target));
             }
         }
-        let owners = collect_owners(program);
-        let mut receiving = DestinationPreparation::new(source, &owners);
-        receiving.mark_pending(program, &pending_destinations);
-        for (value, destination, lifetime_owner) in destinations {
-            receiving.land_one(program, value, destination, lifetime_owner)?;
-        }
-        // A child constructor may get its complete application from an
-        // enclosing field. Land explicit receiving contexts first; querying
-        // every child before its parent would discard that application.
-        for value in constructors {
-            let position = value.arena_index() as usize;
-            if receiving
-                .contexts
-                .get(position)
-                .is_some_and(|contexts| !contexts.known.is_empty())
-            {
-                continue;
+        let (cast_destinations, unselected, mutated_expressions) = if !destinations.is_empty()
+            || !constructors.is_empty()
+            || !result_calls.is_empty()
+        {
+            owners.ensure(program, cohort);
+            let mut receiving = DestinationPreparation::new(source, owners);
+            receiving.mark_pending(program, &pending_destinations);
+            for (value, destination, lifetime_owner) in destinations {
+                receiving.land_one(program, value, destination, lifetime_owner)?;
             }
-            let ExpressionNode::StructLiteral(literal) =
-                program.expression_table.expression(value).clone()
-            else {
-                continue;
-            };
-            let known_application = [
-                program
-                    .expression_table
-                    .construction_required_type_reference(value),
-                program
-                    .expression_table
-                    .constructed_value_type_reference(value),
-                literal.application_type,
-            ]
-            .into_iter()
-            .any(|reference| reference.is_valid());
-            let monomorphic = program
-                .unique_data_definition_by_symbol(literal.type_symbol)
-                .is_some_and(|data| {
-                    data.type_parameters.is_empty() && data.generic_instance.is_none()
-                });
-            if !known_application && !monomorphic {
-                // Keep the unresolved constructor intact. The checked reader
-                // refuses it if demanded without an exact receiving tuple;
-                // its payload cannot infer a different application here.
-                continue;
-            }
-            let fields = program
-                .expression_table
-                .struct_fields(literal.fields)
-                .to_vec();
-            for field in fields {
-                let Some(field_type) =
-                    selected_field_type(program, value, &literal, field.field_symbol)
+            // A child constructor may get its complete application from an
+            // enclosing field. Land explicit receiving contexts first; querying
+            // every child before its parent would discard that application.
+            for value in constructors {
+                let position = value.arena_index() as usize;
+                if receiving
+                    .contexts
+                    .get(position)
+                    .is_some_and(|contexts| !contexts.known.is_empty())
+                {
+                    continue;
+                }
+                let ExpressionNode::StructLiteral(literal) =
+                    program.expression_table.expression(value).clone()
                 else {
-                    receiving.unselected.push(value);
-                    break;
+                    continue;
                 };
-                receiving.land_one(program, field.value, field_type, literal.type_symbol)?;
+                let known_application = [
+                    program
+                        .expression_table
+                        .construction_required_type_reference(value),
+                    program
+                        .expression_table
+                        .constructed_value_type_reference(value),
+                    literal.application_type,
+                ]
+                .into_iter()
+                .any(|reference| reference.is_valid());
+                let monomorphic = program
+                    .unique_data_definition_by_symbol(literal.type_symbol)
+                    .is_some_and(|data| {
+                        data.type_parameters.is_empty() && data.generic_instance.is_none()
+                    });
+                if !known_application && !monomorphic {
+                    // Keep the unresolved constructor intact. The checked reader
+                    // refuses it if demanded without an exact receiving tuple;
+                    // its payload cannot infer a different application here.
+                    continue;
+                }
+                let fields = program
+                    .expression_table
+                    .struct_fields(literal.fields)
+                    .to_vec();
+                for field in fields {
+                    let Some(field_type) =
+                        selected_field_type(program, value, &literal, field.field_symbol)
+                    else {
+                        receiving.unselected.push(value);
+                        break;
+                    };
+                    receiving.land_one(program, field.value, field_type, literal.type_symbol)?;
+                }
             }
-        }
-        receiving.complete_unreceived_calls(program, &result_calls)?;
+            receiving.complete_unreceived_calls(program, &result_calls)?;
+            (
+                receiving.cast_destinations,
+                receiving.unselected,
+                receiving.mutated_expressions,
+            )
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
+        owners.propagate_expressions(program, mutated_expressions);
+        owners.sync_applications(program);
         deferred.extend(
-            receiving
-                .unselected
+            unselected
                 .into_iter()
                 .map(|constructor| (constructor, DeferredRequest::ConstructorFieldSelection)),
         );
         if final_pass {
-            defer_to_holders(program, collect_owners, deferred)?;
+            defer_to_holders(program, cohort, owners, deferred)?;
         }
-        Ok(receiving.cast_destinations)
+        Ok(cast_destinations)
     }
 
     /// The type a constructor's field is built at, or `None` when typing does
@@ -1861,15 +1872,14 @@ pub(crate) mod construction_destinations {
     /// refuses here.
     fn defer_to_holders(
         program: &mut TypedTrees,
-        collect_owners: &dyn Fn(&TypedTrees) -> CohortOperandOwners,
+        cohort: &crate::lowerer::TypingCohort<'_>,
+        owners: &mut CohortOperandOwners,
         deferred: Vec<(ExpressionHandle, DeferredRequest)>,
     ) -> Result<(), Diagnostic> {
         if deferred.is_empty() {
             return Ok(());
         }
-        // Landing created expressions and linked types since the pass's
-        // first table, and a deferred value can be one of them.
-        let owners = collect_owners(program);
+        owners.ensure(program, cohort);
         let mut rows = Vec::new();
         for (value, request) in deferred {
             let source_span = program.expression_table.source_span(value);
@@ -2039,6 +2049,7 @@ pub(crate) mod construction_destinations {
         cast_destinations: Vec<TypeReferenceHandle>,
         contexts: Vec<ReceivingContexts>,
         unselected: Vec<ExpressionHandle>,
+        mutated_expressions: Vec<ExpressionHandle>,
     }
 
     impl<'a> DestinationPreparation<'a> {
@@ -2053,6 +2064,7 @@ pub(crate) mod construction_destinations {
                 cast_destinations: Vec::new(),
                 contexts: Vec::new(),
                 unselected: Vec::new(),
+                mutated_expressions: Vec::new(),
             }
         }
         fn mark_pending(&mut self, program: &TypedTrees, roots: &[ExpressionHandle]) {
@@ -2098,7 +2110,7 @@ pub(crate) mod construction_destinations {
         }
 
         fn complete_unreceived_calls(
-            &self,
+            &mut self,
             program: &mut TypedTrees,
             calls: &[ExpressionHandle],
         ) -> Result<(), Diagnostic> {
@@ -2111,7 +2123,8 @@ pub(crate) mod construction_destinations {
                     .get(value.arena_index() as usize)
                     .is_some_and(|contexts| contexts.pending || !contexts.known.is_empty())
                 {
-                    self.calls.select(program, *value, None)?;
+                    self.calls
+                        .select(program, *value, None, &mut self.mutated_expressions)?;
                 }
             }
             Ok(())
@@ -2177,10 +2190,16 @@ pub(crate) mod construction_destinations {
                 destination,
                 lifetime_owner,
             )? {
+                self.mutated_expressions.push(value);
                 return Ok(true);
             }
             if program.expression_table.call_node(value).is_some() {
-                self.calls.select(program, value, Some(destination))?;
+                self.calls.select(
+                    program,
+                    value,
+                    Some(destination),
+                    &mut self.mutated_expressions,
+                )?;
                 return Ok(true);
             }
             if let Some(dispatch) = program.expression_table.match_node(value) {
@@ -2265,15 +2284,21 @@ pub(crate) mod construction_destinations {
                     typed_trees::data_applications::prepare(program, carrier)
                         .map_err(Diagnostic::error)?;
                 }
+                let mut mutated = false;
                 if !prior.is_valid() {
                     expression_table_mut(program)
                         .set_construction_required_type_reference(value, carrier);
+                    mutated = true;
                 }
                 if !literal.application_type.is_valid()
                     && let ExpressionNode::StructLiteral(retained) =
                         expression_table_mut(program).expression_mut(value)
                 {
                     retained.application_type = carrier;
+                    mutated = true;
+                }
+                if mutated {
+                    self.mutated_expressions.push(value);
                 }
                 let fields = expression_table(program)
                     .struct_fields(literal.fields)
@@ -2306,8 +2331,24 @@ pub(crate) mod construction_destinations {
                 }
                 return Ok(landed);
             }
-            crate::types::typing_queries::land_owned_fixed_byte_literal(program, value, destination)
-                .map(|()| true)
+            let was_string = matches!(
+                program.expression_table.expression(value),
+                ExpressionNode::String(_)
+            );
+            crate::types::typing_queries::land_owned_fixed_byte_literal(
+                program,
+                value,
+                destination,
+            )?;
+            if was_string
+                && !matches!(
+                    program.expression_table.expression(value),
+                    ExpressionNode::String(_)
+                )
+            {
+                self.mutated_expressions.push(value);
+            }
+            Ok(true)
         }
     }
 
@@ -3314,7 +3355,7 @@ pub(crate) mod construction_destinations {
             let mut absent = program.clone();
             let absent_owners =
                 crate::expressions::operand_owners::CohortOperandOwners::full(&absent);
-            let absent_context = DestinationPreparation::new(&source, &absent_owners);
+            let mut absent_context = DestinationPreparation::new(&source, &absent_owners);
             absent_context
                 .complete_unreceived_calls(&mut absent, &[value])
                 .unwrap();
@@ -4184,6 +4225,7 @@ pub(crate) mod qualification_casts {
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
         cohort: &crate::lowerer::TypingCohort<'_>,
+        owners: &mut CohortOperandOwners,
         cast_destinations: &[TypeReferenceHandle],
     ) -> Result<(), Diagnostic> {
         let expression_frontier = cohort.typed_expressions;
@@ -4218,25 +4260,29 @@ pub(crate) mod qualification_casts {
                     .type_reference_table
                     .find_policy_qualified_type_reference(cast.target_type, cast.domain)
             };
+            let result = result.unwrap_or_default();
             if let ExpressionNode::Cast(target) = program.expression_table.expression_mut(*handle) {
-                target.result_type = result.unwrap_or_default();
+                target.result_type = result;
+            }
+            if result.is_valid() {
+                owners.propagate_expression(program, *handle);
             }
         }
-        // The owner walk follows the result types written above.
-        let owners = CohortOperandOwners::collect(program, cohort);
         crate::expressions::expression_meanings::prepare_in_cohort(
             source,
             program,
             cohort,
-            &owners,
+            owners,
             cast_destinations,
         )?;
         let mut updates = Vec::with_capacity(sites.len());
         let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+        let mut mutated_casts = Vec::new();
 
         for handle in sites {
             let cast = *program.expression_table.cast_node(handle).unwrap();
             if cast.form == language_core::CastForm::Value && cast.semantic_domain.is_empty() {
+                owners.ensure(program, cohort);
                 let mut carriers = owners
                     .expression_owners(handle)
                     .map(|owner| types.get(program, owner, cast.value));
@@ -4246,6 +4292,7 @@ pub(crate) mod qualification_casts {
                         program.expression_table.expression_mut(handle)
                 {
                     row.operand_type = carrier;
+                    mutated_casts.push(handle);
                 }
             }
             // A run typing deferred to its declaration has no types to settle.
@@ -4356,6 +4403,7 @@ pub(crate) mod qualification_casts {
             {
                 selected.semantic_domain_arguments = supplied;
             }
+            mutated_casts.push(handle);
             updates.push((handle, authored_occurrence, domain.symbol, semantic_id));
         }
 
@@ -4430,7 +4478,12 @@ pub(crate) mod qualification_casts {
             if cast.form.is_recast() && result_type.is_valid() {
                 cast.target_type = result_type;
             }
+            if result_type.is_valid() {
+                mutated_casts.push(handle);
+            }
         }
+        owners.propagate_expressions(program, mutated_casts);
+        owners.sync_applications(program);
         Ok(())
     }
 }

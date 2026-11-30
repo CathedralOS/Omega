@@ -25,15 +25,15 @@ pub(crate) fn prepare(
     frontier: usize,
 ) -> Result<(), Diagnostic> {
     let cohort = crate::lowerer::TypingCohort::for_expressions(frontier);
-    let owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
-    prepare_in_cohort(source, program, &cohort, &owners)
+    let mut owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
+    prepare_in_cohort(source, program, &cohort, &mut owners)
 }
 
 pub(crate) fn prepare_in_cohort(
     source: &crate::source_resolved::SymbolResolvedTrees,
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
-    owners: &crate::expressions::operand_owners::CohortOperandOwners,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
 ) -> Result<(), Diagnostic> {
     let frontier = cohort.typed_expressions;
     let expressions: Vec<_> = program
@@ -42,6 +42,7 @@ pub(crate) fn prepare_in_cohort(
         .map(|(handle, _)| handle)
         .collect();
     let mut packages = Vec::new();
+    let mut mutated_expressions = Vec::new();
     for expression in expressions {
         if let ExpressionNode::StructLiteral(literal) =
             program.expression_table.expression(expression)
@@ -50,7 +51,12 @@ pub(crate) fn prepare_in_cohort(
         {
             packages.push(expression);
         }
-        infer(program, expression, &mut Vec::new())?;
+        infer_recording(
+            program,
+            expression,
+            &mut Vec::new(),
+            &mut mutated_expressions,
+        )?;
         let needs_owner = match program.expression_table.expression(expression) {
             ExpressionNode::Borrow(_) | ExpressionNode::Call(_) => true,
             ExpressionNode::Cast(cast) => cast.form.is_recast(),
@@ -62,6 +68,7 @@ pub(crate) fn prepare_in_cohort(
         if !needs_owner {
             continue;
         }
+        owners.ensure(program, cohort);
         let Some(caller) = expression_owner(program, owners, expression) else {
             continue;
         };
@@ -99,6 +106,7 @@ pub(crate) fn prepare_in_cohort(
             program
                 .expression_table
                 .set_constructed_value_type_reference(expression, reference);
+            mutated_expressions.push(expression);
             continue;
         }
 
@@ -109,18 +117,35 @@ pub(crate) fn prepare_in_cohort(
             else {
                 continue;
             };
-            retain_builtin_range_type(program, caller, expression, collection)?;
+            if retain_builtin_range_type(program, caller, expression, collection)? {
+                mutated_expressions.push(expression);
+            }
             continue;
         }
-        if let Some(borrow) = program.expression_table.borrow_expression(expression).copied() {
-            retain_borrow_type(program, caller, expression, borrow)?;
+        if let Some(borrow) = program
+            .expression_table
+            .borrow_expression(expression)
+            .copied()
+        {
+            if retain_borrow_type(
+                program,
+                caller,
+                expression,
+                borrow,
+                &mut mutated_expressions,
+            )? {
+                mutated_expressions.push(expression);
+            }
             continue;
         }
         let Some(mut input) = CallInput::expression(program, expression, None) else {
             continue;
         };
         let previous = (input.target, input.application);
-        let application = infer_call(program, &mut input, caller)?;
+        let application = infer_call(program, &mut input, caller, &mut mutated_expressions)?;
+        if application.is_some() || input.target != previous.0 {
+            mutated_expressions.push(expression);
+        }
         if input.target == previous.0 && application.is_none_or(|next| next == previous.1) {
             continue;
         }
@@ -135,7 +160,9 @@ pub(crate) fn prepare_in_cohort(
     // receiving field types are used to select or check callable values.
     for literal in packages {
         package::construct(program, literal)?;
+        mutated_expressions.push(literal);
     }
+    owners.propagate_expressions(program, mutated_expressions);
     let mut statements = Vec::new();
     let mut terminal_calls = Vec::new();
     for (ordinal, machine) in program.machines().iter().enumerate() {
@@ -220,18 +247,26 @@ pub(crate) fn prepare_in_cohort(
             }
         }
     }
+    let mut statement_mutated = Vec::new();
     for (caller, handle, mut input) in statements {
         let previous = (input.target, input.application);
-        select_call(source, program, &mut input, caller)?;
-        let application = infer_call(program, &mut input, caller)?;
-        if input.target == previous.0 && application.is_none_or(|next| next == previous.1) {
-            continue;
-        }
-        if let Some(call) = program.statement_table.call_mut(handle) {
+        select_call(source, program, &mut input, caller, &mut statement_mutated)?;
+        let application = infer_call(program, &mut input, caller, &mut statement_mutated)?;
+        let changed = application.is_some() || input.target != previous.0;
+        if (input.target != previous.0 || application.is_some_and(|next| next != previous.1))
+            && let Some(call) = program.statement_table.call_mut(handle)
+        {
             call.target_symbol = input.target;
             if let Some(application) = application {
                 call.authored_machine_application = application;
             }
+        }
+        if changed {
+            owners.propagate_statement_under(
+                program,
+                caller,
+                program.statement_table.statement(handle),
+            );
         }
     }
     for (caller, handle, mut input) in terminal_calls {
@@ -239,8 +274,8 @@ pub(crate) fn prepare_in_cohort(
         if original.is_valid() || !input.ordinary {
             continue;
         }
-        select_call(source, program, &mut input, caller)?;
-        infer_call(program, &mut input, caller)?;
+        select_call(source, program, &mut input, caller, &mut statement_mutated)?;
+        infer_call(program, &mut input, caller, &mut statement_mutated)?;
         if input.target != original
             && let crate::source_state::statement::TransitionTargetNode::Named { path, .. } =
                 program.statement_table.transition_target_mut(handle)
@@ -249,6 +284,8 @@ pub(crate) fn prepare_in_cohort(
             path.head_symbol = input.target;
         }
     }
+    owners.propagate_expressions(program, statement_mutated);
+    owners.sync_applications(program);
     Ok(())
 }
 
@@ -257,9 +294,10 @@ pub(crate) fn prepare_in_cohort(
 /// actual element and access at the point of formation.
 pub(crate) fn retain_projection_types_in_cohort(
     program: &mut TypedTrees,
-    frontier: usize,
-    owners: &crate::expressions::operand_owners::CohortOperandOwners,
+    cohort: &crate::lowerer::TypingCohort<'_>,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
 ) -> Result<(), Diagnostic> {
+    let frontier = cohort.typed_expressions;
     let projections = program
         .expression_table
         .iter_expressions_from(frontier + 1)
@@ -273,16 +311,24 @@ pub(crate) fn retain_projection_types_in_cohort(
             }
         })
         .collect::<Vec<_>>();
+    if projections.is_empty() {
+        return Ok(());
+    }
+    owners.ensure(program, cohort);
     let mut declared = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut mutated = Vec::new();
     for (expression, borrow) in projections {
         if let Some(borrow) = borrow {
-            if let Some(owner) = expression_owner(program, owners, expression) {
-                retain_borrow_type(program, owner, expression, borrow)?;
+            if let Some(owner) = expression_owner(program, owners, expression)
+                && retain_borrow_type(program, owner, expression, borrow, &mut mutated)?
+            {
+                mutated.push(expression);
             }
         } else {
-            retain_indexed_operand_type(program, owners, &mut declared, expression)?;
+            retain_indexed_operand_type(program, owners, &mut declared, expression, &mut mutated)?;
         }
     }
+    owners.propagate_expressions(program, mutated);
     Ok(())
 }
 
@@ -291,7 +337,8 @@ fn retain_borrow_type(
     caller: SymbolHandle,
     expression: ExpressionHandle,
     borrow: TableBorrowExpression,
-) -> Result<(), Diagnostic> {
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<bool, Diagnostic> {
     // The destination may attenuate the reference. Its parent loan carries
     // the written formation's actual referent, access and lifetime owner.
     let referent = match crate::types::typing_queries::declared_expression_type(
@@ -300,7 +347,7 @@ fn retain_borrow_type(
         borrow.target,
     ) {
         Some(reference) => Some(reference),
-        None => infer(program, borrow.target, &mut Vec::new())?,
+        None => infer_recording(program, borrow.target, &mut Vec::new(), mutated)?,
     };
     if let Some(mut referent) = referent {
         if let Some(indexed) = program.expression_table.indexed_node(borrow.target)
@@ -327,8 +374,9 @@ fn retain_borrow_type(
         program
             .expression_table
             .set_constructed_value_type_reference(expression, reference);
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 pub(crate) fn retain_indexed_operand_type(
@@ -336,6 +384,7 @@ pub(crate) fn retain_indexed_operand_type(
     owners: &crate::expressions::operand_owners::CohortOperandOwners,
     declared: &mut crate::types::typing_queries::DeclaredExpressionTypes,
     expression: ExpressionHandle,
+    mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<(), Diagnostic> {
     let ExpressionNode::Indexed(indexed) = program.expression_table.expression(expression) else {
         unreachable!("collected an indexed expression");
@@ -353,14 +402,18 @@ pub(crate) fn retain_indexed_operand_type(
     program
         .expression_table
         .set_constructed_value_type_reference(collection, reference);
+    mutated.push(collection);
     if program.expression_table.range_node(index).is_some() {
         // Domain removal has settled since the first formation pass. Select
         // the range from this exact result before a consuming cast reads it.
-        retain_builtin_range_type(program, owner, expression, reference)?;
+        if retain_builtin_range_type(program, owner, expression, reference)? {
+            mutated.push(expression);
+        }
     } else if let Some(selector) = declared.get(program, owner, index) {
         program
             .expression_table
             .set_constructed_value_type_reference(index, selector);
+        mutated.push(index);
     }
     Ok(())
 }
@@ -400,16 +453,16 @@ fn retain_builtin_range_type(
     caller: SymbolHandle,
     expression: ExpressionHandle,
     collection: TypeReferenceHandle,
-) -> Result<(), Diagnostic> {
+) -> Result<bool, Diagnostic> {
     if program.type_reference_table.contains_type_reference(
         program
             .expression_table
             .constructed_value_type_reference(expression),
     ) {
-        return Ok(());
+        return Ok(false);
     }
     let Some(element_type) = builtin_range_element(program, caller, expression, collection) else {
-        return Ok(());
+        return Ok(false);
     };
     let slice = program
         .type_reference_table
@@ -428,7 +481,7 @@ fn retain_builtin_range_type(
     program
         .expression_table
         .set_constructed_value_type_reference(expression, view);
-    Ok(())
+    Ok(true)
 }
 
 fn expression_owner(
@@ -528,6 +581,7 @@ impl<'a> CallResultSelections<'a> {
         program: &mut TypedTrees,
         expression: ExpressionHandle,
         expected: Option<TypeReferenceHandle>,
+        mutated: &mut Vec<ExpressionHandle>,
     ) -> Result<(), Diagnostic> {
         let Some(caller) = expression_owner(program, self.owners, expression) else {
             return Ok(());
@@ -535,8 +589,12 @@ impl<'a> CallResultSelections<'a> {
         let Some(mut input) = CallInput::expression(program, expression, expected) else {
             return Ok(());
         };
-        select_call(self.source, program, &mut input, caller)?;
-        let application = infer_call(program, &mut input, caller)?;
+        let previous = input.target;
+        select_call(self.source, program, &mut input, caller, mutated)?;
+        let application = infer_call(program, &mut input, caller, mutated)?;
+        if application.is_some() || input.target != previous {
+            mutated.push(expression);
+        }
         if let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) {
             call.target_symbol = input.target;
             if let Some(application) = application {
@@ -552,6 +610,7 @@ fn select_call(
     program: &mut TypedTrees,
     call: &mut CallInput,
     caller: SymbolHandle,
+    mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<(), Diagnostic> {
     // Token operators are already selected by their operand types. A later
     // walk sees their lowered call form, but its result keeps that selection.
@@ -619,7 +678,8 @@ fn select_call(
         && call.binding.is_none()
         && call.ordinary
         && ordinary_scope
-        && let Some(target) = select_closed_call(program, call, caller, call.expected_result)?
+        && let Some(target) =
+            select_closed_call(program, call, caller, call.expected_result, mutated)?
     {
         if let Some(occurrence) = call.selection {
             crate::expressions::call_and_product_selections::bind_generated_call_selection(
@@ -635,6 +695,7 @@ fn infer_call(
     program: &mut TypedTrees,
     call: &mut CallInput,
     caller: SymbolHandle,
+    mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<
     Option<crate::source_state::static_applications::StaticMachineApplicationHandle>,
     Diagnostic,
@@ -713,13 +774,14 @@ fn infer_call(
     let mut arguments = supplied.to_vec();
     let mut inferred = vec![None; omitted.len()];
     for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
-        infer_operand_bindings(
+        infer_operand_bindings_recording(
             program,
             formal.type_reference,
             argument,
             omitted,
             &mut inferred,
             &mut Vec::new(),
+            Some(mutated),
         )
         .map_err(|error| error.with_source_span(call.source_span))?;
     }
@@ -835,6 +897,7 @@ fn select_closed_call(
     call: &CallInput,
     caller: SymbolHandle,
     expected_result: Option<TypeReferenceHandle>,
+    mutated: &mut Vec<ExpressionHandle>,
 ) -> Result<Option<SymbolHandle>, Diagnostic> {
     let Some(candidates) =
         source_call_candidates(program, caller, call.name.as_str(), call.source_span)
@@ -886,7 +949,13 @@ fn select_closed_call(
     for (candidate, parameters) in headers {
         let mut compatible = true;
         for (argument, expected) in call.arguments.iter().zip(&parameters) {
-            let actual = infer_at_destination(program, *argument, *expected, &mut Vec::new())?;
+            let actual = infer_at_destination(
+                program,
+                *argument,
+                *expected,
+                &mut Vec::new(),
+                Some(mutated),
+            )?;
             compatible &= actual.is_some_and(|actual| same_closed_type(program, actual, *expected));
         }
         if !compatible {
@@ -945,10 +1014,20 @@ fn reference_formation_type(
         })
 }
 
+fn infer_recording(
+    program: &mut TypedTrees,
+    value: ExpressionHandle,
+    active: &mut Vec<ExpressionHandle>,
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
+    infer(program, value, active, Some(mutated))
+}
+
 fn infer(
     program: &mut TypedTrees,
     value: ExpressionHandle,
     active: &mut Vec<ExpressionHandle>,
+    mut mutated: Option<&mut Vec<ExpressionHandle>>,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     if !program.expression_table.expression_is_valid(value) {
         return Ok(None);
@@ -999,13 +1078,14 @@ fn infer(
                         )
                         .map(|field| field.type_reference)
                         {
-                            infer_operand_bindings(
+                            infer_operand_bindings_recording(
                                 program,
                                 declared,
                                 field.value,
                                 &parameters,
                                 &mut inferred,
                                 active,
+                                mutated.as_deref_mut(),
                             )?;
                         }
                     }
@@ -1071,15 +1151,17 @@ fn infer(
                 None
             }
         }
-        ExpressionNode::Member(member) => infer(program, member.receiver, active)?.and_then(|receiver| {
-            crate::types::typing_queries::declared_field_type(
-                program,
-                receiver,
-                member.member.as_str(),
-                member.selection.field_symbol(),
-            )
-            .ok()
-        }),
+        ExpressionNode::Member(member) => {
+            infer(program, member.receiver, active, mutated.as_deref_mut())?.and_then(|receiver| {
+                crate::types::typing_queries::declared_field_type(
+                    program,
+                    receiver,
+                    member.member.as_str(),
+                    member.selection.field_symbol(),
+                )
+                .ok()
+            })
+        }
         // The owner selects the range operator and its access in retain_borrow_type.
         ExpressionNode::Borrow(borrow)
             if program
@@ -1091,9 +1173,13 @@ fn infer(
         {
             None
         }
-        ExpressionNode::Borrow(borrow) => infer(program, borrow.target, active)?
-            .map(|referee| reference_formation_type(program, referee, borrow.access)),
-        ExpressionNode::ArrayLiteral(_) => infer_array(program, value, None, active)?,
+        ExpressionNode::Borrow(borrow) => {
+            infer(program, borrow.target, active, mutated.as_deref_mut())?
+                .map(|referee| reference_formation_type(program, referee, borrow.access))
+        }
+        ExpressionNode::ArrayLiteral(_) => {
+            infer_array(program, value, None, active, mutated.as_deref_mut())?
+        }
         ExpressionNode::Integer(literal) => literal.landing().and_then(|landing| {
             let reference = builtin(
                 program,
@@ -1157,6 +1243,9 @@ fn infer(
         program
             .expression_table
             .set_constructed_value_type_reference(value, reference);
+        if let Some(mutated) = mutated {
+            mutated.push(value);
+        }
     }
     Ok(result)
 }
@@ -1169,6 +1258,7 @@ fn infer_at_destination(
     value: ExpressionHandle,
     destination: TypeReferenceHandle,
     active: &mut Vec<ExpressionHandle>,
+    mutated: Option<&mut Vec<ExpressionHandle>>,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     if !program.expression_table.expression_is_valid(value) {
         return Ok(None);
@@ -1178,7 +1268,7 @@ fn infer_at_destination(
         .constructed_value_type_reference(value)
         .is_valid()
     {
-        return infer(program, value, active);
+        return infer(program, value, active, mutated);
     }
     match program.expression_table.expression(value) {
         ExpressionNode::ArrayLiteral(_) => {
@@ -1188,11 +1278,11 @@ fn infer_at_destination(
                 ));
             }
             active.push(value);
-            let result = infer_array(program, value, Some(destination), active);
+            let result = infer_array(program, value, Some(destination), active, mutated);
             active.pop();
             result
         }
-        _ => infer(program, value, active),
+        _ => infer(program, value, active, mutated),
     }
 }
 
@@ -1201,6 +1291,7 @@ fn infer_array(
     value: ExpressionHandle,
     destination: Option<TypeReferenceHandle>,
     active: &mut Vec<ExpressionHandle>,
+    mut mutated: Option<&mut Vec<ExpressionHandle>>,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     let receiving = destination.and_then(|destination| {
         crate::expressions::construction_destinations::array_literal_destination(
@@ -1222,9 +1313,9 @@ fn infer_array(
     let mut element_type = None;
     for element in &elements {
         let actual = if let Some((_, required)) = receiving {
-            infer_at_destination(program, *element, required, active)?
+            infer_at_destination(program, *element, required, active, mutated.as_deref_mut())?
         } else {
-            infer(program, *element, active)?
+            infer(program, *element, active, mutated.as_deref_mut())?
         };
         let Some(actual) = actual else {
             return Ok(None);
@@ -1276,6 +1367,18 @@ fn infer_operand_bindings(
     inferred: &mut [Option<TypeReferenceHandle>],
     active: &mut Vec<ExpressionHandle>,
 ) -> Result<(), Diagnostic> {
+    infer_operand_bindings_recording(program, formal, value, parameters, inferred, active, None)
+}
+
+fn infer_operand_bindings_recording(
+    program: &mut TypedTrees,
+    formal: TypeReferenceHandle,
+    value: ExpressionHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    inferred: &mut [Option<TypeReferenceHandle>],
+    active: &mut Vec<ExpressionHandle>,
+    mutated: Option<&mut Vec<ExpressionHandle>>,
+) -> Result<(), Diagnostic> {
     if !program.expression_table.expression_is_valid(value)
         || !program.type_reference_table.contains_type_reference(formal)
     {
@@ -1299,7 +1402,7 @@ fn infer_operand_bindings(
                     })
             })
         }
-        _ => infer(program, value, active)?,
+        _ => infer(program, value, active, mutated)?,
     };
     if let Some(actual) = actual {
         unify(program, formal, actual, parameters, inferred)?;
@@ -2467,6 +2570,7 @@ mod tests {
             &mut program,
             &mut input,
             caller,
+            &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(
