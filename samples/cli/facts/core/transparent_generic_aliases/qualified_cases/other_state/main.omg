@@ -3,7 +3,7 @@
 use {leaf}/choices/choices.omg;
 machine inspect(value: |choices|::Chosen<u64>) -> u64 {
     transition value {
-        |choices|::Chosen::Some { value } -> (value),
+        |choices|::Chosen::Some { value as inner } -> (inner),
         |choices|::Chosen::Empty -> (17u64)
     }
 }

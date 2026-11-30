@@ -31,14 +31,14 @@ domain<const Bound: u64> NamedInterval::Ordered<Bound>
 domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound;
 machine pick<T>(value: Value<T>) -> T {
     match value {
-        Value::Integer { value } -> value,
-        Value::Boolean { value } -> value
+        Value::Integer { value as inner } -> inner,
+        Value::Boolean { value as inner } -> inner
     }
 }
 machine pick_named<T>(value: NamedValue in Typed<T>) -> T {
     match value {
-        NamedValue::Integer { value } -> value,
-        NamedValue::Boolean { value } -> value
+        NamedValue::Integer { value as inner } -> inner,
+        NamedValue::Boolean { value as inner } -> inner
     }
 }
 machine width(span: Interval<32>) -> u64 {

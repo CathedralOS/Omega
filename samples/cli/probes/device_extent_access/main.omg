@@ -114,7 +114,7 @@ reaches |device|::DeviceLoanProvider
     let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
     transition attempt {
         |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-        |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
+        |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
     }
 
     machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
@@ -128,7 +128,7 @@ reaches |device|::DeviceLoanProvider
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
-            |device|::DeviceAcquisitionAttempt::Pending { completion } -> acquire(dma_harness, completion)
+            |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
     machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) {
@@ -152,7 +152,7 @@ reaches |device|::DeviceLoanProvider
     let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
     transition attempt {
         |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-        |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
+        |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
     }
 
     machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
@@ -166,7 +166,7 @@ reaches |device|::DeviceLoanProvider
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
-            |device|::DeviceAcquisitionAttempt::Pending { completion } -> acquire(dma_harness, completion)
+            |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
     machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) {

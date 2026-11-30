@@ -12,7 +12,7 @@ machine compare(left: f64 in Marked, right: f64 in Marked) -> bool {
 }
 
 machine choose(value: f64 in Marked, pattern: f64 in Marked) -> u64 {
-    match value { pattern -> 7, _ -> 11 }
+    transition { value == pattern -> 7, _ -> 11 }
 }
 
 machine hold(direct: bool) -> bool

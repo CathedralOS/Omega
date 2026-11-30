@@ -14,7 +14,7 @@ machine exercise() -> bool {
     let mutable message: Message = Message { body: @mutable backing };
     let envelope: Envelope = Envelope::Active { message: @mutable message };
     let written: bool = match envelope {
-        Envelope::Active { message } -> store(@mutable message.body, 41),
+        Envelope::Active { message as active } -> store(@mutable active.body, 41),
         Envelope::Empty -> false
     };
     written && backing.value == 41 && sibling.value == 19
