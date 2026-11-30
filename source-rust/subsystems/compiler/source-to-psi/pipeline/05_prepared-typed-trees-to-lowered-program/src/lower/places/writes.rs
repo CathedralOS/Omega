@@ -143,11 +143,17 @@ impl<'a> Lowering<'a> {
                 let operation = self.operation_identity(source);
 
                 let kind =
-                    if let Some((step @ Step::Field { owner, .. }, parent)) = steps.split_last() {
+                    if let Some((step @ (Step::Field { .. } | Step::Payload { .. }), parent)) =
+                        steps.split_last()
+                    {
                         let field = self.declared(*step)?.id;
-                        let storage =
+                        let mut storage =
                             self.storage_path(parent, ExecutionSite::Operation(operation), source)?;
-                        if let Some(projection) = projected {
+                        if let Step::Payload { owner, case, .. } = step {
+                            storage
+                                .push(StructuralPathSegment::Case(self.case_of(*owner, *case)?.id));
+                        }
+                        if let (Step::Field { owner, .. }, Some(projection)) = (step, projected) {
                             let subject = StructuralArgument {
                                 place: root,
                                 path: storage.clone(),

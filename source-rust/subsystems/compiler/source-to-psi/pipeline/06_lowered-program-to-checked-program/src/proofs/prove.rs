@@ -186,6 +186,17 @@ fn covered(
         // The premise is only assumed; the conclusion is what is proved.
         Proposition::Implication { conclusion, .. } => covered(conclusion, fixed, width),
         Proposition::Equal(left, right) if byte_predicate_goal(left, right) => true,
+        Proposition::Equal(left, right)
+            if matches!(left.scalar_type(), ScalarType::Boolean)
+                && matches!(
+                    (left, right),
+                    (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
+                        | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
+                        | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
+                ) =>
+        {
+            true
+        }
         Proposition::LessOrEqual(left, right)
         | Proposition::LessThan(left, right)
         | Proposition::Equal(left, right) => {

@@ -208,3 +208,156 @@ machine set_first(row: @mutable Row, next: u64) -> u64
 "#;
     assert_rejected(negative_array_update, "unproved bound after array update");
 }
+
+#[test]
+fn descriptor_range_exclusive_loan_over_sum_payload_array() {
+    let positive = r#"
+data Slot { case Absent; case Present(value: [i64; 4]); }
+machine choose(counter: @mutable u64) -> bool
+requires $counter == 0
+{
+    $counter = 1;
+    true
+}
+machine main() crashes Trap {
+    let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
+    let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
+    let mutable visits: u64 = 0;
+    let selected: @mutable [i64] = match choose(@mutable visits) {
+        true -> @mutable chosen.value[0..2],
+        false -> @mutable other.value[2..4]
+    };
+    selected[0] = 41;
+    let observed: i64 = selected[0];
+    transition observed == 41 && visits == 1 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    Program::of(positive).judged(|_| {}).accepted();
+
+    let negative = r#"
+data Slot { case Absent; case Present(value: [i64; 4]); }
+machine choose(counter: @mutable u64) -> bool
+requires $counter == 0
+{
+    $counter = 1;
+    true
+}
+machine main() crashes Trap {
+    let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
+    let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
+    let mutable visits: u64 = 0;
+    let selected: @mutable [i64] = match choose(@mutable visits) {
+        true -> @mutable chosen.value[0..2],
+        false -> @mutable other.value[2..4]
+    };
+    chosen = Slot::Present { value: [7, 0, 7, 0] };
+    selected[0] = 41;
+    let observed: i64 = selected[0];
+    transition observed == 41 && visits == 1 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    assert_rejected(negative, "use of sum while mutable range loan is live");
+}
+
+#[test]
+fn runtime_indexed_fixed_array_default_domain_twins() {
+    let positive = r#"
+public data Tallies [copy]
+requires self.values[0] >= 0 && self.values[0] <= 16,
+    self.values[1] >= 0 && self.values[1] <= 16,
+    self.values[2] >= 0 && self.values[2] <= 16,
+    self.values[3] >= 0 && self.values[3] <= 16
+{ values: [i32; 4]; }
+
+public machine observe(tallies: @Tallies, index: u64) -> i32
+requires index < 4
+ensures result >= 0 && result <= 16
+{ tallies.values[index] }
+"#;
+    Program::of(positive).judged(|_| {}).accepted();
+
+    let negative = r#"
+public data Tallies [copy]
+requires self.values[0] >= 0 && self.values[0] <= 16,
+    self.values[1] >= 0 && self.values[1] <= 16,
+    self.values[2] >= 0,
+    self.values[3] >= 0 && self.values[3] <= 16
+{ values: [i32; 4]; }
+
+public machine observe(tallies: @Tallies, index: u64) -> i32
+requires index < 4
+ensures result >= 0 && result <= 16
+{ tallies.values[index] }
+"#;
+    assert_rejected(
+        negative,
+        "runtime-indexed read when element 2 omits upper bound",
+    );
+}
+
+#[test]
+fn default_domain_sum_payload_write_and_call_result_twins() {
+    let positive_call_result = r#"
+data Interval [copy]
+    requires (self in Interval::Empty)
+       || ((self in Interval::Range) && self.lo <= self.hi && self.hi <= 4)
+{
+    case Empty;
+    case Range(lo: u64, hi: u64);
+}
+machine consume(span: Interval) -> u64 {
+    match span {
+        Interval::Range { hi, .. } -> 4 - hi,
+        Interval::Empty -> 0
+    }
+}
+machine supply() -> Interval { Interval::Range { lo: 1, hi: 2 } }
+machine main() crashes Trap {
+    let mutable span: Interval = supply();
+    span.hi = 3;
+    let empty: Interval = Interval::Empty;
+    transition consume(span) == 1 && consume(empty) == 0 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    Program::of(positive_call_result)
+        .judged(|elab| {
+            elab.local_results = elab.module.machines.iter().map(|m| m.id).collect();
+        })
+        .accepted();
+
+    let negative_call_result = positive_call_result.replace("span.hi = 3;", "span.hi = 9;");
+    let verdict = Program::of(&negative_call_result).judged(|elab| {
+        elab.local_results = elab.module.machines.iter().map(|m| m.id).collect();
+    });
+    let Verdict::Rejected(rejection) = verdict else {
+        panic!(
+            "expected rejection for sum payload write violating default domain, got {verdict:?}"
+        );
+    };
+    assert!(
+        rejection
+            .unproved
+            .iter()
+            .any(|item| item.contains("DataDomain")),
+        "expected DataDomain refusal, got {rejection:?}"
+    );
+    assert!(
+        rejection.unestablished.is_empty(),
+        "expected selected case to be proved from local call summary, got {rejection:?}"
+    );
+}
