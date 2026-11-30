@@ -5,7 +5,6 @@
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
-use checked_program_to_psi::provider_choice_inputs;
 use checked_program_to_psi::provider_supply;
 use diagnostics::Diagnostic;
 use std::sync::Arc;

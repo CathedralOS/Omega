@@ -1,7 +1,12 @@
+use super::validation::{names_requirement, unplanned_demands};
 use super::*;
 use crate::DeclaredRequirementApplication;
-use crate::provider_choice_inputs::{ProviderApplicationId, ProviderSelectionIdentity};
+use provider_choice_inputs::{
+    ProviderApplicationId, ProviderSelectionIdentity, ProviderSelectionSubject,
+};
+use semantic_vocabulary::BoundaryMachineId;
 use symbols::SymbolHandle;
+use terminal_psi::TerminalModule;
 
 #[test]
 fn a_provider_for_one_receiver_does_not_supply_another_receiver_or_the_template() {

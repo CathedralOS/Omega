@@ -10,11 +10,12 @@ use crate::source_state::TypedTrees;
 use crate::{CompileTimings, ParsedStageSources, SourcePreparation};
 use checked_program_to_psi as production;
 use checked_program_to_psi::{
-    AcceptedTerminalSource, ConstantRead, PreparedTerminalPublication, ProducedTerminalProgram,
-    TerminalSourceCompilation,
+    AcceptedTerminalSource, PreparedTerminalPublication, ProducedTerminalProgram,
 };
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
+use lowered_source_publication::Compilation as TerminalSourceCompilation;
+use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 mod target_helpers;

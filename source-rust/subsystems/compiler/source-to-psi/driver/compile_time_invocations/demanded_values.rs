@@ -18,7 +18,6 @@
 use rayon::prelude::*;
 use std::sync::Arc;
 
-use checked_program_to_psi as production;
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use prepared_source::ValueInputs;
@@ -38,15 +37,15 @@ use crate::source_state::references::ComputationDependencyRows;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ConstantProviderInputs<'a> {
     pub targets: &'a [&'a str],
-    pub build: &'a [production::provider_choice_inputs::ProviderSelection],
-    pub defaults: &'a [production::provider_choice_inputs::TargetProviderDefaults],
-    pub native_bindings: &'a [production::provider_choice_inputs::NativeBuildSupply],
+    pub build: &'a [provider_choice_inputs::ProviderSelection],
+    pub defaults: &'a [provider_choice_inputs::TargetProviderDefaults],
+    pub native_bindings: &'a [provider_choice_inputs::NativeBuildSupply],
 }
 
 /// The request whose compile-time values are evaluated, with the custody
 /// every evaluation runs under.
 pub(crate) struct ValueDemand<'request> {
-    pub compilation: production::TerminalSourceCompilation<'request>,
+    pub compilation: lowered_source_publication::Compilation<'request>,
     pub layout_scopes: &'request [FixedLayoutTargetScope],
     pub constant_providers: ConstantProviderInputs<'request>,
     pub authority: Option<Arc<PackageDeclarationScope>>,

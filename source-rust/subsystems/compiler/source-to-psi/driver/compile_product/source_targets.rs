@@ -1,7 +1,6 @@
 //! Target observations admitted before source preparation. These are data:
 //! source closure cannot call a native planner to discover more declarations.
 
-use checked_program_to_psi::provider_choice_inputs;
 use diagnostics::Diagnostic;
 
 /// Layout observations and the exact source declarations that demand them.

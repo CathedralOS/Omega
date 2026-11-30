@@ -1,6 +1,5 @@
 use super::*;
 use crate::driver::judge_lowered_source;
-use checked_program_to_psi as production;
 use symbol_resolved_trees_to_typed_trees as typing;
 use syntax_trees_to_symbol_resolved_trees::resolution;
 use typed_trees_to_prepared_typed_trees as preparation;
@@ -180,7 +179,7 @@ fn completed_body_work_is_recorded_before_retained_source_activation() {
     let program = preparation::prepare_typed_trees(typing.typed().clone(), &[], &[]).unwrap();
     let refused = judge_lowered_source::judge_terminal_source(
         program,
-        production::TerminalSourceCompilation {
+        lowered_source_publication::Compilation {
             calling: None,
             providers: None,
             declaration_metadata: &[],

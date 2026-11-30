@@ -476,7 +476,7 @@ impl AcceptedTerminalSource {
     pub fn boundary_call_reach(
         &self,
         entry: semantic_vocabulary::MachineId,
-        implementations: &[crate::CallableBoundaryImplementation],
+        implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation],
         target: Option<&str>,
     ) -> Result<terminal_semantics::callable_values::ReachedBoundaryCalls, Diagnostic> {
         psi_provider_selections::logical_reach::boundary_call_reach(

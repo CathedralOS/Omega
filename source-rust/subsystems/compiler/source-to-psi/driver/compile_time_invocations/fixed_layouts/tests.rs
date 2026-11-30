@@ -31,7 +31,7 @@ fn evaluate_selected(
     crate::compile_time_invocations::evaluate_demanded_values(
         source,
         &crate::compile_time_invocations::ValueDemand {
-            compilation: production::TerminalSourceCompilation {
+            compilation: lowered_source_publication::Compilation {
                 calling: None,
                 providers: None,
                 declaration_metadata: &[],

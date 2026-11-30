@@ -1,6 +1,6 @@
 //! Raw stage operations used to construct and inspect test fixtures.
-pub use checked_program_to_psi::TerminalSourceCompilation;
 pub use lowered_program_to_checked_program as checking;
+pub use lowered_source_publication::Compilation as TerminalSourceCompilation;
 pub use prepared_typed_trees_to_lowered_program as lowering;
 pub use source_lexer as lexing;
 pub use source_parser as parsing;

@@ -4,11 +4,12 @@
 use crate::driver::prepare_typed_source;
 use artifacts::compile_timings::{CompileTimings, source as stages};
 use checked_program_to_psi as production;
-use checked_program_to_psi::{AcceptedTerminalSource, TerminalSourceCompilation};
+use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
 };
+use lowered_source_publication::Compilation as TerminalSourceCompilation;
 use optimization::PsiOptimizationSelections;
 use prepared_typed_trees_to_lowered_program::source_roster::{
     LoweredRosterClosure, SourceCompilationRoster, lower_roster, lower_roster_closure,
@@ -108,15 +109,17 @@ impl FrozenSource {
                     .as_ref()
                     .map_or(compilation, |choices| TerminalSourceCompilation {
                         selected: &choices.declaration_roots,
-                        calling: Some(production::TerminalCallingPolicySelections {
+                        calling: Some(lowered_source_publication::CallingPolicySelections {
                             source: &frozen,
                             applications: &choices.calling_applications,
                             entries: &[],
                         }),
-                        providers: Some(production::TerminalProviderSelections {
-                            source: &frozen,
-                            choices: &choices.selections,
-                        }),
+                        providers: Some(
+                            lowered_source_publication::provider_selections::ProviderSelections {
+                                source: &frozen,
+                                choices: &choices.selections,
+                            },
+                        ),
                         ..compilation
                     });
             judge_terminal_source(program, compilation, publication)

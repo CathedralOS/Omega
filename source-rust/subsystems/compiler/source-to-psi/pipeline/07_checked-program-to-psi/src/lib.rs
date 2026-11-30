@@ -1,19 +1,27 @@
-/*
-Terminal production retains the new checker's actual accepted closure, its frozen
-typed owner and the exact artifact/evidence pair. AcceptedTerminalSource is the
-production entrance; invocation identity is fixed before lowering and judgment.
-
-Retained Build companions describe the data a producer must provide; none
-manufactures checking authority.
-The obsolete checked-source production request interfaces have been removed.
-*/
+//! Terminal production retains the new checker's actual accepted closure, its
+//! frozen typed owner and the exact artifact/evidence pair.
+//! [`AcceptedTerminalSource`] is the production entrance; invocation identity
+//! is fixed before lowering and judgment.
+//!
+//! Retained Build companions describe the data a producer must provide; none
+//! manufactures checking authority. Earlier representation crates (such as
+//! `provider-choice-inputs`, `lowered-source-publication`, `prepared-source`,
+//! and `published-source-invocation`) are imported directly from their owning
+//! crates rather than re-exported through Stage 07:
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::provider_choice_inputs;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::TerminalSourceCompilation;
+//! ```
 
 #![forbid(unsafe_code)]
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 mod build;
 mod production;
-pub use provider_choice_inputs;
 pub mod provider_supply;
 mod source;
 #[cfg(test)]
@@ -140,23 +148,12 @@ fn judge_entry(
 #[cfg(test)]
 pub(crate) use production::accepted::DeclaredRequirementApplication;
 
-pub use crate::source_state::trait_definition::Supply as TerminalSourceSupply;
-pub use lowered_source_publication::CallingPolicySelections as TerminalCallingPolicySelections;
-pub use lowered_source_publication::Compilation as TerminalSourceCompilation;
-pub use lowered_source_publication::provider_selections::{
-    ProviderSelectionInput as TerminalProviderSelectionInput,
-    ProviderSelections as TerminalProviderSelections,
-};
-pub use prepared_source::ConstantRead;
+pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
+pub use build::receiver::CheckedBuildReceiver;
 pub use production::accepted::{
     AcceptedTerminalSource, DeclaredBoundaryRequirement, PreparedTerminalPublication,
     boundary_requirements_declared_for,
 };
-pub use published_source_invocation::{CheckedSourceCall, SourceInvocationSite};
-pub use terminal_semantics::callable_values::CallableBoundaryImplementation;
-
-pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
-pub use build::receiver::CheckedBuildReceiver;
 pub use source::publication::SourcePublication;
 pub use source::selections::TerminalSourceSelections;
 
