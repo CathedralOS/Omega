@@ -1,0 +1,529 @@
+use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
+use selected_instructions::{
+    MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
+    MachineCallEffect, MachineCleanupEffect, MachineEffectDeclaration, MachineEncodedControlEffect,
+    MachineEncodedEffects, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
+    MachineEncodedTrapBehavior, MachineLatencyKnowledge, MachineMemoryEffect,
+    MachineSemanticKind as Semantic, MachineSizeKnowledge as Size, MachineTrapBehavior,
+};
+
+#[rustfmt::skip]
+macro_rules! declared_semantics {
+    () => {
+        Semantic::AccessorScalarAccess(_)
+            | Semantic::PackedAddI16x8
+            | Semantic::PackedSubI16x8
+            | Semantic::PackedShuffleI16x8
+            | Semantic::PackedShuffleGeneralI16x8
+            | Semantic::PackedShiftRightArithmeticI16x8
+            | Semantic::PackedWidenU8x8ToI16x8
+            | Semantic::PackedNarrowI16x8ToU8x8Saturating
+            | Semantic::PackedLoadI16x4ZeroExtend
+            | Semantic::PackedWidenU8x4ToI16x8
+            | Semantic::PackedNarrowI16x8ToU8x4Saturating
+            | Semantic::PackedAddU8x16
+            | Semantic::PackedMinI16x8
+            | Semantic::PackedCmpGtI16x8
+            | Semantic::PackedBitAndI16x8
+            | Semantic::PackedBitAndNotI16x8
+            | Semantic::PackedAbsI16x8
+            | Semantic::PackedLoad128
+            | Semantic::PackedStore128
+            | Semantic::PackedLoad64ZeroExtend
+            | Semantic::PackedStore64
+            | Semantic::PackedLoad32ZeroExtend
+            | Semantic::PackedStore32
+            | Semantic::CopyBytes
+            | Semantic::ZeroBytes
+            | Semantic::LoadEncodedScalar
+            | Semantic::StoreEncodedScalar
+            | Semantic::ScanByteSequence
+            | Semantic::CompareByteSequences
+            | Semantic::LoadPacked3
+            | Semantic::LoadPacked5
+            | Semantic::LoadPacked6
+            | Semantic::LoadPacked7
+            | Semantic::StorePacked
+            | Semantic::Store
+            | Semantic::AddressOffset
+            | Semantic::Load8Indexed
+            | Semantic::Load16Indexed
+            | Semantic::Load32Indexed
+            | Semantic::Load64Indexed
+            | Semantic::Load8
+            | Semantic::Load16
+            | Semantic::Load32
+            | Semantic::Load64
+            | Semantic::Store64
+            | Semantic::FrameAddress
+            | Semantic::CallUnit
+    };
+}
+pub(super) use declared_semantics;
+
+pub(super) fn declaration(
+    semantic: Semantic,
+    constraint: RegisterConstraintKey,
+    constraints: &PreparedRegisterConstraintCatalog,
+) -> MachineEffectDeclaration {
+    let row = constraints
+        .catalog()
+        .constraint(constraint)
+        .expect("canonical memory instruction constraint");
+    let stack_pointer = crate::x86_64_physical_register_model_ref()
+        .view_named("rsp")
+        .expect("canonical stack pointer")
+        .id;
+    let (memory, trap, reads, writes, encoded_memory, size) = match semantic {
+        Semantic::AccessorScalarAccess(form) => (
+            if form.write {
+                MachineMemoryEffect::WritePointerV1
+            } else {
+                MachineMemoryEffect::ReadPointerV1
+            },
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            if form.write { vec![0, 1] } else { vec![0] },
+            if form.write { vec![] } else { vec![1] },
+            if form.write {
+                MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 }
+            } else {
+                MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: u16::from(form.bytes),
+                }
+            },
+            crate::encoder_resolved(7, Some(9)),
+        ),
+
+        Semantic::PackedAddI16x8
+        | Semantic::PackedSubI16x8
+        | Semantic::PackedAddU8x16
+        | Semantic::PackedMinI16x8
+        | Semantic::PackedCmpGtI16x8
+        | Semantic::PackedBitAndI16x8
+        | Semantic::PackedBitAndNotI16x8 => (
+            MachineMemoryEffect::PackedBinary16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                left_pointer_operand: 0,
+                right_pointer_operand: 1,
+                destination_pointer_operand: 2,
+            },
+            crate::encoder_resolved(16, Some(22)),
+        ),
+        Semantic::PackedShuffleI16x8 => (
+            MachineMemoryEffect::PackedBinary16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                left_pointer_operand: 0,
+                right_pointer_operand: 1,
+                destination_pointer_operand: 2,
+            },
+            crate::encoder_resolved(16, Some(26)),
+        ),
+        Semantic::PackedShuffleGeneralI16x8 => (
+            MachineMemoryEffect::PackedBinary16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![3],
+            MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                left_pointer_operand: 0,
+                right_pointer_operand: 1,
+                destination_pointer_operand: 2,
+            },
+            crate::encoder_resolved(92, Some(114)),
+        ),
+        Semantic::PackedShiftRightArithmeticI16x8 | Semantic::PackedAbsI16x8 => (
+            MachineMemoryEffect::PackedUnary16To16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(13, Some(17)),
+        ),
+        Semantic::PackedWidenU8x8ToI16x8 => (
+            MachineMemoryEffect::PackedUnary8To16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(16, Some(20)),
+        ),
+        Semantic::PackedNarrowI16x8ToU8x8Saturating => (
+            MachineMemoryEffect::PackedUnary16To8BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(12, Some(16)),
+        ),
+        Semantic::PackedLoadI16x4ZeroExtend => (
+            MachineMemoryEffect::PackedUnary8To16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(8, Some(12)),
+        ),
+        Semantic::PackedWidenU8x4ToI16x8 => (
+            MachineMemoryEffect::PackedUnary4To16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(16, Some(20)),
+        ),
+        Semantic::PackedNarrowI16x8ToU8x4Saturating => (
+            MachineMemoryEffect::PackedUnary16To4BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+            },
+            crate::encoder_resolved(12, Some(16)),
+        ),
+        Semantic::PackedLoad128 => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 16,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedStore128 => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 16,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedLoad64ZeroExtend => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedStore64 => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedLoad32ZeroExtend => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedStore32 => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::CopyBytes => (
+            MachineMemoryEffect::CopyBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![3, 4],
+            MachineEncodedMemoryEffect::CopyBytesV1 {
+                source_pointer_operand: 0,
+                destination_pointer_operand: 1,
+                count_operand: 2,
+            },
+            Size::ExactBytes(36),
+        ),
+        Semantic::ZeroBytes => (
+            MachineMemoryEffect::ZeroBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::ZeroBytesV1 {
+                destination_pointer_operand: 0,
+                count_operand: 1,
+            },
+            Size::ExactBytes(25),
+        ),
+        Semantic::LoadEncodedScalar => (
+            MachineMemoryEffect::ReadEncodedScalarV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2, 3, 4, 5],
+            MachineEncodedMemoryEffect::ReadEncodedScalarV1 {
+                pointer_operand: 0,
+                codec_operand: 1,
+            },
+            crate::encoder_resolved(16, None),
+        ),
+        Semantic::StoreEncodedScalar => (
+            MachineMemoryEffect::WriteEncodedScalarV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![3, 4, 5],
+            MachineEncodedMemoryEffect::WriteEncodedScalarV1 {
+                pointer_operand: 0,
+                codec_operand: 1,
+            },
+            crate::encoder_resolved(16, None),
+        ),
+        Semantic::ScanByteSequence => (
+            MachineMemoryEffect::ScanByteSequenceV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2, 3, 4],
+            MachineEncodedMemoryEffect::ScanByteSequenceV1 {
+                base_pointer_operand: 0,
+                count_operand: 1,
+            },
+            crate::encoder_resolved(16, None),
+        ),
+        Semantic::CompareByteSequences => (
+            MachineMemoryEffect::CompareByteSequencesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3],
+            vec![4, 5, 6, 7],
+            MachineEncodedMemoryEffect::CompareByteSequencesV1 {
+                left_base_operand: 0,
+                left_count_operand: 1,
+                right_base_operand: 2,
+                right_count_operand: 3,
+            },
+            crate::encoder_resolved(16, None),
+        ),
+        Semantic::LoadPacked3
+        | Semantic::LoadPacked5
+        | Semantic::LoadPacked6
+        | Semantic::LoadPacked7 => {
+            let byte_count = match semantic {
+                Semantic::LoadPacked3 => 3,
+                Semantic::LoadPacked5 => 5,
+                Semantic::LoadPacked6 => 6,
+                _ => 7,
+            };
+            (
+                MachineMemoryEffect::ReadPointerV1,
+                MachineTrapBehavior::MayArchitecturalFaultV1,
+                vec![0],
+                vec![1, 2],
+                MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+                crate::encoder_resolved(
+                    byte_count * 8 + (byte_count - 1) * 7,
+                    Some(byte_count * 9 + (byte_count - 1) * 7),
+                ),
+            )
+        }
+        Semantic::StorePacked => (
+            MachineMemoryEffect::WritePointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
+            crate::encoder_resolved(32, Some(83)),
+        ),
+        Semantic::Store => (
+            MachineMemoryEffect::WritePointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
+            crate::encoder_resolved(7, Some(9)),
+        ),
+        Semantic::AddressOffset => (
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::NoneV1,
+            crate::encoder_resolved(7, Some(8)),
+        ),
+        Semantic::Load16Indexed | Semantic::Load32Indexed | Semantic::Load64Indexed => {
+            let element_bytes = semantic.indexed_load_bytes().expect("indexed load width");
+            let minimum_bytes = 4 + u16::from(element_bytes == 2);
+            (
+                MachineMemoryEffect::ReadPointerV1,
+                MachineTrapBehavior::MayArchitecturalFaultV1,
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    element_bytes,
+                },
+                crate::encoder_resolved(minimum_bytes, Some(minimum_bytes + 1)),
+            )
+        }
+        Semantic::Load8Indexed => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+                byte_count: 1,
+            },
+            Size::ExactBytes(9),
+        ),
+        Semantic::Load8 | Semantic::Load16 => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: if semantic == Semantic::Load8 { 1 } else { 2 },
+            },
+            crate::encoder_resolved(8, Some(9)),
+        ),
+        Semantic::Load32 | Semantic::Load64 => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: if semantic == Semantic::Load32 { 4 } else { 8 },
+            },
+            crate::encoder_resolved(7, Some(8)),
+        ),
+        Semantic::Store64 => (
+            MachineMemoryEffect::WriteFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(15, Some(31)),
+        ),
+        Semantic::FrameAddress => (
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            vec![],
+            vec![0],
+            MachineEncodedMemoryEffect::NoneV1,
+            crate::encoder_resolved(8, Some(23)),
+        ),
+        Semantic::CallUnit => (
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            row.operands.iter().map(|operand| operand.operand).collect(),
+            vec![],
+            MachineEncodedMemoryEffect::WriteReturnAddressBelowStackPointerV1 {
+                stack_pointer,
+                byte_count: 8,
+            },
+            Size::ExactBytes(5),
+        ),
+        _ => unreachable!("ordinary address/call declaration only"),
+    };
+    let is_call = semantic == Semantic::CallUnit;
+    MachineEffectDeclaration {
+        semantic,
+        constraint,
+        memory,
+        trap,
+        barrier: if matches!(semantic, Semantic::AccessorScalarAccess(_)) {
+            MachineBarrier::ExternalEffect
+        } else if is_call {
+            MachineBarrier::Call
+        } else {
+            MachineBarrier::None
+        },
+        call: if is_call {
+            MachineCallEffect::InternalNormalReturnV1 {
+                pre_call_stack_alignment: 16,
+            }
+        } else {
+            MachineCallEffect::NoneV1
+        },
+        cleanup: MachineCleanupEffect::NoneV1,
+        alternatives: vec![MachineAlternative {
+            key: MachineAlternativeKey {
+                family: semantic.into(),
+                variant: 0,
+            },
+            applicability: MachineAlternativeApplicability::Always,
+            size,
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded: MachineEncodedEffects {
+                external_operand_reads: reads,
+                external_operand_writes: writes,
+                implicit_unit_uses: row.implicit_uses.clone(),
+                implicit_unit_defs: row.implicit_defs.clone(),
+                implicit_unit_clobbers: row.clobbers.clone(),
+                memory: encoded_memory,
+                stack: if is_call {
+                    MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
+                        stack_pointer,
+                        return_address_byte_count: 8,
+                    }
+                } else {
+                    MachineEncodedStackEffect::UnchangedV1
+                },
+                trap: if matches!(semantic, Semantic::FrameAddress | Semantic::AddressOffset) {
+                    MachineEncodedTrapBehavior::NeverV1
+                } else {
+                    MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                },
+                control: if is_call {
+                    MachineEncodedControlEffect::DirectRelativeCallV1
+                } else {
+                    MachineEncodedControlEffect::FallThroughV1
+                },
+            },
+        }],
+    }
+}

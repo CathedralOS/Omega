@@ -1,0 +1,175 @@
+use super::*;
+pub(crate) use target_x86_64::form_effects::float_result_policy::effects;
+
+pub(crate) fn footprint(
+    form: FloatResultPolicyForm,
+    operands: &[RegisterViewId],
+) -> X86_64SelectedFormFootprint {
+    let inputs = form.operand_count();
+    X86_64SelectedFormFootprint {
+        register_reads: operands[..inputs].to_vec(),
+        register_writes: operands[inputs..inputs + 1].to_vec(),
+        writes_rflags: true,
+        encoded: effects(form),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Op {
+    Xfer(bool, bool, u8, u8),
+    Shift(bool, bool, u8, u8),
+    Cmp(bool, u8, u32),
+    Jcc(bool, i32),
+    Jmp(i32),
+    Sub1(bool, u8),
+    Crash,
+}
+
+impl Op {
+    const fn size(self) -> usize {
+        match self {
+            Self::Xfer(..) | Self::Jmp(_) => 5,
+            Self::Shift(..) | Self::Sub1(..) => 4,
+            Self::Cmp(..) => 7,
+            Self::Jcc(..) => 6,
+            Self::Crash => 2,
+        }
+    }
+}
+
+fn encode_bytes(form: FloatResultPolicyForm, regs: &[u8]) -> Vec<u8> {
+    let wide = !form.is_binary32();
+    let (frac, exp_mask) = if wide { (52u8, 2047u32) } else { (23, 255) };
+    let inputs = form.operand_count();
+    let g = regs[inputs];
+    let mut ops: Vec<Op> = regs[..inputs]
+        .iter()
+        .enumerate()
+        .map(|(i, &src)| Op::Xfer(true, wide, 3 + i as u8, src))
+        .collect();
+    if form.can_trap() {
+        ops.extend([
+            Op::Xfer(false, wide, 3, g),
+            Op::Shift(true, wide, g, 1),
+            Op::Shift(false, wide, g, frac + 1),
+            Op::Cmp(wide, g, exp_mask),
+            Op::Jcc(false, 2),
+            Op::Crash,
+            Op::Xfer(false, wide, 3, g),
+        ]);
+    } else {
+        let mut branches = Vec::with_capacity(3);
+        let s1 = if wide { 56 } else { 24 };
+        ops.extend([
+            Op::Xfer(false, wide, 3, g),
+            Op::Shift(true, wide, g, s1),
+            Op::Shift(false, wide, g, s1),
+            Op::Cmp(wide, g, 0),
+        ]);
+        branches.push(ops.len());
+        ops.push(Op::Jcc(true, 0));
+        ops.extend([
+            Op::Xfer(false, wide, 4, g),
+            Op::Shift(true, wide, g, 1),
+            Op::Shift(false, wide, g, frac + 1),
+            Op::Cmp(wide, g, exp_mask),
+        ]);
+        branches.push(ops.len());
+        ops.push(Op::Jcc(false, 0));
+        ops.extend([
+            Op::Xfer(false, wide, 4, g),
+            Op::Shift(true, wide, g, if wide { 12 } else { 9 }),
+            Op::Cmp(wide, g, 0),
+        ]);
+        branches.push(ops.len());
+        ops.push(Op::Jcc(false, 0));
+        ops.extend([Op::Xfer(false, wide, 4, g), Op::Sub1(wide, g), Op::Jmp(5)]);
+        let target: usize = ops.iter().map(|o| o.size()).sum();
+        ops.push(Op::Xfer(false, wide, 4, g));
+        for pos in branches {
+            let next: usize = ops[..=pos].iter().map(|o| o.size()).sum();
+            if let Op::Jcc(_, d) = &mut ops[pos] {
+                *d = (target - next) as i32;
+            }
+        }
+    }
+    let mut bytes = Vec::with_capacity(ops.iter().map(|o| o.size()).sum());
+    let rex = |w: bool, r: u8| 0x40 | (u8::from(w) << 3) | (r >> 3);
+    for op in ops {
+        match op {
+            Op::Xfer(save, w, vec, r) => bytes.extend([
+                0x66,
+                rex(w, r),
+                0x0f,
+                if save { 0x6e } else { 0x7e },
+                0xc0 | (vec << 3) | (r & 7),
+            ]),
+            Op::Shift(left, w, r, c) => bytes.extend([
+                rex(w, r),
+                0xc1,
+                0xc0 | ((if left { 4 } else { 5 }) << 3) | (r & 7),
+                c,
+            ]),
+            Op::Cmp(w, r, imm) => {
+                bytes.extend([rex(w, r), 0x81, 0xf8 | (r & 7)]);
+                bytes.extend(imm.to_le_bytes());
+            }
+            Op::Jcc(eq, disp) => {
+                bytes.extend([0x0f, if eq { 0x84 } else { 0x85 }]);
+                bytes.extend(disp.to_le_bytes());
+            }
+            Op::Jmp(disp) => {
+                bytes.push(0xe9);
+                bytes.extend(disp.to_le_bytes());
+            }
+            Op::Sub1(w, r) => bytes.extend([rex(w, r), 0x83, 0xe8 | (r & 7), 1]),
+            Op::Crash => bytes.extend([0x0f, 0x0b]),
+        }
+    }
+    bytes
+}
+
+fn regs(
+    physical: &ValidatedPhysicalRegisterModel,
+    form: FloatResultPolicyForm,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<Vec<u8>, Error> {
+    validate_request(
+        physical,
+        Kind::FloatResultPolicy { form },
+        alternative,
+        operands,
+    )?;
+    resolve_registers(physical, operands)
+}
+
+pub(crate) fn encode(
+    physical: &ValidatedPhysicalRegisterModel,
+    form: FloatResultPolicyForm,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let r = regs(physical, form, alternative, operands)?;
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes: encode_bytes(form, &r),
+        footprint: footprint(form, operands),
+    })
+}
+
+pub(crate) fn validate(
+    physical: &ValidatedPhysicalRegisterModel,
+    form: FloatResultPolicyForm,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let r = regs(physical, form, alternative, operands)?;
+    if bytes != encode_bytes(form, &r) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes: bytes.to_vec(),
+        footprint: footprint(form, operands),
+    })
+}

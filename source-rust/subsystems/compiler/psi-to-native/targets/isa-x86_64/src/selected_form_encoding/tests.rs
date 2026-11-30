@@ -1,0 +1,999 @@
+use super::*;
+use optimization_core::AcceptedObligationFactIdentity;
+use selected_instructions::{
+    AccessorScalarForm, AtomicForm, AtomicOperation, ByteSequencePredicate, ControlRegister,
+    FloatResultPolicyForm, FrameStorageSlotId, GlobalDescriptorTableOperation,
+    IeeeFloatArithmeticForm, InterruptControlKind, LocalStorageSlotId,
+    MachineAlternativeFamily as Family, MachineAlternativeKey as Key, MemoryFenceKind,
+    PackedByteWidth, RegisterOperation, SaturatingCarrier, SaturatingOperation, SegmentRegister,
+    SegmentReload, SelectedImageAddressReference, SelectedInstructionKind as Kind, SystemRegister,
+    TrappingForm,
+};
+use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, PlaceId, ServiceId};
+use target::NativeTarget;
+
+fn phys() -> &'static ValidatedPhysicalRegisterModel {
+    crate::validated_x86_64_physical_register_model()
+}
+
+fn views(p: &ValidatedPhysicalRegisterModel, names: &[&str]) -> Vec<RegisterViewId> {
+    names
+        .iter()
+        .map(|n| p.model().view_named(n).unwrap().id)
+        .collect()
+}
+
+#[test]
+fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
+    let p = phys();
+    let op = OperationId::new(1).unwrap();
+    let place = PlaceId::new(2).unwrap();
+    let ob = ObligationId::new(1).unwrap();
+    let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let extend_thirteen = |sign| {
+        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
+        Kind::ExtendIntegerWord(
+            selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+        )
+    };
+    use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
+    let svc = ServiceId::new(1).unwrap();
+    let cases: &[(Kind, Family, u32, &[&str], &[u8])] = &[
+        (
+            Kind::AtomicFence,
+            Family::AtomicFence,
+            0,
+            &[],
+            &[0x0f, 0xae, 0xf0],
+        ),
+        (Kind::Crash, Family::Crash, 0, &[], &[0x0f, 0x0b]),
+        (
+            Kind::PrivilegedCrash,
+            Family::PrivilegedCrash,
+            0,
+            &[],
+            &[0xfa, 0xf4, 0xeb, 0xfd],
+        ),
+        (Kind::ReturnUnit, Family::ReturnUnit, 0, &[], &[0xc3]),
+        (
+            Kind::ReturnScalar,
+            Family::ReturnScalar,
+            0,
+            &["rax"],
+            &[0xc3],
+        ),
+        (
+            Kind::ReturnScalar,
+            Family::ReturnScalar,
+            0,
+            &["xmm0"],
+            &[0xc3],
+        ),
+        (
+            Kind::ReturnAggregate { fragment_count: 2 },
+            Family::ReturnAggregate,
+            0,
+            &["rax", "rdx"],
+            &[0xc3],
+        ),
+        (
+            Kind::PortWrite {
+                service: svc,
+                port: 0x20,
+                value: 0x20,
+            },
+            Family::PortWrite,
+            0,
+            &[],
+            &[
+                0x49, 0xba, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x44, 0x89, 0xd2, 0x49, 0xbb, 0x20, 0, 0, 0,
+                0, 0, 0, 0, 0x44, 0x89, 0xd8, 0xee,
+            ],
+        ),
+        (
+            Kind::MaterializeI64 {
+                value: IntegerValue::Signed(0),
+            },
+            Family::MaterializeI64,
+            1,
+            &["rax"],
+            &[0x48, 0x31, 0xc0],
+        ),
+        (
+            Kind::MaterializeI64 {
+                value: IntegerValue::Signed(-1),
+            },
+            Family::MaterializeI64,
+            0,
+            &["r12"],
+            &[0x49, 0xbc, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+        ),
+        (
+            Kind::ImageAddress {
+                reference: SelectedImageAddressReference::ByteLiteral {
+                    operation: op,
+                    place,
+                },
+            },
+            Family::ImageAddress,
+            0,
+            &["r9"],
+            &[0x4c, 0x8d, 0x0d, 0, 0, 0, 0],
+        ),
+        (
+            Kind::MaterializeBooleanEqual,
+            Family::MaterializeBooleanEqual,
+            0,
+            &["rax"],
+            &[0x40, 0x0f, 0x94, 0xc0, 0x40, 0x0f, 0xb6, 0xc0],
+        ),
+        (
+            Kind::ZeroExtendU8,
+            Family::ZeroExtendU8,
+            0,
+            &["rax", "rcx"],
+            &[0x40, 0x0f, 0xb6, 0xc8],
+        ),
+        (
+            Kind::ZeroExtendU16,
+            Family::ZeroExtendU16,
+            0,
+            &["r8", "r15"],
+            &[0x45, 0x0f, 0xb7, 0xf8],
+        ),
+        (
+            Kind::ZeroExtendU32,
+            Family::ZeroExtendU32,
+            0,
+            &["rax", "rcx"],
+            &[0x40, 0x89, 0xc1],
+        ),
+        (
+            extend_thirteen(Unsigned),
+            Family::ExtendIntegerWord,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51],
+        ),
+        (
+            extend_thirteen(Signed),
+            Family::ExtendIntegerWord,
+            0,
+            &["r8", "r8"],
+            &[0x4d, 0x89, 0xc0, 0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51],
+        ),
+        (
+            Kind::SignExtendI8,
+            Family::SignExtendI8,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x0f, 0xbe, 0xc8],
+        ),
+        (
+            Kind::SignExtendI16,
+            Family::SignExtendI16,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x0f, 0xbf, 0xc8],
+        ),
+        (
+            Kind::SignExtendI32,
+            Family::SignExtendI32,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x63, 0xc8],
+        ),
+        (
+            Kind::CopyI64,
+            Family::CopyI64,
+            0,
+            &["r8", "r15"],
+            &[0x4d, 0x89, 0xc7],
+        ),
+        (
+            Kind::CompareI64Zero,
+            Family::CompareI64Zero,
+            0,
+            &["r12"],
+            &[0x4d, 0x85, 0xe4],
+        ),
+        (
+            Kind::CompareI64,
+            Family::CompareI64,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x39, 0xc8],
+        ),
+        (
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(4095),
+            },
+            Family::CompareI64Immediate,
+            0,
+            &["rax"],
+            &[0x48, 0x81, 0xf8, 0xff, 0x0f, 0, 0],
+        ),
+        (
+            Kind::WrappingAddI64,
+            Family::WrappingAddI64,
+            0,
+            &["rbp", "r13", "r12"],
+            &[0x4e, 0x8d, 0x64, 0x2d, 0],
+        ),
+        (
+            Kind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(128),
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::ExactAddI64Immediate,
+            0,
+            &["r12", "r15"],
+            &[0x4d, 0x8d, 0xbc, 0x24, 0x80, 0, 0, 0],
+        ),
+        (
+            Kind::ExactSubtractI64Immediate {
+                immediate: IntegerValue::Unsigned(128),
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            Family::ExactSubtractI64Immediate,
+            0,
+            &["rax", "rcx"],
+            &[0x48, 0x8d, 0x48, 0x80],
+        ),
+        (
+            Kind::WrappingSubtractI64,
+            Family::WrappingSubtractI64,
+            0,
+            &["rax", "rax", "rax"],
+            &[0x48, 0x31, 0xc0],
+        ),
+        (
+            Kind::WrappingSubtractI64,
+            Family::WrappingSubtractI64,
+            1,
+            &["r8", "r9", "r8"],
+            &[0x4d, 0x29, 0xc8],
+        ),
+        (
+            Kind::WrappingSubtractI64,
+            Family::WrappingSubtractI64,
+            2,
+            &["r8", "r9", "r9"],
+            &[0x49, 0xf7, 0xd9, 0x4d, 0x01, 0xc1],
+        ),
+        (
+            Kind::WrappingSubtractI64,
+            Family::WrappingSubtractI64,
+            3,
+            &["r8", "r9", "r10"],
+            &[0x4d, 0x89, 0xc2, 0x4d, 0x29, 0xca],
+        ),
+        (
+            Kind::WrappingMultiplyI64,
+            Family::WrappingMultiplyI64,
+            3,
+            &["r8", "r9", "r10"],
+            &[0x4d, 0x89, 0xc2, 0x4d, 0x0f, 0xaf, 0xd1],
+        ),
+        (
+            Kind::WrappingShiftLeftI64,
+            Family::WrappingShiftLeftI64,
+            0,
+            &["rax", "rcx", "r9"],
+            &[0x49, 0x89, 0xc1, 0x49, 0xd3, 0xe1],
+        ),
+        (
+            Kind::BitwiseAndI64,
+            Family::BitwiseAndI64,
+            0,
+            &["r12", "r15", "r12"],
+            &[0x4d, 0x21, 0xfc],
+        ),
+        (
+            Kind::BitwiseNotI64,
+            Family::BitwiseNotI64,
+            0,
+            &["r12", "r12"],
+            &[0x49, 0xf7, 0xd4],
+        ),
+        (
+            Kind::ZeroBytes,
+            Family::ZeroBytes,
+            0,
+            &["rdi", "rcx", "rax"],
+            &[
+                0x48, 0x31, 0xc0, 0x48, 0x85, 0xc9, 0x74, 0x11, 0x40, 0xc6, 0x84, 0x07, 0, 0, 0, 0,
+                0, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xef,
+            ],
+        ),
+        (
+            Kind::Float32ToBits,
+            Family::Float32ToBits,
+            0,
+            &["xmm0", "rax"],
+            &[0x66, 0x0f, 0x7e, 0xc0],
+        ),
+        (
+            Kind::BitsToFloat64,
+            Family::BitsToFloat64,
+            0,
+            &["r15", "xmm15"],
+            &[0x66, 0x4d, 0x0f, 0x6e, 0xff],
+        ),
+    ];
+    let constraints = crate::validate_x86_64_register_constraint_catalog(
+        crate::x86_64_register_constraint_catalog(p),
+        p,
+    )
+    .unwrap();
+    let catalog =
+        crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
+    for &(kind, family, variant, names, expected) in cases {
+        let ops = views(p, names);
+        let key = Key { family, variant };
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        let planned = catalog
+            .declarations
+            .iter()
+            .flat_map(|declaration| &declaration.alternatives)
+            .find(|alternative| alternative.key == key)
+            .unwrap();
+        assert_eq!(
+            enc.footprint().encoded,
+            planned.encoded,
+            "{kind:?} v{variant}"
+        );
+        assert_eq!(enc.bytes(), expected, "{kind:?} v{variant}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, expected).unwrap(),
+            enc
+        );
+        assert_every_bit_flip_rejected(expected, |b| {
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, b).is_err()
+        });
+        assert_byte_fragility(expected, |b| {
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, b).is_err()
+        });
+    }
+    assert_eq!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::ReturnScalar,
+            Key {
+                family: Family::ReturnScalar,
+                variant: 0
+            },
+            &views(p, &["rcx"])
+        ),
+        Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(4096)
+            },
+            Key {
+                family: Family::CompareI64Immediate,
+                variant: 0
+            },
+            &views(p, &["rax"])
+        ),
+        Err(X86_64SelectedFormEncodingError::ImmediateOutsideU12)
+    );
+}
+
+#[test]
+fn a_same_register_copy_encodes_to_nothing_and_admits_no_bytes() {
+    let p = phys();
+    let key = Key {
+        family: Family::CopyI64,
+        variant: 0,
+    };
+    let same = views(p, &["r9", "r9"]);
+    let enc = encode_x86_64_selected_form(p, Kind::CopyI64, key, &same).unwrap();
+    assert!(enc.bytes().is_empty());
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &same, &[]).unwrap(),
+        enc
+    );
+    // `mov r9, r9` is still the wrong bytes for this row.
+    assert!(
+        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &same, &[0x4d, 0x89, 0xc9])
+            .is_err()
+    );
+    // A copy between different registers may not claim the empty encoding.
+    let different = views(p, &["r8", "r15"]);
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(p, Kind::CopyI64, key, &different, &[]),
+        Err(X86_64SelectedFormEncodingError::MalformedEncoding)
+    );
+}
+
+#[test]
+fn exhaustive_families_encode_validate_and_reject_corruptions() {
+    let p = phys();
+    let ob = ObligationId::new(1).unwrap();
+    let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+
+    for op in [
+        SaturatingOperation::Add,
+        SaturatingOperation::Subtract,
+        SaturatingOperation::Divide,
+        SaturatingOperation::Remainder,
+        SaturatingOperation::Multiply,
+    ] {
+        for carrier in SaturatingCarrier::ALL {
+            let (kind, family) = match op {
+                SaturatingOperation::Add => (
+                    Kind::SaturatingAdd { carrier },
+                    Family::SaturatingAdd(carrier),
+                ),
+                SaturatingOperation::Subtract => (
+                    Kind::SaturatingSubtract { carrier },
+                    Family::SaturatingSubtract(carrier),
+                ),
+                SaturatingOperation::Divide => (
+                    Kind::SaturatingDivide {
+                        carrier,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                    Family::SaturatingDivide(carrier),
+                ),
+                SaturatingOperation::Remainder => (
+                    Kind::SaturatingRemainder {
+                        carrier,
+                        obligation: ob,
+                        accepted_fact: fact,
+                    },
+                    Family::SaturatingRemainder(carrier),
+                ),
+                SaturatingOperation::Multiply => (
+                    Kind::SaturatingMultiply { carrier },
+                    Family::SaturatingMultiply(carrier),
+                ),
+            };
+            let names: &[&str] = match op {
+                SaturatingOperation::Divide | SaturatingOperation::Remainder => {
+                    &["rax", "r11", "rax", "rdx"]
+                }
+                SaturatingOperation::Multiply if carrier == SaturatingCarrier::U64 => {
+                    &["rax", "r11", "rax", "rdx"]
+                }
+                SaturatingOperation::Add if carrier == SaturatingCarrier::U64 => {
+                    &["r12", "r13", "r15"]
+                }
+                SaturatingOperation::Subtract if !carrier.is_signed() => &["r12", "r13", "r15"],
+                _ => &["r12", "r13", "r14", "r15"],
+            };
+            let ops = views(p, names);
+            let key = Key { family, variant: 0 };
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+                enc
+            );
+        }
+    }
+
+    for form in TrappingForm::ALL {
+        let kind = Kind::TrappingInteger { form };
+        let key = Key {
+            family: Family::TrappingInteger(form),
+            variant: 0,
+        };
+        let found = [
+            &["rdi", "r8", "r9"][..],
+            &["rdi", "rsi", "r8"],
+            &["rdi", "rsi", "r8", "r9"],
+            &["rdi", "rcx", "r8"],
+            &["rdi", "rcx", "r8", "r9"],
+            &["rax", "r11", "rax", "rdx"],
+        ]
+        .into_iter()
+        .any(|names| {
+            let ops = views(p, names);
+            encode_x86_64_selected_form(p, kind, key, &ops).is_ok_and(|enc| {
+                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap()
+                    == enc
+            })
+        });
+        assert!(found, "missing trapping form {form:?}");
+    }
+
+    for form in AtomicForm::ALL {
+        let kind = Kind::AtomicAccess { form };
+        let key = Key {
+            family: Family::AtomicAccess(form),
+            variant: 0,
+        };
+        let names: &[&str] = match form.operation {
+            AtomicOperation::Load | AtomicOperation::Store => &["r12", "r15"],
+            AtomicOperation::CompareExchange => &["r12", "rax", "r13", "r15"],
+            AtomicOperation::CompareExchangeOnce => &["r12", "rax", "r13", "r14", "r15"],
+            _ => &["r12", "r13", "r15"],
+        };
+        let ops = views(p, names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    for form in IeeeFloatArithmeticForm::ALL {
+        let kind = Kind::NearestIeeeFloatArithmetic { form };
+        let key = Key {
+            family: Family::NearestIeeeFloatArithmetic(form),
+            variant: 0,
+        };
+        let ops = views(p, &["r12", "r13", "r14", "r15"][..form.operand_count() + 1]);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    for form in FloatResultPolicyForm::ALL {
+        let kind = Kind::FloatResultPolicy { form };
+        let key = Key {
+            family: Family::FloatResultPolicy(form),
+            variant: 0,
+        };
+        let ops = views(p, &["r12", "r13", "r15"][..form.operand_count() + 1]);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    for (op, names) in [
+        (
+            RegisterOperation::MemoryFence(MemoryFenceKind::Full),
+            &[][..],
+        ),
+        (
+            RegisterOperation::GlobalDescriptorTable(GlobalDescriptorTableOperation::Load),
+            &["rdi"],
+        ),
+        (
+            RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
+            &["rax"],
+        ),
+        (
+            RegisterOperation::SystemWrite(SystemRegister::Control(ControlRegister::Cr4)),
+            &["r12"],
+        ),
+        (
+            RegisterOperation::InterruptControl(InterruptControlKind::Disable),
+            &[],
+        ),
+        (RegisterOperation::ProcessorHalt, &[]),
+        (
+            RegisterOperation::SystemRead(SystemRegister::Rflags),
+            &["rax"],
+        ),
+        (
+            RegisterOperation::SystemWrite(SystemRegister::Rflags),
+            &["r15"],
+        ),
+        (RegisterOperation::PortRead, &["rdi", "rax"]),
+        (RegisterOperation::PortWrite, &["r11", "r10"]),
+        (RegisterOperation::ModelSpecificRead, &["rdi", "rax"]),
+        (RegisterOperation::ModelSpecificWrite, &["r11", "r10"]),
+        (
+            RegisterOperation::TaskRegisterActivate,
+            &["rdi", "rsi", "rdx", "rcx", "r8", "rax"],
+        ),
+        (RegisterOperation::TaskRegisterRead, &["r15"]),
+        (
+            RegisterOperation::SegmentReload(SegmentReload::Code),
+            &["rdi", "rdx", "rcx", "r8", "rax"],
+        ),
+        (
+            RegisterOperation::SegmentReload(SegmentReload::Data),
+            &["rdi", "rdx", "rcx", "r8", "rax"],
+        ),
+        (
+            RegisterOperation::SegmentRead(SegmentRegister::Gs),
+            &["r15"],
+        ),
+    ] {
+        let family = register_access::family(op).unwrap();
+        let kind = Kind::RegisterAccess { operation: op };
+        let key = Key { family, variant: 0 };
+        let ops = views(p, names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    for pred in [
+        ByteSequencePredicate::NonEmpty,
+        ByteSequencePredicate::NoNul,
+        ByteSequencePredicate::AsciiOnly,
+        ByteSequencePredicate::ValidUtf8,
+    ] {
+        let ops = views(p, &["r13", "r14", "r12", "r15", "r8"]);
+        let kind = Kind::ScanByteSequence { predicate: pred };
+        let key = Key {
+            family: Family::ScanByteSequence,
+            variant: 0,
+        };
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+}
+
+#[test]
+fn branches_memory_installed_and_hosted_forms_round_trip() {
+    let p = phys();
+    let op = OperationId::new(1).unwrap();
+    let place = PlaceId::new(2).unwrap();
+    let local = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: op,
+        place,
+    });
+    let boundary = LocalStorageSlotId::Boundary { operation: op };
+    let structural = LocalStorageSlotId::Structural {
+        operation: op,
+        place,
+    };
+
+    let jmp = encode_x86_64_selected_jump_form(
+        p,
+        Key {
+            family: Family::Jump,
+            variant: 0,
+        },
+        -5,
+    )
+    .unwrap();
+    assert_eq!(jmp.bytes(), &[0xe9, 0xfb, 0xff, 0xff, 0xff]);
+    assert_eq!(
+        validate_x86_64_selected_jump_form(
+            p,
+            Key {
+                family: Family::Jump,
+                variant: 0
+            },
+            -5,
+            jmp.bytes()
+        )
+        .unwrap(),
+        jmp
+    );
+
+    let jnz = encode_x86_64_selected_short_nonzero_branch_form(
+        p,
+        Key {
+            family: Family::ConditionalBranchNonZero,
+            variant: 0,
+        },
+        12,
+    )
+    .unwrap();
+    assert_eq!(jnz.bytes(), &[0x75, 12]);
+    assert!(
+        validate_x86_64_selected_short_nonzero_branch_form(
+            p,
+            Key {
+                family: Family::ConditionalBranchNonZero,
+                variant: 0
+            },
+            13,
+            jnz.bytes()
+        )
+        .is_err()
+    );
+
+    for (kind, family, names, disp) in [
+        (
+            Kind::Load8 { byte_offset: 12 },
+            Family::Load8,
+            &["r12", "r15"][..],
+            12i64,
+        ),
+        (
+            Kind::Load64 { byte_offset: 16 },
+            Family::Load64,
+            &["r12", "r15"],
+            16,
+        ),
+        (
+            Kind::Store {
+                byte_offset: 6,
+                byte_size: 2,
+            },
+            Family::Store,
+            &["rdi", "rax"],
+            6,
+        ),
+        (
+            Kind::Load64Indexed,
+            Family::Load64Indexed,
+            &["r13", "rcx", "r15"],
+            0,
+        ),
+        (
+            Kind::LoadPacked {
+                byte_offset: 8,
+                width: PackedByteWidth::Five,
+            },
+            Family::LoadPacked5,
+            &["r12", "r13", "r15"],
+            8,
+        ),
+        (
+            Kind::StorePacked {
+                byte_offset: 8,
+                width: PackedByteWidth::Three,
+            },
+            Family::StorePacked,
+            &["r12", "r13", "r15"],
+            8,
+        ),
+        (
+            Kind::SaveFloatingControl { slot: boundary },
+            Family::SaveFloatingControl,
+            &[],
+            16,
+        ),
+    ] {
+        let ops = views(p, names);
+        let key = Key { family, variant: 0 };
+        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_memory_form(p, kind, key, &ops, disp, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+    for form in AccessorScalarForm::ALL {
+        let kind = Kind::AccessorScalarAccess {
+            form,
+            byte_offset: 16,
+            contract: [7; 32],
+        };
+        let key = Key {
+            family: Family::AccessorScalarAccess(form),
+            variant: 0,
+        };
+        let ops = views(p, &["r12", "r15"]);
+        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, 16).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_memory_form(p, kind, key, &ops, 16, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    let aligned = encode_x86_64_selected_frame_form(
+        p,
+        Kind::FrameAddress {
+            slot: local,
+            byte_offset: 24,
+        },
+        Key {
+            family: Family::FrameAddress,
+            variant: 0,
+        },
+        &views(p, &["r12"]),
+        48,
+        64,
+    )
+    .unwrap();
+    assert_eq!(
+        validate_x86_64_selected_frame_form(
+            p,
+            Kind::FrameAddress {
+                slot: local,
+                byte_offset: 24
+            },
+            Key {
+                family: Family::FrameAddress,
+                variant: 0
+            },
+            &views(p, &["r12"]),
+            48,
+            64,
+            aligned.bytes()
+        )
+        .unwrap(),
+        aligned
+    );
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_x64()] {
+        let exit = hosted_exit_process::encode_x86_64_selected_hosted_exit_process_form(
+            target,
+            p,
+            Kind::HostedExitProcessI32,
+            Key {
+                family: Family::HostedExitProcessI32,
+                variant: 0,
+            },
+            &views(p, &["r11"]),
+        )
+        .unwrap();
+        assert_eq!(
+            hosted_exit_process::validate_x86_64_selected_hosted_exit_process_form(
+                target,
+                p,
+                Kind::HostedExitProcessI32,
+                Key {
+                    family: Family::HostedExitProcessI32,
+                    variant: 0
+                },
+                &views(p, &["r11"]),
+                exit.bytes()
+            )
+            .unwrap(),
+            exit
+        );
+        let read = hosted_read_byte::encode_x86_64_selected_hosted_read_byte_form(
+            target,
+            p,
+            Kind::HostedReadByte { slot: structural },
+            Key {
+                family: Family::HostedReadByte,
+                variant: 0,
+            },
+            &[],
+            16,
+        )
+        .unwrap();
+        assert_eq!(
+            hosted_read_byte::validate_x86_64_selected_hosted_read_byte_form(
+                target,
+                p,
+                Kind::HostedReadByte { slot: structural },
+                Key {
+                    family: Family::HostedReadByte,
+                    variant: 0
+                },
+                &[],
+                16,
+                read.bytes()
+            )
+            .unwrap(),
+            read
+        );
+        let write = encode_x86_64_selected_hosted_write_byte_form(
+            target,
+            p,
+            Kind::HostedWriteByteI32 { slot: boundary },
+            Key {
+                family: Family::HostedWriteByteI32,
+                variant: 0,
+            },
+            &views(p, &["r11"]),
+            32,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_x86_64_selected_hosted_write_byte_form(
+                target,
+                p,
+                Kind::HostedWriteByteI32 { slot: boundary },
+                Key {
+                    family: Family::HostedWriteByteI32,
+                    variant: 0
+                },
+                &views(p, &["r11"]),
+                32,
+                write.bytes()
+            )
+            .unwrap(),
+            write
+        );
+    }
+
+    let cpu = encode_x86_64_selected_form(
+        p,
+        Kind::InstalledInterruptCpuCheck { gdt_bytes: 64 },
+        Key {
+            family: Family::InstalledInterruptCpuCheck,
+            variant: 0,
+        },
+        &views(p, &["rdi", "rsi", "rcx", "rax"]),
+    )
+    .unwrap();
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::InstalledInterruptCpuCheck { gdt_bytes: 64 },
+            Key {
+                family: Family::InstalledInterruptCpuCheck,
+                variant: 0
+            },
+            &views(p, &["rdi", "rsi", "rcx", "rax"]),
+            cpu.bytes()
+        )
+        .unwrap(),
+        cpu
+    );
+}
+
+#[test]
+fn system_call_conformance_and_callback_field_vectors() {
+    let p = crate::validated_x86_64_physical_register_model();
+    let target = NativeTarget::linux_x64();
+    let catalog = crate::x86_64_register_constraint_catalog_for(p);
+    let kind = Kind::NormalizedForeignCall {
+        boundary: semantic_vocabulary::BoundaryMachineId::new(3).unwrap(),
+        ordinal: 0,
+    };
+    let key = Key {
+        family: Family::NormalizedForeignCall,
+        variant: 0,
+    };
+    fn summarize(
+        enc: ValidatedX86_64SelectedFormEncoding,
+    ) -> isa_conformance::system_call::Encoding {
+        isa_conformance::system_call::Encoding {
+            bytes: enc.bytes().to_vec(),
+            effects: enc.footprint().encoded.clone(),
+        }
+    }
+    let rows: Vec<_> = crate::x86_64_linux_system_call_keys()
+        .into_iter()
+        .map(|k| catalog.constraint(k).unwrap())
+        .collect();
+    isa_conformance::system_call::conformance(
+        &rows,
+        p.model().view_named("rsp").unwrap().id,
+        |v, a, n| {
+            system_call::encode_x86_64_selected_system_call_form(target, p, kind, key, v, a, n)
+                .map(summarize)
+        },
+        |v, a, n, b| {
+            system_call::validate_x86_64_selected_system_call_form(target, p, kind, key, v, a, n, b)
+                .map(summarize)
+        },
+        |v, a, n, b| {
+            system_call::validate_x86_64_selected_system_call_form(
+                NativeTarget::windows_x64(),
+                p,
+                kind,
+                key,
+                v,
+                a,
+                n,
+                b,
+            )
+            .is_err()
+        },
+    );
+
+    let field = X86_64CallbackMaterializationDestination::RecordField {
+        root_register: calling_conventions::MachineRegister::X86Rdi,
+        placements: calling_conventions::PrivateCallbackPlacements::new(&[
+            layout_plans::LayoutPlacementReport::Bits {
+                container: 4,
+                container_width: 32,
+                destination_lsb: 5,
+                source_lsb: 17,
+                width: 10,
+            },
+        ]),
+    };
+    assert_eq!(
+        normalized_foreign_call::callback_group_bytes(field).unwrap(),
+        [
+            0x4c, 0x8d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x40, 0x8b, 0x87, 0x04, 0x00, 0x00, 0x00,
+            0x48, 0xc1, 0xc8, 0x05, 0x48, 0xc1, 0xe8, 0x0a, 0x48, 0xc1, 0xe0, 0x0a, 0x48, 0xc1,
+            0xc0, 0x05, 0x4d, 0x89, 0xda, 0x49, 0xc1, 0xea, 0x11, 0x49, 0xc1, 0xe2, 0x36, 0x49,
+            0xc1, 0xea, 0x36, 0x49, 0xc1, 0xe2, 0x05, 0x4c, 0x09, 0xd0, 0x40, 0x89, 0x87, 0x04,
+            0x00, 0x00, 0x00
+        ]
+    );
+}

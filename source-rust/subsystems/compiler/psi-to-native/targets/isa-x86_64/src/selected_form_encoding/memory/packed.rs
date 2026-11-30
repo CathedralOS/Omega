@@ -1,0 +1,134 @@
+use super::*;
+
+fn request(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<(bool, u8, u32, [u8; 3], X86_64SelectedFormFootprint), Error> {
+    guard_canonical(physical)?;
+    let disp = u32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
+    let (load, width, offset) = match kind {
+        Kind::LoadPacked { byte_offset, width } => (true, width.byte_size(), byte_offset),
+        Kind::StorePacked { byte_offset, width } => (false, width.byte_size(), byte_offset),
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    let family = if load {
+        match width {
+            3 => Family::LoadPacked3,
+            5 => Family::LoadPacked5,
+            6 => Family::LoadPacked6,
+            7 => Family::LoadPacked7,
+            _ => return Err(Error::EncodedFormMismatch),
+        }
+    } else {
+        Family::StorePacked
+    };
+    if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+        return Err(Error::AlternativeMismatch);
+    }
+    if offset != disp
+        || disp
+            .checked_add(u32::from(width) - 1)
+            .is_none_or(|end| end > i32::MAX as u32)
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let regs: [u8; 3] = resolve_registers(physical, operands)?
+        .try_into()
+        .map_err(|_| Error::OperandCountMismatch)?;
+    if regs[2] == regs[0] || regs[2] == regs[1] || (load && regs[0] == regs[1]) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let reads = if load { vec![0u16] } else { vec![0, 1] };
+    let writes = if load { vec![1u16, 2] } else { vec![2] };
+    let flags = physical
+        .model()
+        .view_named("condition_flags")
+        .ok_or(Error::NonCanonicalPhysicalModel)?;
+    let footprint = X86_64SelectedFormFootprint {
+        register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
+        register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
+        writes_rflags: true,
+        encoded: MachineEncodedEffects {
+            external_operand_reads: reads,
+            external_operand_writes: writes,
+            implicit_unit_uses: Vec::new(),
+            implicit_unit_defs: Vec::new(),
+            implicit_unit_clobbers: flags.units.clone(),
+            memory: if load {
+                MemEff::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: u16::from(width),
+                }
+            } else {
+                MemEff::WritePointerV1 { pointer_operand: 0 }
+            },
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: Trap::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::FallThroughV1,
+        },
+    };
+    Ok((load, width, disp, regs, footprint))
+}
+
+fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if !load {
+        rr64(&mut bytes, 0x89, value, scratch);
+    }
+    for i in 0..width {
+        let reg = if load && i == 0 { value } else { scratch };
+        bytes.push(rex(load, reg, 0, base));
+        if load {
+            bytes.push(0x0f);
+        }
+        bytes.extend([if load { 0xb6 } else { 0x88 }, modrm(2, reg, base)]);
+        if base & 7 == 4 {
+            bytes.push(0x24);
+        }
+        bytes.extend((disp + u32::from(i)).to_le_bytes());
+        if load && i != 0 {
+            bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 4, scratch), i * 8]);
+            rr64(&mut bytes, 0x09, scratch, value);
+        } else if !load && i + 1 != width {
+            bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 5, scratch), 8]);
+        }
+    }
+    bytes
+}
+
+pub(super) fn encode(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let (load, width, disp, regs, footprint) =
+        request(physical, kind, alternative, operands, displacement)?;
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes: encode_bytes(load, width, disp, regs),
+        footprint,
+    })
+}
+
+pub(super) fn validate(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let (load, width, disp, regs, footprint) =
+        request(physical, kind, alternative, operands, displacement)?;
+    if bytes != encode_bytes(load, width, disp, regs) {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(ValidatedX86_64SelectedFormEncoding {
+        bytes: bytes.to_vec(),
+        footprint,
+    })
+}

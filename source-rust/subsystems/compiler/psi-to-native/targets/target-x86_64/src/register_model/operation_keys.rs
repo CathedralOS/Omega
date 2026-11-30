@@ -1,0 +1,400 @@
+use super::float_scalar_calls::{x86_64_float_scalar_call_keys, x86_64_float_scalar_return_keys};
+use super::indirect_results::x86_64_indirect_aggregate_call_keys;
+use super::packed_memory::{X86_64_LOAD_PACKED, X86_64_STORE_PACKED};
+use crate::register_model::{
+    X86_64_MICROSOFT_CALL, X86_64_MICROSOFT_RETURN, X86_64_MICROSOFT_RETURN_UNIT,
+    X86_64_SYSTEM_V_CALL, X86_64_SYSTEM_V_RETURN, X86_64_SYSTEM_V_RETURN_UNIT,
+};
+use register_model::RegisterConstraintKey as Key;
+
+pub const X86_64_CRASH: Key = Key::instruction(780);
+pub const X86_64_PRIVILEGED_CRASH: Key = Key::instruction(915);
+
+pub const X86_64_FLOAT_RESULT_TRAPPING: Key = Key::instruction(789);
+pub const X86_64_FLOAT_RESULT_SATURATING: Key = Key::instruction(790);
+
+pub const X86_64_LOAD8: Key = Key::instruction(730);
+
+pub const X86_64_LOAD16: Key = Key::instruction(731);
+
+pub const X86_64_LOAD32: Key = Key::instruction(714);
+
+pub const X86_64_FLOAT32_TO_BITS: Key = Key::instruction(710);
+
+pub const X86_64_FLOAT64_TO_BITS: Key = Key::instruction(711);
+
+pub const X86_64_BITS_TO_FLOAT32: Key = Key::instruction(712);
+
+pub const X86_64_BITS_TO_FLOAT64: Key = Key::instruction(713);
+
+pub const X86_64_IEEE_FLOAT_DIRECTED_BINARY: Key = Key::instruction(792);
+
+pub const X86_64_IEEE_FLOAT_DIRECTED_UNARY: Key = Key::instruction(793);
+
+pub const X86_64_IEEE_FLOAT_ARITHMETIC: Key = Key::instruction(785);
+
+pub const X86_64_IEEE_FLOAT_UNARY: Key = Key::instruction(786);
+
+pub const X86_64_IEEE_FLOAT_CONVERSION_CONTROL: Key = Key::instruction(788);
+
+pub const X86_64_IEEE_FLOAT_TERNARY: Key = Key::instruction(787);
+
+pub const X86_64_HOSTED_EXIT_PROCESS_I32: Key = Key::instruction(715);
+
+pub const X86_64_HOSTED_READ_BYTE: Key = Key::instruction(717);
+
+pub const X86_64_HOSTED_WRITE_BYTE_I32: Key = Key::instruction(704);
+
+pub const X86_64_LOAD64: Key = Key::instruction(700);
+
+pub const X86_64_LOAD8_INDEXED: Key = Key::instruction(703);
+pub const X86_64_SCALED_INDEXED_LOAD: Key = Key::instruction(960);
+
+pub const X86_64_SAVE_FLOATING_CONTROL: Key = Key::instruction(753);
+pub const X86_64_RESTORE_FLOATING_CONTROL: Key = Key::instruction(754);
+
+pub const X86_64_PACKED_ADD_I16X8: Key = Key::instruction(811);
+pub const X86_64_PACKED_SUB_I16X8: Key = Key::instruction(812);
+pub const X86_64_PACKED_SHUFFLE_I16X8: Key = Key::instruction(813);
+pub const X86_64_PACKED_SHUFFLE_GENERAL_I16X8: Key = Key::instruction(814);
+pub const X86_64_PACKED_SHIFT_RIGHT_I16X8: Key = Key::instruction(815);
+pub const X86_64_PACKED_WIDEN_U8X8_TO_I16X8: Key = Key::instruction(816);
+pub const X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING: Key = Key::instruction(817);
+pub const X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND: Key = Key::instruction(818);
+pub const X86_64_PACKED_WIDEN_U8X4_TO_I16X8: Key = Key::instruction(819);
+pub const X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING: Key = Key::instruction(820);
+pub const X86_64_PACKED_LOAD_128: Key = Key::instruction(821);
+pub const X86_64_PACKED_STORE_128: Key = Key::instruction(822);
+pub const X86_64_PACKED_LOAD_64_ZERO_EXTEND: Key = Key::instruction(823);
+pub const X86_64_PACKED_STORE_64: Key = Key::instruction(824);
+pub const X86_64_PACKED_LOAD_32_ZERO_EXTEND: Key = Key::instruction(825);
+pub const X86_64_PACKED_STORE_32: Key = Key::instruction(826);
+pub const X86_64_PACKED_MATERIALIZE_ZERO: Key = Key::instruction(827);
+pub const X86_64_PACKED_FROM_GPR64_ZERO_EXTEND: Key = Key::instruction(828);
+pub const X86_64_PACKED_FROM_GPR64_PAIR: Key = Key::instruction(829);
+pub const X86_64_PACKED_ADD_I16X8_REG: Key = Key::instruction(830);
+pub const X86_64_PACKED_SUB_I16X8_REG: Key = Key::instruction(831);
+pub const X86_64_PACKED_SHIFT_RIGHT_I16X8_REG: Key = Key::instruction(832);
+pub const X86_64_PACKED_SHUFFLE_I16X8_REG: Key = Key::instruction(833);
+pub const X86_64_PACKED_WIDEN_U8X8_TO_I16X8_REG: Key = Key::instruction(834);
+pub const X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG: Key = Key::instruction(835);
+pub const X86_64_PACKED_ADD_U8X16: Key = Key::instruction(836);
+pub const X86_64_PACKED_MIN_I16X8: Key = Key::instruction(837);
+pub const X86_64_PACKED_CMPGT_I16X8: Key = Key::instruction(838);
+pub const X86_64_PACKED_BIT_AND_I16X8: Key = Key::instruction(839);
+pub const X86_64_PACKED_BIT_ANDNOT_I16X8: Key = Key::instruction(840);
+pub const X86_64_PACKED_ABS_I16X8: Key = Key::instruction(841);
+pub const X86_64_PACKED_ADD_U8X16_REG: Key = Key::instruction(842);
+pub const X86_64_PACKED_MIN_I16X8_REG: Key = Key::instruction(843);
+pub const X86_64_PACKED_CMPGT_I16X8_REG: Key = Key::instruction(844);
+pub const X86_64_PACKED_BIT_AND_I16X8_REG: Key = Key::instruction(845);
+pub const X86_64_PACKED_BIT_ANDNOT_I16X8_REG: Key = Key::instruction(846);
+pub const X86_64_PACKED_ABS_I16X8_REG: Key = Key::instruction(847);
+pub const X86_64_COPY_BYTES: Key = Key::instruction(736);
+
+pub const X86_64_LOAD_ENCODED_SCALAR: Key = Key::instruction(758);
+pub const X86_64_STORE_ENCODED_SCALAR: Key = Key::instruction(759);
+
+pub const X86_64_SCAN_BYTE_SEQUENCE: Key = Key::instruction(755);
+
+pub const X86_64_COMPARE_BYTE_SEQUENCES: Key = Key::instruction(756);
+
+pub const X86_64_ZERO_BYTES: Key = Key::instruction(757);
+
+pub const X86_64_STORE: Key = Key::instruction(705);
+
+pub const X86_64_ADDRESS_OFFSET: Key = Key::instruction(706);
+
+pub const X86_64_STORE64: Key = Key::instruction(701);
+
+pub const X86_64_FRAME_ADDRESS: Key = Key::instruction(702);
+
+pub const X86_64_BYTE_LITERAL_IMAGE_ADDRESS: Key = Key::instruction(791);
+
+pub const X86_64_LINUX_SYSTEM_CALL: Key = Key::system_call(0);
+
+pub const X86_64_INLINE_ASSEMBLY_DEFAULT: Key = Key::inline_assembly(0);
+
+pub const X86_64_MATERIALIZE_BOOLEAN: Key = Key::instruction(732);
+
+pub const X86_64_MATERIALIZE_I64: Key = Key::instruction(0);
+
+pub const X86_64_COPY_I64: Key = Key::instruction(1);
+pub const X86_64_EXTEND_INTEGER_WORD: Key = Key::instruction(848);
+
+pub const X86_64_COMPARE_I64_ZERO: Key = Key::instruction(2);
+
+pub const X86_64_CONDITIONAL_BRANCH: Key = Key::instruction(3);
+
+pub const X86_64_ADD_I64: Key = Key::instruction(4);
+
+pub const X86_64_ADD_I64_IMMEDIATE: Key = Key::instruction(5);
+
+pub const X86_64_SATURATING_SUBTRACT_UNSIGNED: Key = Key::instruction(54);
+
+pub const X86_64_SATURATING_ADD_U64: Key = Key::instruction(55);
+
+pub const X86_64_DIVIDE_U64: Key = Key::instruction(56);
+
+pub const X86_64_REMAINDER_I64: Key = Key::instruction(57);
+
+pub const X86_64_SATURATING_ADD_CLAMPED: Key = Key::instruction(58);
+
+pub const X86_64_SATURATING_SUBTRACT_CLAMPED: Key = Key::instruction(59);
+
+pub const X86_64_SATURATING_DIVIDE_SIGNED: Key = Key::instruction(60);
+
+pub const X86_64_SATURATING_MULTIPLY_CLAMPED: Key = Key::instruction(65);
+
+pub const X86_64_SATURATING_MULTIPLY_U64: Key = Key::instruction(66);
+
+pub const X86_64_TRAPPING_BINARY: Key = Key::instruction(67);
+
+pub const X86_64_TRAPPING_FIXED_PAIR: Key = Key::instruction(68);
+
+pub const X86_64_TRAPPING_SHIFT: Key = Key::instruction(69);
+
+pub const X86_64_TRAPPING_CONVERT: Key = Key::instruction(70);
+
+pub const X86_64_PORT_REGISTER_READ: Key = Key::instruction(803);
+
+pub const X86_64_PORT_REGISTER_WRITE: Key = Key::instruction(804);
+
+pub const X86_64_MODEL_SPECIFIC_READ: Key = Key::instruction(805);
+
+pub const X86_64_MODEL_SPECIFIC_WRITE: Key = Key::instruction(806);
+
+pub const X86_64_PROCESSOR_HALT: Key = Key::instruction(807);
+
+pub const X86_64_INTERRUPT_CONTROL: Key = Key::instruction(808);
+
+pub const X86_64_PORT_WRITE: Key = Key::instruction(802);
+
+pub const X86_64_MEMORY_FENCE: Key = Key::instruction(809);
+
+pub const X86_64_ATOMIC_FENCE: Key = Key::instruction(801);
+pub const X86_64_ATOMIC_LOAD: Key = Key::instruction(71);
+
+pub const X86_64_ATOMIC_STORE: Key = Key::instruction(72);
+
+pub const X86_64_ATOMIC_UPDATE: Key = Key::instruction(73);
+
+pub const X86_64_ATOMIC_BITWISE_UPDATE: Key = Key::instruction(747);
+
+pub const X86_64_ATOMIC_COMPARE_EXCHANGE: Key = Key::instruction(74);
+
+pub const X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE: Key = Key::instruction(810);
+
+pub const X86_64_MULTIPLY_I64: Key = Key::instruction(61);
+
+pub const X86_64_DIVIDE_I64: Key = Key::instruction(62);
+
+pub const X86_64_REMAINDER_U64: Key = Key::instruction(63);
+
+pub const X86_64_SHIFT_I64: Key = Key::instruction(64);
+
+pub const X86_64_SUBTRACT_I64: Key = Key::instruction(6);
+
+pub const X86_64_SUBTRACT_I64_IMMEDIATE: Key = Key::instruction(7);
+
+pub const X86_64_COMPARE_I64: Key = Key::instruction(8);
+
+pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
+
+pub const X86_64_JUMP: Key = Key::instruction(9);
+
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 141] = [
+    X86_64_PACKED_ADD_I16X8,
+    X86_64_PACKED_SUB_I16X8,
+    X86_64_PACKED_SHUFFLE_I16X8,
+    X86_64_PACKED_SHUFFLE_GENERAL_I16X8,
+    X86_64_PACKED_SHIFT_RIGHT_I16X8,
+    X86_64_PACKED_WIDEN_U8X8_TO_I16X8,
+    X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
+    X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND,
+    X86_64_PACKED_WIDEN_U8X4_TO_I16X8,
+    X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING,
+    X86_64_PACKED_LOAD_128,
+    X86_64_PACKED_STORE_128,
+    X86_64_PACKED_LOAD_64_ZERO_EXTEND,
+    X86_64_PACKED_STORE_64,
+    X86_64_PACKED_LOAD_32_ZERO_EXTEND,
+    X86_64_PACKED_STORE_32,
+    X86_64_PACKED_MATERIALIZE_ZERO,
+    X86_64_PACKED_FROM_GPR64_ZERO_EXTEND,
+    X86_64_PACKED_FROM_GPR64_PAIR,
+    X86_64_PACKED_ADD_I16X8_REG,
+    X86_64_PACKED_SUB_I16X8_REG,
+    X86_64_PACKED_SHIFT_RIGHT_I16X8_REG,
+    X86_64_PACKED_SHUFFLE_I16X8_REG,
+    X86_64_PACKED_WIDEN_U8X8_TO_I16X8_REG,
+    X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG,
+    X86_64_PACKED_ADD_U8X16,
+    X86_64_PACKED_MIN_I16X8,
+    X86_64_PACKED_CMPGT_I16X8,
+    X86_64_PACKED_BIT_AND_I16X8,
+    X86_64_PACKED_BIT_ANDNOT_I16X8,
+    X86_64_PACKED_ABS_I16X8,
+    X86_64_PACKED_ADD_U8X16_REG,
+    X86_64_PACKED_MIN_I16X8_REG,
+    X86_64_PACKED_CMPGT_I16X8_REG,
+    X86_64_PACKED_BIT_AND_I16X8_REG,
+    X86_64_PACKED_BIT_ANDNOT_I16X8_REG,
+    X86_64_PACKED_ABS_I16X8_REG,
+    X86_64_SYSTEM_V_CALL,
+    X86_64_MICROSOFT_CALL,
+    X86_64_SYSTEM_V_RETURN,
+    X86_64_MICROSOFT_RETURN,
+    X86_64_SYSTEM_V_RETURN_UNIT,
+    X86_64_MICROSOFT_RETURN_UNIT,
+    X86_64_LINUX_SYSTEM_CALL,
+    X86_64_INLINE_ASSEMBLY_DEFAULT,
+    X86_64_MATERIALIZE_I64,
+    X86_64_COPY_I64,
+    X86_64_EXTEND_INTEGER_WORD,
+    X86_64_COMPARE_I64_ZERO,
+    X86_64_CONDITIONAL_BRANCH,
+    X86_64_ADD_I64,
+    X86_64_ADD_I64_IMMEDIATE,
+    X86_64_SUBTRACT_I64,
+    X86_64_SUBTRACT_I64_IMMEDIATE,
+    X86_64_COMPARE_I64,
+    X86_64_JUMP,
+    X86_64_COMPARE_I64_IMMEDIATE,
+    X86_64_SATURATING_SUBTRACT_UNSIGNED,
+    X86_64_SATURATING_ADD_U64,
+    X86_64_DIVIDE_U64,
+    X86_64_REMAINDER_I64,
+    X86_64_SATURATING_ADD_CLAMPED,
+    X86_64_SATURATING_SUBTRACT_CLAMPED,
+    X86_64_SATURATING_DIVIDE_SIGNED,
+    X86_64_MULTIPLY_I64,
+    X86_64_DIVIDE_I64,
+    X86_64_REMAINDER_U64,
+    X86_64_SHIFT_I64,
+    X86_64_SATURATING_MULTIPLY_CLAMPED,
+    X86_64_SATURATING_MULTIPLY_U64,
+    X86_64_TRAPPING_BINARY,
+    X86_64_TRAPPING_FIXED_PAIR,
+    X86_64_TRAPPING_SHIFT,
+    X86_64_TRAPPING_CONVERT,
+    X86_64_ATOMIC_LOAD,
+    X86_64_ATOMIC_STORE,
+    X86_64_ATOMIC_UPDATE,
+    X86_64_ATOMIC_COMPARE_EXCHANGE,
+    X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE,
+    X86_64_LOAD64,
+    X86_64_STORE64,
+    X86_64_FRAME_ADDRESS,
+    X86_64_LOAD8_INDEXED,
+    X86_64_SCALED_INDEXED_LOAD,
+    X86_64_HOSTED_WRITE_BYTE_I32,
+    X86_64_STORE,
+    X86_64_ADDRESS_OFFSET,
+    X86_64_FLOAT32_TO_BITS,
+    X86_64_FLOAT64_TO_BITS,
+    X86_64_BITS_TO_FLOAT32,
+    X86_64_BITS_TO_FLOAT64,
+    X86_64_LOAD32,
+    X86_64_HOSTED_EXIT_PROCESS_I32,
+    X86_64_HOSTED_READ_BYTE,
+    X86_64_LOAD8,
+    X86_64_LOAD16,
+    X86_64_MATERIALIZE_BOOLEAN,
+    X86_64_COPY_BYTES,
+    X86_64_ATOMIC_BITWISE_UPDATE,
+    X86_64_SAVE_FLOATING_CONTROL,
+    X86_64_RESTORE_FLOATING_CONTROL,
+    X86_64_SCAN_BYTE_SEQUENCE,
+    X86_64_COMPARE_BYTE_SEQUENCES,
+    X86_64_ZERO_BYTES,
+    X86_64_LOAD_ENCODED_SCALAR,
+    X86_64_STORE_ENCODED_SCALAR,
+    X86_64_CRASH,
+    X86_64_PRIVILEGED_CRASH,
+    X86_64_IEEE_FLOAT_ARITHMETIC,
+    X86_64_IEEE_FLOAT_UNARY,
+    X86_64_IEEE_FLOAT_TERNARY,
+    X86_64_IEEE_FLOAT_CONVERSION_CONTROL,
+    X86_64_FLOAT_RESULT_TRAPPING,
+    X86_64_FLOAT_RESULT_SATURATING,
+    X86_64_BYTE_LITERAL_IMAGE_ADDRESS,
+    X86_64_IEEE_FLOAT_DIRECTED_BINARY,
+    X86_64_IEEE_FLOAT_DIRECTED_UNARY,
+    X86_64_MEMORY_FENCE,
+    X86_64_ATOMIC_FENCE,
+    X86_64_PORT_WRITE,
+    X86_64_PORT_REGISTER_READ,
+    X86_64_PORT_REGISTER_WRITE,
+    X86_64_MODEL_SPECIFIC_READ,
+    X86_64_MODEL_SPECIFIC_WRITE,
+    X86_64_PROCESSOR_HALT,
+    X86_64_INTERRUPT_CONTROL,
+    X86_64_ACCESSOR_READ,
+    X86_64_ACCESSOR_WRITE,
+    X86_64_FLAGS_SNAPSHOT,
+    X86_64_GLOBAL_DESCRIPTOR_TABLE,
+    X86_64_TASK_REGISTER_ACTIVATE,
+    X86_64_TASK_REGISTER_READ,
+    X86_64_INSTALLED_INTERRUPT_CPU_CHECK,
+    X86_64_INSTALLED_INTERRUPT_TASK_COMMIT,
+    X86_64_INSTALLED_INTERRUPT_TABLE_PUBLICATION,
+    X86_64_CODE_SEGMENT_RELOAD,
+    X86_64_DATA_SEGMENT_RELOAD,
+    X86_64_SEGMENT_SELECTOR_READ,
+    X86_64_CONTROL_REGISTER_READ,
+    X86_64_CONTROL_REGISTER_WRITE,
+    X86_64_FLAGS_RESTORE,
+];
+
+pub fn x86_64_required_register_constraints() -> Vec<Key> {
+    let mut required = X86_64_ORDINARY_REGISTER_CONSTRAINTS.to_vec();
+    required.extend(super::call_keys::x86_64_system_v_register_call_keys());
+    required.extend(super::call_keys::x86_64_microsoft_register_call_keys());
+    required.extend(super::call_keys::x86_64_system_v_register_unit_call_keys());
+    required.extend(super::call_keys::x86_64_microsoft_register_unit_call_keys());
+    required.extend(super::call_keys::x86_64_system_v_aggregate_call_keys());
+    required.extend(super::call_keys::x86_64_system_v_aggregate_return_keys());
+    required.extend(super::call_keys::x86_64_microsoft_aggregate_call_keys());
+    required.extend(super::call_keys::x86_64_microsoft_aggregate_return_keys());
+    required.extend(super::call_keys::x86_64_system_v_normalized_foreign_call_keys());
+    required.extend(super::call_keys::x86_64_microsoft_normalized_foreign_call_keys());
+    required.extend(super::mixed_calls::x86_64_system_v_mixed_unit_call_keys());
+    required.extend(super::mixed_calls::x86_64_microsoft_mixed_unit_call_keys());
+    required.extend(super::mixed_aggregate_calls::x86_64_system_v_mixed_aggregate_call_keys());
+    required.extend(super::mixed_aggregate_calls::x86_64_microsoft_mixed_aggregate_call_keys());
+    for microsoft in [false, true] {
+        required.extend(x86_64_float_scalar_call_keys(microsoft));
+        required.extend(x86_64_float_scalar_return_keys(microsoft));
+        required.extend(x86_64_indirect_aggregate_call_keys(microsoft));
+    }
+    required.extend(super::system_calls::x86_64_linux_system_call_keys());
+    required.extend([X86_64_LOAD_PACKED, X86_64_STORE_PACKED]);
+    required.sort_unstable();
+    required
+}
+
+pub const X86_64_ACCESSOR_READ: Key = Key::instruction(900);
+
+pub const X86_64_ACCESSOR_WRITE: Key = Key::instruction(901);
+
+pub const X86_64_FLAGS_SNAPSHOT: Key = Key::instruction(902);
+
+pub const X86_64_FLAGS_RESTORE: Key = Key::instruction(905);
+
+pub const X86_64_CONTROL_REGISTER_READ: Key = Key::instruction(903);
+
+pub const X86_64_CONTROL_REGISTER_WRITE: Key = Key::instruction(904);
+
+pub const X86_64_GLOBAL_DESCRIPTOR_TABLE: Key = Key::instruction(906);
+
+pub const X86_64_TASK_REGISTER_ACTIVATE: Key = Key::instruction(907);
+pub const X86_64_TASK_REGISTER_READ: Key = Key::instruction(908);
+
+pub const X86_64_CODE_SEGMENT_RELOAD: Key = Key::instruction(909);
+pub const X86_64_DATA_SEGMENT_RELOAD: Key = Key::instruction(910);
+pub const X86_64_SEGMENT_SELECTOR_READ: Key = Key::instruction(911);
+
+pub const X86_64_INSTALLED_INTERRUPT_CPU_CHECK: Key = Key::instruction(912);
+pub const X86_64_INSTALLED_INTERRUPT_TASK_COMMIT: Key = Key::instruction(913);
+pub const X86_64_INSTALLED_INTERRUPT_TABLE_PUBLICATION: Key = Key::instruction(914);
