@@ -546,7 +546,36 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, inst: |fir|::Inst, out: @mutable |emit
         102 -> emit_simd_un(pc, inst, out),     // OP_SIMD_UNOP
         103 -> emit_simd_bin(pc, inst, out),    // OP_SIMD_SHUFFLE
         104 -> emit_cast(pc, inst, out),        // OP_SIMD_LANE
+        110 -> emit_m16_sel(pc, inst, out),     // OP_SELECT_MACHINE: adr x9, #0
+        111 -> emit_m16_call_ind(pc, inst, out),// OP_CALL_INDIRECT: ldr x9; blr x9
+        115 -> emit_m16_saddr(pc, inst, out),   // OP_STORAGE_ADDR: add x9, sp, #off
+        116 -> emit_m16_sel(pc, inst, out),     // OP_MACHINE_ADDR: adr x9, #0
+        117 -> emit_m16_imm(pc, inst.dst, 64, out),       // OP_CODE_LAYOUT
+        120 -> emit_m16_imm(pc, inst.dst, inst.imm, out), // OP_FIXED_ARR_LEN
         _  -> true
+    }
+    machine emit_m16_sel(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        // ADR x9, #0 = 0x10000009 (268435465)
+        emit_word(out, 268435465u32)
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_m16_call_ind(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        // BLR x9 = 0xD63F0120 (3594453280)
+        let ok: bool = emit_word(out, enc_ldr_uimm(REG_X9, REG_SP, val_off(pc, inst.arg0)))
+            && emit_word(out, 3594453280u32);
+        transition ok && inst.dst > 0 {
+            true -> emit_word(out, enc_str_uimm(REG_X0, REG_SP, val_off(pc, inst.dst))),
+            _ -> ok
+        }
+    }
+    machine emit_m16_saddr(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
+        // ADD x9, sp, #off
+        emit_word(out, enc_add_imm(REG_X9, REG_SP, place_off(inst.arg0)))
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, inst.dst)))
+    }
+    machine emit_m16_imm(pc: u64, dst: u64, imm: u64, out: @mutable |emit|::OutputBuffer) -> bool {
+        emit_mov_imm64(out, REG_X9, imm)
+            && emit_word(out, enc_str_uimm(REG_X9, REG_SP, val_off(pc, dst)))
     }
     machine emit_const(pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool {
         emit_mov_imm64(out, REG_X9, inst.imm)

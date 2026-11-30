@@ -142,6 +142,7 @@ public const TOK_PCT_BANG: u16 = 100;  // %!
 public const TOK_SHL_BANG: u16 = 101;  // <<!
 public const TOK_SHR_BANG: u16 = 102;  // >>!
 public const TOK_TERMINATES: u16 = 103; // `terminates` (clause)
+public const TOK_SOME: u16 = 104;       // `some` (existential package witness binder, M16)
 
 // --- Primary data structures ---
 
@@ -937,6 +938,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
             116 -> match b1 == 114 && start + 4 <= src.length && src[start + 2] == 117 && src[start + 3] == 101 { true -> TOK_TRUE, _ -> TOK_IDENT },
             99  -> match b1 == 97  && start + 4 <= src.length && src[start + 2] == 115 && src[start + 3] == 101 { true -> TOK_CASE, _ -> TOK_IDENT },
             109 -> match b1 == 111 && start + 4 <= src.length && src[start + 2] == 118 && src[start + 3] == 101 { true -> TOK_MOVE, _ -> TOK_IDENT },
+            115 -> match b1 == 111 && start + 4 <= src.length && src[start + 2] == 109 && src[start + 3] == 101 { true -> TOK_SOME, _ -> TOK_IDENT },
             _   -> TOK_IDENT
         }
     }

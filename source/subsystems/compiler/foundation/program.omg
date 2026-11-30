@@ -92,6 +92,8 @@ public const GPARAM_CONST: u8 = 3;      // `const N: u64`
 public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
 public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
 public const GPARAM_CALLABLE: u8 = 6;   // Universal hypothesis generic param (`Step: CallableAlias`)
+public const GPARAM_SOME: u8 = 7;       // Existential package witness binder (`some S`, M16)
+public const GPARAM_RUNTIME_VAL: u8 = 8; // Runtime-capable value binder (`count: u64`, M16)
 
 public const BOUND_NONE: u8 = 0;
 public const BOUND_COPY: u8 = 1;
@@ -162,6 +164,27 @@ public const CHK_SIMD_LANE_OOB: u8        = 85;
 public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
 public const CHK_SIMD_ALIGN: u8           = 87;
 public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+// M16 Machine values, some packages, dispatch, eval, reflect, dependent values, constants & addresses (90..=109):
+public const CHK_CALLABLE_OPEN_RUNTIME: u8    = 90;
+public const CHK_CALLABLE_REFINE: u8          = 91;
+public const CHK_CALLABLE_UNCLOSED: u8        = 92;
+public const CHK_SOME_NON_UNIFORM: u8         = 93;
+public const CHK_SOME_EXPLICIT_ARG: u8        = 94;
+public const CHK_SOME_WITNESS_MISMATCH: u8    = 95;
+public const CHK_SOME_WITNESS_ESCAPE: u8      = 96;
+public const CHK_SOME_STALE_OPENING: u8       = 97;
+public const CHK_CONST_NON_HERMETIC: u8       = 98;
+public const CHK_CONST_OVER_BUDGET: u8        = 99;
+public const CHK_CONST_NON_COPY: u8           = 100;
+public const CHK_CONST_NOT_MATERIALIZABLE: u8 = 101;
+public const CHK_REFLECT_BAD_SELECTOR: u8     = 102;
+public const CHK_REFLECT_VISIBILITY: u8       = 103;
+public const CHK_WITNESS_LOAN_MUTATED: u8     = 104;
+public const CHK_LENDER_DOMAIN_UNRESTORED: u8 = 105;
+public const CHK_ADDR_PROOF_ONLY: u8          = 106;
+public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
+public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
+public const CHK_CODE_LAYOUT_CONST: u8        = 109;
 
 // --- M10 Termination & Ranking constants & flat SoA TermTable ---
 
@@ -353,6 +376,9 @@ public const TYK_PARAM_REF: u8 = 8;   // Generic param ref (decl_id = owner Decl
 public const TYK_GENERIC_APP: u8 = 9; // Uninstantiated template app (decl_id = template DeclId, elem_ty = arg_slice_id)
 public const TYK_LAYOUT_STORAGE: u8 = 10; // LayoutStorage<T, Policy>: elem_ty = T, decl_id = plan_id
 public const TYK_SIMD: u8 = 11;           // Fixed-width Simd<T, N>: elem_ty = lane scalar TypeId, array_len = N (M15)
+public const TYK_CALLABLE: u8 = 12;       // Structural callable alias descriptor (8B code address, M16)
+public const TYK_WITNESS: u8 = 13;        // Opened existential `some` witness abstract type (M16)
+public const TYK_REFLECT_DESC: u8 = 14;   // Reflection/layout descriptor (FieldInfo/CallableInfo/ParameterInfo/TypeKey/CodeLayout, M16)
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -410,6 +436,55 @@ public data LayoutPlanTable {
     member_has_stable_id: [u8; 512]; // 1 if MemberId declared #N
     decl_layout_plan: [u16; 512];    // Associated plan_id (0 = home layout)
     decl_explicit_align: [u64; 512]; // Explicit alignment (0 = natural)
+}
+
+// --- M16 Callable, Some, ConstEval & WriteFrame flat 1D SoA tables (~16.8 KiB total, dirty-gated O(1) reset) ---
+
+public const CALLF_IS_CALLABLE: u8  = 1;
+public const CALLF_OPEN_REACHES: u8 = 2; // Omitted `reaches` clause (open contract; rejected in runtime positions)
+public const CALLF_OPEN_CRASHES: u8 = 4; // Omitted `crashes` clause (open contract; rejected in runtime positions)
+public const CALLF_TERMINATES: u8   = 8; // Explicit `terminates` clause
+public const CALLF_FINITE_FAM: u8   = 16; // Explicitly finite value-family roster
+
+public data CallableTable {
+    dirty: u8;               // 1 if any callable alias metadata was written (O(1) fast-path skip)
+    flags: [u8; 512];        // CALLF_* bitmask per DeclId
+    ret_ty: [u16; 512];      // Resolved return TypeId per DeclId
+    family_count: [u8; 512]; // Finite value-family tuple count (0 if ordinary callable)
+}
+
+public const SOMEF_UNIFORM_OK: u8     = 1;
+public const SOMEF_OWNING_LINEAR: u8  = 2;
+public const SOMEF_NON_UNIFORM: u8    = 4;
+
+public data SomeTable {
+    dirty: u8;                      // 1 if any `some` package declaration was recorded
+    some_count: [u8; 512];          // Number of `some` binders on DECL_DATA
+    some_flags: [u8; 512];          // SOMEF_* bitmask
+    some_gparam_idx: [u8; 512];     // 1-based index of first GPARAM_SOME on Decl
+    witness_field_mask: [u64; 512]; // Bitmask of fields depending on a `some` witness
+}
+
+public const CONSTF_EVALUATED: u8      = 1;
+public const CONSTF_MATERIALIZABLE: u8 = 2;
+public const CONSTF_NON_HERMETIC: u8   = 4;
+public const CONSTF_OVER_BUDGET: u8    = 8;
+
+public data ConstEvalTable {
+    dirty: u8;               // 1 if any M16 const metadata/eval was recorded
+    owner_decl: [u16; 512];  // Owning DECL_DATA DeclId for type-scoped `const Type::NAME` (0 = package-scoped)
+    eval_flags: [u8; 512];   // CONSTF_* bitmask
+    const_ty: [u16; 512];    // Resolved TypeId of const
+    const_work: [u32; 512];  // Deterministic work steps used by hermetic evaluator
+}
+
+public const WFRAMEF_PUBLISHED: u8 = 1;
+public const WFRAMEF_HAS_MUT: u8   = 2;
+
+public data WriteFrameTable {
+    dirty: u8;                     // 1 if any machine write frame was published
+    param_write_mask: [u64; 512];  // Published per-machine parameter/field write bitmask
+    frame_flags: [u8; 512];        // WFRAMEF_* bitmask
 }
 
 public data TypeEntry [copy] {
@@ -666,6 +741,10 @@ public data ProgramArena {
     access_policies: AccessPolicyTable; // Flat 1D SoA M12 domain access policies (O(active) reset).
     work: WorkTable;           // Flat 1D SoA M12 Schedule-1 logical_work & WCSU table (O(active) reset).
     layout_plans: LayoutPlanTable; // Flat 1D SoA M13 layout plans & stable #N identities (O(active) reset).
+    callables: CallableTable;      // Flat 1D SoA M16 callable alias contracts (dirty-gated O(1) reset).
+    some_tbl: SomeTable;           // Flat 1D SoA M16 `some` package descriptors (dirty-gated O(1) reset).
+    const_eval: ConstEvalTable;    // Flat 1D SoA M16 const evaluation & type-scoped owners (dirty-gated O(1) reset).
+    write_frames: WriteFrameTable; // Flat 1D SoA M16 published parameter write frames (dirty-gated O(1) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -945,7 +1024,12 @@ public machine seed_builtin_types(prog: @mutable ProgramArena) {
     prog.types[24] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_ADDRESS
     prog.types[25] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_F32
     prog.types[26] = TypeEntry { kind: TYK_PRIM,   flags: 0,          layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_F64
-    prog.type_count = 26;
+    prog.types[27] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_FIELD_INFO
+    prog.types[28] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_CALLABLE_INFO
+    prog.types[29] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_PARAM_INFO
+    prog.types[30] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np_all, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_TYPE_KEY
+    prog.types[31] = TypeEntry { kind: TYK_REFLECT_DESC, flags: 0,    layout_flags: np,     copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_CODE_LAYOUT
+    prog.type_count = 31;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -961,7 +1045,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 26 {
+    transition prog.type_count < 31 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -1591,6 +1675,95 @@ public machine lookup_layout_plan(lp: @LayoutPlanTable, target_decl: u16, policy
     }
 }
 
+public machine reset_callables(ct: @mutable CallableTable, prev_decls: u64) {
+    let was_dirty: u8 = ct.dirty;
+    ct.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_c(ct, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_c(ct: @mutable CallableTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_c(ct, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_c(ct: @mutable CallableTable, i: u64, lim: u64)
+    requires i < 512 {
+        ct.flags[i] = 0;
+        ct.ret_ty[i] = 0;
+        ct.family_count[i] = 0;
+        transition { _ -> clear_c(ct, i + 1, lim) }
+    }
+}
+
+public machine reset_some_table(st: @mutable SomeTable, prev_decls: u64) {
+    let was_dirty: u8 = st.dirty;
+    st.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_s(st, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_s(st: @mutable SomeTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_s(st, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_s(st: @mutable SomeTable, i: u64, lim: u64)
+    requires i < 512 {
+        st.some_count[i] = 0;
+        st.some_flags[i] = 0;
+        st.some_gparam_idx[i] = 0;
+        st.witness_field_mask[i] = 0;
+        transition { _ -> clear_s(st, i + 1, lim) }
+    }
+}
+
+public machine reset_const_eval(ce: @mutable ConstEvalTable, prev_decls: u64) {
+    let was_dirty: u8 = ce.dirty;
+    ce.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_ce(ce, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_ce(ce: @mutable ConstEvalTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_ce(ce, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_ce(ce: @mutable ConstEvalTable, i: u64, lim: u64)
+    requires i < 512 {
+        ce.owner_decl[i] = 0;
+        ce.eval_flags[i] = 0;
+        ce.const_ty[i] = 0;
+        ce.const_work[i] = 0;
+        transition { _ -> clear_ce(ce, i + 1, lim) }
+    }
+}
+
+public machine reset_write_frames(wf: @mutable WriteFrameTable, prev_decls: u64) {
+    let was_dirty: u8 = wf.dirty;
+    wf.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_wf(wf, 1, prev_decls),
+        _ -> {}
+    };
+    machine clear_wf(wf: @mutable WriteFrameTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_wf(wf, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_wf(wf: @mutable WriteFrameTable, i: u64, lim: u64)
+    requires i < 512 {
+        wf.param_write_mask[i] = 0;
+        wf.frame_flags[i] = 0;
+        transition { _ -> clear_wf(wf, i + 1, lim) }
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_decls: u64 = prog.decl_count;
@@ -1618,8 +1791,8 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.extent_granted_bit = 0;
     prog.finite_domain_bit = DOM_BIT_FINITE;
     prog.dirty_bucket_count = 0;
-    match prog.type_count >= 26 {
-        true -> { prog.type_count = 26; },
+    match prog.type_count >= 31 {
+        true -> { prog.type_count = 31; },
         _ -> seed_builtin_types(prog)
     };
     match prog.domain_count >= 3 {
@@ -1634,6 +1807,10 @@ public machine reset_program(prog: @mutable ProgramArena) {
     reset_access_policies(@mutable prog.access_policies, prev_doms);
     reset_work(@mutable prog.work, prev_decls);
     reset_layout_plans(@mutable prog.layout_plans, prev_decls, prev_members);
+    reset_callables(@mutable prog.callables, prev_decls);
+    reset_some_table(@mutable prog.some_tbl, prev_decls);
+    reset_const_eval(@mutable prog.const_eval, prev_decls);
+    reset_write_frames(@mutable prog.write_frames, prev_decls);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

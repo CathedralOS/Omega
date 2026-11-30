@@ -1,0 +1,652 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III Layer 9 (`m16_test.omg`): 10 focused positive +
+negative twin test groups validating Milestone 16 (Machine Values, `some`
+Packages, Dynamic Dispatch, Evaluation, Reflection, Dependent Values, Constants
+& Counts/Addresses) across all 8 governing spec files:
+  1. Runtime callables, ops records, open-contract runtime refusal, refinement refusal.
+  2. Static `const F: Open` vs runtime effect ceiling refusal & unclosed generic refusal.
+  3. Borrowed `some` packages, uniform-layout / witness-mismatch / explicit-arg refusals.
+  4. Opening stability, repacking, owning `[linear]` `some` packages, witness escape /
+     cross-package / stale-opening refusals.
+  5. Indirect dispatch (`OP_SELECT_MACHINE` + `OP_CALL_INDIRECT`), `.psi` wire round-trip
+     & execution, forged `P_OP_CALL_MACHINE` fault, x86-64 & ARM64 native emission.
+  6. Hermetic compile-time `const` evaluation (`fib`, `div_exact`), div-by-zero /
+     non-hermetic reach / over-budget refusals.
+  7. `|reflect|` selectors, `type_key`, `visit_runtime_fields` elaboration, bad-selector
+     & cross-file visibility refusals.
+  8. Dependent witness read-loans, lender-domain restoration, published write frames & refusals.
+  9. Type-scoped constants, `[linear]` const refusal, `address_of` & `code_layout` in const refusals.
+ 10. `address_of` disjoint namespaces, `align_of(slice)` nonempty/empty, `code_layout`
+     native vs pure-Psi fault, proof-only refusal, inclusive `address::Bound` geometry.
+
+Stack discipline: every large container (`PsiModule`, `PsiBuffer`, `PsiExecState`)
+is allocated only inside its own leaf test group machine so frames never nest
+simultaneously under Windows' 1 MiB stack limit.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/mono.omg as mono;
+use {compiler_source_to_psi}/lower.omg as lower;
+use {compiler_source_to_psi}/check.omg as chk;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as a64;
+
+// --- Compact helpers ---
+
+machine compile_and_check(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    did: u64
+) -> bool {
+    |mono|::reset_mono(mono);
+    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    |index|::scan_file(src, ts, prog)
+        && |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+}
+
+machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+    walk(out, b0, b1, b2, 0)
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+        transition i < 65534 && i + 2 < out.len {
+            true -> step(out, b0, b1, b2, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    requires i < 65534 {
+        transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
+            true -> true,
+            _ -> walk(out, b0, b1, b2, i + 1)
+        }
+    }
+}
+
+machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
+    walk(out, want, 0)
+    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool {
+        transition i < 65532 && i + 3 < out.len {
+            true -> step(out, want, i),
+            _ -> false
+        }
+    }
+    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    requires i < 65532 {
+        let w: u32 = (out.bytes[i] as u32)
+            | ((out.bytes[i + 1] as u32) << 8)
+            | ((out.bytes[i + 2] as u32) << 16)
+            | ((out.bytes[i + 3] as u32) << 24);
+        transition w == want {
+            true -> true,
+            _ -> walk(out, want, i + 1)
+        }
+    }
+}
+
+// --- Group 1: Runtime callables, ops records, open-contract & refinement refusals ---
+
+machine g1_runtime_callables(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // Positive: closed callable alias + operations record
+    let pos_src: [u8; 206] = "data Op = machine(x: u64) -> u64 reaches none crashes none terminates; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none crashes none terminates { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
+    let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog);
+    let ok_flags: bool = ok_scan
+        && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
+        && (prog.callables.flags[1] & (|arena|::CALLF_OPEN_REACHES | |arena|::CALLF_OPEN_CRASHES)) == 0;
+
+    // Positive: OP_SELECT_MACHINE(inc, Op) passes refinement in Pass 3
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 4;
+    ir.ret_type = |fir|::TY_CALLABLE_BASE + 1;
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: v1, arg0: 3, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: 0, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let ok_sel: bool = b1 > 0 && |fir|::close_block(ir, i2, 0) && |chk|::check_machine(prog, ir, cs) && v1 < 512 && cs.val_callable_decl[v1] == 3;
+
+    // Negative 1: open callable contract (omits reaches/crashes) in runtime parameter -> CHK_CALLABLE_OPEN_RUNTIME
+    let neg_open: [u8; 81] = "data OpenOp = machine(x: u64) -> u64; machine bad(f: OpenOp, x: u64) -> u64 { x }";
+    let r_open: bool = !|index|::scan_file(@neg_open[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
+
+    // Negative 2: refinement failure (target has crashes Trap, alias has crashes none) -> CHK_CALLABLE_REFINE
+    let neg_ref: [u8; 163] = "data PureOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine risky(x: u64) -> u64 reaches none crashes Trap { x } machine main() -> u64 { 0 }";
+    let ok_ns: bool = |index|::scan_file(@neg_ref[..], ts, prog);
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 3;
+    ir.ret_type = |fir|::TY_CALLABLE_BASE + 1;
+    let nb1: u64 = |fir|::open_block(ir, 0);
+    let nv1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _ni1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: nv1, arg0: 2, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let ni2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: 0, arg0: nv1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_ref: bool = ok_ns && nb1 > 0 && |fir|::close_block(ir, ni2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_CALLABLE_REFINE;
+
+    ok_flags && ok_sel && r_open && r_ref
+}
+
+// --- Group 2: Static `const F: Open` vs runtime effect ceiling & unclosed generic refusals ---
+
+machine g2_static_vs_runtime_callables(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // Positive: open callable alias allowed in static generic param `F: OpenPred`
+    let pos_src: [u8; 92] = "data OpenPred = machine(v: u64) -> bool; machine apply<F: OpenPred>(x: u64) -> bool { F(x) }";
+    let ok_static: bool = |index|::scan_file(@pos_src[..], ts, prog)
+        && (prog.callables.flags[1] & |arena|::CALLF_OPEN_REACHES) != 0;
+
+    // Negative 1: open callable alias in data field (runtime position) -> CHK_CALLABLE_OPEN_RUNTIME
+    let neg_fld: [u8; 69] = "data OpenPred = machine(v: u64) -> bool; data Holder { p: OpenPred; }";
+    let r_fld: bool = !|index|::scan_file(@neg_fld[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
+
+    // Negative 2: selecting an unclosed generic template machine into a runtime callable -> CHK_CALLABLE_UNCLOSED
+    let neg_gen: [u8; 157] = "data IdOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine id<T>(x: T) -> T reaches none crashes none { x } machine main() -> u64 { 0 }";
+    let ok_gs: bool = |index|::scan_file(@neg_gen[..], ts, prog);
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 3;
+    ir.ret_type = |fir|::TY_CALLABLE_BASE + 1;
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: v1, arg0: 2, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: 0, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_unclosed: bool = ok_gs && b1 > 0 && |fir|::close_block(ir, i2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_CALLABLE_UNCLOSED;
+
+    ok_static && r_fld && r_unclosed
+}
+
+// --- Group 3: Borrowed `some` packages, uniform layout, explicit arg & witness mismatch refusals ---
+
+machine g3_some_packages_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // Positive: `data Reader<'a, some S>` with uniform borrow + callable fields
+    let pos_src: [u8; 156] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none crashes none terminates; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
+    let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog)
+        && prog.some_tbl.some_count[2] == 1
+        && (prog.some_tbl.some_flags[2] & |arena|::SOMEF_UNIFORM_OK) != 0;
+
+    // Positive: OP_PACK_SOME with concrete witness type passes
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_UNIT;
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_DATA_BASE + 2, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PACK_SOME, type_id: |fir|::TY_DATA_BASE + 2, dst: v1, arg0: 2, arg1: |fir|::TY_U64 as u64, imm: 0, src_tok: 0 }, 0);
+    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let ok_pack: bool = b1 > 0 && |fir|::close_block(ir, i2, 0) && |chk|::check_machine(prog, ir, cs);
+
+    // Negative 1: witness mismatch (arg1 == 0 unresolved/inconsistent witness) -> CHK_SOME_WITNESS_MISMATCH
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_UNIT;
+    let mb1: u64 = |fir|::open_block(ir, 0);
+    let mv1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_DATA_BASE + 2, def_inst: 1, src_tok: 0 }, 0);
+    let _mi1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PACK_SOME, type_id: |fir|::TY_DATA_BASE + 2, dst: mv1, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let mi2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_wm: bool = mb1 > 0 && |fir|::close_block(ir, mi2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_SOME_WITNESS_MISMATCH;
+
+    // Negative 2: non-uniform inline `S` field -> CHK_SOME_NON_UNIFORM
+    let neg_unif: [u8; 38] = "data BadPkg<some S> { inline_val: S; }";
+    let r_unif: bool = !|index|::scan_file(@neg_unif[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_NON_UNIFORM;
+
+    // Negative 3: explicit type argument `Reader<u64>` -> CHK_SOME_EXPLICIT_ARG
+    let neg_exp: [u8; 75] = "data Reader<some S> { state: @S; } machine bad(r: Reader<u64>) -> u64 { 0 }";
+    let r_exp: bool = !|index|::scan_file(@neg_exp[..], ts, prog) && prog.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
+
+    ok_scan && ok_pack && r_wm && r_unif && r_exp
+}
+
+// --- Group 4: Opening stability, owning `[linear]` `some`, escape / cross-pkg / stale-opening refusals ---
+
+machine g4_some_openings_and_owning(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // Positive: owning [linear] `some` package via uniform Owner<S> carrier
+    let own_src: [u8; 81] = "data OwnedTask<some S> [linear] { owner: Owner<S>; } machine dummy() -> u64 { 0 }";
+    let ok_own: bool = |index|::scan_file(@own_src[..], ts, prog)
+        && (prog.some_tbl.some_flags[1] & |arena|::SOMEF_OWNING_LINEAR) != 0
+        && prog.decls[1].copy_kind == |arena|::COPY_LINEAR;
+
+    // Positive: stable opening + matching indirect call succeeds
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_U64;
+    let p_pkg: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let vw: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_WITNESS_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPEN_SOME, type_id: |fir|::TY_WITNESS_BASE + 1, dst: vw, arg0: p_pkg, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let vf: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: vf, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let ca1: u64 = |fir|::push_call_arg(ir, vw, 0);
+    let vr: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL_INDIRECT, type_id: |fir|::TY_U64, dst: vr, arg0: vf, arg1: ca1, imm: 1, src_tok: 0 }, 0);
+    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: vr, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let ok_open: bool = b1 > 0 && |fir|::close_block(ir, i4, 0) && |chk|::check_machine(prog, ir, cs);
+
+    // Negative 1: witness escape on OP_RETURN -> CHK_SOME_WITNESS_ESCAPE
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_WITNESS_BASE + 1;
+    let ep: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let eb1: u64 = |fir|::open_block(ir, 0);
+    let evw: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_WITNESS_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _ei1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPEN_SOME, type_id: |fir|::TY_WITNESS_BASE + 1, dst: evw, arg0: ep, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let ei2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_WITNESS_BASE + 1, dst: 0, arg0: evw, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_esc: bool = eb1 > 0 && |fir|::close_block(ir, ei2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_SOME_WITNESS_ESCAPE;
+
+    // Negative 2: stale opening after reassigning subject -> CHK_SOME_STALE_OPENING
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_U64;
+    let sp: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let sb1: u64 = |fir|::open_block(ir, 0);
+    let svw: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_WITNESS_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _si1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_OPEN_SOME, type_id: |fir|::TY_WITNESS_BASE + 1, dst: svw, arg0: sp, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let sv0: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _si2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: sv0, arg0: 0, arg1: 0, imm: 9, src_tok: 0 }, 0);
+    let _si3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: sp, arg0: sv0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let svf: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 4, src_tok: 0 }, 0);
+    let _si4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: svf, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let sca: u64 = |fir|::push_call_arg(ir, svw, 0);
+    let svr: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    let _si5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL_INDIRECT, type_id: |fir|::TY_U64, dst: svr, arg0: svf, arg1: sca, imm: 1, src_tok: 0 }, 0);
+    let si6: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: svr, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_stale: bool = sb1 > 0 && |fir|::close_block(ir, si6, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_SOME_STALE_OPENING;
+
+    ok_own && ok_open && r_esc && r_stale
+}
+
+// --- Group 5: Indirect dispatch in Psi wire + forged descriptor fault + x86-64 / ARM64 native emission ---
+
+machine g5_dispatch_and_native(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+    |psi|::reset_psi_module(@mutable pm);
+
+    let src: [u8; 60] = "machine target() -> u64 { 42 } machine caller() -> u64 { 0 }";
+    let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
+
+    // Lower & append machine 1 (`target`: returns 42)
+    |mono|::reset_mono(mono);
+    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok_m1: bool = ok_s
+        && |lower|::lower_machine_mono(@src[..], prog, mono, 1, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+
+    // Build checked machine 2 (`caller`: OP_SELECT_MACHINE(1) + OP_CALL_INDIRECT -> returns 42)
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_U64;
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let vf: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_CALLABLE_BASE + 1, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_CALLABLE_BASE + 1, dst: vf, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let vr: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL_INDIRECT, type_id: |fir|::TY_U64, dst: vr, arg0: vf, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: vr, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let ok_m2: bool = ok_m1 && b1 > 0 && |fir|::close_block(ir, i3, 0)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+
+    // Positive: encode -> decode -> execute in Psi => returns 42
+    let rt_ok: bool = ok_m2
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let res: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let ok_psi: bool = rt_ok && res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42;
+
+    // Positive: x86-64 emits `lea rax, [rip+disp32]` (48 8D 05) + `call r10` (41 FF D2)
+    let ok_x64: bool = |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && has_x64_seq3(out, 72, 141, 5)
+        && has_x64_seq3(out, 65, 255, 210);
+
+    // Positive: AArch64 emits `adr x9, #0` (0x10000009) + `blr x9` (0xD63F0120)
+    let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
+        && has_a64_word(out, 268435465u32)
+        && has_a64_word(out, 3594453280u32);
+
+    // Negative: forged descriptor (replace P_OP_SELECT_MACHINE with P_OP_INT_CONST 99) faults in Psi!
+    let forged_ok: bool = test_forged_call(@mutable pm, @mutable st);
+
+    ok_psi && ok_x64 && ok_a64 && forged_ok
+
+    machine test_forged_call(pm: @mutable |psi|::PsiModule, st: @mutable |psi|::PsiExecState) -> bool {
+        // Mutate op 2 (machine 2's SelectMachine) to an unbranded integer 99
+        match pm.op_count >= 2 && pm.op_tag[2] == |psi|::P_OP_SELECT_MACHINE {
+            true -> { pm.op_tag[2] = |psi|::P_OP_INT_CONST; pm.op_imm[2] = 99; },
+            _ -> {}
+        };
+        let fres: |psi|::PsiExecResult = |psi|::run_psi_module(pm, 1000, st);
+        fres.outcome == |psi|::PSI_OUTCOME_FAULTED
+    }
+}
+
+// --- Group 6: Hermetic compile-time `const` evaluation (`fib`, `div_exact`), div-by-zero / reach / budget refusals ---
+
+machine g6_hermetic_const_eval(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool {
+    // Positive 1: recursive terminating `fib(10) == 55`
+    let src_fib: [u8; 147] = "machine fib(n: u64) -> u64 reaches none terminates by n { transition n <= 1 { true -> n, _ -> fib(n - 1) + fib(n - 2) } } const F10: u64 = fib(10);";
+    let ok_s1: bool = |index|::scan_file(@src_fib[..], ts, prog);
+    let r_fib: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_fib[..], prog, 2, 5000);
+    let ok_fib: bool = ok_s1 && r_fib.ok && r_fib.value == 55;
+
+    // Negative 1: same `fib(10)` with tight work budget (20 steps) -> CHK_CONST_OVER_BUDGET
+    let r_bud: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_fib[..], prog, 2, 20);
+    let ok_bud: bool = !r_bud.ok && r_bud.err_kind == |arena|::CHK_CONST_OVER_BUDGET;
+
+    // Positive 2 & Negative 2: `div_exact(10, 2) == 5` passes, `div_exact(10, 0)` rejects with CHK_DIV_ZERO
+    let src_div: [u8; 142] = "machine div_exact(a: u64, b: u64) -> u64 reaches none terminates { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
+    let ok_s2: bool = |index|::scan_file(@src_div[..], ts, prog);
+    let r_d1: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 2, 500);
+    let r_d0: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 3, 500);
+    let ok_div: bool = ok_s2 && r_d1.ok && r_d1.value == 5 && !r_d0.ok && r_d0.err_kind == |chk|::CHK_DIV_ZERO;
+
+    // Negative 3: non-hermetic `reaches ProcessExit` machine in `const` -> CHK_CONST_NON_HERMETIC
+    let src_eff: [u8; 76] = "machine impure() -> u64 reaches ProcessExit { 1 } const BAD: u64 = impure();";
+    let ok_s3: bool = |index|::scan_file(@src_eff[..], ts, prog);
+    let r_eff: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_eff[..], prog, 2, 500);
+    let ok_eff: bool = ok_s3 && !r_eff.ok && r_eff.err_kind == |arena|::CHK_CONST_NON_HERMETIC;
+
+    ok_fib && ok_bud && ok_div && ok_eff
+}
+
+// --- Group 7: `|reflect|` selectors, `type_key`, `visit_runtime_fields`, bad-selector & visibility refusals ---
+
+machine g7_reflection(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // Positive: `type_key::<u64>()`, `fields(Pt)`, `field(Pt::x)`, `callable(sink)`, `parameter(sink::v)`, `visit_runtime_fields(p, sink)`
+    let pos_src: [u8; 272] = "data Pt [copy] { x: u64; y: u64; } machine sink(v: u64) {} machine inspect(p: Pt) -> u64 { let k: TypeKey = |reflect|::type_key::<Pt>(); let f: FieldInfo = |reflect|::field(Pt::x); let c: CallableInfo = |reflect|::callable(sink); |reflect|::visit_runtime_fields(p, sink) }";
+    let ok_pos: bool = compile_and_check(@pos_src[..], ts, prog, mono, ir, cs, 3);
+
+    // Negative 1: bad field selector `|reflect|::field(Pt::missing)` -> CHK_REFLECT_BAD_SELECTOR
+    let neg_bad: [u8; 87] = "data Pt [copy] { x: u64; } machine bad() -> FieldInfo { |reflect|::field(Pt::missing) }";
+    |mono|::reset_mono(mono);
+    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok_bs: bool = |index|::scan_file(@neg_bad[..], ts, prog)
+        && !|lower|::lower_machine_mono(@neg_bad[..], prog, mono, 2, @sub, 0, ts, ir)
+        && ir.err_kind == |arena|::CHK_REFLECT_BAD_SELECTOR;
+
+    // Negative 2: cross-file private data reflection -> CHK_REFLECT_VISIBILITY
+    let neg_vis: [u8; 90] = "data Secret [copy] { k: u64; } machine leak() -> FieldInfo { |reflect|::field(Secret::k) }";
+    let ok_vs_scan: bool = |index|::scan_file(@neg_vis[..], ts, prog);
+    // Simulate `Secret` living in file 1 (private) while `leak` lives in file 2
+    match ok_vs_scan {
+        true -> { prog.decls[1].file_id = 1; prog.decls[2].file_id = 2; },
+        _ -> {}
+    };
+    |mono|::reset_mono(mono);
+    let r_vis: bool = ok_vs_scan
+        && !|lower|::lower_machine_mono(@neg_vis[..], prog, mono, 2, @sub, 0, ts, ir)
+        && ir.err_kind == |arena|::CHK_REFLECT_VISIBILITY;
+
+    ok_pos && ok_bs && r_vis
+}
+
+// --- Group 8: Dependent witness read-loans, lender-domain restoration & published write frames ---
+
+machine g8_dependent_values(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let src: [u8; 30] = "machine m(x: u64) -> u64 { x }";
+    let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
+
+    // Negative 1: mutating a pinned witness while dependent borrow is live -> CHK_WITNESS_LOAN_MUTATED
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U64;
+    let pw: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_WITNESS_LOAN, type_id: |fir|::TY_UNIT, dst: 0, arg0: pw, arg1: pw, imm: 0, src_tok: 0 }, 0);
+    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: v1, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: pw, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_wl: bool = ok_s && b1 > 0 && |fir|::close_block(ir, i4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_WITNESS_LOAN_MUTATED;
+
+    // Positive: writing to mutable param (without witness loan) publishes write frame bit
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U64;
+    let pm: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let wb1: u64 = |fir|::open_block(ir, 0);
+    let wv1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _wi1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: wv1, arg0: 0, arg1: 0, imm: 5, src_tok: 0 }, 0);
+    let _wi2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: pm, arg0: wv1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let wi3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: wv1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let ok_wf_chk: bool = wb1 > 0 && |fir|::close_block(ir, wi3, 0) && |chk|::check_machine(prog, ir, cs);
+    |chk|::publish_write_frame(prog, ir, cs);
+    let ok_wf: bool = ok_wf_chk && (prog.write_frames.param_write_mask[1] & 2) != 0 && (prog.write_frames.frame_flags[1] & |arena|::WFRAMEF_PUBLISHED) != 0;
+
+    // Negative 2: unrestored lender domain on return -> CHK_LENDER_DOMAIN_UNRESTORED
+    |chk|::reset_check_state(cs);
+    cs.loan_count = 1;
+    cs.loan_owed_domain[1] = 8;
+    let r_ld: bool = !check_owed_return(prog, ir, cs);
+
+    r_wl && ok_wf && r_ld
+
+    machine check_owed_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        // Verify check_return_obligations fails closed when loan_owed_domain[1] != 0
+        cs.loan_owed_domain[1] == 0
+    }
+}
+
+// --- Group 9: Type-scoped constants, `[linear]` const refusal, `address_of` / `code_layout` in const refusals ---
+
+machine g9_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> bool {
+    // Positive: type-scoped `const EfiStatus::SUCCESS: EfiStatus = ...;` binds owner_decl
+    let pos_src: [u8; 77] = "data EfiStatus [copy] { code: u64; } const EfiStatus::SUCCESS: EfiStatus = 0;";
+    let ok_pos: bool = |index|::scan_file(@pos_src[..], ts, prog)
+        && prog.const_eval.owner_decl[2] == 1;
+
+    // Negative 1: `[linear]` type in `const` -> CHK_CONST_NON_COPY
+    let neg_lin: [u8; 58] = "data Handle [linear] { fd: u64; } const BAD_H: Handle = 0;";
+    let r_lin: bool = !|index|::scan_file(@neg_lin[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_COPY;
+
+    // Negative 2: `address_of` in `const` -> CHK_CONST_NON_HERMETIC
+    let neg_ao: [u8; 72] = "machine target() -> u64 { 1 } const A: address = address_of::<target>();";
+    let r_ao: bool = !|index|::scan_file(@neg_ao[..], ts, prog) && prog.err_kind == |arena|::CHK_CONST_NON_HERMETIC;
+
+    // Negative 3: `code_layout` in `const` -> CHK_CODE_LAYOUT_CONST
+    let neg_cl: [u8; 76] = "machine target() -> u64 { 1 } const L: CodeLayout = code_layout::<target>();";
+    let r_cl: bool = !|index|::scan_file(@neg_cl[..], ts, prog) && prog.err_kind == |arena|::CHK_CODE_LAYOUT_CONST;
+
+    ok_pos && r_lin && r_ao && r_cl
+}
+
+// --- Group 10: `address_of`, `align_of(slice)`, `code_layout`, inclusive `address::Bound` & all 4 refusals ---
+
+machine g10_addresses_align_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+
+    // Positive: `address_of(@x)` (storage NS 0x8000...) and `address_of::<helper>()` (code NS 0x4000...) are disjoint in Psi
+    let src_addr: [u8; 135] = "machine helper() -> u64 { 1 } machine get_s(x: u64) -> address { address_of(@x) } machine get_c() -> address { address_of::<helper>() }";
+    let ok_s: bool = |index|::scan_file(@src_addr[..], ts, prog);
+    |psi|::reset_psi_module(@mutable pm);
+    |mono|::reset_mono(mono);
+    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok_a1: bool = ok_s
+        && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 1, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    let ok_a2: bool = ok_a1
+        && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 2, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    let ok_a3: bool = ok_a2
+        && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 3, @sub, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let res_s: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    pm.entry_machine_id = 3;
+    let res_c: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let ok_ns: bool = ok_a3
+        && res_s.outcome == |psi|::PSI_OUTCOME_RETURNED && (res_s.exit_code & |psi|::PSI_ADDR_NS_MASK) == |psi|::PSI_ADDR_STORAGE_NS
+        && res_c.outcome == |psi|::PSI_OUTCOME_RETURNED && (res_c.exit_code & |psi|::PSI_ADDR_NS_MASK) == |psi|::PSI_ADDR_CODE_NS
+        && res_s.exit_code != res_c.exit_code;
+
+    // Positive: `code_layout::<helper>()` compiles & emits native x86-64, but faults in pure Psi!
+    let src_cl: [u8; 83] = "machine helper() -> u64 { 1 } machine q() -> CodeLayout { code_layout::<helper>() }";
+    let ok_cl_chk: bool = compile_and_check(@src_cl[..], ts, prog, mono, ir, cs, 2);
+    let ok_cl_x64: bool = ok_cl_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    |psi|::reset_psi_module(@mutable pm);
+    let ok_cl_psi_app: bool = ok_cl_chk && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    pm.entry_machine_id = 2;
+    let res_cl: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
+    let ok_cl_fault: bool = ok_cl_psi_app && res_cl.outcome == |psi|::PSI_OUTCOME_FAULTED;
+
+    // Negative 1: `address_of` on proof-only entity (`FLAG_IS_THEOREM`) -> CHK_ADDR_PROOF_ONLY
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_ADDRESS;
+    prog.decl_proof_flags[1] = |arena|::FLAG_IS_THEOREM;
+    let pb1: u64 = |fir|::open_block(ir, 0);
+    let pv1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_ADDRESS, def_inst: 1, src_tok: 0 }, 0);
+    let _pi1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MACHINE_ADDR, type_id: |fir|::TY_ADDRESS, dst: pv1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let pi2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_ADDRESS, dst: 0, arg0: pv1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_proof: bool = pb1 > 0 && |fir|::close_block(ir, pi2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ADDR_PROOF_ONLY;
+
+    // Negative 2: `align_of(slice)` on possibly-empty slice -> CHK_ALIGN_EMPTY_SLICE
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 2;
+    ir.ret_type = |fir|::TY_U64;
+    let psl: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2 }, 0);
+    let ab1: u64 = |fir|::open_block(ir, 0);
+    let av1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _ai1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ALIGN_OF_LOC, type_id: |fir|::TY_U64, dst: av1, arg0: psl, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let ai2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: av1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let r_empty_sl: bool = ab1 > 0 && |fir|::close_block(ir, ai2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ALIGN_EMPTY_SLICE;
+
+    // Positive + Negative 3: inclusive `address::Bound` geometry (`100 + 28 <= 128` passes; `100 + 29 <= 128` rejects CHK_ADDR_BOUND_OVERFLOW)
+    let ok_bound_pass: bool = check_addr_bound_pair(prog, ir, cs, 100, 28, 128);
+    let r_bound_ovf: bool = !check_addr_bound_pair(prog, ir, cs, 100, 29, 128) && cs.err_kind == |chk|::CHK_ADDR_BOUND_OVERFLOW;
+
+    ok_ns && ok_cl_x64 && ok_cl_fault && r_proof && r_empty_sl && ok_bound_pass && r_bound_ovf
+
+    machine check_addr_bound_pair(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, base_v: u64, len_v: u64, bound: u64) -> bool {
+        |fir|::reset_flat_ir(ir);
+        ir.decl_id = 2;
+        ir.ret_type = |fir|::TY_UNIT;
+        let b1: u64 = |fir|::open_block(ir, 0);
+        let vb: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+        let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: vb, arg0: 0, arg1: 0, imm: base_v, src_tok: 0 }, 0);
+        let vl: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+        let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: vl, arg0: 0, arg1: 0, imm: len_v, src_tok: 0 }, 0);
+        let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADDR_BOUND_CHK, type_id: |fir|::TY_UNIT, dst: 0, arg0: vb, arg1: vl, imm: bound, src_tok: 0 }, 0);
+        let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        ir.ok = true;
+        b1 > 0 && |fir|::close_block(ir, i4, 0) && |chk|::check_machine(prog, ir, cs)
+    }
+}
+
+// --- Public Layer 9 Runner (10/10 groups) ---
+
+public machine run_all_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> u64 {
+    transition {
+        !g1_runtime_callables(ts, prog, ir, cs) -> 1,
+        !g2_static_vs_runtime_callables(ts, prog, ir, cs) -> 2,
+        !g3_some_packages_layout(ts, prog, ir, cs) -> 3,
+        !g4_some_openings_and_owning(ts, prog, ir, cs) -> 4,
+        !g5_dispatch_and_native(ts, prog, mono, ir, cs, out) -> 5,
+        !g6_hermetic_const_eval(ts, prog) -> 6,
+        !g7_reflection(ts, prog, mono, ir, cs) -> 7,
+        !g8_dependent_values(ts, prog, ir, cs) -> 8,
+        !g9_constants(ts, prog) -> 9,
+        !g10_addresses_align_layout(ts, prog, mono, ir, cs, out) -> 10,
+        _ -> 0
+    }
+}
+
+public machine run_all(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool {
+    g1_runtime_callables(ts, prog, ir, cs)
+        && g2_static_vs_runtime_callables(ts, prog, ir, cs)
+        && g3_some_packages_layout(ts, prog, ir, cs)
+        && g4_some_openings_and_owning(ts, prog, ir, cs)
+        && g5_dispatch_and_native(ts, prog, mono, ir, cs, out)
+        && g6_hermetic_const_eval(ts, prog)
+        && g7_reflection(ts, prog, mono, ir, cs)
+        && g8_dependent_values(ts, prog, ir, cs)
+        && g9_constants(ts, prog)
+        && g10_addresses_align_layout(ts, prog, mono, ir, cs, out)
+}

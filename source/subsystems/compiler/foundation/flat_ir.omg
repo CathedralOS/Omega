@@ -74,12 +74,19 @@ public const TY_SQUASH: u16 = 23;       // |proof|::Squash<T> (0 bytes, TYF_ERAS
 public const TY_ADDRESS: u16 = 24;      // Target address carrier `address` (8 bytes, align 8, COPY_COPY).
 public const TY_F32: u16 = 25;          // IEEE-754 binary32 float (4 bytes, align 4, COPY_COPY).
 public const TY_F64: u16 = 26;          // IEEE-754 binary64 float (8 bytes, align 8, COPY_COPY).
+public const TY_FIELD_INFO: u16 = 27;   // |reflect|::FieldInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_CALLABLE_INFO: u16 = 28;// |reflect|::CallableInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_PARAM_INFO: u16 = 29;   // |reflect|::ParameterInfo descriptor (8 bytes, COPY_COPY, M16).
+public const TY_TYPE_KEY: u16 = 30;     // |reflect|::TypeKey static canonical key (8 bytes, COPY_COPY, M16).
+public const TY_CODE_LAYOUT: u16 = 31;  // Native code_layout::<M>() late metadata (8 bytes, COPY_COPY, M16).
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 public const TY_QUAL_BASE: u16 = 2000;  // Domain-qualified type `T in D1 & D2`: 2000 + qual_slot (1..=127).
 public const TY_LAYOUT_BASE: u16 = 3000; // LayoutStorage<T, Policy>: 3000 + prog.types[] TypeId (1..=255).
 public const TY_SIMD_BASE: u16 = 4000;   // Fixed-width Simd<T, N>: 4000 + prog.types[] TypeId (1..=255, M15).
+public const TY_CALLABLE_BASE: u16 = 5000; // Structural callable alias: 5000 + decl_id (1..=511, M16).
+public const TY_WITNESS_BASE: u16 = 6000;  // Opened existential `some` witness: 6000 + open_id (1..=255, M16).
 
 public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
 public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
@@ -192,6 +199,32 @@ public machine is_qual_type(ty: u16) -> bool {
 
 public machine is_layout_storage_type(ty: u16) -> bool {
     ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
+}
+
+public machine is_callable_type(ty: u16) -> bool {
+    ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512
+}
+
+public machine callable_decl_id(ty: u16) -> u64 {
+    transition ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512 {
+        true -> (ty - TY_CALLABLE_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_witness_type(ty: u16) -> bool {
+    ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256
+}
+
+public machine witness_open_id(ty: u16) -> u64 {
+    transition ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256 {
+        true -> (ty - TY_WITNESS_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_reflect_desc_type(ty: u16) -> bool {
+    ty >= TY_FIELD_INFO && ty <= TY_CODE_LAYOUT
 }
 
 public machine layout_storage_tid(ty: u16) -> u64 {
@@ -520,12 +553,18 @@ public machine scalar_byte_size(ty: u16) -> u64 {
         24 -> 8,
         25 -> 4,
         26 -> 8,
+        27 -> 8,
+        28 -> 8,
+        29 -> 8,
+        30 -> 8,
+        31 -> 8,
         _  -> byte_size_other(ty)
     }
     machine byte_size_other(ty: u16) -> u64 {
         let w: u64 = int_bit_width(ty);
-        transition w > 0 {
-            true -> |arena|::width_to_bytes(w),
+        transition {
+            is_callable_type(ty) -> 8,
+            w > 0 -> |arena|::width_to_bytes(w),
             _ -> 1
         }
     }
@@ -661,6 +700,27 @@ public const OP_SIMD_BINOP: u8 = 101;      // dst = ValId, arg0 = lhs, arg1 = rh
 public const OP_SIMD_UNOP: u8 = 102;       // dst = ValId, arg0 = src, imm = (SIMD_UN_* << 8) | param
 public const OP_SIMD_SHUFFLE: u8 = 103;    // dst = ValId, arg0 = lhs, arg1 = rhs, imm = packed 8x u8 lane indices in u64
 public const OP_SIMD_LANE: u8 = 104;       // dst = ValId, arg0 = vec, arg1 = scalar ValId (for insert) or 0, imm = (is_insert<<8)|lane_idx
+// M16 Machine values, some packages, dispatch, eval, reflection, dependent values & addresses (110..=120):
+public const OP_SELECT_MACHINE: u8 = 110;  // dst = ValId(TY_CALLABLE_BASE + alias_decl), arg0 = target machine DeclId, imm = alias_decl
+public const OP_CALL_INDIRECT: u8 = 111;   // dst = ValId (or 0), arg0 = callee ValId, arg1 = first_call_arg, imm = (alias_decl << 8) | arg_count
+public const OP_PACK_SOME: u8 = 112;       // dst = pkg PlaceId/ValId, arg0 = pkg_decl, arg1 = witness_ty, imm = first_call_arg
+public const OP_OPEN_SOME: u8 = 113;       // dst = ValId(TY_WITNESS_BASE + open_id), arg0 = subject PlaceId, arg1 = idx_val (0 if none), imm = pkg_decl
+public const OP_REFLECT_QUERY: u8 = 114;   // dst = ValId(TY_FIELD_INFO..TY_TYPE_KEY), arg0 = target_decl_or_ty, arg1 = member_or_param_idx, imm = REFLECT_Q_*
+public const OP_STORAGE_ADDR: u8 = 115;    // dst = ValId(TY_ADDRESS), arg0 = PlaceId, imm = subplace_off
+public const OP_MACHINE_ADDR: u8 = 116;    // dst = ValId(TY_ADDRESS), arg0 = target machine DeclId, imm = 0
+public const OP_CODE_LAYOUT: u8 = 117;     // dst = ValId(TY_CODE_LAYOUT), arg0 = target machine DeclId, imm = 0
+public const OP_ADDR_BOUND_CHK: u8 = 118;  // INST_ERASED: arg0 = base ValId, arg1 = len ValId, imm = address::Bound
+public const OP_WITNESS_LOAN: u8 = 119;    // INST_ERASED: arg0 = dep_borrow PlaceId, arg1 = witness PlaceId, imm = 0
+public const OP_FIXED_ARR_LEN: u8 = 120;   // dst = ValId(TY_U64), arg0 = arr PlaceId, imm = fixed_len
+
+// OP_REFLECT_QUERY imm codes:
+public const REFLECT_Q_SCHEMA: u64    = 1;
+public const REFLECT_Q_FIELDS: u64    = 2;
+public const REFLECT_Q_FIELD: u64     = 3;
+public const REFLECT_Q_CALLABLE: u64  = 4;
+public const REFLECT_Q_PARAMETER: u64 = 5;
+public const REFLECT_Q_TYPE_KEY: u64  = 6;
+public const REFLECT_Q_METADATA: u64  = 7;
 
 // OP_FCMP imm codes:
 public const FCMP_EQ: u64  = 0;
@@ -844,6 +904,7 @@ public data FlatIR {
     inst_count: u64;      // Always <= 511.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
+    has_m16_ops: u8;      // 1 if any M16 op (110..=120) was pushed (0 new arrays in FlatIR).
     blocks: [Block; 32];  // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;     // Always <= 31.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
@@ -1070,6 +1131,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.inst_count = 0;
     ir.erased_mode = 0;
     ir.has_borrow = 0;
+    ir.has_m16_ops = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -1262,6 +1324,10 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
             52 -> { ir.has_borrow = 1; },
             53 -> { ir.has_borrow = 1; },
             _  -> {}
+        };
+        match ins.op >= OP_SELECT_MACHINE && ins.op <= OP_FIXED_ARR_LEN {
+            true -> { ir.has_m16_ops = 1; },
+            _ -> {}
         };
         next
     }

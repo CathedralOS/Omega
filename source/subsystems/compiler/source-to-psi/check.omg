@@ -130,6 +130,27 @@ public const CHK_SIMD_LANE_OOB: u8        = 85;
 public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
 public const CHK_SIMD_ALIGN: u8           = 87;
 public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+// M16 Machine values, some packages, dispatch, eval, reflection, dependent values, constants & addresses (90..=109):
+public const CHK_CALLABLE_OPEN_RUNTIME: u8    = 90;
+public const CHK_CALLABLE_REFINE: u8          = 91;
+public const CHK_CALLABLE_UNCLOSED: u8        = 92;
+public const CHK_SOME_NON_UNIFORM: u8         = 93;
+public const CHK_SOME_EXPLICIT_ARG: u8        = 94;
+public const CHK_SOME_WITNESS_MISMATCH: u8    = 95;
+public const CHK_SOME_WITNESS_ESCAPE: u8      = 96;
+public const CHK_SOME_STALE_OPENING: u8       = 97;
+public const CHK_CONST_NON_HERMETIC: u8       = 98;
+public const CHK_CONST_OVER_BUDGET: u8        = 99;
+public const CHK_CONST_NON_COPY: u8           = 100;
+public const CHK_CONST_NOT_MATERIALIZABLE: u8 = 101;
+public const CHK_REFLECT_BAD_SELECTOR: u8     = 102;
+public const CHK_REFLECT_VISIBILITY: u8       = 103;
+public const CHK_WITNESS_LOAN_MUTATED: u8     = 104;
+public const CHK_LENDER_DOMAIN_UNRESTORED: u8 = 105;
+public const CHK_ADDR_PROOF_ONLY: u8          = 106;
+public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
+public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
+public const CHK_CODE_LAYOUT_CONST: u8        = 109;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -244,6 +265,18 @@ public data CheckState {
     // M15 per-Val float fact flags (512 bytes, O(active) reset via dirty_vals; 0 bytes in CfgStates):
     val_flt_flags: [u8; 512];
 
+    // M16 per-machine tracking (~1.6 KiB, O(active) reset; 0 bytes added to CfgStates!):
+    val_callable_decl: [u16; 512]; // Known selected machine DeclId per ValId (0 = unknown/joined)
+    place_ver: [u16; 128];         // Monotonic write version per PlaceId (invalidates stale `some` openings)
+    opening_subject: [u16; 32];    // Stable subject PlaceId for opening 1..=opening_count
+    opening_ver: [u16; 32];        // Captured storage version of subject at open
+    opening_idx_val: [u16; 32];    // Captured index ValId (0 if non-indexed)
+    loan_owed_domain: [u64; 32];   // Lender-domain mask owed on `@mutable` lend (1..=31)
+    witness_loan_place: [u16; 32]; // Pinned witness PlaceIds read-loaned by dependent borrows
+    opening_count: u8;             // <= 31
+    witness_loan_count: u8;        // <= 31
+    param_write_mask: u64;         // Published per-param field write bitmask for this machine
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -260,6 +293,8 @@ public machine reset_check_state(cs: @mutable CheckState) {
     let dp: u64 = cs.dirty_places;
     let dv: u64 = cs.dirty_vals;
     let dl: u64 = cs.dirty_loans;
+    let doc: u64 = cs.opening_count as u64;
+    let dwc: u64 = cs.witness_loan_count as u64;
     cs.ok = false;
     cs.err_kind = CHK_OK;
     cs.err_inst = 0;
@@ -293,9 +328,39 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.dirty_places = 0;
     cs.dirty_vals = 0;
     cs.dirty_loans = 0;
+    cs.opening_count = 0;
+    cs.witness_loan_count = 0;
+    cs.param_write_mask = 0;
     match dp > 0 { true -> clear_places(cs, 1, dp), _ -> {} };
     match dv > 0 { true -> clear_vals(cs, 1, dv), _ -> {} };
     match dl > 0 { true -> clear_loans(cs, 1, dl), _ -> {} };
+    match doc > 0 { true -> clear_openings(cs, 1, doc), _ -> {} };
+    match dwc > 0 { true -> clear_wloans(cs, 1, dwc), _ -> {} };
+
+    machine clear_openings(cs: @mutable CheckState, i: u64, lim: u64) {
+        transition i <= lim && i < 32 {
+            true -> step_op(cs, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_op(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i < 32 {
+        cs.opening_subject[i] = 0;
+        cs.opening_ver[i] = 0;
+        cs.opening_idx_val[i] = 0;
+        transition { _ -> clear_openings(cs, i + 1, lim) }
+    }
+    machine clear_wloans(cs: @mutable CheckState, i: u64, lim: u64) {
+        transition i <= lim && i < 32 {
+            true -> step_wl(cs, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_wl(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i < 32 {
+        cs.witness_loan_place[i] = 0;
+        transition { _ -> clear_wloans(cs, i + 1, lim) }
+    }
 
     machine clear_places(cs: @mutable CheckState, i: u64, lim: u64) {
         transition {
@@ -328,6 +393,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.place_loan_id[i] = 0;
         cs.slice_len_val[i] = 0;
         cs.place_subterm_of[i] = 0;
+        cs.place_ver[i] = 0;
         transition { _ -> clear_places(cs, i + 1, lim) }
     }
 
@@ -340,10 +406,10 @@ public machine reset_check_state(cs: @mutable CheckState) {
     }
     machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
     requires i <= 508 {
-        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0; cs.val_flt_flags[i] = 0;
-        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0; cs.val_flt_flags[i + 1] = 0;
-        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0; cs.val_flt_flags[i + 2] = 0;
-        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0; cs.val_flt_flags[i + 3] = 0;
+        cs.val_known[i] = 0; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0; cs.val_flt_flags[i] = 0; cs.val_callable_decl[i] = 0;
+        cs.val_known[i + 1] = 0; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0; cs.val_flt_flags[i + 1] = 0; cs.val_callable_decl[i + 1] = 0;
+        cs.val_known[i + 2] = 0; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0; cs.val_flt_flags[i + 2] = 0; cs.val_callable_decl[i + 2] = 0;
+        cs.val_known[i + 3] = 0; cs.val_tag_place[i + 3] = 0; cs.val_loan_id[i + 3] = 0; cs.val_erased[i + 3] = 0; cs.struct_subterm_of[i + 3] = 0; cs.val_flt_flags[i + 3] = 0; cs.val_callable_decl[i + 3] = 0;
         transition { _ -> clear_vals(cs, i + 4, lim) }
     }
     machine do_v(cs: @mutable CheckState, i: u64, lim: u64)
@@ -354,6 +420,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.val_erased[i] = 0;
         cs.struct_subterm_of[i] = 0;
         cs.val_flt_flags[i] = 0;
+        cs.val_callable_decl[i] = 0;
         transition { _ -> clear_vals(cs, i + 1, lim) }
     }
 
@@ -550,11 +617,17 @@ machine carrier_max(ty: u16) -> u64 {
         24 -> 18446744073709551615, // TY_ADDRESS
         25 -> 4294967295,           // TY_F32
         26 -> 18446744073709551615, // TY_F64
+        27 -> 18446744073709551615, // TY_FIELD_INFO
+        28 -> 18446744073709551615, // TY_CALLABLE_INFO
+        29 -> 18446744073709551615, // TY_PARAM_INFO
+        30 -> 18446744073709551615, // TY_TYPE_KEY
+        31 -> 18446744073709551615, // TY_CODE_LAYOUT
         _  -> width_carrier_max(ty)
     }
     machine width_carrier_max(ty: u16) -> u64 {
-        transition ty > |fir|::TY_UINT_BASE {
-            true -> calc_wmax(ty),
+        transition {
+            |fir|::is_callable_type(ty) -> 18446744073709551615,
+            ty > |fir|::TY_UINT_BASE -> calc_wmax(ty),
             _ -> 0
         }
     }
@@ -613,11 +686,17 @@ machine carrier_bits(ty: u16) -> u64 {
         12 -> 64,
         16 -> 64,
         24 -> 64,
+        27 -> 64,
+        28 -> 64,
+        29 -> 64,
+        30 -> 64,
+        31 -> 64,
         _  -> bits_other(ty)
     }
     machine bits_other(ty: u16) -> u64 {
-        transition ty > |fir|::TY_UINT_BASE {
-            true -> |fir|::int_bit_width(ty),
+        transition {
+            |fir|::is_callable_type(ty) -> 64,
+            ty > |fir|::TY_UINT_BASE -> |fir|::int_bit_width(ty),
             _ -> 0
         }
     }
@@ -1483,12 +1562,35 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let all_m: u64 = all_fields_mask(ir, pid);
         let allowed: bool = (cs.place_live[slot] == 0 && cs.place_state[pid] == PSTATE_UNINIT) || ir.places[pid].mutable_flag == 1;
         transition {
+            cs.witness_loan_count > 0 && is_witness_loaned(cs, pid) -> reject(cs, CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             cs.place_state[pid] != PSTATE_UNINIT && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & all_m) != 0 -> reject(cs, CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_store(prog, ir, pid, slot, vid, all_m, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, all_m, cs),
             _ -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
+    }
+    machine is_witness_loaned(cs: @CheckState, pid: u64) -> bool {
+        walk_wl(cs, pid, 1)
+        machine walk_wl(cs: @CheckState, pid: u64, i: u64) -> bool {
+            transition i <= (cs.witness_loan_count as u64) && i < 32 {
+                true -> step_wl(cs, pid, i),
+                _ -> false
+            }
+        }
+        machine step_wl(cs: @CheckState, pid: u64, i: u64) -> bool
+        requires i < 32 {
+            transition (cs.witness_loan_place[i] as u64) == pid {
+                true -> true,
+                _ -> walk_wl(cs, pid, i + 1)
+            }
+        }
+    }
+    machine apply_store_m16(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, all_m: u64, cs: @mutable CheckState) -> bool
+    requires pid < 128, slot < 128, vid < 512 {
+        match cs.place_ver[pid] < 65535 { true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; }, _ -> {} };
+        match ir.places[pid].kind == |fir|::PLACE_PARAM && pid < 64 { true -> { cs.param_write_mask = cs.param_write_mask | (1u64 << pid); }, _ -> {} };
+        apply_store(prog, ir, pid, slot, vid, all_m, cs)
     }
     machine apply_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, all_m: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 512 {
@@ -1918,7 +2020,7 @@ machine check_wrap_bin_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState)
 
 // 2-state sweep verifying zero live [linear] obligations and zero open restoration windows at OP_RETURN.
 machine check_return_obligations(ir: @|fir|::FlatIR, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
-    walk(ir, idx, pos, 1, cs)
+    walk(ir, idx, pos, 1, cs) && walk_lender_domains(idx, pos, 1, cs)
     machine walk(ir: @|fir|::FlatIR, idx: u64, pos: u64, p: u64, cs: @mutable CheckState) -> bool {
         transition p <= ir.place_count && p < 128 {
             true -> step(ir, idx, pos, p, cs),
@@ -1933,11 +2035,26 @@ machine check_return_obligations(ir: @|fir|::FlatIR, idx: u64, pos: u64, cs: @mu
             true -> walk(ir, idx, pos, p + 1, cs)
         }
     }
+    machine walk_lender_domains(idx: u64, pos: u64, l: u64, cs: @mutable CheckState) -> bool {
+        transition l <= cs.loan_count && l < 32 {
+            true -> step_ld(idx, pos, l, cs),
+            _ -> true
+        }
+    }
+    machine step_ld(idx: u64, pos: u64, l: u64, cs: @mutable CheckState) -> bool
+    requires l < 32 {
+        transition cs.loan_owed_domain[l] != 0 {
+            true -> reject(cs, CHK_LENDER_DOMAIN_UNRESTORED, idx, pos),
+            _ -> walk_lender_domains(idx, pos, l + 1, cs)
+        }
+    }
 }
 
 machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let escapes_witness: bool = ins.arg0 > 0 && ins.arg0 < 512 && |fir|::is_witness_type(ir.vals[ins.arg0].type_id);
     transition {
         ir.ret_type == |fir|::TY_NEVER -> reject(cs, CHK_NEVER_RETURN, idx, ins.src_tok),
+        escapes_witness -> reject(cs, CHK_SOME_WITNESS_ESCAPE, idx, ins.src_tok),
         !check_return_obligations(ir, idx, ins.src_tok, cs) -> false,
         ir.ret_type == |fir|::TY_UNIT  -> check_unit(ins, idx, cs),
         _ -> check_val(prog, ir, ins, idx, cs)
@@ -5686,14 +5803,20 @@ machine check_bits_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
 // Check OP_ALIGN_OF_LOC (87): returns observed alignment of PlaceId arg0 as TY_U64.
 machine check_align_of_loc_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 {
-        true -> do_al(prog, ir, ins.dst, ins.arg0, cs),
+        true -> do_al(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine do_al(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    machine do_al(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, pid < 128 {
+        let is_sl: bool = ir.places[pid].type_id == |fir|::TY_SLICE;
+        let sl_vid: u64 = cs.slice_len_val[pid];
+        let nonempty: bool = !is_sl || (sl_vid > 0 && sl_vid < 512 && cs.val_known[sl_vid] == 1 && cs.val_lo_neg[sl_vid] == 0 && cs.val_lo[sl_vid] >= 1);
         let info: LayoutTypeInfo = place_pointee_info(prog, ir, pid);
         let al: u64 = match info.ok && info.align > 0 { true -> info.align, _ -> 1 };
-        set_val_bounds(dst, SmInt { neg: 0, mag: al }, SmInt { neg: 0, mag: al }, cs)
+        transition nonempty {
+            true -> set_val_bounds(dst, SmInt { neg: 0, mag: al }, SmInt { neg: 0, mag: al }, cs),
+            _ -> reject(cs, CHK_ALIGN_EMPTY_SLICE, idx, ins.src_tok)
+        }
     }
 }
 
@@ -6174,6 +6297,278 @@ machine check_simd_lane_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i
     }
 }
 
+// --- M16 Pass 3 Lowered-Form Checkers (opcodes 110..=120, 0 bytes added to CfgStates) ---
+
+machine check_select_machine_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < 512 {
+        true -> do_sel(prog, ir, ins, idx, ins.dst, ins.arg0, ins.imm, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_sel(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, tgt: u64, al: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, tgt < 512 {
+        let td: |arena|::Decl = prog.decls[tgt];
+        let is_unclosed: bool = (td.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
+        let is_proof: bool = (prog.decl_proof_flags[tgt] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
+        transition {
+            td.kind != |arena|::DECL_MACHINE || is_proof -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            is_unclosed -> reject(cs, CHK_CALLABLE_UNCLOSED, idx, ins.src_tok),
+            al > 0 && al < 512 -> check_refine(prog, ins, idx, dst, tgt, al, cs),
+            _ -> finish_sel(dst, tgt, cs)
+        }
+    }
+    machine check_refine(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, tgt: u64, al: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, tgt < 512, al < 512 {
+        let afl: u8 = prog.callables.flags[al];
+        let is_open: bool = (afl & (|arena|::CALLF_OPEN_REACHES | |arena|::CALLF_OPEN_CRASHES)) != 0;
+        let al_reach: u64 = prog.effects.decl_reaches[al];
+        let tgt_reach: u64 = prog.effects.decl_reaches[tgt];
+        let al_crash: u8 = prog.effects.decl_crashes[al];
+        let tgt_crash: u8 = prog.effects.decl_crashes[tgt];
+        let reach_ok: bool = (tgt_reach & (~al_reach)) == 0;
+        let crash_ok: bool = (tgt_crash & (~al_crash)) == 0;
+        let want_term: bool = (afl & |arena|::CALLF_TERMINATES) != 0;
+        let has_term: bool = (prog.term.has_terminates[tgt] & (|arena|::TERM_PROMISED | |arena|::TERM_DERIVED_OK)) != 0 || prog.term.in_cycle[tgt] == 0;
+        let pre_ok: bool = prog.decls[tgt].req_count <= prog.decls[al].req_count;
+        let arity_ok: bool = prog.decls[tgt].param_count == prog.decls[al].param_count;
+        transition {
+            is_open -> reject(cs, CHK_CALLABLE_OPEN_RUNTIME, idx, ins.src_tok),
+            !arity_ok || !reach_ok || !crash_ok || (want_term && !has_term) || !pre_ok -> reject(cs, CHK_CALLABLE_REFINE, idx, ins.src_tok),
+            _ -> finish_sel(dst, tgt, cs)
+        }
+    }
+    machine finish_sel(dst: u64, tgt: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, tgt < 512 {
+        cs.val_callable_decl[dst] = tgt as u16;
+        set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 18446744073709551615u64 }, cs)
+    }
+}
+
+machine check_call_indirect_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let fvid: u64 = ins.arg0;
+    transition fvid > 0 && fvid < 512 {
+        true -> chk_known(prog, ir, ins, idx, fvid, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine chk_known(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, fvid: u64, cs: @mutable CheckState) -> bool
+    requires fvid < 512 {
+        transition cs.val_known[fvid] == 1 {
+            true -> do_ci(prog, ir, ins, idx, fvid, ins.imm >> 8, ins.imm & 255, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine do_ci(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, fvid: u64, al: u64, argc: u64, cs: @mutable CheckState) -> bool
+    requires fvid < 512 {
+        let fty: u16 = ir.vals[fvid].type_id;
+        let known_tgt: u64 = cs.val_callable_decl[fvid] as u64;
+        let is_call: bool = |fir|::is_callable_type(fty) || known_tgt > 0;
+        let eff_did: u64 = match known_tgt > 0 && known_tgt < 512 { true -> known_tgt, _ -> al };
+        let req_reach: u64 = match eff_did > 0 && eff_did < 512 { true -> prog.effects.decl_reaches[eff_did], _ -> 0 };
+        let req_crash: u8 = match eff_did > 0 && eff_did < 512 { true -> prog.effects.decl_crashes[eff_did], _ -> 0 };
+        let reach_ok: bool = (cs.infer_flags & 1) != 0 || (req_reach & (~cs.ceil_reaches)) == 0;
+        let crash_ok: bool = (cs.infer_flags & 2) != 0 || (req_crash & (~cs.ceil_crashes)) == 0;
+        let w_ok: bool = check_witness_args(ir, ins.arg1, argc, 0, 0, idx, ins.src_tok, cs);
+        transition {
+            !is_call -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            !reach_ok -> reject(cs, CHK_EFFECT_REACHES, idx, ins.src_tok),
+            !crash_ok -> reject(cs, CHK_EFFECT_CRASHES, idx, ins.src_tok),
+            !w_ok -> false,
+            _ -> finish_ci(prog, ins, req_reach, req_crash, cs)
+        }
+    }
+    machine check_witness_args(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool {
+        transition k < argc && first_ca <= 128 && k < 128 && first_ca + k < 128 {
+            true -> step_wa(ir, first_ca, argc, k, first_ca + k, seen_oid, idx, pos, cs),
+            _ -> true
+        }
+    }
+    machine step_wa(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, slot: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires k < 128, slot < 128 {
+        let avid: u64 = ir.call_args[slot];
+        transition avid > 0 && avid < 512 && |fir|::is_witness_type(ir.vals[avid].type_id) {
+            true -> chk_oid(ir, first_ca, argc, k, |fir|::witness_open_id(ir.vals[avid].type_id), seen_oid, idx, pos, cs),
+            _ -> check_witness_args(ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs)
+        }
+    }
+    machine chk_oid(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, oid: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires k < 128 {
+        transition oid > 0 && oid <= (cs.opening_count as u64) && oid < 32 {
+            true -> chk_ver(ir, first_ca, argc, k, oid, seen_oid, idx, pos, cs),
+            _ -> reject(cs, CHK_SOME_WITNESS_MISMATCH, idx, pos)
+        }
+    }
+    machine chk_ver(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, oid: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires k < 128, oid < 32 {
+        let subj: u64 = cs.opening_subject[oid] as u64;
+        let stale: bool = subj == 0 || subj >= 128 || cs.place_ver[subj] != cs.opening_ver[oid];
+        let mismatch: bool = seen_oid > 0 && seen_oid != oid;
+        transition {
+            stale -> reject(cs, CHK_SOME_STALE_OPENING, idx, pos),
+            mismatch -> reject(cs, CHK_SOME_WITNESS_MISMATCH, idx, pos),
+            _ -> check_witness_args(ir, first_ca, argc, k + 1, oid, idx, pos, cs)
+        }
+    }
+    machine finish_ci(prog: @|arena|::ProgramArena, ins: |fir|::Inst, req_reach: u64, req_crash: u8, cs: @mutable CheckState) -> bool {
+        cs.derived_reaches = cs.derived_reaches | req_reach;
+        cs.derived_crashes = cs.derived_crashes | req_crash;
+        transition ins.dst > 0 && ins.dst < 512 {
+            true -> set_val_bounds(ins.dst, carrier_min(|fir|::strip_domains(prog, ins.type_id)), carrier_max_sm(|fir|::strip_domains(prog, ins.type_id)), cs),
+            _ -> true
+        }
+    }
+}
+
+machine check_pack_some_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < 512 {
+        true -> do_pack(prog, ir, ins, idx, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_pack(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pdid: u64, wty: u64, cs: @mutable CheckState) -> bool
+    requires pdid < 512 {
+        let sc: u8 = prog.some_tbl.some_count[pdid];
+        let sf: u8 = prog.some_tbl.some_flags[pdid];
+        let ok_unif: bool = sc > 0 && (sf & |arena|::SOMEF_UNIFORM_OK) != 0;
+        let ok_wit: bool = wty > 0;
+        transition {
+            !ok_unif -> reject(cs, CHK_SOME_NON_UNIFORM, idx, ins.src_tok),
+            !ok_wit  -> reject(cs, CHK_SOME_WITNESS_MISMATCH, idx, ins.src_tok),
+            ins.dst > 0 && ins.dst < 512 -> set_val_bounds(ins.dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 0 }, cs),
+            _ -> true
+        }
+    }
+}
+
+machine check_open_some_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let cur_oc: u64 = cs.opening_count as u64;
+    let dst: u64 = ins.dst;
+    let subj: u64 = ins.arg0;
+    transition dst > 0 && dst < 512 && subj > 0 && subj <= ir.place_count && subj < 128 && cur_oc < 31 {
+        true -> do_open(dst, subj, ins.arg1 & 511, cur_oc, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_open(dst: u64, subj: u64, idx_v: u64, cur_oc: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, subj < 128, cur_oc < 31, idx_v < 512 {
+        let oid: u64 = cur_oc + 1;
+        cs.opening_count = oid as u8;
+        cs.opening_subject[oid] = subj as u16;
+        cs.opening_ver[oid] = cs.place_ver[subj];
+        cs.opening_idx_val[oid] = idx_v as u16;
+        set_val_bounds(dst, SmInt { neg: 0, mag: oid }, SmInt { neg: 0, mag: oid }, cs)
+    }
+}
+
+machine check_reflect_query_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.imm >= 1 && ins.imm <= 7 {
+        true -> set_val_bounds(ins.dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 18446744073709551615u64 }, cs),
+        _ -> reject(cs, CHK_REFLECT_BAD_SELECTOR, idx, ins.src_tok)
+    }
+}
+
+machine check_storage_addr_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 128 {
+        true -> do_sa(ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_sa(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, pid < 128 {
+        let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0;
+        transition is_er {
+            true -> reject(cs, CHK_ADDR_PROOF_ONLY, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 18446744073709551615u64 }, cs)
+        }
+    }
+}
+
+machine check_machine_addr_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < 512 {
+        true -> do_ma(prog, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_ma(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, mdid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, mdid < 512 {
+        let is_proof: bool = (prog.decl_proof_flags[mdid] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
+        transition prog.decls[mdid].kind != |arena|::DECL_MACHINE || is_proof {
+            true -> reject(cs, CHK_ADDR_PROOF_ONLY, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 18446744073709551615u64 }, cs)
+        }
+    }
+}
+
+machine check_code_layout_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 && ins.arg0 > 0 && ins.arg0 <= prog.decl_count && ins.arg0 < 512 {
+        true -> do_cl(prog, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine do_cl(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, mdid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512, mdid < 512 {
+        let is_proof: bool = (prog.decl_proof_flags[mdid] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
+        transition prog.decls[mdid].kind != |arena|::DECL_MACHINE || is_proof {
+            true -> reject(cs, CHK_ADDR_PROOF_ONLY, idx, ins.src_tok),
+            _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 18446744073709551615u64 }, cs)
+        }
+    }
+}
+
+machine check_addr_bound_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let bvid: u64 = ins.arg0;
+    let lvid: u64 = ins.arg1;
+    transition bvid > 0 && bvid < 512 && lvid > 0 && lvid < 512 {
+        true -> do_ab(ins, idx, bvid, lvid, ins.imm, cs),
+        _ -> reject(cs, CHK_ADDR_BOUND_OVERFLOW, idx, ins.src_tok)
+    }
+    machine do_ab(ins: |fir|::Inst, idx: u64, bvid: u64, lvid: u64, bound: u64, cs: @mutable CheckState) -> bool
+    requires bvid < 512, lvid < 512 {
+        let known: bool = cs.val_known[bvid] == 1 && cs.val_known[lvid] == 1;
+        let b_hi: u64 = cs.val_hi[bvid];
+        let l_hi: u64 = cs.val_hi[lvid];
+        let nonneg: bool = cs.val_lo_neg[bvid] == 0 && cs.val_lo_neg[lvid] == 0;
+        let fits: bool = known && nonneg && b_hi <= bound && l_hi <= bound - b_hi;
+        transition fits {
+            true -> true,
+            _ -> reject(cs, CHK_ADDR_BOUND_OVERFLOW, idx, ins.src_tok)
+        }
+    }
+}
+
+machine check_witness_loan_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let wpid: u64 = ins.arg1;
+    let cur_wl: u64 = cs.witness_loan_count as u64;
+    transition wpid > 0 && wpid <= ir.place_count && wpid < 128 && cur_wl < 31 {
+        true -> add_wl(wpid, cur_wl, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine add_wl(wpid: u64, cur_wl: u64, cs: @mutable CheckState) -> bool
+    requires wpid < 128, cur_wl < 31 {
+        let next: u64 = cur_wl + 1;
+        cs.witness_loan_count = next as u8;
+        cs.witness_loan_place[next] = wpid as u16;
+        true
+    }
+}
+
+machine check_fixed_arr_len_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 512 {
+        true -> set_val_bounds(ins.dst, SmInt { neg: 0, mag: ins.imm }, SmInt { neg: 0, mag: ins.imm }, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+}
+
+public machine publish_write_frame(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @CheckState) {
+    let did: u64 = ir.decl_id;
+    match cs.ok && did > 0 && did < 512 {
+        true -> write_wf(prog, did, cs.param_write_mask),
+        _ -> {}
+    };
+    machine write_wf(prog: @mutable |arena|::ProgramArena, did: u64, mask: u64)
+    requires did < 512 {
+        prog.write_frames.dirty = 1;
+        prog.write_frames.param_write_mask[did] = mask;
+        prog.write_frames.frame_flags[did] = match mask != 0 {
+            true -> |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT,
+            _ -> |arena|::WFRAMEF_PUBLISHED
+        };
+    }
+}
+
 // Standalone acyclic single-instruction checker dispatch (O(1) subject switch, keeps check_linear_block 2-state).
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
@@ -6278,6 +6673,17 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         102 -> check_simd_unop_inst(prog, ir, ins, idx, cs),       // OP_SIMD_UNOP
         103 -> check_simd_shuffle_inst(prog, ir, ins, idx, cs),    // OP_SIMD_SHUFFLE
         104 -> check_simd_lane_inst(prog, ir, ins, idx, cs),       // OP_SIMD_LANE
+        110 -> check_select_machine_inst(prog, ir, ins, idx, cs),  // OP_SELECT_MACHINE
+        111 -> check_call_indirect_inst(prog, ir, ins, idx, cs),   // OP_CALL_INDIRECT
+        112 -> check_pack_some_inst(prog, ir, ins, idx, cs),       // OP_PACK_SOME
+        113 -> check_open_some_inst(prog, ir, ins, idx, cs),       // OP_OPEN_SOME
+        114 -> check_reflect_query_inst(ir, ins, idx, cs),         // OP_REFLECT_QUERY
+        115 -> check_storage_addr_inst(ir, ins, idx, cs),          // OP_STORAGE_ADDR
+        116 -> check_machine_addr_inst(prog, ins, idx, cs),        // OP_MACHINE_ADDR
+        117 -> check_code_layout_inst(prog, ins, idx, cs),         // OP_CODE_LAYOUT
+        118 -> check_addr_bound_inst(ins, idx, cs),                // OP_ADDR_BOUND_CHK
+        119 -> check_witness_loan_inst(ir, ins, idx, cs),          // OP_WITNESS_LOAN
+        120 -> check_fixed_arr_len_inst(ins, idx, cs),             // OP_FIXED_ARR_LEN
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }

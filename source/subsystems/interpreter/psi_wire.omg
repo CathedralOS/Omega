@@ -111,6 +111,18 @@ public const P_OP_SIMD_LOAD: u8        = 149;
 public const P_OP_SIMD_STORE: u8       = 150;
 public const P_OP_SIMD_SHUFFLE: u8     = 151;
 public const P_OP_SIMD_LANE: u8        = 152;
+// M16 Canonical `encoding.md` tags (122, 123, 138, 139, 141, 147):
+public const P_OP_CODE_LAYOUT: u8      = 122;
+public const P_OP_STORAGE_ADDR: u8     = 123;
+public const P_OP_SELECT_MACHINE: u8   = 138;
+public const P_OP_CALL_MACHINE: u8     = 139;
+public const P_OP_STORAGE_ALIGN: u8    = 141;
+public const P_OP_FIXED_ARR_LEN: u8    = 147;
+
+// Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
+public const PSI_ADDR_CODE_NS: u64    = 4611686018427387904u64;  // 0x4000_0000_0000_0000
+public const PSI_ADDR_STORAGE_NS: u64 = 9223372036854775808u64;  // 0x8000_0000_0000_0000
+public const PSI_ADDR_NS_MASK: u64    = 13835058055282163712u64; // 0xC000_0000_0000_0000
 
 // --- Canonical `encoding.md` Terminator Tags ---
 
@@ -257,6 +269,12 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool {
         150 -> true,  // SimdStore (M15)
         151 -> true,  // SimdShuffle (M15)
         152 -> true,  // SimdLane (M15)
+        122 -> true,  // EstablishNativeCodeLayout (M16)
+        123 -> true,  // StorageAddress (M16)
+        138 -> true,  // SelectMachine (M16)
+        139 -> true,  // CallMachine (M16)
+        141 -> true,  // StorageAlignment (M16)
+        147 -> true,  // FixedArrayLength (M16)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
         _   -> false
     }
@@ -608,6 +626,14 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         102 -> P_OP_SIMD_UN,     // OP_SIMD_UNOP
         103 -> P_OP_SIMD_SHUFFLE,// OP_SIMD_SHUFFLE
         104 -> P_OP_SIMD_LANE,   // OP_SIMD_LANE
+        87  -> P_OP_STORAGE_ALIGN, // OP_ALIGN_OF_LOC
+        110 -> P_OP_SELECT_MACHINE, // OP_SELECT_MACHINE
+        111 -> P_OP_CALL_MACHINE,   // OP_CALL_INDIRECT
+        114 -> P_OP_INT_CONST,      // OP_REFLECT_QUERY (materialized descriptor ID)
+        115 -> P_OP_STORAGE_ADDR,   // OP_STORAGE_ADDR
+        116 -> P_OP_SELECT_MACHINE, // OP_MACHINE_ADDR
+        117 -> P_OP_CODE_LAYOUT,    // OP_CODE_LAYOUT
+        120 -> P_OP_FIXED_ARR_LEN,  // OP_FIXED_ARR_LEN
         _  -> 0
     }
 }
@@ -808,8 +834,8 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         m.op_count = oslot;
         let cur_oc: u64 = m.blk_op_count[bslot];
         m.blk_op_count[bslot] = match cur_oc < 2048 { true -> cur_oc + 1, _ -> cur_oc };
-        transition ptag == P_OP_CALL || ptag == P_OP_CALL_UNIT {
-            true -> copy_cargs(ir, m, oslot, inst.arg1, inst.imm),
+        transition ptag == P_OP_CALL || ptag == P_OP_CALL_UNIT || ptag == P_OP_CALL_MACHINE {
+            true -> copy_cargs(ir, m, oslot, inst.arg1, match ptag == P_OP_CALL_MACHINE { true -> inst.imm & 255, _ -> inst.imm }),
             _ -> true
         }
     }
@@ -2263,6 +2289,11 @@ requires f < 16, oidx < 2048 {
         150 -> do_simd_store(st, f, dst, a1, v1),
         151 -> do_simd_shuffle(st, f, dst, rty, a0, a1, v0, v1, imm),
         152 -> do_simd_lane(st, f, dst, rty, a0, v0, v1, imm),
+        122 -> false, // EstablishNativeCodeLayout faults in pure Psi (counts_and_addresses.md)
+        123 -> do_set(st, f, dst, PSI_ADDR_STORAGE_NS | ((f + 1) << 16) | (a0 & 65535)),
+        138 -> do_select_machine(m, st, f, dst, a0),
+        141 -> do_set(st, f, dst, match imm > 0 { true -> imm, _ -> 8 }),
+        147 -> do_set(st, f, dst, imm),
         3  -> do_add_wrap(st, f, dst, rty, v0, v1),
         5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
         24 -> do_add_trap(st, f, dst, rty, v0, v1),
@@ -2284,6 +2315,15 @@ requires f < 16, oidx < 2048 {
         23 -> do_shl(st, f, dst, rty, v0, v1),
         _  -> false
     }
+    machine do_select_machine(m: @PsiModule, st: @mutable PsiExecState, f: u64, dst: u64, mid: u64) -> bool
+    requires f < 16 {
+        let slot: u64 = find_machine_slot(m, mid);
+        transition slot > 0 && mid > 0 && (mid & PSI_ADDR_NS_MASK) == 0 {
+            true -> do_set(st, f, dst, PSI_ADDR_CODE_NS | mid),
+            _ -> false
+        }
+    }
+
     machine do_set(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
     requires f < 16 {
         set_val(st, f, dst, v);
@@ -2689,9 +2729,24 @@ requires st.frame_depth >= 1, st.frame_depth <= 16 {
         let tag: u8 = m.op_tag[oidx];
         let cur_pc: u64 = st.frame_pc[f];
         st.frame_pc[f] = match cur_pc < 2048 { true -> cur_pc + 1, _ -> cur_pc };
-        transition tag == P_OP_CALL || tag == P_OP_CALL_UNIT {
-            true -> do_call(m, st, f, oidx),
+        transition {
+            tag == P_OP_CALL || tag == P_OP_CALL_UNIT -> do_call(m, st, f, oidx),
+            tag == P_OP_CALL_MACHINE -> do_call_machine(m, st, f, oidx),
             _ -> do_simple(m, st, f, oidx)
+        }
+    }
+    machine do_call_machine(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes
+    requires f < 16, oidx < 2048 {
+        let desc: u64 = get_val(st, f, m.op_arg0[oidx]);
+        let ns_ok: bool = (desc & PSI_ADDR_NS_MASK) == PSI_ADDR_CODE_NS;
+        let callee_mid: u64 = desc & (~PSI_ADDR_NS_MASK);
+        let first_ca: u64 = m.op_arg1[oidx];
+        let cnt: u64 = m.op_imm[oidx] & 255;
+        let dst: u64 = m.op_dst[oidx];
+        let cslot: u64 = match ns_ok && callee_mid > 0 { true -> find_machine_slot(m, callee_mid), _ -> 0 };
+        transition ns_ok && st.frame_depth < 16 && cslot > 0 && cslot < 128 {
+            true -> push_frame(m, st, f, cslot, first_ca, cnt, dst),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
         }
     }
     machine do_simple(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64) -> StepRes

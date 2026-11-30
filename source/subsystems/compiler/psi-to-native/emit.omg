@@ -2346,6 +2346,68 @@ machine scan_frame_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u
 // --- Entry points ---
 
 // Append one verified machine into OutputBuffer (call `patch_call_fixups` after all machines).
+// --- M16 Native x86-64 Emitters (8B code-address descriptors, indirect call, storage/machine addr, code_layout) ---
+
+machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+    transition ins.op {
+        110 -> emit_sel_x64(out, vb, ins.dst, ins.arg0),      // OP_SELECT_MACHINE: lea rax, [rip+disp32]
+        111 -> emit_call_ind_x64(out, vb, ins),               // OP_CALL_INDIRECT: mov r10, rax; call r10
+        112 -> true,                                          // OP_PACK_SOME (uniform fields already stored)
+        113 -> emit_m16_imm(out, vb, ins.dst, ins.arg0),      // OP_OPEN_SOME (erased witness handle)
+        114 -> emit_m16_imm(out, vb, ins.dst, ins.arg0),      // OP_REFLECT_QUERY
+        115 -> emit_saddr_x64(ir, out, vb, ins.dst, ins.arg0),// OP_STORAGE_ADDR: lea rax, [rbp-off]
+        116 -> emit_sel_x64(out, vb, ins.dst, ins.arg0),      // OP_MACHINE_ADDR: lea rax, [rip+disp32]
+        117 -> emit_m16_imm(out, vb, ins.dst, 64),            // OP_CODE_LAYOUT (late native metadata)
+        118 -> true,                                          // OP_ADDR_BOUND_CHK (erased)
+        119 -> true,                                          // OP_WITNESS_LOAN (erased)
+        120 -> emit_m16_imm(out, vb, ins.dst, ins.imm),       // OP_FIXED_ARR_LEN
+        _ -> false
+    }
+    machine emit_m16_imm(out: @mutable OutputBuffer, vb: u64, dst: u64, imm: u64) -> bool {
+        transition vb <= 8192 && dst > 0 && dst <= 512 {
+            true -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm)
+                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+            _ -> false
+        }
+    }
+    machine emit_sel_x64(out: @mutable OutputBuffer, vb: u64, dst: u64, tgt_did: u64) -> bool {
+        // 48 8D 05 <disp32> => lea rax, [rip + disp32] (8-byte code-address descriptor)
+        transition vb <= 8192 && dst > 0 && dst <= 512 {
+            true -> (push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, 0)
+                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+            _ -> false
+        }
+    }
+    machine emit_saddr_x64(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst: u64, pid: u64) -> bool {
+        let off: u64 = match pid > 0 && pid < 128 && ir.places[pid].byte_offset > 0 && ir.places[pid].byte_offset <= 32768 {
+            true -> ir.places[pid].byte_offset,
+            _ -> 8
+        };
+        // 48 8D 85 <disp32> => lea rax, [rbp - off]
+        transition vb <= 8192 && dst > 0 && dst <= 512 {
+            true -> (emit_rbp_byte(out, 141, off) && emit_rbp_byte(out, 137, val_off(vb, dst))),
+            _ -> false
+        }
+    }
+    machine emit_call_ind_x64(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool {
+        transition vb <= 8192 && ins.arg0 > 0 && ins.arg0 <= 512 && ins.dst <= 512 {
+            true -> do_ci(out, vb, ins.arg0, ins.dst),
+            _ -> false
+        }
+    }
+    machine do_ci(out: @mutable OutputBuffer, vb: u64, a0: u64, dst: u64) -> bool
+    requires vb <= 8192, a0 <= 512, dst <= 512 {
+        // Load descriptor into rax, move to r10 (49 89 C2), call r10 (41 FF D2), store return rax if dst > 0.
+        let ok_call: bool = emit_rbp_byte(out, 139, val_off(vb, a0))
+            && push_u8(out, 73) && push_u8(out, 137) && push_u8(out, 194)
+            && push_u8(out, 65) && push_u8(out, 255) && push_u8(out, 210);
+        transition ok_call && dst > 0 {
+            true -> emit_rbp_byte(out, 137, val_off(vb, dst)),
+            _ -> ok_call
+        }
+    }
+}
+
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool {
     // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
     transition ir.ok && cs.ok && ir.place_count <= 128 && ir.val_count <= 512 && ir.block_count > 0 && ir.block_count < 32 && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
@@ -3291,6 +3353,17 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             102 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_UNOP
             103 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_SHUFFLE
             104 -> emit_simd_op(ir, out, vb, ins),                // OP_SIMD_LANE
+            110 -> emit_m16_op(ir, out, vb, ins),                 // OP_SELECT_MACHINE
+            111 -> emit_m16_op(ir, out, vb, ins),                 // OP_CALL_INDIRECT
+            112 -> emit_m16_op(ir, out, vb, ins),                 // OP_PACK_SOME
+            113 -> emit_m16_op(ir, out, vb, ins),                 // OP_OPEN_SOME
+            114 -> emit_m16_op(ir, out, vb, ins),                 // OP_REFLECT_QUERY
+            115 -> emit_m16_op(ir, out, vb, ins),                 // OP_STORAGE_ADDR
+            116 -> emit_m16_op(ir, out, vb, ins),                 // OP_MACHINE_ADDR
+            117 -> emit_m16_op(ir, out, vb, ins),                 // OP_CODE_LAYOUT
+            118 -> true,                                          // OP_ADDR_BOUND_CHK (erased)
+            119 -> true,                                          // OP_WITNESS_LOAN (erased)
+            120 -> emit_m16_op(ir, out, vb, ins),                 // OP_FIXED_ARR_LEN
             _  -> false
         }
     }
