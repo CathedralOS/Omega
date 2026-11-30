@@ -1052,7 +1052,15 @@ pub(crate) mod capabilities {
                 .sort_unstable_by_key(|&(boundary, _)| boundary);
         }
         if !access_candidates.is_empty() {
-            let graph = terminal_access_origin_graph(&program.catalogs, &[]);
+            let selected_calls: Vec<_> = installation
+                .into_iter()
+                .flat_map(|row| row.supplies.iter())
+                .filter_map(|(&boundary, supply)| match supply {
+                    AdmittedBoundarySupply::CheckedProvider(machine) => Some((boundary, *machine)),
+                    _ => None,
+                })
+                .collect();
+            let graph = terminal_access_origin_graph(&program.catalogs, &selected_calls);
             if let Some(graph) = graph {
                 let mut origins =
                     AccessRamOriginAnalysis::new(&program.catalogs, &graph, &visited, entry)

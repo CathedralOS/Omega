@@ -389,7 +389,27 @@ impl FlowAdapter<'_> {
             }
             insert_invocation(&mut self.graph.calls, position, call)
         } else {
-            let inputs = operation.module_invocation()?;
+            let inputs = match &operation.kind {
+                OperationKind::BoundaryCall {
+                    arguments,
+                    structural_arguments: boundary_arguments,
+                    completion_receipts,
+                    requirement_obligations,
+                    ..
+                } => terminal_psi::ModuleInvocationInputs {
+                    callee,
+                    required_contract: operation.required_contract,
+                    arguments: arguments.as_slice(),
+                    erased_arguments: &[],
+                    erased_proof_arguments: &[],
+                    structural_arguments: boundary_arguments.as_slice(),
+                    claim_transfers: &[],
+                    completion_receipts: completion_receipts.as_slice(),
+                    requirement_obligations: requirement_obligations.as_slice(),
+                    crash_continuations: &[],
+                },
+                _ => operation.module_invocation()?,
+            };
             if inputs.callee != callee || inputs.structural_arguments != structural_arguments {
                 return None;
             }

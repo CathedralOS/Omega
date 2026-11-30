@@ -321,6 +321,7 @@ pub(crate) fn settle_native_accessors<'execution>(
     input: &AdmissionSource,
     reached: &[(MachineId, OperationId)],
     already_settled: &[AdmittedBoundarySettlement<'execution>],
+    selected_provider_calls: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     policy: &TerminalAuthorityPolicy,
 ) -> Result<
     (
@@ -390,6 +391,7 @@ pub(crate) fn settle_native_accessors<'execution>(
         crate::compiler_builtins::require_access_backing_origins(
             input,
             &access_origin_rows,
+            selected_provider_calls,
             boundary,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;

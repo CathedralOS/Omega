@@ -80,6 +80,10 @@ pub(crate) fn settle_compiler_builtins<'request>(
     input: &AdmissionSource,
     request: &ProviderAdmissionRequest<'_, 'request>,
     compiler_builtins: &[&SelectedCompilerBuiltin],
+    selected_provider_calls: &[(
+        semantic_vocabulary::BoundaryMachineId,
+        semantic_vocabulary::MachineId,
+    )],
 ) -> Result<
     (
         Vec<AdmittedBoundarySettlement<'request>>,
@@ -263,8 +267,13 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     &demand,
                 )
                 .map_err(|reason| vec![Diagnostic::error(reason)])?;
-                require_access_backing_origins(input, &access_origin_rows, boundary.id)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                require_access_backing_origins(
+                    input,
+                    &access_origin_rows,
+                    selected_provider_calls,
+                    boundary.id,
+                )
+                .map_err(|reason| vec![Diagnostic::error(reason)])?;
                 let compiler_operation = access_operation(operation);
                 if demand.placement_commitment != placement_commitment
                     || demand.access_slot != access_slot
@@ -657,6 +666,10 @@ pub(crate) fn require_access_backing_origins(
     access_origin_rows: &std::cell::OnceCell<
         Option<Vec<terminal_semantics::descriptor_results::DescriptorMachine>>,
     >,
+    selected_provider_calls: &[(
+        semantic_vocabulary::BoundaryMachineId,
+        semantic_vocabulary::MachineId,
+    )],
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Result<(), String> {
     use std::collections::BTreeSet;
@@ -669,7 +682,10 @@ pub(crate) fn require_access_backing_origins(
         .collect::<BTreeSet<_>>();
     let graph = access_origin_rows
         .get_or_init(|| {
-            terminal_semantics::descriptor_results::terminal_access_origin_graph(module, &[])
+            terminal_semantics::descriptor_results::terminal_access_origin_graph(
+                module,
+                selected_provider_calls,
+            )
         })
         .as_deref()
         .ok_or_else(|| "placed RAM origin graph is incomplete".to_owned())?;
