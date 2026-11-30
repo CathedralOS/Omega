@@ -5,8 +5,7 @@ layouts and protocols.
 We represent the physical storage evidence attached to emitted machine
 functions (`storage`) along with the target stack-frame geometry,
 callee-save preservation plans, encoded prologue/epilogue protocols, and
-applied frame records (`frames`, re-exported at `storage` and
-`storage::frame_layout`).
+applied frame records (`frames`, re-exported at `storage`).
 */
 
 mod frames;
@@ -21,17 +20,6 @@ pub use frames::{
     OutgoingAbiFrameArea, ReturnAddressFrameCustody, StackProbePlan, TargetFrameLayoutPlan,
     TargetFrameLayoutPolicy, TargetFrameProtocolEncodingPlan, TargetFrameProtocolEncodingPolicy,
 };
-
-pub mod frame_layout {
-    pub use super::frames::{
-        CalleeSaveFrameSlot, FrameUnwindPlan, FrameUnwindRestore,
-        FunctionNonAuthoritativeCalleeSaveStorage, FunctionTargetFrameLayout,
-        LocalStorageFrameSlot, NonAuthoritativeCalleeSaveSlot, NonAuthoritativeCalleeSaveSlotId,
-        NonAuthoritativeCalleeSaveStoragePlan, NonAuthoritativeCalleeSaveStoragePolicy,
-        OutgoingAbiFrameArea, ReturnAddressFrameCustody, StackProbePlan, TargetFrameLayoutPlan,
-        TargetFrameLayoutPolicy,
-    };
-}
 
 use calling_conventions::{CallPlan, ValuePlacement, ValueShape};
 use semantic_vocabulary::{OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId};
@@ -125,36 +113,4 @@ pub struct UnitScalarHomeRecord {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MachineRegister, StructuralSourceLocation};
-
-    #[test]
-    fn only_local_stack_residence_supplies_a_stack_home_offset() {
-        assert_eq!(
-            StructuralSourceLocation::Stack { byte_offset: 32 }.stack_byte_offset(),
-            Some(32)
-        );
-        for source in [
-            StructuralSourceLocation::IncomingIndirectPointer {
-                register: MachineRegister::X86Rcx,
-            },
-            StructuralSourceLocation::IncomingIndirectStackPointer {
-                stack_byte_offset: 32,
-                alignment: 8,
-            },
-            StructuralSourceLocation::IncomingBorrowedPointer {
-                location: calling_conventions::IndirectPointerLocation::Register(
-                    MachineRegister::Aarch64X(0),
-                ),
-            },
-            StructuralSourceLocation::IncomingBorrowedPointer {
-                location: calling_conventions::IndirectPointerLocation::Stack {
-                    stack_byte_offset: 32,
-                    alignment: 8,
-                },
-            },
-        ] {
-            assert_eq!(source.stack_byte_offset(), None, "{source:?}");
-        }
-    }
-}
+mod tests;

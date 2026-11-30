@@ -66,9 +66,6 @@ pub mod structural_case;
 pub mod test_support;
 pub mod values;
 
-#[doc(hidden)]
-pub use crate as selected_instructions;
-
 pub use atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use calls::normalized_foreign::SelectedNormalizedForeignCall;

@@ -16,6 +16,18 @@
 //! (`functions`), target stack-frame layouts (`storage`), internal and foreign call
 //! plans (`calls`), boundary settlements and physical readback origins (`boundary`),
 //! and semantic code attribution (`provenance`).
+//!
+//! Legacy forwarding submodules (`exit_contract`, `storage::frame_layout`) have
+//! been removed; import those types directly from `machine_code`, `functions`,
+//! or `storage`:
+//!
+//! ```compile_fail,E0432
+//! use machine_code::exit_contract;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use machine_code::storage::frame_layout;
+//! ```
 #![forbid(unsafe_code)]
 
 pub mod boundary;
@@ -34,9 +46,6 @@ pub(crate) use ::wire::digest_encoder;
 pub(crate) use identity_encoding::encode_units;
 
 pub(crate) use ::wire::codec_bytes;
-
-#[doc(hidden)]
-pub use crate as machine_code;
 
 pub use boundary::{
     BoundaryByteSequenceArgumentRecord, BoundaryExecutionRecord, BoundaryResultRecord,
@@ -82,7 +91,7 @@ pub use functions::{
     WholeFunctionExitEvidence, WholeFunctionExitLayoutCustody, WholeFunctionExitPolicy,
     WholeFunctionFrameDisposition, WholeFunctionHardeningPolicy, WholeFunctionProcessExitEvidence,
     WholeFunctionReturnEvidence, WholeFunctionReturnFragmentEvidence, WholeFunctionReturnMechanism,
-    WholeFunctionReturnValueEvidence, exit_contract, exit_requirements, frame_demands,
+    WholeFunctionReturnValueEvidence, exit_requirements, frame_demands,
     metadata as function_metadata,
 };
 pub use layout::text_section::{

@@ -75,9 +75,7 @@ pub use constraints::{
     FixedPrecoloredSplitRequirementPolicy, FunctionAllocationLegality,
     FunctionFixedPrecoloredIntervals, FunctionFixedPrecoloredSplitRequirements,
     RegisterClassAvailability, VirtualEarlyClobberPointLegality, VirtualLegalitySpan,
-    VirtualRegisterAllocationLegality, allocation_legality, allocator_availability,
-    allocator_availability_identity, fixed_precolored_intervals,
-    fixed_precolored_split_requirements,
+    VirtualRegisterAllocationLegality, allocator_availability_identity,
 };
 pub use post_allocation_manifest::{
     PostAllocationManifestStage, PostAllocationOptimizationManifest,
@@ -90,7 +88,7 @@ pub use recovery::{
     PressureContender, PressureRecoveryClassification, PressureRematerializationPolicy,
     PressureResident, RecoveryClassification, RecoveryClassificationPlan,
     RecoveryClassificationPolicy, RecoveryFutureUse, RecoveryVictimRole, SpillChoice,
-    SpillChoicePlan, SpillChoicePolicy, classification, fixed_view_copy, spill_choice,
+    SpillChoicePlan, SpillChoicePolicy,
 };
 
 use std::sync::Arc;
@@ -271,40 +269,18 @@ impl AllocatedCalleeSavedRequirementPlan {
 
 /// The allocation's settled preservation facts, without its executable graph.
 /// Later forms share this exact body and compare it structurally.
+///
+/// Legacy forwarding submodules (`preservation`, `storage`, `view`, `register_homes`)
+/// have been removed; import types from the crate root or their owning module:
+///
+/// ```compile_fail,E0432
+/// use register_homes::preservation;
+/// ```
+///
+/// ```compile_fail,E0432
+/// use register_homes::register_homes;
+/// ```
 pub type AllocatedCalleeSavedRequirements = Arc<AllocatedCalleeSavedRequirementPlan>;
-
-pub mod preservation {
-    pub use crate::{
-        AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy,
-        AllocatedCalleeSavedUnitRequirement, CalleeSavedModificationWitness,
-        FunctionAllocatedCalleeSavedRequirements,
-    };
-}
-
-pub mod fixed_precolored_segment_homes {
-    pub use crate::{
-        FixedPrecoloredHomeDomainId, FixedPrecoloredSegmentHomePlan,
-        FixedPrecoloredSegmentHomePolicy, FixedPrecoloredSourceSegmentHome,
-        FunctionFixedPrecoloredSegmentHomes,
-    };
-}
-
-pub mod storage {
-    pub use crate::{
-        FixedPrecoloredHomeDomainId, FixedPrecoloredSegmentHomePlan,
-        FixedPrecoloredSegmentHomePolicy, FixedPrecoloredSourceSegmentHome,
-        FunctionFixedPrecoloredSegmentHomes, FunctionRegisterHomes, RegisterHomePlan,
-        VirtualRegisterHome, fixed_precolored_segment_homes,
-    };
-}
-
-pub mod view {
-    pub use crate::{AllocatedProgramFacts, AllocatedProgramRef};
-}
-
-pub mod register_homes {
-    pub use crate::*;
-}
 
 mod pressure_rematerialization;
 pub use pressure_rematerialization::{
