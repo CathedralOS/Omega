@@ -264,8 +264,10 @@ fn operation_field(
         return None;
     }
     let receiver = declared_type(program, expressions, member.receiver, 0)?;
-    let TypeReference::Named { symbol, .. } = peel(program, receiver) else {
-        return None;
+    let symbol = match peel(program, receiver) {
+        TypeReference::Named { symbol, .. } => symbol,
+        TypeReference::Generic(generic) => &generic.base_symbol,
+        _ => return None,
     };
     if !symbol.is_valid()
         || !program.symbols.symbols().nodes().is_valid(*symbol)

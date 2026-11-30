@@ -420,16 +420,22 @@ impl<'source> Program<'source> {
                 }
                 Some(reference)
             };
+            if !inherited {
+                self.prepare_record_parameter(id, target, parameter)?;
+            }
             if let Some(record) = self.record_parameter(parameter.symbol) {
                 if inherited {
                     continue;
                 } // The exact same source value, already formed above.
+                let expected_application = record.account.application.clone();
                 let operand = typed
                     .static_operand_from_type_reference(
                         reference.ok_or_else(|| unavailable("record actual lost its reference"))?,
                     )
                     .map_err(unavailable)?;
-                let actual = if let Some(binding) = self.record_parameter(operand.symbol) {
+                let (actual, actual_scope) = if let Some(binding) =
+                    self.record_parameter(operand.symbol)
+                {
                     if !typed
                         .declaration_type_parameters(caller)
                         .iter()
@@ -439,22 +445,70 @@ impl<'source> Program<'source> {
                             "forwarded record is outside the caller's exact telescope",
                         ));
                     }
-                    binding.account.application.clone()
+                    let scope = typed
+                        .static_record_parameter_schema(caller, operand.symbol)
+                        .ok()
+                        .flatten();
+                    (binding.account.application.clone(), scope)
                 } else {
                     let value = typed.conformance_by_symbol(operand.symbol).ok_or_else(|| {
                         unavailable("record actual has no represented complete schema construction")
                     })?;
-                    AppliedTraitScope::from_conformance(typed, value)
+                    let scope = AppliedTraitScope::from_conformance(typed, value);
+                    let identity = scope
+                        .as_ref()
                         .and_then(|scope| scope.portable_application_identity(typed))
                         .and_then(|identity| typed.type_identity_text(identity))
                         .ok_or_else(|| {
                             unavailable("record actual lost its exact schema application")
-                        })?
+                        })?;
+                    (identity, scope)
                 };
-                if actual != record.account.application {
-                    return Err(unavailable(
-                        "record actual has another exact schema application",
-                    ));
+                if actual != expected_application {
+                    let required_scope = typed
+                        .static_record_schema(type_reference, target)
+                        .and_then(|scope| {
+                            if const_sources.is_empty() {
+                                Some(scope)
+                            } else {
+                                scope.under_invocation(typed, target, caller, &const_sources, &[])
+                            }
+                        });
+                    let admitted = required_scope
+                        .zip(actual_scope)
+                        .and_then(|(required, actual)| {
+                            required
+                                .same_family_index_differences(typed, &actual)
+                                .map(|diffs| (required, actual, diffs))
+                        })
+                        .is_some_and(|(required, actual, diffs)| {
+                            let expected_scope =
+                                std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                    parent: Some(self.source_scope.clone()),
+                                    substitutions: required.substitutions.clone(),
+                                    rigid_parameters: Vec::new(),
+                                });
+                            let actual_scope =
+                                std::sync::Arc::new(crate::source_state::SourceTypeScope {
+                                    parent: Some(self.source_scope.clone()),
+                                    substitutions: actual.substitutions.clone(),
+                                    rigid_parameters: Vec::new(),
+                                });
+                            self.admit_same_family_trait_differences(
+                                id,
+                                &diffs,
+                                &expected_scope,
+                                &actual_scope,
+                                crate::SourceOrigin::of(
+                                    typed.symbols.symbol_source_span(caller).unwrap_or_default(),
+                                ),
+                            )
+                        });
+                    if !admitted {
+                        return Err(unavailable(
+                            "record actual has another exact schema application",
+                        ));
+                    }
                 }
             } else {
                 if let Some(reference) = reference {

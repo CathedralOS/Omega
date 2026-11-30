@@ -347,14 +347,19 @@ impl<'t> Program<'t> {
                             if !expression.diverges()
                                 && !self.agrees(expression.result, Some(result))
                             {
-                                return Err(self.mistyped(
-                                    id,
-                                    expression.source,
-                                    crate::read::rejections::Destination::Result,
-                                    Some(result),
-                                    expression.result,
-                                    "final value type",
-                                ));
+                                match self.transport_record_expression(id, expression, result) {
+                                    Ok(transported) => expression = transported,
+                                    Err(original) => {
+                                        return Err(self.mistyped(
+                                            id,
+                                            original.source,
+                                            crate::read::rejections::Destination::Result,
+                                            Some(result),
+                                            original.result,
+                                            "final value type",
+                                        ));
+                                    }
+                                }
                             }
                             completed = true;
                             if let (Some(names), Some(span)) =

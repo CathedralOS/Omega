@@ -184,7 +184,19 @@ impl TypedTrees {
         }
         let instance = self
             .data_application_definition(reference)
-            .or_else(|| self.closed_data_definition(reference))?;
+            .or_else(|| self.closed_data_definition(reference))
+            .or_else(|| {
+                let crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } =
+                    self.type_reference_table.type_reference(reference)
+                else {
+                    return None;
+                };
+                (base_symbol.is_valid()
+                    && self.symbols.symbols().nodes().is_valid(*base_symbol)
+                    && self.symbols.get(*base_symbol).kind == symbols::SymbolKind::Trait)
+                    .then(|| self.unique_data_definition_by_symbol(*base_symbol))
+                    .flatten()
+            })?;
         if authored == instance.symbol {
             return Some(instance);
         }

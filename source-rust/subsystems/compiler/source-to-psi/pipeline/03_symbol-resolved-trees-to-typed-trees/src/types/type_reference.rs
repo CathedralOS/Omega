@@ -320,7 +320,7 @@ pub(crate) fn retain_type_reference_selection(
 /// even when their short names coincide. Retain each requirement's own symbol
 /// and callable type so projections cannot substitute a different route with
 /// the same signature.
-fn retain_operation_record(
+pub(super) fn retain_operation_record(
     source: &resolved::SymbolResolvedTrees,
     typed: &mut typed::TypedTrees,
     symbol: SymbolHandle,
@@ -336,15 +336,29 @@ fn retain_operation_record(
     };
     let mut visited = Vec::new();
     let mut operations = Vec::new();
-    if !collect_closed_operation_record_requirements(source, symbol, &mut visited, &mut operations)
-        || operations.is_empty()
+    if !collect_closed_operation_record_requirements(
+        source,
+        symbol,
+        true,
+        &mut visited,
+        &mut operations,
+    ) || operations.is_empty()
     {
         return;
     }
+    let type_parameters = if owner.type_parameters.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) else {
+            return;
+        };
+        lowered_trait.type_parameters
+    };
     let mut record = typed::data::DataDefinition {
         symbol,
         name: crate::lowerer::name::lower_name(&owner.name),
         is_public: owner.is_public,
+        type_parameters,
         ..Default::default()
     };
     for (declaring_trait, operation) in &operations {
@@ -387,6 +401,7 @@ fn retain_operation_record(
 fn collect_closed_operation_record_requirements<'source>(
     source: &'source resolved::SymbolResolvedTrees,
     trait_symbol: SymbolHandle,
+    allow_const_index_parameters: bool,
     visited: &mut Vec<SymbolHandle>,
     out: &mut Vec<(SymbolHandle, &'source resolved::signature::StateSignature)>,
 ) -> bool {
@@ -400,8 +415,17 @@ fn collect_closed_operation_record_requirements<'source>(
     let Some(owner) = source.roots.trait_definition(trait_symbol) else {
         return false;
     };
+    let allowed_parameters = owner.type_parameters.is_empty()
+        || (allow_const_index_parameters
+            && source.trait_type_parameters(owner).iter().all(|parameter| {
+                matches!(
+                    parameter.kind,
+                    resolved::data::TypeParameterKind::Const { .. }
+                        | resolved::data::TypeParameterKind::Value { .. }
+                )
+            }));
     if !owner.lifetime_parameters.is_empty()
-        || !owner.type_parameters.is_empty()
+        || !allowed_parameters
         || !owner.conformance_bounds.is_empty()
         || owner.refines.is_some()
         || !owner.refinement_clauses.is_empty()
@@ -442,6 +466,7 @@ fn collect_closed_operation_record_requirements<'source>(
             || !collect_closed_operation_record_requirements(
                 source,
                 requirement.symbol,
+                false,
                 visited,
                 out,
             )

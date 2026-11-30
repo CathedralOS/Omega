@@ -595,6 +595,14 @@ impl Program<'_> {
         };
         crate::lower::operational::boundary(&mut target);
         if !target.diverges() && !self.agrees(target.result, result) {
+            if let Some(expected) = result {
+                match self.transport_record_expression(id, target, expected) {
+                    Ok(transported) => {
+                        return Ok(Target::Value(transported));
+                    }
+                    Err(original) => target = original,
+                }
+            }
             if let Some(rejection) = self.unit_result_mismatch(id, result, &target) {
                 return Err(rejection);
             }

@@ -259,6 +259,19 @@ impl NominalSite<'_> {
                     self.arguments,
                     row,
                 )
+                || (row.same_family_transport
+                    && !elaboration
+                        .tables
+                        .machines
+                        .get(self.caller.id)
+                        .is_some_and(|tables| {
+                            tables.obligations.iter().any(|(_, obligation)| {
+                                matches!(
+                                    obligation.kind,
+                                    terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                                )
+                            })
+                        }))
             {
                 return Err(failure(
                     "nominal call type changed its complete type or const actuals",

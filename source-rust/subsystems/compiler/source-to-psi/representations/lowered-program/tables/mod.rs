@@ -454,6 +454,9 @@ pub struct MachineTables {
     /// The other members of this machine's implementation, with what each
     /// one's own written contract ensures (`RealizedGuarantee`).
     pub realized_guarantees: Vec<RealizedGuarantee>,
+    /// Index equalities owed by same-family record transport
+    /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
+    pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
 }
 
 /// The module: one `MachineTables` per machine.

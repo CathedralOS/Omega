@@ -435,7 +435,10 @@ impl<'source> ApplicationPreparation<'source> {
             return Ok(false);
         };
         if !self.source.symbols.symbols().nodes().is_valid(owner)
-            || self.source.symbols.get(owner).kind != SymbolKind::Data
+            || !matches!(
+                self.source.symbols.get(owner).kind,
+                SymbolKind::Data | SymbolKind::Trait
+            )
         {
             return Err("data application owner has a non-data symbol".into());
         }

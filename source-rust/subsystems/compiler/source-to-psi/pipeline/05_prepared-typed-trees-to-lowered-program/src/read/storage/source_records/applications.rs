@@ -546,7 +546,7 @@ fn validate_applied_members(
         typed.data_constructor_field(reference, template.symbol, expected.symbol) == Some(actual)
             && (selected.symbol != template.symbol || expected.symbol == actual.symbol)
             && typed.symbols.symbols().nodes().is_valid(actual.symbol)
-            && typed.symbols.get(actual.symbol).kind == symbols::SymbolKind::Field
+            && typed.is_record_field_declaration(actual.symbol)
             && typed.symbols.get(actual.symbol).parent == owner
             && expected.identity == actual.identity
             && expected.name == actual.name

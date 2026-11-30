@@ -8,6 +8,7 @@ pub(in crate::read) mod families;
 pub(in crate::read) mod float_meaning;
 pub(in crate::read) mod nominal_applications;
 pub(crate) mod quotients;
+pub(in crate::read) mod record_transport;
 pub(in crate::read) mod reflection;
 pub(in crate::read) mod signature;
 pub(in crate::read) mod static_contexts;

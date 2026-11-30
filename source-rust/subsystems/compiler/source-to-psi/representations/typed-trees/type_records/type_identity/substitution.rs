@@ -498,6 +498,15 @@ pub(crate) fn scalar_argument_matches(
     expected: crate::source_state::types::PrimitiveType,
 ) -> bool {
     use crate::source_state::data::TypeParameterKind;
+    if let IndexIdentityArgument::TypeReference(reference) = argument
+        && program
+            .type_reference_table
+            .contains_type_reference(reference)
+        && let TypeReferenceNode::ConstExpression(expression) =
+            program.type_reference_node(reference)
+    {
+        return const_expression_scalar_matches(program, *expression, context, expected, 0);
+    }
     let operand = match argument {
         IndexIdentityArgument::TypeReference(reference) => {
             match program.static_operand_from_type_reference(reference) {
@@ -538,6 +547,64 @@ pub(crate) fn scalar_argument_matches(
     program
         .prepare_callable_scalar_argument(expected, &operand)
         .is_ok()
+}
+
+fn const_expression_scalar_matches(
+    program: &TypedTrees,
+    expression: crate::source_state::expression::ExpressionHandle,
+    context: &TypeIdentityContext<'_>,
+    expected: crate::source_state::types::PrimitiveType,
+    depth: usize,
+) -> bool {
+    use crate::source_state::expression::{BinaryOperator, ExpressionNode};
+    if depth > 64 || !program.expression_table.expression_is_valid(expression) {
+        return false;
+    }
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Boolean(_) => expected == crate::source_state::types::PrimitiveType::Bool,
+        ExpressionNode::Integer(literal) => {
+            let Some(integer_type) = expected.computational_integer() else {
+                return false;
+            };
+            if let Some(landing) = literal.landing() {
+                return landing.landed_type == integer_type
+                    && landing.domain == numerics::arithmetic::ArithmeticDomain::Exact;
+            }
+            literal
+                .value_bignum()
+                .is_some_and(|value| integer_type.admits(&value))
+        }
+        ExpressionNode::Name(path) => path.resolved_symbol().is_some_and(|symbol| {
+            scalar_argument_matches(
+                program,
+                IndexIdentityArgument::Subject(symbol),
+                context,
+                expected,
+            )
+        }),
+        ExpressionNode::Binary(binary) => {
+            expected.computational_integer().is_some()
+                && matches!(
+                    binary.operator,
+                    BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
+                )
+                && const_expression_scalar_matches(
+                    program,
+                    binary.left,
+                    context,
+                    expected,
+                    depth + 1,
+                )
+                && const_expression_scalar_matches(
+                    program,
+                    binary.right,
+                    context,
+                    expected,
+                    depth + 1,
+                )
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn index(

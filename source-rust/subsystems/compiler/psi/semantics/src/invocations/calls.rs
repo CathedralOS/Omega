@@ -24,7 +24,7 @@ pub fn const_array_argument_matches(
     expected: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
     dependent_argument_matches(
-        module, caller, callee, arguments, actual, expected, None, None,
+        module, caller, callee, arguments, actual, expected, None, None, false,
     )
 }
 
@@ -179,7 +179,8 @@ pub fn nominal_call_type_matches(
     if row.caller != caller.id
         || row.callee != callee.id
         || row.actual_application.is_absent()
-        || row.actual_application != row.expected_application
+        || row.expected_application.is_absent()
+        || (!row.same_family_transport && row.actual_application != row.expected_application)
         || row.declaration.is_absent()
         || row.const_arguments.is_empty()
     {
@@ -261,6 +262,7 @@ pub fn nominal_call_type_matches(
         row.expected,
         Some(&row.const_arguments),
         formal_access,
+        row.same_family_transport,
     )
 }
 
@@ -359,6 +361,7 @@ fn dependent_argument_matches(
     expected: semantic_vocabulary::StructuralTypeId,
     const_arguments: Option<&[terminal_psi::generic_calls::NominalConstArgument]>,
     formal_access: Option<terminal_psi::StructuralAccess>,
+    same_family_transport: bool,
 ) -> bool {
     use terminal_psi::{ArrayExtent, StructuralTypeShape};
     if arguments.len() != callee.parameters.len() {
@@ -425,7 +428,11 @@ fn dependent_argument_matches(
                 || expected.quotient_carrier.is_some()
                 || actual.scalar_restriction.is_some()
                 || expected.scalar_restriction.is_some()
-                || !dependent_requirements_match(module, actual, expected, callee, const_arguments))
+                || if same_family_transport {
+                    actual.requires.len() != expected.requires.len()
+                } else {
+                    !dependent_requirements_match(module, actual, expected, callee, const_arguments)
+                })
         {
             return false;
         }

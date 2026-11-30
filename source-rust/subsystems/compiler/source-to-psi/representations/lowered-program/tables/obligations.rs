@@ -87,6 +87,10 @@ pub enum ObligationKind {
     /// requirements." The subject is the actual const u64 input, not a
     /// runtime formal or a value supplied by a current specialization.
     IntegerWidthPositive { parameter: ValueId },
+    /// Two index terms of the same originating record or requirement schema
+    /// must be proved equal for same-family record transport
+    /// (`wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport`).
+    RecordIndexCompatibility { index: u32 },
     /// A logical use owes its substituted premises before using its conclusions.
     /// `wiki/spec/proofs/mathematical_bindings.md`, "Logical hypotheses and
     /// machine use": "application supplies their proof at the exact substitution."
@@ -230,6 +234,7 @@ impl ObligationKind {
             | Self::DomainDebt { .. }
             | Self::EstablishmentDebt { .. }
             | Self::IntegerWidthPositive { .. }
+            | Self::RecordIndexCompatibility { .. }
             | Self::ExecutableMembership { .. }
             | Self::TheoremRequirement { .. }
             | Self::ArrivalInvariant { .. }

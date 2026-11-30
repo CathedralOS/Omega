@@ -126,6 +126,28 @@ pub(crate) fn stated_goal<'a>(
                 ScalarTerm::value(parameter, ScalarType::Integer(integer)),
             ))
         }
+        ObligationKind::RecordIndexCompatibility { index } => {
+            let goal = tables
+                .record_index_equalities
+                .get(index as usize)
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "record index compatibility obligation lost its proposition",
+                    )
+                })?;
+            if !matches!(goal, Proposition::Equal(..)) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "record index compatibility obligation is not an equality proposition",
+                ));
+            }
+            Ok(goal.clone())
+        }
         ObligationKind::OperationSafety { site } => storage.safety_goal(site, obligation, types),
         ObligationKind::TheoremRequirement { edge, clause } => theorems::goal(
             module,

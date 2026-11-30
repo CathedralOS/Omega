@@ -284,10 +284,17 @@ impl Program<'_> {
             // with no such clauses still keeps its checked index and its owner.
             if !template.requires_facts.is_empty() {
                 let scalar_type = self.scalar_type(id, type_reference)?;
-                bound.push((
-                    parameter.symbol,
-                    self.bound_scalar_value(id, scalar_type, *argument, true)?,
-                ));
+                let term = match self.bound_scalar_value(id, scalar_type, *argument, true) {
+                    Ok(term) => term,
+                    Err(original_err) => {
+                        let supplied = application
+                            .scope
+                            .supplied_type_reference(self.typed, *argument)
+                            .map_err(|_| original_err)?;
+                        self.bound_scalar_value(id, scalar_type, supplied.reference, true)?
+                    }
+                };
+                bound.push((parameter.symbol, term));
             }
         }
         Ok((bound, owner))
