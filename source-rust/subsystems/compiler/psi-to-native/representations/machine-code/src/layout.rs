@@ -14,7 +14,9 @@ rewrites without embedding optimizer heuristics into the baseline layout.
 Layouts carry no content hash: checks compare the retained rows and roots.
 */
 
+pub mod code_layout;
 mod relaxation_record;
+pub mod requirements;
 pub mod text_section;
 pub use relaxation_record::{X86BranchRelaxationAudit, X86BranchRelaxationRecord};
 
