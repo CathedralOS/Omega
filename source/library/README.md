@@ -120,9 +120,10 @@ for the concrete `u32` vector. Both require an extent carrying the core
 `Granted` and `Vacant` domains. The vector takes four bytes per cell and
 returns its backing through `|vec|::close(vector)`.
 Reconcile the core placeholder and library implementation rather than creating
-two meanings of `Vec`. `EXTENT-LIBRARY-TRANSFORMS` in [TASKS.md](../../TASKS.md)
-owns this and the selected `Allocator` service; provisional `Arena` source is
-not a second settled API.
+two meanings of `Vec`. The selected `Allocator` service and qualified
+`Allocation` carrier live in `{omega}/language/core/allocator.omg` (replacing
+the removed provisional `Arena` file); `EXTENT-LIBRARY-TRANSFORMS` in
+[TASKS.md](../../TASKS.md) owns container growth and generic `Vec` reconciliation.
 
 [Allocation](../../wiki/spec/resources/allocation.md) requires linear elements,
 zero-sized elements with cleanup, contained loans, failed growth and rejected

@@ -1,0 +1,149 @@
+use {omega}/language/core/extent.omg;
+
+// Core allocation-provider service over qualified Extent geometry.
+//
+// Allocation strategies (bump, slab, pool, buddy, heap) remain ordinary
+// checked packages over qualified linear `Extent` values, not compiler-owned
+// primitives. This module publishes the provider-agnostic `Allocator` service
+// and the qualified `Allocation` carrier that binds size, alignment, backing,
+// rights, content custody (`Granted` & `Vacant`), lifetime, and reclamation
+// policy without granting storage authority from bare addresses or counts.
+//
+// Reaching `Allocator` requests fresh backing or returns it across a selected
+// provider boundary. Operating on storage already owned by a caller or
+// container contributes no allocator reach. Combining compatible claims from
+// distinct origins is an ordinary checked transformation when geometry,
+// alignment, backing, rights, lifetime, and reclamation agree; different
+// origins alone do not invalidate a claim.
+//
+// Implicit reclamation through `dropped by` must finish infallibly without
+// blocking or suspending (`reaches none crashes none terminates`). Allocators
+// whose release may fail, block, suspend, or require coordination use explicit
+// terminal `deallocate`.
+
+public data ReadOnly {}
+public data WriteOnly {}
+public data ReadWrite {}
+
+public data ExplicitRelease {}
+public data ImplicitReclaim {}
+
+public data AllocationFailure {
+    case Exhausted;
+    case UnsupportedAlignment;
+    case IncompatibleBacking;
+}
+
+public data AllocationOutcome<Claim> {
+    case Allocated(claim: Claim);
+    case Rejected(reason: AllocationFailure);
+}
+
+// Qualified allocation claim carrying size (`extent.length`), alignment
+// (`align`), backing (`Backing`), rights (`Rights`), content custody
+// (`Granted & Vacant`), lifetime (`'lifetime`), and reclamation policy
+// (`Reclamation`). The linear multiplicity prevents silent drop or duplication;
+// `Granted` enforces `no_wrap` and interval conservation, while `Vacant`
+// requires all live residents to be extracted or disposed before reclamation.
+public data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]
+requires
+    self.align > 0
+{
+    extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+    align: u64;
+}
+
+public data AllocationParts<'lifetime, Backing, Rights, Reclamation> [linear] {
+    left: Allocation<'lifetime, Backing, Rights, Reclamation>;
+    right: Allocation<'lifetime, Backing, Rights, Reclamation>;
+}
+
+// Split an owned vacant allocation at an aligned byte offset, conserving both
+// `Granted` and `Vacant` content while retaining backing, rights, lifetime,
+// and reclamation.
+public machine split_allocation<'lifetime, Backing, Rights, Reclamation>(
+    whole: Allocation<'lifetime, Backing, Rights, Reclamation>,
+    requested: u64
+) -> AllocationParts<'lifetime, Backing, Rights, Reclamation>
+requires
+    whole.align > 0,
+    requested <= whole.extent.length,
+    requested == 0 || requested == whole.extent.length || (requested % whole.align) == 0
+ensures
+    result.left.align == whole.align,
+    result.right.align == whole.align,
+    result.left.extent.base == whole.extent.base,
+    result.left.extent.length == requested,
+    result.right.extent.length == whole.extent.length - requested,
+    requested != 0 || result.right.extent.base == whole.extent.base,
+    result.right.extent.length == 0 || embed(result.right.extent.base) == embed(whole.extent.base) + embed(requested)
+{
+    let { extent, align } = move whole;
+    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, requested);
+    AllocationParts {
+        left: Allocation { extent: parts.taken, align: align },
+        right: Allocation { extent: parts.rest, align: align },
+    }
+}
+
+// Recombine two compatible adjacent vacant allocations. Compatibility is
+// checked through backing, rights, lifetime, reclamation, alignment, and
+// adjacent interval conservation; distinct allocation origins alone do not
+// invalidate the combined claim.
+public machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(
+    left: Allocation<'lifetime, Backing, Rights, Reclamation>,
+    right: Allocation<'lifetime, Backing, Rights, Reclamation>
+) -> Allocation<'lifetime, Backing, Rights, Reclamation>
+requires
+    left.align == right.align,
+    embed(left.extent.length) + embed(right.extent.length) <= 18446744073709551615,
+    left.extent.length == 0 || right.extent.length == 0 || embed(right.extent.base) == embed(left.extent.base) + embed(left.extent.length)
+ensures
+    result.align == left.align,
+    embed(result.extent.length) == embed(left.extent.length) + embed(right.extent.length),
+    left.extent.length == 0 || result.extent.base == left.extent.base,
+    left.extent.length != 0 || result.extent.base == right.extent.base
+{
+    let { extent as left_extent, align as left_align } = move left;
+    let { extent as right_extent, align as _ } = move right;
+    let combined: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |extent|::merge_vacant_extents(left_extent, right_extent);
+    Allocation { extent: combined, align: left_align }
+}
+
+// Contract for implicit scope-exit reclamation. Any reclaimer wired into
+// `dropped by` must finish infallibly without blocking or suspending.
+public trait ImplicitReclaimer<Backing, Rights> {
+    machine reclaim<'lifetime>(
+        allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>
+    )
+    reaches none
+    crashes none
+    terminates;
+}
+
+// Selected allocation service boundary. Reaching this service requests fresh
+// qualified backing or returns vacated storage under matching backing, rights,
+// lifetime, and reclamation.
+public boundary trait Allocator<Backing, Rights, Reclamation> {
+    machine allocate<'lifetime>(size: u64, align: u64)
+        -> Allocation<'lifetime, Backing, Rights, Reclamation>
+    reaches Allocator<Backing, Rights, Reclamation>
+    requires align > 0
+    ensures
+        result.extent.length == size,
+        result.align == align
+    crashes Trap crashes Abort;
+
+    machine try_allocate<'lifetime>(size: u64, align: u64)
+        -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>
+    reaches Allocator<Backing, Rights, Reclamation>
+    requires align > 0
+    crashes Trap crashes Abort;
+
+    machine deallocate<'lifetime>(
+        allocation: Allocation<'lifetime, Backing, Rights, Reclamation>
+    )
+    reaches Allocator<Backing, Rights, Reclamation>
+    crashes Trap crashes Abort;
+}
