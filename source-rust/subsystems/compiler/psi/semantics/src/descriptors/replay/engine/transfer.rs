@@ -28,9 +28,9 @@ impl<'a> Replay<'a> {
             state
                 .slots_mut()
                 .insert(DescriptorLocation::whole(row.place), None);
-            let inventory = self
-                .slot_kind
-                .entry_inventory(self.types, machine, row.place)?;
+            let inventory =
+                self.slot_kind
+                    .entry_inventory_indexed(&self.type_index, machine, row.place)?;
             for slot in inventory.slots.iter().chain(
                 inventory
                     .unknown_contents
@@ -52,7 +52,7 @@ impl<'a> Replay<'a> {
                 }
                 let origin = if self
                     .slot_kind
-                    .parameter_is_incoming_slot(self.types, structural_type)
+                    .parameter_is_incoming_slot_indexed(&self.type_index, structural_type)
                 {
                     Origin::Incoming(DescriptorLocation::whole(row.place))
                 } else if self.is_descriptor(structural_type) {
@@ -587,8 +587,8 @@ impl<'a> Replay<'a> {
                     captured.insert(binding.parameter.clone(), value);
                 }
 
-                let inventory = self.slot_kind.owned_inventory(
-                    self.types,
+                let inventory = self.slot_kind.owned_inventory_indexed(
+                    &self.type_index,
                     binding.parameter.root,
                     structural_type,
                 )?;
@@ -662,9 +662,11 @@ impl<'a> Replay<'a> {
                 if self.location_capture(machine, &location, reads).is_some() {
                     return None;
                 }
-                let inventory =
-                    self.slot_kind
-                        .owned_inventory(self.types, location.root, selected)?;
+                let inventory = self.slot_kind.owned_inventory_indexed(
+                    &self.type_index,
+                    location.root,
+                    selected,
+                )?;
                 if !inventory.slots.is_empty() {
                     return None;
                 }

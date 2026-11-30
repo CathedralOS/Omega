@@ -438,7 +438,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 if !self
                     .replay
                     .slot_kind
-                    .slots(self.replay.types, location.root, ty)?
+                    .slots_indexed(&self.replay.type_index, location.root, ty)?
                     .contains(location)
                 {
                     return None;

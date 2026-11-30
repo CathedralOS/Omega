@@ -585,16 +585,18 @@ impl<'a> Replay<'a> {
                 else {
                     continue;
                 };
-                let Some(slots) =
-                    self.slot_kind
-                        .writable_slots(self.types, row.place, structural_type, access)
-                else {
+                let Some(slots) = self.slot_kind.writable_slots_indexed(
+                    &self.type_index,
+                    row.place,
+                    structural_type,
+                    access,
+                ) else {
                     writable = None;
                     break;
                 };
                 if slots.is_empty()
-                    && self.slot_kind.may_write_indirect_contents(
-                        self.types,
+                    && self.slot_kind.may_write_indirect_contents_indexed(
+                        &self.type_index,
                         structural_type,
                         &StructuralArgument {
                             place: row.place,
@@ -651,9 +653,11 @@ impl<'a> Replay<'a> {
                     return None;
                 }
                 result_type = Some(structural_type);
-                let inventory =
-                    self.slot_kind
-                        .owned_inventory(self.types, location.root, structural_type)?;
+                let inventory = self.slot_kind.owned_inventory_indexed(
+                    &self.type_index,
+                    location.root,
+                    structural_type,
+                )?;
                 let contents = result_contents.get_or_insert_with(|| {
                     inventory
                         .unknown_contents
@@ -863,7 +867,7 @@ impl<'a> Replay<'a> {
                     continue;
                 }
                 self.slot_kind
-                    .slots(self.types, row.place, structural_type)?
+                    .slots_indexed(&self.type_index, row.place, structural_type)?
                     .into_iter()
                     .filter(|slot| !slot.path.is_empty())
                     .collect()
