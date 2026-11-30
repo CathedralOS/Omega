@@ -215,7 +215,7 @@ mod tests {
                 scalar_type: logical,
                 value: IntegerValue::Signed(value),
             };
-            let bytes = encode(original, storage).unwrap();
+            let bytes = encode(original.clone(), storage).unwrap();
             assert_eq!(bytes[0], value as u8);
             assert_eq!(
                 decode(&bytes[..1], storage, ScalarType::Integer(logical)),

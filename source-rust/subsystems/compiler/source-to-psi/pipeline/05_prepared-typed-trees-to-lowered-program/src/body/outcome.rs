@@ -638,6 +638,7 @@ impl<'b> Walk<'b> {
             }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }

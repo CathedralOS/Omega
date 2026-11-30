@@ -185,11 +185,11 @@ impl TerminalEffectHandler for AbsoluteValueImport {
             let TerminalStorageContents::Scalar {
                 value,
                 stored_scalar,
-            } = cell.contents
+            } = &cell.contents
             else {
                 return Err(invalid());
             };
-            if stored_scalar != ScalarType::Integer(self.word) {
+            if *stored_scalar != ScalarType::Integer(self.word) {
                 return Err(invalid());
             }
             value
@@ -200,12 +200,12 @@ impl TerminalEffectHandler for AbsoluteValueImport {
             if !call.structural_arguments.is_empty() || !storage.is_empty() {
                 return Err(invalid());
             }
-            *value
+            value
         };
         let TerminalScalarValue::Integer {
             scalar_type,
             value: IntegerValue::Signed(value),
-        } = value
+        } = *value
         else {
             return Err(invalid());
         };

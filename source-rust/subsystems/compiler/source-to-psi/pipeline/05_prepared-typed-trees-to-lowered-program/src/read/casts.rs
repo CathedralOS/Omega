@@ -185,18 +185,18 @@ impl Program<'_> {
                     crate::source_state::expression::ExpressionNode::Integer(_)
                 ) =>
             {
-                let evaluated = self.anonymous_value(
+                let (kind, integer, operators) = self.anonymous_expression_value(
                     id,
                     cast.value,
                     Some(integer),
                     super::types::AnonymousLanding::ExplicitAs,
                 )?;
                 let owner = self.machine_symbol(id)?;
-                self.complete_anonymous_operators(id, owner, &evaluated.operators)?;
+                self.complete_anonymous_operators(id, owner, &operators)?;
                 Expression {
                     call_context: None,
-                    kind: ExpressionKind::Integer(evaluated.value),
-                    result: Some(ValueType::plain(ScalarType::Integer(evaluated.integer))),
+                    kind,
+                    result: Some(ValueType::plain(ScalarType::Integer(integer))),
                     source: SourceOrigin::of(self.typed.expression_table.source_span(cast.value)),
                 }
             }

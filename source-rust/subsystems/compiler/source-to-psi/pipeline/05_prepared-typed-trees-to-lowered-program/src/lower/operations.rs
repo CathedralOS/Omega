@@ -86,6 +86,130 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Materializes a concrete fixed-width integer literal whose magnitude
+    /// exceeds compact `i128`/`u128` using total shift-left, bitwise-or, and
+    /// (for negative signed values) bitwise-not operations.
+    fn emit_wide_integer(
+        &mut self,
+        value: &bignum::BigInt,
+        result: Option<ScalarType>,
+        source: SourceOrigin,
+    ) -> Checked<Value> {
+        let Some(scalar @ ScalarType::Integer(integer)) = result else {
+            return Err(self.internal("a wide integer literal requires a concrete integer type"));
+        };
+        if !integer.admits_big(value) {
+            return Err(self.internal("a wide integer literal exceeds its declared carrier"));
+        }
+        if let Some(compact) = integer.compact_literal(value) {
+            let operation = self.operation_identity(source);
+            return self.emit(
+                operation,
+                result,
+                OperationKind::IntegerConstant { value: compact },
+            );
+        }
+        let negative = value.is_negative();
+        let positive = if negative {
+            // For signed i<N>, ~v = -(v + 1) lies in [0, 2^(N-1) - 1], even for i<N>::MIN.
+            value.negate().sub(&bignum::BigInt::from_u64(1))
+        } else {
+            value.clone()
+        };
+        let words = positive.magnitude_words();
+        let make_chunk = |word: u64| match integer.sign() {
+            semantic_vocabulary::IntegerSign::Unsigned => {
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(word))
+            }
+            semantic_vocabulary::IntegerSign::Signed => {
+                semantic_vocabulary::IntegerValue::Signed(i128::from(word))
+            }
+        };
+        let count_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64"),
+        );
+        let emit_scalar = |this: &mut Self, scalar_type: ScalarType, kind: OperationKind| {
+            let operation = this.operation_identity(source);
+            match this.emit(operation, Some(scalar_type), kind)? {
+                Value::Scalar(id) => Ok(id),
+                _ => Err(this.internal("wide integer chunk emitted no scalar")),
+            }
+        };
+        let top = *words.last().unwrap_or(&0);
+        let mut acc = emit_scalar(
+            self,
+            scalar,
+            OperationKind::IntegerConstant {
+                value: make_chunk(top),
+            },
+        )?;
+        let mut pending_shift = 0u64;
+        for &word in words[..words.len().saturating_sub(1)].iter().rev() {
+            pending_shift += 64;
+            if word != 0 {
+                let shift = emit_scalar(
+                    self,
+                    count_scalar,
+                    OperationKind::IntegerConstant {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                            pending_shift,
+                        )),
+                    },
+                )?;
+                acc = emit_scalar(
+                    self,
+                    scalar,
+                    OperationKind::WrappingIntegerShiftLeft {
+                        value: acc,
+                        count: shift,
+                    },
+                )?;
+                let chunk = emit_scalar(
+                    self,
+                    scalar,
+                    OperationKind::IntegerConstant {
+                        value: make_chunk(word),
+                    },
+                )?;
+                acc = emit_scalar(
+                    self,
+                    scalar,
+                    OperationKind::IntegerBitwiseOr {
+                        left: acc,
+                        right: chunk,
+                    },
+                )?;
+                pending_shift = 0;
+            }
+        }
+        if pending_shift > 0 {
+            let shift = emit_scalar(
+                self,
+                count_scalar,
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(pending_shift)),
+                },
+            )?;
+            acc = emit_scalar(
+                self,
+                scalar,
+                OperationKind::WrappingIntegerShiftLeft {
+                    value: acc,
+                    count: shift,
+                },
+            )?;
+        }
+        if negative {
+            acc = emit_scalar(
+                self,
+                scalar,
+                OperationKind::IntegerBitwiseNot { operand: acc },
+            )?;
+        }
+        Ok(Value::Scalar(acc))
+    }
+
     pub(super) fn scalar(&mut self, expression: &Expression) -> Evaluation<ValueId> {
         match continuing!(self.expression(expression)) {
             Value::Scalar(value) => Ok(Reached::Value(value)),
@@ -104,6 +228,17 @@ impl Lowering<'_> {
                 ExpressionKind::Integer(value),
                 Some(ValueType::Scalar(ScalarType::Integer(t), Qualification::NONE)),
             ) => Ok(Witness::Integer(t, *value)),
+            (
+                ExpressionKind::WideInteger(value),
+                Some(ValueType::Scalar(ScalarType::Integer(t), Qualification::NONE)),
+            ) => {
+                let term =
+                    semantic_vocabulary::ScalarTerm::integer_literal(t, (**value).clone())
+                        .map_err(|_| self.internal("wide integer witness exceeds its carrier"))?;
+                let index = self.erased_applications.len();
+                self.erased_applications.push(term);
+                Ok(Witness::Application(index))
+            }
             (ExpressionKind::Boolean(value), _) => Ok(Witness::Boolean(*value)),
             (ExpressionKind::ErasedApplication(term), _) => {
                 use semantic_vocabulary::ScalarTerm;
@@ -673,6 +808,9 @@ impl Lowering<'_> {
                 )
                 .map(Reached::Value)
             }
+            ExpressionKind::WideInteger(value) => self
+                .emit_wide_integer(value, result, source)
+                .map(Reached::Value),
             ExpressionKind::Float(value) => {
                 let operation = self.operation_identity(source);
                 self.emit(
@@ -1325,6 +1463,27 @@ impl crate::policy::IntegerComputation for IntegerOperations<'_, '_> {
             _ => Err(self
                 .lowering
                 .internal("an integer constant has no scalar result")),
+        }
+    }
+
+    fn constant_big(
+        &mut self,
+        carrier: semantic_vocabulary::IntegerType,
+        value: &bignum::BigInt,
+    ) -> Checked<ValueId> {
+        if let Some(compact) = carrier.compact_literal(value) {
+            return self.constant(carrier, compact);
+        }
+        let value = self.lowering.emit_wide_integer(
+            value,
+            Some(ScalarType::Integer(carrier)),
+            self.source,
+        )?;
+        match value {
+            Value::Scalar(value) => Ok(value),
+            _ => Err(self
+                .lowering
+                .internal("a wide integer constant has no scalar result")),
         }
     }
 

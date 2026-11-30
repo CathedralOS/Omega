@@ -4,7 +4,7 @@ use layout_plans::StorageGeometry;
 pub use layout_plans::packing::{conventional_record_geometry, conventional_sum_geometry};
 
 /// A standalone integer uses the default alignment up to eight bytes.
-/// The current compiler can supply closed integer widths from 1 through 128 bits.
+/// The current compiler admits concrete fixed widths from 1 through 4096 bits.
 pub fn standalone_integer_geometry(bits: u16) -> Option<StorageGeometry> {
     integer_geometry(bits, 8)
 }
@@ -15,13 +15,18 @@ pub fn field_integer_geometry(bits: u16) -> Option<StorageGeometry> {
 }
 
 fn integer_geometry(bits: u16, alignment_cap: u16) -> Option<StorageGeometry> {
-    if !(1..=128).contains(&bits) {
+    if !(1..=4096).contains(&bits) {
         return None;
     }
     let bytes = bits.div_ceil(8);
+    let alignment = if bytes <= alignment_cap {
+        bytes.next_power_of_two().min(alignment_cap)
+    } else {
+        alignment_cap
+    };
     Some(StorageGeometry {
         byte_size: u64::from(bytes),
-        byte_alignment: u64::from(bytes.next_power_of_two().min(alignment_cap)),
+        byte_alignment: u64::from(alignment),
     })
 }
 
@@ -31,7 +36,7 @@ mod tests {
 
     #[test]
     fn only_closed_host_widths_have_default_storage() {
-        for bits in [0, 129, u16::MAX] {
+        for bits in [0, 4097, u16::MAX] {
             assert_eq!(standalone_integer_geometry(bits), None);
             assert_eq!(field_integer_geometry(bits), None);
         }
@@ -40,6 +45,9 @@ mod tests {
             (17, 3, 4, 4),
             (65, 9, 8, 16),
             (128, 16, 8, 16),
+            (129, 17, 8, 16),
+            (257, 33, 8, 16),
+            (4096, 512, 8, 16),
         ] {
             assert_eq!(
                 standalone_integer_geometry(bits),

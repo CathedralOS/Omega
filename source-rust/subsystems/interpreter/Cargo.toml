@@ -24,6 +24,7 @@ access-admission = { path = "../compiler/psi/access/validated-placements" }
 arena = { path = "../../foundation/arena" }
 layout-plans = { path = "../compiler/psi/layouts/geometry" }
 semantic-vocabulary = { path = "../compiler/foundation/semantic-records" }
+bignum = { path = "../../foundation/bignum" }
 numerics = { path = "../compiler/foundation/numerics" }
 terminal-psi = { path = "../compiler/psi" }
 terminal-codec = { path = "../compiler/psi/artifact/codec" }

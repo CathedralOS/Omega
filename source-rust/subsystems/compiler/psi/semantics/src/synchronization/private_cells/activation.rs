@@ -5,7 +5,7 @@ use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
 use super::storage::{Location, Storage, Stored};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::progress::condition::Assumption;
 use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ValueId};
 use std::cell::OnceCell;

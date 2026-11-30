@@ -1194,22 +1194,25 @@ mod tests {
             value: IntegerValue::Signed(123),
         };
         assert_eq!(
-            call.arguments(&[descriptor(3), offset]).unwrap(),
-            [descriptor(91), offset]
+            call.arguments(&[descriptor(3), offset.clone()]).unwrap(),
+            [descriptor(91), offset.clone()]
         );
         for stream in 0..=2 {
-            assert!(!call.modeled_stream(&[descriptor(stream), offset]));
-            assert!(call.arguments(&[descriptor(stream), offset]).is_err());
+            assert!(!call.modeled_stream(&[descriptor(stream), offset.clone()]));
+            assert!(
+                call.arguments(&[descriptor(stream), offset.clone()])
+                    .is_err()
+            );
         }
         assert_eq!(
-            call.arguments(&[descriptor(999), offset]).unwrap(),
-            [descriptor(-1), offset]
+            call.arguments(&[descriptor(999), offset.clone()]).unwrap(),
+            [descriptor(-1), offset.clone()]
         );
         call.context
             .descriptors
             .borrow_mut()
             .insert(3, NativeDescriptor::Uncertain);
-        assert!(call.arguments(&[descriptor(3), offset]).is_err());
+        assert!(call.arguments(&[descriptor(3), offset.clone()]).is_err());
         call.namespace_admission = Err("unprovided extra service");
         assert!(call.arguments(&[descriptor(999), offset]).is_err());
     }

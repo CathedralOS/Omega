@@ -584,7 +584,7 @@ impl<'t> Program<'t> {
                 if literal.landing().is_some()
                     && let Some(expected @ ScalarType::Integer(_)) = expected_scalar
                 {
-                    let (_, landed) = self.integer_literal_value(id, literal, None)?;
+                    let (_, landed) = self.integer_literal_expression(id, literal, None)?;
                     if ScalarType::Integer(landed) != expected {
                         return Err(reject(
                             id,
@@ -598,7 +598,8 @@ impl<'t> Program<'t> {
                         ));
                     }
                 }
-                let (value, integer) = self.integer_literal_value(id, literal, expected_scalar)?;
+                let (kind, integer) =
+                    self.integer_literal_expression(id, literal, expected_scalar)?;
                 let scalar = ScalarType::Integer(integer);
                 if let Some(policy) = literal
                     .landing()
@@ -609,7 +610,7 @@ impl<'t> Program<'t> {
                     // separately so the checker can see where qualification changed.
                     let operand = Expression {
                         call_context: None,
-                        kind: ExpressionKind::Integer(value),
+                        kind,
                         result: Some(ValueType::plain(scalar)),
                         source,
                     };
@@ -620,7 +621,7 @@ impl<'t> Program<'t> {
                         source,
                     });
                 }
-                (ExpressionKind::Integer(value), scalar)
+                (kind, scalar)
             }
             ExpressionNode::Boolean(value) => {
                 (ExpressionKind::Boolean(*value), ScalarType::Boolean)
@@ -750,30 +751,24 @@ impl<'t> Program<'t> {
                 if literal.landing().is_none()
                     && matches!(expected_scalar, Some(ScalarType::Integer(_))) =>
             {
-                let evaluated = self.anonymous_value(
+                let (kind, integer, _) = self.anonymous_expression_value(
                     id,
                     handle,
                     expected_scalar,
                     super::types::AnonymousLanding::Implicit,
                 )?;
-                (
-                    ExpressionKind::Integer(evaluated.value),
-                    ScalarType::Integer(evaluated.integer),
-                )
+                (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Binary(_) if self.wholly_anonymous(handle) => {
-                let evaluated = self.anonymous_value(
+                let (kind, integer, operators) = self.anonymous_expression_value(
                     id,
                     handle,
                     expected_scalar,
                     super::types::AnonymousLanding::Implicit,
                 )?;
                 let owner = self.machine_symbol(id)?;
-                self.complete_anonymous_operators(id, owner, &evaluated.operators)?;
-                (
-                    ExpressionKind::Integer(evaluated.value),
-                    ScalarType::Integer(evaluated.integer),
-                )
+                self.complete_anonymous_operators(id, owner, &operators)?;
+                (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Binary(binary) => {
                 // A suffixed operator (`+%`, `+|`, `+!`) names its policy at
@@ -1709,6 +1704,7 @@ fn same_under_captures(
             (ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. }, _) => false,
             (ExpressionKind::Block { .. }, _) => false,
             (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) => a == b,
+            (ExpressionKind::WideInteger(a), ExpressionKind::WideInteger(b)) => a == b,
             (ExpressionKind::Float(a), ExpressionKind::Float(b)) => a == b,
             (
                 ExpressionKind::ScalarApplication { application: a },
@@ -1904,6 +1900,7 @@ fn same_under_captures(
                 | ExpressionKind::TestMembership { .. }
                 | ExpressionKind::SavedSubject(_)
                 | ExpressionKind::Integer(_)
+                | ExpressionKind::WideInteger(_)
                 | ExpressionKind::Float(_)
                 | ExpressionKind::ErasedApplication(_)
                 | ExpressionKind::ScalarApplication { .. }

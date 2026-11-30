@@ -999,6 +999,7 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }

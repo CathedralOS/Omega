@@ -5032,7 +5032,7 @@ pub(crate) mod element_views {
             let index = count(index, &self.values)?;
             let length = count(length, &self.values)?;
             let element = self.scalar_value(*value)?;
-            if !terminal_scalar_belongs_to_type(element) {
+            if !terminal_scalar_belongs_to_type(&element) {
                 return Err(malformed());
             }
             self.validate_descriptor_borrow(destination, StructuralAccess::MutableBorrow)
@@ -5187,7 +5187,7 @@ pub(crate) mod element_views {
                     self.read_structural_element(view, index, path, expected)?
                 }
             };
-            if element.scalar_type() != expected || !terminal_scalar_belongs_to_type(element) {
+            if element.scalar_type() != expected || !terminal_scalar_belongs_to_type(&element) {
                 return Err(malformed());
             }
             Ok(element)
@@ -5741,10 +5741,8 @@ pub(crate) mod element_views {
                         )?;
                         let shift =
                             offset - usize::try_from(leaf.offset).map_err(|_| malformed())?;
-                        Ok(
-                            (encode_scalar(scalar, self.closed_scalar(scalar.scalar_type())?)?
-                                >> (shift * 8)) as u8,
-                        )
+                        let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+                        Ok((encode_scalar(scalar, scalar_type)? >> (shift * 8)) as u8)
                     }
                 }
             }
@@ -5805,7 +5803,8 @@ pub(crate) mod element_views {
                 if position.checked_add(width).is_none_or(|end| end > extent) {
                     return Err(malformed());
                 }
-                let bits = encode_scalar(scalar, self.closed_scalar(scalar.scalar_type())?)?;
+                let scalar_type = self.closed_scalar(scalar.scalar_type())?;
+                let bits = encode_scalar(scalar, scalar_type)?;
                 for byte_index in 0..width {
                     self.stored_byte_array_write(
                         storage,
@@ -6079,9 +6078,9 @@ pub(crate) mod element_views {
             }
         }
 
-        fn checked_value(value: TerminalScalarValue, leaf: &ElementRepresentationLeaf) -> bool {
+        fn checked_value(value: &TerminalScalarValue, leaf: &ElementRepresentationLeaf) -> bool {
             value.scalar_type() == leaf.scalar_type && crate::engine::scalar_operations::terminal_scalar_belongs_to_type(value)
-        && leaf.bounds.is_none_or(|bounds| matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(value)))
+        && leaf.bounds.is_none_or(|bounds| matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(*value)))
         }
 
         fn reinterpret(
@@ -6091,7 +6090,7 @@ pub(crate) mod element_views {
             if value.scalar_type() == target {
                 return Ok(value);
             }
-            let input = crate::boundary::values::scalar_view_value(value)?;
+            let input = crate::boundary::values::scalar_view_value(&value)?;
             let output = scalar_reference_view_value(value.scalar_type(), target, input)
                 .or_else(|| {
                     ScalarRepresentationViewPair::classify(value.scalar_type(), target)?.view(input)
@@ -6175,11 +6174,11 @@ pub(crate) mod element_views {
                         )?
                     }
                 };
-                if !checked_value(value, source) {
+                if !checked_value(&value, source) {
                     return Err(malformed());
                 }
                 let result = reinterpret(value, target.scalar_type)?;
-                if !checked_value(result, target) {
+                if !checked_value(&result, target) {
                     return Err(malformed());
                 }
                 Ok(result)
@@ -6200,11 +6199,11 @@ pub(crate) mod element_views {
                 };
                 let (position, source, target) =
                     typed.selected(view, index, path, value.scalar_type())?;
-                if !checked_value(value, target) {
+                if !checked_value(&value, target) {
                     return Err(malformed());
                 }
                 let value = reinterpret(value, source.scalar_type)?;
-                if !checked_value(value, source) {
+                if !checked_value(&value, source) {
                     return Err(malformed());
                 }
                 if let Some((field, stored_type)) = self.element_scalar_field(
@@ -6218,7 +6217,7 @@ pub(crate) mod element_views {
                         return Err(malformed());
                     }
                     let stored = self.scalar_field_cell_mut(&field)?.ok_or(malformed())?;
-                    if !checked_value(stored.read()?, source) {
+                    if !checked_value(&stored.read()?, source) {
                         return Err(malformed());
                     }
                     stored.write(value)?;

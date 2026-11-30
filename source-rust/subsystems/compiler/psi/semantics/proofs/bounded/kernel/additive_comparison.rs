@@ -1,9 +1,7 @@
 //! Carry and borrow each retain one bit between adjacent positions in a fixed
 //! word. Explore the reachable states from low bit to high bit. Input bits at
 //! one position may vary independently of all earlier ones.
-use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ValueId,
-};
+use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm, ValueId};
 
 pub const MAX_GUARDED_WORD_INPUTS: usize = 6;
 const MAX_STATE_BITS: usize = 10;
@@ -16,7 +14,7 @@ const MAX_WORK: usize = 262_144;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Word {
     Atom(usize),
-    Literal(u128),
+    Literal(usize),
     Add(usize, usize),
     Subtract(usize, usize),
 }
@@ -39,6 +37,7 @@ struct Decision {
     carrier: IntegerType,
     terms: Vec<(Word, usize)>,
     atoms: Vec<ValueId>,
+    literals: Vec<Vec<u8>>,
     visits: usize,
     state_bits: usize,
     comparisons: Vec<Comparison>,
@@ -60,12 +59,17 @@ impl Decision {
             return None;
         }
         let expression = match term {
-            ScalarTerm::Integer { .. } => {
-                let value = match term.integer_value()?.1 {
-                    IntegerValue::Signed(n) => n as u128,
-                    IntegerValue::Unsigned(n) => n,
+            ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
+                let (_, big) = term.integer_big()?;
+                let bytes = self.carrier.to_twos_complement_le_bytes(&big)?;
+                let slot = if let Some(index) = self.literals.iter().position(|b| *b == bytes) {
+                    index
+                } else {
+                    let index = self.literals.len();
+                    self.literals.push(bytes);
+                    index
                 };
-                Word::Literal(value)
+                Word::Literal(slot)
             }
             ScalarTerm::Value { id, .. } => {
                 let slot = if let Some(index) = self.atoms.iter().position(|value| value == id) {
@@ -129,7 +133,11 @@ impl Decision {
         let mut after = 0;
         for &(op, carry) in &self.terms {
             let value = match op {
-                Word::Literal(n) => (n >> pos) & 1 != 0,
+                Word::Literal(slot) => {
+                    let bytes = &self.literals[slot];
+                    let byte = bytes.get(usize::from(pos / 8)).copied().unwrap_or(0);
+                    (byte >> (pos % 8)) & 1 != 0
+                }
                 Word::Atom(bit) => row & bit != 0,
                 Word::Add(left, right) | Word::Subtract(left, right) => {
                     let (a, b, c) = (values[left], values[right], before & carry != 0);
@@ -187,6 +195,7 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
         carrier,
         terms: vec![],
         atoms: vec![],
+        literals: vec![],
         visits: MAX_TERMS,
         state_bits: 0,
         comparisons: vec![],

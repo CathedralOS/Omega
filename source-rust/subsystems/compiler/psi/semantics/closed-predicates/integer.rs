@@ -101,10 +101,16 @@ impl ClosedIntegerEvaluator {
         let (left, right) = match term {
             IntegerMathTerm::MathValue { .. } => return Ok(None),
             IntegerMathTerm::Embed(scalar) => {
-                self.charge(8, 8)?;
-                return Ok(scalar.integer_value().map(|(_, value)| {
-                    big_integer_literal(IntegerMathLiteral::from_integer_value(value))
-                }));
+                let Some((_, value)) = scalar.integer_big() else {
+                    self.charge(8, 8)?;
+                    return Ok(None);
+                };
+                if value.bit_length() > MAXIMUM_RESULT_BITS {
+                    return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+                }
+                let limbs = value.magnitude_words().len().max(1);
+                self.charge(limbs.max(8), limbs.max(8))?;
+                return Ok(Some(value));
             }
             IntegerMathTerm::IntegerLiteral(literal) => {
                 self.charge(8, 8)?;

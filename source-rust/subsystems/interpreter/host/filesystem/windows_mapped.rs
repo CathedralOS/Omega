@@ -107,8 +107,8 @@ fn capture_wide_path(
 }
 
 #[cfg(windows)]
-fn scalar_i64(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
-    match value {
+fn scalar_i64(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
+    match *value {
         TerminalScalarValue::Integer {
             value: IntegerValue::Signed(value),
             ..
@@ -119,14 +119,14 @@ fn scalar_i64(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejection
 }
 
 #[cfg(windows)]
-fn scalar_i32(value: TerminalScalarValue) -> Result<i32, TerminalEffectRejection> {
+fn scalar_i32(value: &TerminalScalarValue) -> Result<i32, TerminalEffectRejection> {
     i32::try_from(scalar_i64(value)?)
         .map_err(|_| rejection("Windows signed operand exceeds i32 carrier"))
 }
 
 #[cfg(windows)]
-fn scalar_u64(value: TerminalScalarValue) -> Result<u64, TerminalEffectRejection> {
-    match value {
+fn scalar_u64(value: &TerminalScalarValue) -> Result<u64, TerminalEffectRejection> {
+    match *value {
         TerminalScalarValue::Integer {
             value: IntegerValue::Unsigned(value),
             ..
@@ -139,13 +139,13 @@ fn scalar_u64(value: TerminalScalarValue) -> Result<u64, TerminalEffectRejection
 }
 
 #[cfg(windows)]
-fn scalar_u32(value: TerminalScalarValue) -> Result<u32, TerminalEffectRejection> {
+fn scalar_u32(value: &TerminalScalarValue) -> Result<u32, TerminalEffectRejection> {
     u32::try_from(scalar_u64(value)?)
         .map_err(|_| rejection("Windows unsigned operand exceeds u32 carrier"))
 }
 
 #[cfg(windows)]
-fn scalar_u8(value: TerminalScalarValue) -> Result<u8, TerminalEffectRejection> {
+fn scalar_u8(value: &TerminalScalarValue) -> Result<u8, TerminalEffectRejection> {
     u8::try_from(scalar_u64(value)?)
         .map_err(|_| rejection("Windows unsigned operand exceeds u8 carrier"))
 }
@@ -425,22 +425,22 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
             match self.symbol {
                 b"GetLastError" => self.unsigned_result(u64::from(fs.last_error())),
                 b"SetLastError" => {
-                    let code = scalar_u32(call.arguments[0])?;
+                    let code = scalar_u32(&call.arguments[0])?;
                     fs.set_last_error(code);
                     Ok(TerminalEffectResult::Unit)
                 }
                 b"GetCurrentProcess" => self.signed_result(fs.current_process()),
                 b"RtlNtStatusToDosError" => {
-                    let status = scalar_i32(call.arguments[0])?;
+                    let status = scalar_i32(&call.arguments[0])?;
                     self.unsigned_result(u64::from(fs.nt_status_to_dos_error(status)))
                 }
                 b"CreateFileW" => {
-                    let desired_access = scalar_u32(call.arguments[0])?;
-                    let share_mode = scalar_u32(call.arguments[1])?;
-                    let security = scalar_u64(call.arguments[2])?;
-                    let disposition = scalar_u32(call.arguments[3])?;
-                    let flags = scalar_u32(call.arguments[4])?;
-                    let template = scalar_u64(call.arguments[5])?;
+                    let desired_access = scalar_u32(&call.arguments[0])?;
+                    let share_mode = scalar_u32(&call.arguments[1])?;
+                    let security = scalar_u64(&call.arguments[2])?;
+                    let disposition = scalar_u32(&call.arguments[3])?;
+                    let flags = scalar_u32(&call.arguments[4])?;
+                    let template = scalar_u64(&call.arguments[5])?;
                     if security != 0 || template != 0 || flags & 0x4000_0000 != 0 {
                         return Err(rejection(
                             "Windows CreateFileW requires null security/template and synchronous flags",
@@ -452,16 +452,16 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(handle)
                 }
                 b"CloseHandle" => {
-                    let handle = scalar_i64(call.arguments[0])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
                     self.signed_result(i64::from(fs.close_handle(handle)))
                 }
                 b"DuplicateHandle" => {
-                    let src_proc = scalar_i64(call.arguments[0])?;
-                    let src_handle = scalar_i64(call.arguments[1])?;
-                    let dst_proc = scalar_i64(call.arguments[2])?;
-                    let access = scalar_u32(call.arguments[3])?;
-                    let inherit = scalar_i32(call.arguments[4])?;
-                    let options = scalar_u32(call.arguments[5])?;
+                    let src_proc = scalar_i64(&call.arguments[0])?;
+                    let src_handle = scalar_i64(&call.arguments[1])?;
+                    let dst_proc = scalar_i64(&call.arguments[2])?;
+                    let access = scalar_u32(&call.arguments[3])?;
+                    let inherit = scalar_i32(&call.arguments[4])?;
+                    let options = scalar_u32(&call.arguments[5])?;
                     if src_proc != -1
                         || dst_proc != -1
                         || access != 0
@@ -483,10 +483,10 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     }
                 }
                 b"ReOpenFile" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let access = scalar_u32(call.arguments[1])?;
-                    let share = scalar_u32(call.arguments[2])?;
-                    let flags = scalar_u32(call.arguments[3])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let access = scalar_u32(&call.arguments[1])?;
+                    let share = scalar_u32(&call.arguments[2])?;
+                    let flags = scalar_u32(&call.arguments[3])?;
                     if (access != 1048577 && access != 1048578) || share != 7 || flags != 0 {
                         return Err(rejection(
                             "Windows ReOpenFile requires exact read/write ceiling and full sharing",
@@ -495,8 +495,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(fs.reopen_file(handle, access, share, flags))
                 }
                 b"ReadFile" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let overlapped = scalar_u64(call.arguments[1])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let overlapped = scalar_u64(&call.arguments[1])?;
                     if overlapped != 0 {
                         return Err(rejection("Windows ReadFile requires null OVERLAPPED"));
                     }
@@ -511,8 +511,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(ok))
                 }
                 b"WriteFile" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let overlapped = scalar_u64(call.arguments[1])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let overlapped = scalar_u64(&call.arguments[1])?;
                     if overlapped != 0 {
                         return Err(rejection("Windows WriteFile requires null OVERLAPPED"));
                     }
@@ -524,13 +524,13 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(ok))
                 }
                 b"FlushFileBuffers" => {
-                    let handle = scalar_i64(call.arguments[0])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
                     self.signed_result(i64::from(fs.flush_file_buffers(handle)))
                 }
                 b"SetFilePointerEx" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let distance = scalar_i64(call.arguments[1])?;
-                    let method = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let distance = scalar_i64(&call.arguments[1])?;
+                    let method = scalar_u32(&call.arguments[2])?;
                     if method > 2 {
                         return Err(rejection("Windows SetFilePointerEx invalid move method"));
                     }
@@ -541,12 +541,12 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(ok))
                 }
                 b"GetFileType" => {
-                    let handle = scalar_i64(call.arguments[0])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
                     self.unsigned_result(u64::from(fs.get_file_type(handle)))
                 }
                 b"GetFileTime" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let creation = scalar_u64(call.arguments[1])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let creation = scalar_u64(&call.arguments[1])?;
                     if creation != 0 {
                         return Err(rejection("Windows GetFileTime requires null creation_time"));
                     }
@@ -558,8 +558,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(ok))
                 }
                 b"SetFileTime" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let creation = scalar_u64(call.arguments[1])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let creation = scalar_u64(&call.arguments[1])?;
                     if creation != 0 {
                         return Err(rejection("Windows SetFileTime requires null creation_time"));
                     }
@@ -583,9 +583,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     else {
                         return Err(invalid());
                     };
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let req_class = scalar_u32(call.arguments[1])?;
-                    let req_bytes = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let req_class = scalar_u32(&call.arguments[1])?;
+                    let req_bytes = scalar_u32(&call.arguments[2])?;
                     if req_class != class || req_bytes != expected_bytes {
                         return Err(rejection(
                             "Windows GetFileInformationByHandleEx differs from admitted class/size",
@@ -604,9 +604,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         Effect::SetInformation { class, bytes } => (class, bytes),
                         _ => return Err(invalid()),
                     };
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let req_class = scalar_u32(call.arguments[1])?;
-                    let req_bytes = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let req_class = scalar_u32(&call.arguments[1])?;
+                    let req_bytes = scalar_u32(&call.arguments[2])?;
                     if req_class != class || req_bytes != expected_bytes {
                         return Err(rejection(
                             "Windows SetFileInformationByHandle differs from admitted class/size",
@@ -621,9 +621,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     ))
                 }
                 b"NtQueryInformationFile" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let length = scalar_u32(call.arguments[1])?;
-                    let class = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let length = scalar_u32(&call.arguments[1])?;
+                    let class = scalar_u32(&call.arguments[2])?;
                     if length != 4 || class != 16 {
                         return Err(rejection(
                             "Windows NtQueryInformationFile requires FileModeInformation (class 16, 4 bytes)",
@@ -641,9 +641,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(status))
                 }
                 b"NtQueryObject" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let class = scalar_u32(call.arguments[1])?;
-                    let size = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let class = scalar_u32(&call.arguments[1])?;
+                    let size = scalar_u32(&call.arguments[2])?;
                     if class != 0 || size != 56 {
                         return Err(rejection(
                             "Windows NtQueryObject requires ObjectBasicInformation (class 0, 56 bytes)",
@@ -665,15 +665,15 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     else {
                         return Err(invalid());
                     };
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let event = scalar_u64(call.arguments[1])?;
-                    let apc = scalar_u64(call.arguments[2])?;
-                    let apc_ctx = scalar_u64(call.arguments[3])?;
-                    let capacity = scalar_u32(call.arguments[4])?;
-                    let req_class = scalar_u32(call.arguments[5])?;
-                    let single_entry = scalar_u8(call.arguments[6])?;
-                    let filter = scalar_u64(call.arguments[7])?;
-                    let restart = scalar_u8(call.arguments[8])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let event = scalar_u64(&call.arguments[1])?;
+                    let apc = scalar_u64(&call.arguments[2])?;
+                    let apc_ctx = scalar_u64(&call.arguments[3])?;
+                    let capacity = scalar_u32(&call.arguments[4])?;
+                    let req_class = scalar_u32(&call.arguments[5])?;
+                    let single_entry = scalar_u8(&call.arguments[6])?;
+                    let filter = scalar_u64(&call.arguments[7])?;
+                    let restart = scalar_u8(&call.arguments[8])?;
                     if event != 0
                         || apc != 0
                         || apc_ctx != 0
@@ -700,7 +700,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(status))
                 }
                 b"CreateDirectoryW" => {
-                    let security = scalar_u64(call.arguments[0])?;
+                    let security = scalar_u64(&call.arguments[0])?;
                     if security != 0 {
                         return Err(rejection(
                             "Windows CreateDirectoryW requires null security attributes",
@@ -718,12 +718,12 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(fs.delete_file(&path)))
                 }
                 b"SetFileAttributesW" => {
-                    let attributes = scalar_u32(call.arguments[0])?;
+                    let attributes = scalar_u32(&call.arguments[0])?;
                     let path = capture_wide_path(buffers, 0, layout_at(0)?)?;
                     self.signed_result(i64::from(fs.set_file_attributes(&path, attributes)))
                 }
                 b"MoveFileExW" => {
-                    let flags = scalar_u32(call.arguments[0])?;
+                    let flags = scalar_u32(&call.arguments[0])?;
                     if flags & !0x2b != 0 {
                         return Err(rejection("Windows MoveFileExW unsupported flags"));
                     }
@@ -732,7 +732,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(fs.move_file_ex(&from, &to, flags)))
                 }
                 b"CreateHardLinkW" => {
-                    let security = scalar_u64(call.arguments[0])?;
+                    let security = scalar_u64(&call.arguments[0])?;
                     if security != 0 {
                         return Err(rejection(
                             "Windows CreateHardLinkW requires null security attributes",
@@ -746,9 +746,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let Effect::FinalPath { units } = self.effect else {
                         return Err(invalid());
                     };
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let capacity = scalar_u32(call.arguments[1])?;
-                    let flags = scalar_u32(call.arguments[2])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let capacity = scalar_u32(&call.arguments[1])?;
+                    let flags = scalar_u32(&call.arguments[2])?;
                     if capacity == 0 || capacity > units || flags != 0 {
                         return Err(rejection(
                             "Windows GetFinalPathNameByHandleW capacity exceeds borrowed array or flags nonzero",
@@ -767,12 +767,12 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.unsigned_result(u64::from(count))
                 }
                 b"WideCharToMultiByte" => {
-                    let code_page = scalar_u32(call.arguments[0])?;
-                    let flags = scalar_u32(call.arguments[1])?;
-                    let characters = scalar_i32(call.arguments[2])?;
-                    let capacity = scalar_i32(call.arguments[3])?;
-                    let default_char = scalar_u64(call.arguments[4])?;
-                    let used_default = scalar_u64(call.arguments[5])?;
+                    let code_page = scalar_u32(&call.arguments[0])?;
+                    let flags = scalar_u32(&call.arguments[1])?;
+                    let characters = scalar_i32(&call.arguments[2])?;
+                    let capacity = scalar_i32(&call.arguments[3])?;
+                    let default_char = scalar_u64(&call.arguments[4])?;
+                    let used_default = scalar_u64(&call.arguments[5])?;
                     if code_page != 65001
                         || flags != 128
                         || characters <= 0
@@ -809,11 +809,11 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(written))
                 }
                 b"LockFileEx" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let flags = scalar_u32(call.arguments[1])?;
-                    let reserved = scalar_u32(call.arguments[2])?;
-                    let length_low = scalar_u32(call.arguments[3])?;
-                    let length_high = scalar_u32(call.arguments[4])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let flags = scalar_u32(&call.arguments[1])?;
+                    let reserved = scalar_u32(&call.arguments[2])?;
+                    let length_low = scalar_u32(&call.arguments[3])?;
+                    let length_high = scalar_u32(&call.arguments[4])?;
                     if flags > 3 || reserved != 0 {
                         return Err(rejection("Windows LockFileEx invalid flags/reserved"));
                     }
@@ -839,11 +839,11 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     )))
                 }
                 b"UnlockFile" => {
-                    let handle = scalar_i64(call.arguments[0])?;
-                    let offset_low = scalar_u32(call.arguments[1])?;
-                    let offset_high = scalar_u32(call.arguments[2])?;
-                    let length_low = scalar_u32(call.arguments[3])?;
-                    let length_high = scalar_u32(call.arguments[4])?;
+                    let handle = scalar_i64(&call.arguments[0])?;
+                    let offset_low = scalar_u32(&call.arguments[1])?;
+                    let offset_high = scalar_u32(&call.arguments[2])?;
+                    let length_low = scalar_u32(&call.arguments[3])?;
+                    let length_high = scalar_u32(&call.arguments[4])?;
                     if offset_low != 0 || offset_high != 0 {
                         return Err(rejection("Windows UnlockFile requires zero offset"));
                     }

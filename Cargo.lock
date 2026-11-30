@@ -3837,6 +3837,7 @@ dependencies = [
  "access-admission",
  "access-vocabulary",
  "arena",
+ "bignum",
  "build-model",
  "closed-predicates",
  "extent-contracts",

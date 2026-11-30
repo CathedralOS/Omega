@@ -85,11 +85,13 @@ impl ScalarSpills {
             live.sort_unstable();
             live.dedup();
             for id in live {
-                let value = *execution
+                let value = execution
                     .call_stack
                     .get(frame)
                     .and_then(|f| f.values.get(&id))
+                    .cloned()
                     .ok_or(malformed())?;
+                let ty = value.scalar_type();
                 let Some((bytes, width)) = encode(execution, value)? else {
                     continue;
                 };
@@ -106,7 +108,7 @@ impl ScalarSpills {
                 homes.push(ScalarHome {
                     frame,
                     value: id,
-                    ty: value.scalar_type(),
+                    ty,
                     width,
                 });
             }

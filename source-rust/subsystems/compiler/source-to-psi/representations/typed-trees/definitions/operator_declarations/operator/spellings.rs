@@ -107,6 +107,72 @@ pub const fn comparison_operator_spelling(operator: BinaryOperator) -> Option<Op
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoreIntegerCarrier {
+    Concrete(symbols::BuiltinTypeAtom),
+    Family(SymbolHandle, TypeReferenceHandle),
+}
+
+fn core_integer_carrier_operand(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<(TypeReferenceHandle, CoreIntegerCarrier, ArithmeticDomain)> {
+    use crate::source_state::types::TypeConstraintNode;
+    let table = &program.type_reference_table;
+    if !table.contains_type_reference(reference) {
+        return None;
+    }
+    if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(reference) {
+        let value = scalar_operand_read_type(program, reference, *referee);
+        return (value != reference)
+            .then(|| core_integer_carrier_operand(program, value))
+            .flatten();
+    }
+    let (bare, policy) = match table.type_reference(reference) {
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let mut policy = ArithmeticDomain::Exact;
+            for constraint in table.constraint_span(*constraints)? {
+                let TypeConstraintNode::ArithmeticDomain(current) = constraint else {
+                    return None;
+                };
+                if *current != ArithmeticDomain::Exact {
+                    if policy != ArithmeticDomain::Exact {
+                        return None;
+                    }
+                    policy = *current;
+                }
+            }
+            (*base_type, policy)
+        }
+        _ => (reference, ArithmeticDomain::Exact),
+    };
+    let carrier = match table.type_reference(bare) {
+        TypeReferenceNode::Named { symbol, .. } => {
+            let atom @ symbols::BuiltinTypeAtom::Integer(_) =
+                program.symbols.builtin_type_atom(*symbol)?
+            else {
+                return None;
+            };
+            CoreIntegerCarrier::Concrete(atom)
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } if program.symbols.integer_family(*base_symbol).is_some() => {
+            let [width] = table.type_reference_handles(*arguments) else {
+                return None;
+            };
+            CoreIntegerCarrier::Family(*base_symbol, *width)
+        }
+        _ => return None,
+    };
+    Some((bare, carrier, policy))
+}
+
 /// Read the exact carrier and single core policy, without treating ordinary
 /// domain membership as permission to use the core operator signatures.
 /// What a core integer operator returns before any enclosing cast. An
@@ -119,16 +185,14 @@ pub fn core_integer_result(
     right: Option<TypeReferenceHandle>,
 ) -> Option<TypeReferenceHandle> {
     let read = |reference| match reference {
-        Some(reference) => core_integer_operand(program, reference).map(Some),
+        Some(reference) => core_integer_carrier_operand(program, reference).map(Some),
         None => Some(None),
     };
     let left_type = read(left)?;
     let right_type = read(right)?;
-    let policy = |operand: Option<(
-        TypeReferenceHandle,
-        symbols::BuiltinTypeAtom,
-        ArithmeticDomain,
-    )>| { operand.map_or(ArithmeticDomain::Exact, |(_, _, policy)| policy) };
+    let policy = |operand: Option<(TypeReferenceHandle, CoreIntegerCarrier, ArithmeticDomain)>| {
+        operand.map_or(ArithmeticDomain::Exact, |(_, _, policy)| policy)
+    };
     if written != ArithmeticDomain::Exact
         && [policy(left_type), policy(right_type)]
             .into_iter()
@@ -165,42 +229,8 @@ pub fn core_integer_operand(
     symbols::BuiltinTypeAtom,
     ArithmeticDomain,
 )> {
-    use crate::source_state::types::TypeConstraintNode;
-    let table = &program.type_reference_table;
-    if !table.contains_type_reference(reference) {
-        return None;
-    }
-    if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(reference) {
-        let value = scalar_operand_read_type(program, reference, *referee);
-        return (value != reference)
-            .then(|| core_integer_operand(program, value))
-            .flatten();
-    }
-    let (bare, policy) = match table.type_reference(reference) {
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            let mut policy = ArithmeticDomain::Exact;
-            for constraint in table.constraint_span(*constraints)? {
-                let TypeConstraintNode::ArithmeticDomain(current) = constraint else {
-                    return None;
-                };
-                if *current != ArithmeticDomain::Exact {
-                    if policy != ArithmeticDomain::Exact {
-                        return None;
-                    }
-                    policy = *current;
-                }
-            }
-            (*base_type, policy)
-        }
-        _ => (reference, ArithmeticDomain::Exact),
-    };
-    let TypeReferenceNode::Named { symbol, .. } = table.type_reference(bare) else {
-        return None;
-    };
-    let atom @ symbols::BuiltinTypeAtom::Integer(_) = program.symbols.builtin_type_atom(*symbol)?
+    let (bare, CoreIntegerCarrier::Concrete(atom), policy) =
+        core_integer_carrier_operand(program, reference)?
     else {
         return None;
     };

@@ -155,7 +155,7 @@ impl TerminalEffectHandler for NumericImport {
             let [value] = arguments else {
                 return Err(rejected("classification requires one floating operand"));
             };
-            let meaning = operand_meaning(*value)
+            let meaning = operand_meaning(value.clone())
                 .map_err(|_| rejected("classification requires a floating operand"))?;
             let format = match self.realization.format {
                 IeeeFloatFormat::Binary32 => FloatFormat::BINARY32,
@@ -185,7 +185,7 @@ impl TerminalEffectHandler for NumericImport {
             ));
         }
         let result = evaluate(*float_evaluation, self.realization, arguments)?;
-        if let TerminalEffectResult::Scalar(value) = result
+        if let TerminalEffectResult::Scalar(ref value) = result
             && Some(value.scalar_type()) != self.signature.result.scalar()
         {
             return Err(rejected("numeric result differs from the bound contract"));
@@ -224,7 +224,8 @@ fn evaluate(
     let meanings = arguments
         .iter()
         .map(|value| {
-            operand_meaning(*value).map_err(|_| rejected("float import requires floating operands"))
+            operand_meaning(value.clone())
+                .map_err(|_| rejected("float import requires floating operands"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let first = &meanings[0];
@@ -258,7 +259,7 @@ fn evaluate(
             } else {
                 FloatSemantics::greater(first, &meanings[1])
             };
-            return Ok(scalar(arguments[if take_first { 0 } else { 1 }]));
+            return Ok(scalar(arguments[if take_first { 0 } else { 1 }].clone()));
         }
         Operation::Classify => {
             return Err(rejected(
@@ -456,15 +457,24 @@ mod tests {
         };
         let zero = TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0));
         let bits = TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0xff80_0123));
-        let unknown = run(Operation::Divide, &[zero, zero]);
+        let unknown = run(Operation::Divide, &[zero.clone(), zero.clone()]);
         assert_eq!(unknown, TerminalScalarValue::UndeterminedNaN(format));
         assert_eq!(
-            run(Operation::IsNan, &[unknown]),
+            run(Operation::IsNan, std::slice::from_ref(&unknown)),
             TerminalScalarValue::Boolean(true)
         );
-        assert_eq!(run(Operation::Minimum, &[unknown, bits]), bits);
-        assert_eq!(run(Operation::Minimum, &[bits, unknown]), unknown);
-        assert_eq!(run(Operation::Negate, &[unknown]), unknown);
+        assert_eq!(
+            run(Operation::Minimum, &[unknown.clone(), bits.clone()]),
+            bits
+        );
+        assert_eq!(
+            run(Operation::Minimum, &[bits.clone(), unknown.clone()]),
+            unknown
+        );
+        assert_eq!(
+            run(Operation::Negate, std::slice::from_ref(&unknown)),
+            unknown
+        );
         assert_eq!(run(Operation::Negate, &[bits]), unknown);
         assert_eq!(
             run(Operation::Negate, &[zero]),

@@ -75,7 +75,7 @@ pub(in super::super) struct Comparison {
 pub(super) fn masked(value: Scalar, mask: Option<Scalar>) -> Option<Scalar> {
     match mask {
         None => Some(value),
-        Some(mask) => crate::atomic_read_modify_write(
+        Some(mask) => Scalar::atomic_read_modify_write(
             terminal_psi::AtomicReadModifyWrite::FetchAnd,
             value,
             mask,

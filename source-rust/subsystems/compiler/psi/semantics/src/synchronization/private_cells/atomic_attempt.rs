@@ -118,7 +118,7 @@ pub(super) fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry_values::TerminalScalarValue as Scalar;
+    use crate::synchronization::Scalar;
 
     #[test]
     fn a_selected_provider_can_supply_a_different_word_from_the_local_alternative() {

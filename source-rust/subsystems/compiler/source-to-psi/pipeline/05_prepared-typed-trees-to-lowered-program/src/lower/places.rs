@@ -1169,6 +1169,7 @@ fn expression_homes<'b>(
         }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
+        | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
         | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
@@ -3531,6 +3532,7 @@ impl<'a> Lowering<'a> {
                 }))
             }
             ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::MachineValue { .. }

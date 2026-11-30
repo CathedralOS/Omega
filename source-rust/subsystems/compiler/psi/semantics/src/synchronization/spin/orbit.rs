@@ -43,7 +43,7 @@ fn bits(value: Scalar, ty: IntegerType) -> Option<u128> {
 
 impl Orbit<Scalar> {
     pub(in super::super) fn next(self, value: Scalar) -> Option<Scalar> {
-        crate::atomic_read_modify_write(self.operation, value, self.operand)
+        Scalar::atomic_read_modify_write(self.operation, value, self.operand)
     }
 
     pub(in super::super) fn trip(

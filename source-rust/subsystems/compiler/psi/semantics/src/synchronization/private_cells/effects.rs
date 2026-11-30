@@ -10,7 +10,7 @@ use crate::synchronization::progress::condition::Selector;
 
 use super::activation::Bindings;
 use super::storage::{Storage, Stored};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use crate::synchronization::progress::{ProgressFailure, ProgressScope, ScalarFact};
 use crate::synchronization::spin::{
     AtomicWordUpdate, CellUpdate, Operand, SpinCondition, SpinWait, Subject,

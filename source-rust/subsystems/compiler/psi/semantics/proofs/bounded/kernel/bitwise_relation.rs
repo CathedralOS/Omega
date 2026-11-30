@@ -3,14 +3,14 @@
 //! parallel, retaining every literal's actual bit pattern. One input word
 //! may choose different rows at different positions.
 use crate::integer_rules::closed_integer::ClosedIntegerEvaluationError;
-use semantic_vocabulary::{IntegerSign, IntegerValue, Proposition, ScalarTerm};
+use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
 
 use ClosedIntegerEvaluationError::ResourceLimitExceeded;
 
 #[derive(Clone, Copy)]
 enum Word {
     Atom(usize),
-    Constant(u128),
+    Constant(usize),
     Not(usize),
     And(usize, usize),
     Or(usize, usize),
@@ -47,62 +47,83 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
     limit(left, 0, &mut remaining, &mut children)?;
     limit(right, 0, &mut remaining, &mut children)?;
 
+    let limbs = usize::from(bits).div_ceil(64);
     let mut atoms = Vec::new();
+    let mut constants = Vec::new();
     let mut tape = Vec::new();
-    let left = compile(left, &mut atoms, &mut tape)?;
-    let right = compile(right, &mut atoms, &mut tape)?;
+    let left = compile(left, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
+    let right = compile(right, carrier, limbs, &mut atoms, &mut constants, &mut tape)?;
     let rows = 1usize
         .checked_shl(atoms.len().try_into().map_err(|_| ResourceLimitExceeded)?)
         .ok_or(ResourceLimitExceeded)?;
-    if rows > MAXIMUM_EVALUATIONS / tape.len() {
+    if rows.saturating_mul(limbs) > MAXIMUM_EVALUATIONS / tape.len() {
         return Err(ResourceLimitExceeded);
     }
-    let mask = u128::MAX >> (128 - bits);
-    // Flipping the sign bit makes unsigned comparison agree with signed order.
-    let bias = if carrier.sign() == IntegerSign::Signed {
-        1 << (bits - 1)
-    } else {
-        0
-    };
     let equality = matches!(goal, Proposition::Equal(..));
-    let mut may_be_greater = 0;
-    let mut must_be_less = mask;
-    let mut values: Vec<u128> = Vec::with_capacity(tape.len());
-    for row in 0..rows {
-        values.clear();
-        for &op in &tape {
-            let value = match op {
-                Word::Atom(bit) => {
-                    if row & (1 << bit) == 0 {
-                        0
-                    } else {
-                        mask
+    let mut values: Vec<u64> = Vec::with_capacity(tape.len());
+    // Evaluate from the most significant 64-bit limb down so ordered
+    // comparisons settle at the highest differing bit across arbitrary widths.
+    let mut ordered_outcome = std::cmp::Ordering::Equal;
+    for limb in (0..limbs).rev() {
+        let top_limb = limb + 1 == limbs;
+        let limb_bits = if top_limb && bits % 64 != 0 {
+            bits % 64
+        } else {
+            64
+        };
+        let mask = if limb_bits == 64 {
+            u64::MAX
+        } else {
+            (1u64 << limb_bits) - 1
+        };
+        // Flipping the sign bit makes unsigned comparison agree with signed order.
+        let bias = if top_limb && carrier.sign() == IntegerSign::Signed {
+            1u64 << (limb_bits - 1)
+        } else {
+            0
+        };
+        let mut may_be_greater = 0u64;
+        let mut must_be_less = mask;
+        for row in 0..rows {
+            values.clear();
+            for &op in &tape {
+                let value = match op {
+                    Word::Atom(bit) => {
+                        if row & (1 << bit) == 0 {
+                            0
+                        } else {
+                            mask
+                        }
                     }
-                }
-                Word::Constant(bits) => bits & mask,
-                Word::Not(x) => !values[x] & mask,
-                Word::And(x, y) => values[x] & values[y],
-                Word::Or(x, y) => values[x] | values[y],
-                Word::Xor(x, y) => values[x] ^ values[y],
-            };
-            values.push(value);
-        }
-        let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
-        if equality {
-            if lhs != rhs {
-                return Ok(false);
+                    Word::Constant(slot) => constants[slot][limb] & mask,
+                    Word::Not(x) => !values[x] & mask,
+                    Word::And(x, y) => values[x] & values[y],
+                    Word::Or(x, y) => values[x] | values[y],
+                    Word::Xor(x, y) => values[x] ^ values[y],
+                };
+                values.push(value);
             }
-            continue;
+            let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
+            if equality {
+                if lhs != rhs {
+                    return Ok(false);
+                }
+                continue;
+            }
+            may_be_greater |= lhs & !rhs;
+            must_be_less &= !lhs & rhs;
         }
-        may_be_greater |= lhs & !rhs;
-        must_be_less &= !lhs & rhs;
+        if !equality && may_be_greater != must_be_less {
+            ordered_outcome = may_be_greater.cmp(&must_be_less);
+            break;
+        }
     }
     // The highest differing bit decides word order. At each position the
     // largest possible comparison is greater if any row permits it, less if
     // every row requires it, and equal otherwise. The two masks are disjoint.
     Ok(match goal {
-        Proposition::LessThan(..) => may_be_greater < must_be_less,
-        Proposition::LessOrEqual(..) => may_be_greater <= must_be_less,
+        Proposition::LessThan(..) => ordered_outcome == std::cmp::Ordering::Less,
+        Proposition::LessOrEqual(..) => ordered_outcome != std::cmp::Ordering::Greater,
         Proposition::Equal(..) => true,
         _ => false,
     })
@@ -139,23 +160,43 @@ fn limit<'a>(
 
 fn compile<'a>(
     term: &'a ScalarTerm,
+    carrier: IntegerType,
+    limbs: usize,
     atoms: &mut Vec<&'a ScalarTerm>,
+    constants: &mut Vec<Vec<u64>>,
     tape: &mut Vec<Word>,
 ) -> Result<usize, ClosedIntegerEvaluationError> {
     let word = match term {
-        ScalarTerm::IntegerBitwiseNot { operand, .. } => Word::Not(compile(operand, atoms, tape)?),
-        ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
-            Word::And(compile(left, atoms, tape)?, compile(right, atoms, tape)?)
+        ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+            Word::Not(compile(operand, carrier, limbs, atoms, constants, tape)?)
         }
-        ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
-            Word::Or(compile(left, atoms, tape)?, compile(right, atoms, tape)?)
-        }
-        ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
-            Word::Xor(compile(left, atoms, tape)?, compile(right, atoms, tape)?)
-        }
-        other => match other.integer_value() {
-            Some((_, IntegerValue::Signed(value))) => Word::Constant(value as u128),
-            Some((_, IntegerValue::Unsigned(value))) => Word::Constant(value),
+        ScalarTerm::IntegerBitwiseAnd { left, right, .. } => Word::And(
+            compile(left, carrier, limbs, atoms, constants, tape)?,
+            compile(right, carrier, limbs, atoms, constants, tape)?,
+        ),
+        ScalarTerm::IntegerBitwiseOr { left, right, .. } => Word::Or(
+            compile(left, carrier, limbs, atoms, constants, tape)?,
+            compile(right, carrier, limbs, atoms, constants, tape)?,
+        ),
+        ScalarTerm::IntegerBitwiseXor { left, right, .. } => Word::Xor(
+            compile(left, carrier, limbs, atoms, constants, tape)?,
+            compile(right, carrier, limbs, atoms, constants, tape)?,
+        ),
+        other => match other.integer_big() {
+            Some((_, big)) => {
+                let bytes = carrier
+                    .to_twos_complement_le_bytes(&big)
+                    .ok_or(ResourceLimitExceeded)?;
+                let mut words = vec![0u64; limbs];
+                for (index, chunk) in bytes.chunks(8).enumerate() {
+                    let mut buf = [0u8; 8];
+                    buf[..chunk.len()].copy_from_slice(chunk);
+                    words[index] = u64::from_le_bytes(buf);
+                }
+                let slot = constants.len();
+                constants.push(words);
+                Word::Constant(slot)
+            }
             None => {
                 let index = match atoms.iter().position(|&prior| prior == other) {
                     Some(index) => index,
@@ -181,7 +222,8 @@ mod tests {
     use crate::bounded_denotation::test_utilities::{assert_refused, verify_and_assert_forged};
     use crate::{PrimitiveJudgment, ProofNode, ProofRule, decide_primitive};
     use semantic_vocabulary::{
-        IntegerSign, IntegerType, Proposition, PropositionContext, ScalarType, ValueId,
+        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarType,
+        ValueId,
     };
 
     fn variable(ty: IntegerType, index: u64) -> ScalarTerm {

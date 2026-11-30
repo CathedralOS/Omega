@@ -11,6 +11,7 @@ mod order_case_splits;
 mod out_of_reach_bound_search;
 mod right_shift_tokens;
 mod width_indexed_calls;
+mod wide_width_integers;
 mod word_integer_conversions;
 mod word_saturation;
 mod word_storage;
