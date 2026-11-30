@@ -407,6 +407,18 @@ fn the_core_iterator_instantiates_its_callback_borrow_for_each_element() {
             .any(|diagnostic| diagnostic.message.contains("cannot prove requires clause")),
         "an exclusive callback must reestablish its element default: {diagnostics:?}"
     );
+
+    // Negative twin: a callback that may crash cannot satisfy ElementStep::apply (`crashes none`).
+    let crashing = source.replace(
+        "machine clear(item: @mutable Cell) satisfies ElementStep<Cell>::apply { item.value = 0; }",
+        "machine clear(item: @mutable Cell) satisfies ElementStep<Cell>::apply crashes Trap if true { item.value = 0; }",
+    );
+    let (files, root) = captured(package, &crashing);
+    let diagnostics = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        !diagnostics.is_empty(),
+        "a crashing callback must be refused against ElementStep::apply's `crashes none`"
+    );
 }
 
 #[test]

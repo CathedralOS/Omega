@@ -244,6 +244,173 @@ impl<'a> Replay<'a> {
         actual.path.extend_from_slice(path);
         Some(actual)
     }
+
+    /// Map a callee formal's path into the caller's actual storage coordinates.
+    /// Generic checking machines own distinct structural type rows (and field
+    /// IDs) for the same nominal declaration, so cross-call paths must be
+    /// translated by declaration identity before joining the caller's frame.
+    pub(crate) fn actual_slot_for_formal(
+        &self,
+        machine: &DescriptorMachine,
+        call: &DescriptorInvocation,
+        parameter: usize,
+        formal_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<DescriptorLocation> {
+        let mut actual = call.arguments.get(parameter)?.as_ref()?.clone();
+        if path.is_empty() {
+            return Some(actual);
+        }
+        let root_type = *machine.place_types.get(&actual.root)?;
+        let actual_type = self
+            .type_index
+            .descriptor_location_type(root_type, &actual.path)?;
+        if formal_type == actual_type {
+            actual.path.extend_from_slice(path);
+            return Some(actual);
+        }
+        let translated = self.translate_descriptor_path(formal_type, actual_type, path)?;
+        actual.path.extend(translated);
+        Some(actual)
+    }
+
+    fn translate_descriptor_path(
+        &self,
+        mut source: StructuralTypeId,
+        mut destination: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<Vec<DescriptorPathSegment>> {
+        use DescriptorPathSegment::{
+            Case, Extent, Field, FixedIndex, Referent, RepresentationView, RuntimeIndex,
+            UnknownContents,
+        };
+        use terminal_psi::StructuralTypeShape::{ElementView, FixedArray, Reference};
+
+        let mut translated = Vec::with_capacity(path.len());
+        let mut payload: Option<(
+            &[terminal_psi::StructuralFieldDeclaration],
+            &[terminal_psi::StructuralFieldDeclaration],
+        )> = None;
+        for (position, segment) in path.iter().enumerate() {
+            if source == destination && payload.is_none() {
+                translated.extend_from_slice(&path[position..]);
+                return Some(translated);
+            }
+            let left = self.type_index.unique(source)?;
+            let right = self.type_index.unique(destination)?;
+            let same_declaration = !left.declaration_identity.is_absent()
+                && left.declaration_identity == right.declaration_identity;
+            match segment {
+                Field(field) if same_declaration => {
+                    let (left_fields, right_fields) = match payload.take() {
+                        Some(fields) => fields,
+                        None => (left.shape.direct_fields()?, right.shape.direct_fields()?),
+                    };
+                    let field = left_fields
+                        .iter()
+                        .find(|candidate| candidate.id == *field)?;
+                    if field.declaration_identity.is_absent() || field.relevance.is_erased() {
+                        return None;
+                    }
+                    let mut matching = right_fields.iter().filter(|candidate| {
+                        candidate.declaration_identity == field.declaration_identity
+                            && candidate.relevance == field.relevance
+                    });
+                    let corresponding = matching.next()?;
+                    if matching.next().is_some() {
+                        return None;
+                    }
+                    translated.push(Field(corresponding.id));
+                    if position + 1 < path.len() {
+                        source = field.field_type.as_structural().or(field.inline_carrier)?;
+                        destination = corresponding
+                            .field_type
+                            .as_structural()
+                            .or(corresponding.inline_carrier)?;
+                    }
+                }
+                Case(case) if same_declaration && payload.is_none() => {
+                    let case = left
+                        .shape
+                        .sum_cases()?
+                        .iter()
+                        .find(|candidate| candidate.id == *case)?;
+                    if case.declaration_identity.is_absent() {
+                        return None;
+                    }
+                    let mut matching = right.shape.sum_cases()?.iter().filter(|candidate| {
+                        candidate.declaration_identity == case.declaration_identity
+                    });
+                    let corresponding = matching.next()?;
+                    if matching.next().is_some() {
+                        return None;
+                    }
+                    translated.push(Case(corresponding.id));
+                    payload = Some((case.fields.as_slice(), corresponding.fields.as_slice()));
+                }
+                FixedIndex(index) if payload.is_none() => {
+                    let (
+                        FixedArray {
+                            element: left_element,
+                            length: left_length,
+                        },
+                        FixedArray {
+                            element: right_element,
+                            length: right_length,
+                        },
+                    ) = (&left.shape, &right.shape)
+                    else {
+                        return None;
+                    };
+                    if let (Some(left_len), Some(right_len)) =
+                        (left_length.literal(), right_length.literal())
+                        && (*index >= left_len || *index >= right_len)
+                    {
+                        return None;
+                    }
+                    translated.push(FixedIndex(*index));
+                    source = *left_element;
+                    destination = *right_element;
+                }
+                RuntimeIndex { .. } | UnknownContents if payload.is_none() => {
+                    let (left_element, right_element) = match (&left.shape, &right.shape) {
+                        (FixedArray { element: left, .. }, FixedArray { element: right, .. })
+                        | (ElementView { element: left, .. }, ElementView { element: right, .. }) => {
+                            (*left, *right)
+                        }
+                        _ => return None,
+                    };
+                    translated.push(*segment);
+                    source = left_element;
+                    destination = right_element;
+                }
+                Referent if payload.is_none() => {
+                    let (
+                        Reference {
+                            referent: left_referent,
+                            access: left_access,
+                        },
+                        Reference {
+                            referent: right_referent,
+                            access: right_access,
+                        },
+                    ) = (&left.shape, &right.shape)
+                    else {
+                        return None;
+                    };
+                    if !terminal_psi::structural_access_covers(*right_access, *left_access) {
+                        return None;
+                    }
+                    translated.push(Referent);
+                    source = *left_referent;
+                    destination = *right_referent;
+                }
+                Extent | RepresentationView { .. } => return None,
+                _ => return None,
+            }
+        }
+        Some(translated)
+    }
     pub(crate) fn substitute(
         &self,
         machine: &DescriptorMachine,

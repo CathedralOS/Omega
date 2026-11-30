@@ -660,6 +660,113 @@ machine entry<const N: i32>(counter: Counter<N>) -> Counter<N> {
 }
 
 #[test]
+fn nominal_result_guarantees_translate_callee_fields_and_refuse_missing_correspondence() {
+    use terminal_psi::generic_calls::CallTypePosition;
+
+    let source = "
+data Countdown<const Duration: i32> [copy]
+requires Duration >= 1, remaining >= 0 && remaining <= Duration {
+    remaining: i32;
+}
+machine step<const Duration: i32>(timer: Countdown<Duration>) -> Countdown<Duration>
+requires Duration >= 1 && timer.remaining > 0
+ensures result.remaining == timer.remaining - 1 {
+    Countdown { remaining: timer.remaining - 1 }
+}
+machine entry<const Duration: i32>(timer: Countdown<Duration>) -> i32
+requires Duration >= 1 && timer.remaining > 0
+ensures result == timer.remaining - 1 {
+    let next: Countdown<Duration> = step::<Duration>(timer);
+    next.remaining
+}";
+    let mut form = rigid_array_form(source);
+    let result = form
+        .nominal_calls
+        .iter()
+        .position(|row| row.position == CallTypePosition::Result)
+        .expect("step and advance own distinct presentations of Countdown<Duration>");
+    assert_ne!(
+        form.nominal_calls[result].actual,
+        form.nominal_calls[result].expected
+    );
+    let checked = discharge(&mut form.clone(), &mut Default::default()).unwrap();
+    assert!(
+        checked
+            .machines
+            .iter()
+            .all(|(_, machine)| machine.verdicts.iter().all(|(_, verdict)| verdict.is_ok())),
+        "{checked:?}"
+    );
+
+    // Negative twin: removing the Result nominal correspondence refuses checking.
+    form.nominal_calls.remove(result);
+    let error = discharge(&mut form, &mut Default::default()).unwrap_err();
+    assert!(
+        error.detail.contains("no complete type correspondence"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn generic_write_frame_translates_callee_field_ids_across_checking_machines() {
+    let source = "
+public data IntentSet<const Actors: u64> requires Actors >= 1 {
+    items: [i32; Actors];
+}
+public machine entry<const Actors: u64>(intents: @mutable IntentSet<Actors>, index: u64)
+requires Actors >= 1 && index < Actors {
+    write_slot::<Actors>(intents, index);
+}
+machine write_slot<const Actors: u64>(intents: @mutable IntentSet<Actors>, index: u64)
+requires Actors >= 1 && index < Actors {
+    intents.items[index] = 0;
+}";
+    let mut form = rigid_array_form(source);
+    let checked = discharge(&mut form, &mut Default::default()).unwrap();
+    assert!(
+        checked
+            .machines
+            .iter()
+            .all(|(_, machine)| machine.verdicts.iter().all(|(_, verdict)| verdict.is_ok())),
+        "{checked:?}"
+    );
+    let frames = terminal_semantics::borrowed_storage::inferred_write_frames(&form.module).unwrap();
+    let clear = form
+        .module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| form.module.identities.text(declaration.callable))
+                .is_some_and(|name| name.contains("entry"))
+        })
+        .expect("entry machine");
+    let mut contract = clear.contract.clone();
+    contract.published_writes = frames.get(clear.id).cloned().flatten();
+    let portable =
+        terminal_semantics::borrowed_storage::portable_write_frame(&form.module, &contract)
+            .expect("callee field ID must translate to caller's IntentSet<Actors> field ID");
+    assert!(
+        portable.is_some_and(|entries| !entries.is_empty()),
+        "clear_slot must publish its translated write to intents.items"
+    );
+
+    // Negative twin: an out-of-bounds write in the generic helper is refused.
+    let broken = source.replace("intents.items[index] = 0;", "intents.items[Actors] = 0;");
+    let mut broken_form = rigid_array_form(&broken);
+    let broken_checked = discharge(&mut broken_form, &mut Default::default()).unwrap();
+    assert!(
+        broken_checked
+            .machines
+            .iter()
+            .any(|(_, machine)| machine.verdicts.iter().any(|(_, verdict)| verdict.is_err())),
+        "out-of-bounds write must be refused"
+    );
+}
+
+#[test]
 fn a_const_record_requirement_follows_the_callers_bound_value() {
     let source = "
 data Slots<const Count: u64> requires Count >= 1, active < Count {
