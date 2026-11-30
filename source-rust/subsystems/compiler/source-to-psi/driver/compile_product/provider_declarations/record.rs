@@ -22,7 +22,13 @@ pub(super) fn for_slot(
                 .map_err(|reason| {
                     Diagnostic::error(format!("provider `{}`: {reason}", provider.authored_path))
                 })?;
-            if !context.contains(record.implementation)
+            let implementation = record.implementation().ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "provider `{}` selects a boundary-slot view rather than a named implementation",
+                    provider.authored_path
+                ))
+            })?;
+            if !context.contains(implementation)
                 || record
                     .constants
                     .iter()
@@ -33,7 +39,7 @@ pub(super) fn for_slot(
                 ));
             }
             (
-                identity(context, record.implementation, &provider.authored_path),
+                identity(context, implementation, &provider.authored_path),
                 record.constants,
             )
         } else {

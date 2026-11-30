@@ -203,7 +203,7 @@ impl Program<'_> {
         if let Some((selected, value)) = self
             .typed
             .named_record_constant_value(constant)
-            .map_err(unserved)?
+            .map_err(|reason| crate::read::unavailable(id, reason))?
         {
             if constant.evaluation_entry.is_valid()
                 || constant.evaluation_expression.is_valid()
@@ -219,10 +219,29 @@ impl Program<'_> {
                     "constant operation record differs from its selected fields",
                 ));
             }
-            if !self.conformance_declaration(id, selected.implementation)? {
-                return Err(unserved(
-                    "constant operation record has no checked implementation",
-                ));
+            match selected.target {
+                crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                    implementation,
+                ) => {
+                    if !self.conformance_declaration(id, implementation)? {
+                        return Err(unserved(
+                            "constant operation record has no checked implementation",
+                        ));
+                    }
+                }
+                crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                    slot,
+                    ..
+                } => {
+                    let declaration = self
+                        .typed
+                        .trait_definition_by_symbol(slot)
+                        .filter(|declaration| declaration.is_boundary)
+                        .ok_or_else(|| {
+                            unserved("constant boundary-slot view lost its boundary declaration")
+                        })?;
+                    self.claim_boundary_trait(id, declaration)?;
+                }
             }
             return Ok(());
         }

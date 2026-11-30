@@ -32,7 +32,7 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
             };
             if let Some((owner, required)) = program.trait_machine_signature(row.requirement)
                 && owner.symbol == receiver.declaration.symbol
-                && owner.is_boundary
+                && (owner.is_boundary || root.declaration.is_boundary)
             {
                 request(receiver, required);
             }

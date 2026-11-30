@@ -527,7 +527,7 @@ fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
             .named_record_constant_value(declaration)
             .unwrap()
             .unwrap();
-        assert_eq!(selection.implementation, row.provider_type.symbol);
+        assert_eq!(selection.implementation(), Some(row.provider_type.symbol));
         assert_eq!(
             declaration.evaluated_value.as_ref().unwrap().encoding(),
             Some(value.encoding.as_str())

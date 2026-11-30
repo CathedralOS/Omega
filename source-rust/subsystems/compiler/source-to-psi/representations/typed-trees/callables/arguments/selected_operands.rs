@@ -388,6 +388,35 @@ impl CallableApplication {
                     }
                     // Keep the exact named value. Member refinement and
                     // ordinary value-use checks still own its obligations.
+                } else if program
+                    .trait_definition_by_symbol(symbol)
+                    .is_some_and(|declaration| declaration.is_boundary)
+                {
+                    if !program
+                        .type_reference_table
+                        .contains_type_reference(carrier)
+                        || !matches!(
+                            program.type_reference_node(carrier),
+                            types::TypeReferenceNode::Named { .. }
+                                | types::TypeReferenceNode::Generic { .. }
+                        )
+                    {
+                        return Err("callable record value lost its exact declared carrier");
+                    }
+                    let required =
+                        crate::source_state::trait_definition::AppliedTraitScope::from_type_reference(
+                            program,
+                            carrier,
+                            lexical_owner,
+                        )
+                        .ok_or("callable record value lost its exact declared carrier")?;
+                    if program
+                        .boundary_slot_view_scope(symbol, &required, true)
+                        .map_err(|_| "callable record value has another declared schema")?
+                        .is_none()
+                    {
+                        return Err("callable record value has another declared schema");
+                    }
                 } else if !program
                     .data_type_parameter_by_symbol(symbol)
                     .is_some_and(|parameter| parameter.kind.is_const_or_value())
@@ -428,8 +457,9 @@ impl CallableApplication {
                 .type_reference_table
                 .insert(types::TypeReferenceNode::ConstExpression(expression)));
         }
-        if let Some(spelling) =
-            crate::source_state::static_const_argument_spelling(program, selected)
+        if !(selected.symbol.is_valid() && program.named_record_selection(selected.symbol).is_ok())
+            && let Some(spelling) =
+                crate::source_state::static_const_argument_spelling(program, selected)
             && let Some(value) =
                 application_identity::const_value::CanonicalConstValue::from_atom(&spelling)
         {

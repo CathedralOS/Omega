@@ -287,9 +287,28 @@ pub(super) fn copied_record_receivers<'a>(
                 return None;
             };
             let symbol = operand.argument.symbol;
-            program
-                .conformance_by_symbol(symbol)
-                .map(|_| (operand.parameter, symbol, reference))
+            let resolved = if program.conformance_by_symbol(symbol).is_some()
+                || program
+                    .trait_definition_by_symbol(symbol)
+                    .is_some_and(|trait_| trait_.is_boundary)
+            {
+                Some(symbol)
+            } else if program.const_declaration_by_symbol(symbol).is_some()
+                && let Ok(selected) = program.named_record_selection(symbol)
+            {
+                match selected.target {
+                    crate::source_state::trait_definition::StaticRecordTarget::Implementation(
+                        conformance,
+                    ) => Some(conformance),
+                    crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                        slot,
+                        ..
+                    } => Some(slot),
+                }
+            } else {
+                None
+            };
+            resolved.map(|selected| (operand.parameter, selected, reference))
         })
         .collect::<Vec<_>>();
     let mut receivers = Vec::new();
@@ -374,12 +393,51 @@ pub(super) fn substitute_record_receivers(
             return Err(Stop::Defect("record call changed its original receiver"));
         }
         source.source_record_receiver = Some(binder);
-        program
-            .named_conformance_member(selected, target)
-            .map_err(unserved)?
-            .ok_or(unserved(
+        let is_boundary_slot = program
+            .trait_definition_by_symbol(selected)
+            .is_some_and(|trait_| trait_.is_boundary);
+        let requirement_application = if is_boundary_slot {
+            let slot_decl = program
+                .trait_definition_by_symbol(selected)
+                .ok_or(unserved(
+                    "boundary slot receiver lost its trait declaration",
+                ))?;
+            let (declaring_owner, _) = program.trait_machine_signature(target).ok_or(unserved(
                 "a static record call lost its exact declared requirement",
             ))?;
+            crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(slot_decl)
+                .declaring_scope(program, declaring_owner.symbol)
+                .ok_or(unserved(
+                    "boundary slot does not inherit the called requirement's declaring trait",
+                ))?;
+            TypeReferenceHandle::invalid()
+        } else {
+            program
+                .named_conformance_member(selected, target)
+                .map_err(unserved)?
+                .ok_or(unserved(
+                    "a static record call lost its exact declared requirement",
+                ))?;
+            // If the caller supplied a `const` alias of a named conformance,
+            // point `requirement_application` at the resolved conformance itself.
+            if matches!(
+                program.type_reference_table.type_reference(reference),
+                crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                    if *symbol == selected
+            ) {
+                reference
+            } else {
+                let name = crate::source_state::name::Identifier::generated(
+                    program.symbols.name(selected),
+                );
+                program.type_reference_table.insert(
+                    crate::source_state::types::TypeReferenceNode::Named {
+                        symbol: selected,
+                        name,
+                    },
+                )
+            }
+        };
         match site {
             Site::Expression(handle) => {
                 let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
@@ -396,7 +454,7 @@ pub(super) fn substitute_record_receivers(
                 path.symbol = selected;
                 if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
                 {
-                    call.requirement_application = reference;
+                    call.requirement_application = requirement_application;
                 }
             }
             Site::Statement(handle) => {

@@ -925,23 +925,27 @@ pub(crate) fn provider_candidates(
             let end = begin
                 + static_providers[begin..].partition_point(|(candidate, _)| *candidate == key);
             if begin != end {
-                if end - begin != 1 {
-                    return Err("a supplied candidate has competing static provider questions");
-                }
-                let question = &static_conformances[static_providers[begin].1];
-                let stated = question
-                    .provider
-                    .as_ref()
-                    .ok_or("a static provider question lost its prepared candidate")?;
-                if stated.boundary != boundary
-                    || stated.declaration != provider_declaration
-                    || !matches!(
-                        question.implementation,
-                        terminal_check_tables::contracts::StaticImplementation::Machine(id)
-                            if id == row.machine
-                    )
-                {
-                    return Err("a static provider question changes its supplied candidate");
+                let mut seen_boundaries = Vec::with_capacity(end - begin);
+                for &(_, position) in &static_providers[begin..end] {
+                    let question = &static_conformances[position];
+                    let stated = question
+                        .provider
+                        .as_ref()
+                        .ok_or("a static provider question lost its prepared candidate")?;
+                    if seen_boundaries.contains(&stated.boundary) {
+                        return Err("a supplied candidate has competing static provider questions");
+                    }
+                    seen_boundaries.push(stated.boundary);
+                    if boundaries.get(stated.boundary) != Some(&row.requirement)
+                        || stated.declaration != provider_declaration
+                        || !matches!(
+                            question.implementation,
+                            terminal_check_tables::contracts::StaticImplementation::Machine(id)
+                                if id == row.machine
+                        )
+                    {
+                        return Err("a static provider question changes its supplied candidate");
+                    }
                 }
                 // The complete question retains this exact row and proves its
                 // required header before the one final catalog publication.
@@ -1586,17 +1590,13 @@ fn const_argument(
         {
             return Err("an application's record argument changed its exact named operand");
         }
-        let selected = typed
-            .conformance_by_symbol(operand.symbol)
-            .ok_or("an application's record argument has no exact named value")?;
-        let actual = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-            typed, selected,
-        )
-        .ok_or("an application's record argument lost its complete schema application")?;
+        let (target, actual, _) = typed
+            .resolve_static_record_target(operand.symbol, &required, true)
+            .map_err(|_| "an application's record argument has no exact named value")?;
         if !required.same_application(typed, &actual) {
             return Err("an application's record argument has another declared schema");
         }
-        return typed.canonical_operation_record_value(selected.symbol, sources);
+        return typed.canonical_static_record_target_value(target, sources);
     }
     if typed.primitive_type_reference(type_reference).is_none() {
         let operand = typed.static_operand_from_type_reference(reference)?;
@@ -3504,19 +3504,27 @@ pub(crate) fn boundary_source(
         let (declaring, requirement) = typed
             .trait_machine_signature(source)
             .ok_or("the boundary requirement has no declaring trait")?;
-        if declaring.symbol != owner
-            || requirement.symbol != source
+        if requirement.symbol != source
             || entry != requirement.symbol
             || signature.symbol != requirement.symbol
         {
             return Err("the boundary requirement has another declaring trait or member");
         }
-        let scope =
-            crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(declaring);
+        let scope = if declaring.symbol == owner {
+            crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(declaring)
+        } else {
+            let slot = typed
+                .trait_definition_by_symbol(owner)
+                .filter(|trait_| trait_.is_boundary)
+                .ok_or("the boundary requirement has another declaring trait or member")?;
+            crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(slot)
+                .declaring_scope(typed, declaring.symbol)
+                .ok_or("the boundary slot does not inherit the requirement's declaring trait")?
+        };
         let (parameters, result, _) = typed
             .requirement_definition_types(&scope, requirement)
             .ok_or("the boundary requirement has no complete declared signature identity")?;
-        (declaring.symbol, parameters, result)
+        (owner, parameters, result)
     };
     let formals = typed
         .state_parameters
@@ -3533,9 +3541,22 @@ pub(crate) fn boundary_source(
         callable,
         machine: nominal_text(machine)?,
         state: nominal_text(entry)?,
-        semantic: typed
-            .normalized_hermetic_symbol_identity(source)
-            .map_err(|_| "the boundary has no hermetic declaration identity")?,
+        semantic: {
+            let base = typed
+                .normalized_hermetic_symbol_identity(source)
+                .map_err(|_| "the boundary has no hermetic declaration identity")?;
+            if typed
+                .trait_machine_signature(source)
+                .is_some_and(|(declaring, _)| declaring.symbol != owner)
+            {
+                let slot_id = typed
+                    .normalized_hermetic_symbol_identity(owner)
+                    .map_err(|_| "the boundary slot has no hermetic declaration identity")?;
+                format!("{slot_id}::{base}")
+            } else {
+                base
+            }
+        },
         parameter_types,
         parameter_modes: formals
             .iter()

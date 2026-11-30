@@ -304,6 +304,85 @@ pub(crate) fn named_value_needs_destination(
         }
 }
 
+/// Reject placing a boundary-slot static implementation view into a runtime
+/// value, local, or runtime record (`conformances.md#boundary-slots-as-static-implementations`).
+pub(crate) fn reject_runtime_boundary_slot_view(
+    program: &typed::TypedTrees,
+    value: typed::expression::ExpressionHandle,
+    destination: typed::types::TypeReferenceHandle,
+    lexical_owner: symbols::SymbolHandle,
+) -> Result<(), Diagnostic> {
+    if !program.expression_table.expression_is_valid(value) {
+        return Ok(());
+    }
+    // A `const` initializer is evaluated statically, never materialized at run time.
+    if lexical_owner.is_valid()
+        && program.symbols.symbols().nodes().is_valid(lexical_owner)
+        && program.symbols.get(lexical_owner).kind == symbols::SymbolKind::Const
+    {
+        return Ok(());
+    }
+    let mut carrier = destination;
+    let is_runtime_view_or_callable = loop {
+        if !program.contains_type_reference(carrier) {
+            break false;
+        }
+        match program.type_reference_table.type_reference(carrier) {
+            typed::types::TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
+            typed::types::TypeReferenceNode::Callable { .. } => break true,
+            _ => {
+                break program
+                    .static_record_schema(carrier, lexical_owner)
+                    .is_some();
+            }
+        }
+    };
+    if !is_runtime_view_or_callable {
+        return Ok(());
+    }
+    let typed::expression::ExpressionNode::Name(path) = program.expression_table.expression(value)
+    else {
+        return Ok(());
+    };
+    let slot = if path.symbol.is_valid()
+        && program
+            .trait_definition_by_symbol(path.symbol)
+            .is_some_and(|trait_| trait_.is_boundary)
+    {
+        Some(path.symbol)
+    } else if path.symbol.is_valid()
+        && program.const_declaration_by_symbol(path.symbol).is_some()
+        && let Ok(selected) = program.named_record_selection(path.symbol)
+    {
+        selected.target.boundary_slot()
+    } else if path.head_symbol.is_valid()
+        && path.head_symbol != path.symbol
+        && program
+            .trait_definition_by_symbol(path.head_symbol)
+            .is_some_and(|trait_| trait_.is_boundary)
+    {
+        Some(path.head_symbol)
+    } else if path.head_symbol.is_valid()
+        && path.head_symbol != path.symbol
+        && program
+            .const_declaration_by_symbol(path.head_symbol)
+            .is_some()
+        && let Ok(selected) = program.named_record_selection(path.head_symbol)
+    {
+        selected.target.boundary_slot()
+    } else {
+        None
+    };
+    if let Some(slot) = slot {
+        return Err(Diagnostic::error(format!(
+            "cannot materialize boundary-slot view `{}` at run time; write an authored local proxy machine that calls the boundary operation instead",
+            program.symbols.name(slot),
+        ))
+        .with_source_span(program.expression_table.source_span(value)));
+    }
+    Ok(())
+}
+
 /// Expected callable types select code once, before ordinary flow checking.
 /// Other callable values keep their descriptor and are checked as assignments.
 pub(crate) fn prepare_named_value(

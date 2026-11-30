@@ -339,6 +339,126 @@ impl crate::source_state::TypedTrees {
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
 
+    /// Describe either a named implementation or a boundary-slot view of an
+    /// inherited ordinary parent as one canonical static record value.
+    pub fn canonical_static_record_target_value(
+        &self,
+        target: crate::source_state::trait_definition::StaticRecordTarget,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        match target {
+            crate::source_state::trait_definition::StaticRecordTarget::Implementation(symbol) => {
+                self.canonical_operation_record_value(symbol, exact_sources)
+            }
+            crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
+                slot,
+                parent_trait,
+            } => self.canonical_boundary_slot_view_value(slot, parent_trait, exact_sources),
+        }
+    }
+
+    /// Describe a boundary-slot view as a canonical static operation-record
+    /// value whose identity is `(boundary_slot, parent_application, member_mapping)`.
+    /// The selected provider is never part of this identity.
+    pub fn canonical_boundary_slot_view_value(
+        &self,
+        slot: symbols::SymbolHandle,
+        parent_trait: symbols::SymbolHandle,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        crate::source_state::type_identity::portable_machine_applications::portable_boundary_slot_view_value(
+            self,
+            slot,
+            parent_trait,
+            exact_sources,
+        )
+        .map_err(|_| "a boundary-slot view lost its finite static identity")
+    }
+
+    pub(crate) fn canonical_boundary_slot_view_value_in_context(
+        &self,
+        slot: symbols::SymbolHandle,
+        parent_trait: symbols::SymbolHandle,
+        context: &crate::source_state::type_identity::identity_context::TypeIdentityContext<'_>,
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        use crate::source_state::trait_definition::AppliedTraitScope;
+        use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
+
+        let slot_declaration = self
+            .trait_definition_by_symbol(slot)
+            .filter(|declaration| declaration.is_boundary)
+            .ok_or("a boundary-slot view has no boundary trait declaration")?;
+        if !slot_declaration.lifetime_parameters.is_empty()
+            || !self.trait_type_parameters(slot_declaration).is_empty()
+        {
+            return Err("a boundary-slot view needs its complete closed boundary slot");
+        }
+        let slot_root = AppliedTraitScope::abstract_scope(slot_declaration);
+        let parent_root = slot_root
+            .declaring_scope(self, parent_trait)
+            .filter(|scope| !scope.declaration.is_boundary)
+            .ok_or("a boundary-slot view lost its declared ordinary parent")?;
+        let slot_nominal = context.name(self, slot, "");
+        if slot_nominal.is_empty() {
+            return Err("a boundary-slot view lost its boundary slot owner identity");
+        }
+        let schema =
+            crate::source_state::type_identity::portable_record_schema_identity_in_context(
+                self,
+                &parent_root,
+                context,
+            )
+            .map_err(|_| "a boundary-slot view lost its applied parent schema identity")?;
+        let mut scopes = Vec::<AppliedTraitScope<'_>>::new();
+        parent_root.try_visit(self, &mut |scope| {
+            if scope.declaration.has_value_fields(self) {
+                return Err("a boundary-slot view cannot materialize value or witness fields");
+            }
+            if let Some(previous) = scopes
+                .iter()
+                .find(|previous| previous.declaration.symbol == scope.declaration.symbol)
+            {
+                if !previous.same_application(self, scope) {
+                    return Err(
+                        "a boundary-slot view inherits different parent schema applications",
+                    );
+                }
+            } else {
+                scopes.push(scope.clone());
+            }
+            Ok(())
+        })?;
+        let mut fields = Vec::new();
+        for scope in scopes {
+            for requirement in self.trait_machine_signatures(scope.declaration) {
+                let requirement_text =
+                    self.trait_requirement_callable_identity_text(scope.declaration, requirement);
+                if requirement_text.is_empty() {
+                    return Err("a boundary-slot view lost its applied member contract");
+                }
+                let declaration =
+                    application_identity::type_identity::encoding::callable_declaration_path(
+                        &slot_nominal,
+                        &requirement_text,
+                    );
+                let value = DecodedCanonicalConstValue::StaticCallable {
+                    declaration,
+                    application: None,
+                    requirement: Some(requirement_text.clone()),
+                };
+                fields.push((requirement_text, value));
+            }
+        }
+        CanonicalConstValue::from_decoded(
+            &DecodedCanonicalConstValue::Record {
+                type_name: schema,
+                fields,
+            },
+            "",
+        )
+        .ok_or("a boundary-slot view exceeds the admitted static value profile")
+    }
+
     pub(crate) fn canonical_operation_record_value_in_context(
         &self,
         symbol: symbols::SymbolHandle,

@@ -265,6 +265,7 @@ pub(super) fn finish_reading_into<'source>(
     }
 
     elaboration.boundaries = program.boundaries.rows.map(|_, source| source.source);
+    elaboration.boundary_owners = program.boundaries.rows.map(|_, source| source.owner);
     source.boundary_signatures = program
         .boundaries
         .rows

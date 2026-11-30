@@ -22,10 +22,30 @@ impl Program<'_> {
                 .rows
                 .iter()
                 .any(|(_, source)| source.source == target && source.owner == qualifier)
-                || self
-                    .typed
-                    .trait_machine_signature(target)
-                    .is_some_and(|(owner, _)| owner.is_boundary && owner.symbol == qualifier)
+                || self.typed.trait_machine_signature(target).is_some_and(|(owner, _)| {
+                    (owner.is_boundary && owner.symbol == qualifier)
+                        || self
+                            .typed
+                            .trait_definition_by_symbol(qualifier)
+                            .filter(|slot| slot.is_boundary && slot.type_parameters.is_empty())
+                            .is_some_and(|slot| {
+                                let slot_scope =
+                                    crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(
+                                        slot,
+                                    );
+                                slot_scope
+                                    .declaring_scope(self.typed, owner.symbol)
+                                    .is_some_and(|declaring| {
+                                        self.typed
+                                            .closed_requirement_application(target)
+                                            .is_none_or(|_| {
+                                                self.typed.requirement_application_matches_scope(
+                                                    target, &declaring,
+                                                )
+                                            })
+                                    })
+                            })
+                })
                 || self.typed.machine_by_own_or_state_symbol(target).is_some_and(|machine| {
                     !machine.body_is_present
                         && matches!(
@@ -134,6 +154,106 @@ impl Program<'_> {
             ));
         }
         Ok(true)
+    }
+
+    pub(super) fn read_slot_boundary_declaration(
+        &mut self,
+        context: MachineId,
+        slot: Option<SymbolHandle>,
+        target: SymbolHandle,
+    ) -> Checked<Option<(BoundaryMachineId, Signature)>> {
+        let Some(slot_symbol) = slot.filter(|symbol| symbol.is_valid()) else {
+            return self.read_boundary_declaration(context, target);
+        };
+        let typed = self.typed;
+        let Some((declaring_owner, declared)) = typed.trait_machine_signature(target) else {
+            return self.read_boundary_declaration(context, target);
+        };
+        if declaring_owner.is_boundary {
+            return self.read_boundary_declaration(context, target);
+        }
+        let Some(slot_decl) = typed
+            .trait_definition_by_symbol(slot_symbol)
+            .filter(|declaration| declaration.is_boundary)
+        else {
+            return Ok(None);
+        };
+        if !slot_decl.type_parameters.is_empty() || !slot_decl.lifetime_parameters.is_empty() {
+            return Err(crate::read::unavailable(
+                context,
+                "boundary slot call needs its complete closed boundary trait application",
+            ));
+        }
+        if let Some((id, source)) = self
+            .boundaries
+            .rows
+            .iter()
+            .find(|(_, source)| source.source == target && source.owner == slot_decl.symbol)
+        {
+            return Ok(Some((id, source.signature.clone())));
+        }
+        if (!declaring_owner.lifetime_parameters.is_empty()
+            || !declaring_owner.type_parameters.is_empty())
+            && typed.closed_requirement_application(target).is_none()
+        {
+            return Err(crate::read::unavailable(
+                context,
+                "boundary slot call needs its complete declaring trait application",
+            ));
+        }
+        let slot_scope =
+            crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(slot_decl);
+        let declaring_scope = slot_scope
+            .declaring_scope(typed, declaring_owner.symbol)
+            .ok_or_else(|| {
+                crate::read::unavailable(
+                    context,
+                    "boundary slot does not inherit the called requirement's declaring trait",
+                )
+            })?;
+        if typed.closed_requirement_application(target).is_some()
+            && !typed.requirement_application_matches_scope(target, &declaring_scope)
+        {
+            return Err(crate::read::unavailable(
+                context,
+                "boundary slot call selects another inherited parent application",
+            ));
+        }
+        let owning_service = self.declared_service(context, slot_decl)?;
+        self.require_closed_callable(context, declared, "boundary requirement")?;
+        let envelope = self.signature_envelope(context, declared)?;
+        let base_callable =
+            typed.trait_requirement_callable_identity_text(declaring_owner, declared);
+        let callable = format!(
+            "{}::{base_callable}",
+            typed.trait_declaration_path(slot_decl)
+        );
+        let declaration = crate::declare::boundary_source(
+            self.typed,
+            target,
+            slot_decl.symbol,
+            declared.symbol,
+            declared,
+            callable,
+        )
+        .map_err(|reason| crate::read::unavailable(context, reason))?;
+        let completion = crate::source_state::boundary_completions::boundary_requirement_completion(
+            self.typed, target,
+        );
+        let (signature, _) = self.boundary_signature(context, declared)?;
+        self.admitted_declarations.include(slot_decl.symbol);
+        self.admitted_declarations.include(target);
+        let id = self.boundaries.rows.push(BoundarySource {
+            source: target,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+            owner: slot_decl.symbol,
+            signature: signature.clone(),
+            envelope,
+            completion,
+            owning_service: Some(owning_service),
+            declaration,
+        });
+        Ok(Some((id, signature)))
     }
 
     pub(super) fn read_boundary_declaration(

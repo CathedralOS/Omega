@@ -127,18 +127,10 @@ struct SourceCandidate {
     scope: TraitApplicationEnvironment,
     target: String,
     complete: bool,
-    surface: Arc<service_surface::ServiceSurface>,
+    boundary_receivers: Vec<String>,
 }
-fn shares_source_receiver(
-    left: &service_surface::ServiceSurface,
-    right: &service_surface::ServiceSurface,
-) -> bool {
-    left.receiver_applications.iter().any(|left_row| {
-        right
-            .receiver_applications
-            .iter()
-            .any(|right_row| left_row.eq_in(&left.identities, right_row, &right.identities))
-    })
+fn shares_source_receiver(left: &[String], right: &[String]) -> bool {
+    left.iter().any(|left_row| right.contains(left_row))
 }
 
 struct SourceDeclaration<'a> {
@@ -438,6 +430,12 @@ pub(crate) fn prepare_in_scope(
                 }
             }
             let provider_symbol = typed.implementation_value_head(provider.symbol);
+            let boundary_receivers = projection::inherited_scopes(typed, scope.clone())
+                .map_err(|error| vec![error])?
+                .into_iter()
+                .filter(|inherited| inherited.declaration.is_boundary)
+                .map(|inherited| application(typed, &inherited))
+                .collect::<Result<Vec<_>, _>>()?;
             candidates.push(SourceCandidate {
                 slot: (key(schema.symbol), Some(application(typed, &scope)?)),
                 provider_key: (key(provider_symbol), provider_application.clone()),
@@ -445,7 +443,7 @@ pub(crate) fn prepare_in_scope(
                 scope: scope.environment(),
                 target: target.unwrap_or_default(),
                 complete,
-                surface: projection.declaration,
+                boundary_receivers,
             });
         }
     }
@@ -549,7 +547,10 @@ pub(crate) fn prepare_in_scope(
             for &previous in &selected_candidates {
                 let previous = &candidates[previous];
                 if previous.slot != candidate.slot
-                    && shares_source_receiver(&previous.surface, &candidate.surface)
+                    && shares_source_receiver(
+                        &previous.boundary_receivers,
+                        &candidate.boundary_receivers,
+                    )
                 {
                     return Err(diagnostic(
                         "source provider choices with a shared receiver need their owner-bound calling application comparison",
@@ -559,7 +560,8 @@ pub(crate) fn prepare_in_scope(
             selected_candidates.push(index);
             selections.push(ProviderSelectionInput {
                 use_as: lowered_source_publication::provider_selections::ProviderUse::Selection {
-                    target: target.to_owned(), composition_mode: origin.source.composition_mode,
+                    target: target.to_owned(),
+                    composition_mode: origin.source.composition_mode,
                 },
                 schema: candidate.scope.clone(),
                 provider: candidate.provider,

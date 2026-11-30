@@ -749,6 +749,12 @@ impl<'a> DestinationPreparation<'a> {
         destination: TypeReferenceHandle,
         mut lifetime_owner: SymbolHandle,
     ) -> Result<bool, Diagnostic> {
+        crate::expressions::runtime_callables::reject_runtime_boundary_slot_view(
+            program,
+            value,
+            destination,
+            lifetime_owner,
+        )?;
         if crate::expressions::runtime_callables::prepare_named_value(
             program,
             value,
