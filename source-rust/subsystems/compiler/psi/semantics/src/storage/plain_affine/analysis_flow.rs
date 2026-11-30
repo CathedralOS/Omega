@@ -442,9 +442,9 @@ impl<'a> Analysis<'a> {
             flow.terminal(&mut state.claims, &block.terminator, pass.settled())
                 .map_err(|error| error.at(site))?;
         }
-        // End dead descriptors before a successor borrows their lenders.
-        // The flow observes every edge argument here, so a descriptor
-        // transferred or used on any successor stays available.
+        // End dead descriptors before a successor or non-returning call borrows
+        // their lenders. The flow observes every edge argument here, so a
+        // descriptor transferred or used on any successor stays available.
         if matches!(
             block.terminator,
             Terminator::Jump { .. }
@@ -454,6 +454,8 @@ impl<'a> Analysis<'a> {
                 | Terminator::ReturnStructural { .. }
                 | Terminator::StructuralCase { .. }
                 | Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
         ) {
             self.end_references(&mut state, at, site)?;
         }

@@ -350,8 +350,15 @@ fn run_artifact(
     } else {
         "other"
     };
+    let unit_return_excluded = report.lines().any(|line| line == "unit-return-excluded");
     let termination = match explicit_exit {
         Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
+        #[cfg(target_os = "macos")]
+        Some(process_exit::ExitEvidence::SignedZero)
+            if unit_return_excluded && admission != "excluded" =>
+        {
+            String::from("explicit-exit\t0")
+        }
         #[cfg(target_os = "macos")]
         Some(process_exit::ExitEvidence::SignedZero) => String::from("signed-zero"),
         None => termination.replace(' ', "\t"),
