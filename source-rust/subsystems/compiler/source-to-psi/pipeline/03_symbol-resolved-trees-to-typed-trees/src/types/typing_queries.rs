@@ -1215,17 +1215,14 @@ pub(crate) fn defer_unbound_calls(
     completed: &[SymbolHandle],
 ) -> Result<(), Diagnostic> {
     let cohort = crate::lowerer::TypingCohort::for_machines(frontier, completed);
-    defer_unbound_calls_in_cohort(
-        program,
-        &cohort,
-        crate::expressions::operand_owners::CohortOperandOwners::full,
-    )
+    let mut owners = crate::expressions::operand_owners::CohortOperandOwners::full(program);
+    defer_unbound_calls_in_cohort(program, &cohort, &mut owners)
 }
 
 pub(crate) fn defer_unbound_calls_in_cohort(
     program: &mut TypedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
-    collect_owners: impl FnOnce(&TypedTrees) -> crate::expressions::operand_owners::CohortOperandOwners,
+    owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
 ) -> Result<(), Diagnostic> {
     use crate::source_state::statement::TransitionTargetNode;
     let mut in_expressions = Vec::new();
@@ -1480,7 +1477,7 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             }
         }
         if !in_expressions.is_empty() {
-            let owners = collect_owners(program);
+            owners.ensure(program, cohort);
             for (handle, request, bare, path) in in_expressions {
                 let source_span = program.expression_table.source_span(handle);
                 let mut owned = false;
@@ -2901,10 +2898,9 @@ mod tests {
     fn empty_call_and_transition_rosters_record_nothing() {
         let mut program = TypedTrees::default();
         let cohort = crate::lowerer::TypingCohort::for_machines(0, &[]);
-        defer_unbound_calls_in_cohort(&mut program, &cohort, |_| {
-            panic!("empty call and transition rosters need no operand owners")
-        })
-        .unwrap();
+        let mut owners = crate::expressions::operand_owners::CohortOperandOwners::deferred();
+        defer_unbound_calls_in_cohort(&mut program, &cohort, &mut owners).unwrap();
+        assert!(!owners.is_built());
         assert!(program.deferred_refusals.is_empty());
     }
 

@@ -951,7 +951,7 @@ pub(crate) mod contracts {
 
         pub(crate) fn intern_proof_membership_instances(
             program: &mut typed::TypedTrees,
-            owners: &crate::expressions::operand_owners::CohortOperandOwners,
+            owners: &mut crate::expressions::operand_owners::CohortOperandOwners,
             proof_fact_frontier: usize,
             include: impl Fn(arena::Handle<typed::domain::ProofFact>) -> bool,
         ) -> Result<(), Diagnostic> {
@@ -1077,6 +1077,7 @@ pub(crate) mod contracts {
                     ));
                 }
             }
+            let mut updated_facts = Vec::new();
             for (handle, declaration, carrier, arguments, original) in instances {
                 let (semantic_domain, supplied) = if let Some(carrier) = carrier {
                     crate::types::type_reference::selected_domain_application(
@@ -1123,10 +1124,22 @@ pub(crate) mod contracts {
                 if let typed::domain::ProofFact::Membership(membership) =
                     program.proof_facts.get_mut(handle)
                 {
+                    let value = membership.value;
                     membership.semantic_domain = semantic_domain;
                     membership.domain_arguments = supplied;
+                    if supplied != arguments {
+                        updated_facts.push((value, handle));
+                    }
                 }
             }
+            for (value, handle) in updated_facts {
+                owners.propagate_proof_fact_for_value(
+                    program,
+                    value,
+                    program.proof_facts.get(handle),
+                );
+            }
+            owners.sync_applications(program);
             Ok(())
         }
 
