@@ -299,6 +299,8 @@ public data Issuance<'text> {
 public data AccessRegion<'text> {
     case Subject(schema: |reflect|::TypeSchema<'text>);
     case Field(field: |reflect|::FieldInfo<'text>);
+    case Fields(fields: |reflect|::FieldCollection<'text>);
+    case FieldList(fields: [|reflect|::FieldInfo<'text>]);
 }
 
 public data AccessCallerRule<'text> {

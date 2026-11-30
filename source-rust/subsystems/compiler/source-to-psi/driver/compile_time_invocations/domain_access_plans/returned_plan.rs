@@ -313,13 +313,67 @@ fn described_field(
     Ok(handle)
 }
 
-fn region(
+fn described_field_collection(
+    graph: &SemanticSchemaGraph,
+    revision: &[u8],
+    members: &[(SchemaNodeHandle, &FieldDescription)],
+    value: &BuildTimeValue,
+) -> Result<Vec<SchemaNodeHandle>, String> {
+    let supplied = record(value, &["storage"])?;
+    let collection = SemanticSchemaGraph::from_runtime_image(bytes(field(supplied, "storage")?)?)?;
+    let expected_decl = graph.declaration();
+    let expected_app = expected_decl
+        .application_identity
+        .as_deref()
+        .ok_or("semantic schema lost its actual owner application")?;
+    let supplied_decl = collection.declaration();
+    let supplied_app = supplied_decl
+        .application_identity
+        .as_deref()
+        .ok_or("field collection schema lost its actual owner application")?;
+    if supplied_decl.owner_identity != expected_decl.owner_identity
+        || supplied_app != expected_app
+        || collection.source_revision() != revision
+    {
+        return Err(
+            "field collection belongs to another owner, application or source revision".into(),
+        );
+    }
+    let mut handles = Vec::new();
+    for (_, supplied_field) in collection.governed_fields()? {
+        if supplied_field.owner_case.is_valid() {
+            continue;
+        }
+        let index = members
+            .binary_search_by(|(_, candidate)| {
+                candidate
+                    .member_identity
+                    .as_bytes()
+                    .cmp(supplied_field.member_identity.as_bytes())
+            })
+            .map_err(|_| "field collection contains a field outside the actual schema subject")?;
+        let (handle, expected) = members[index];
+        if expected.owner_case.is_valid()
+            || supplied_field.name != expected.name
+            || supplied_field.qualified_type != expected.qualified_type
+            || supplied_field.declaration_position != expected.declaration_position
+            || supplied_field.stable_number != expected.stable_number
+            || supplied_field.erased != expected.erased
+        {
+            return Err("field collection entry changed its exact member correspondence".into());
+        }
+        handles.push(handle);
+    }
+    Ok(handles)
+}
+
+fn regions(
     schema_value: &BuildTimeValue,
     graph: &SemanticSchemaGraph,
     revision: &[u8],
     members: &[(SchemaNodeHandle, &FieldDescription)],
     value: &BuildTimeValue,
-) -> Result<SchemaNodeHandle, String> {
+) -> Result<Vec<SchemaNodeHandle>, String> {
     let (kind, payload) = case(value)?;
     match kind {
         "Subject" => {
@@ -327,11 +381,27 @@ fn region(
             if field(payload, "schema")? != schema_value {
                 return Err("whole-subject rule describes another actual schema".into());
             }
-            Ok(graph.root())
+            Ok(vec![graph.root()])
         }
         "Field" => {
             roster(payload, &["field"])?;
-            described_field(graph, revision, members, field(payload, "field")?)
+            Ok(vec![described_field(
+                graph,
+                revision,
+                members,
+                field(payload, "field")?,
+            )?])
+        }
+        "Fields" => {
+            roster(payload, &["fields"])?;
+            described_field_collection(graph, revision, members, field(payload, "fields")?)
+        }
+        "FieldList" => {
+            roster(payload, &["fields"])?;
+            array(field(payload, "fields")?)?
+                .iter()
+                .map(|item| described_field(graph, revision, members, item))
+                .collect()
         }
         _ => Err("access rule has another semantic region kind".into()),
     }
@@ -553,23 +623,28 @@ pub(super) fn normalize_for_schema(
         }
         _ => return Err("semantic plan has no explicit issuance choice".into()),
     };
-    let rules = |name, count| -> Result<Vec<_>, String> {
-        active(fields, name, count)?
-            .iter()
-            .map(|value| {
-                let row = record(value, &["region", "callers"])?;
-                Ok((
-                    region(
-                        schema_value,
-                        &graph,
-                        revision,
-                        &members,
-                        field(row, "region")?,
-                    )?,
-                    callers(field(row, "callers")?)?,
-                ))
-            })
-            .collect()
+    let mut described = issuance
+        .iter()
+        .flat_map(|rows| rows.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut rules = |name, count| -> Result<Vec<_>, String> {
+        let mut out = Vec::new();
+        for value in active(fields, name, count)? {
+            let row = record(value, &["region", "callers"])?;
+            let allowed = callers(field(row, "callers")?)?;
+            described.extend(allowed.iter().cloned());
+            for target in regions(
+                schema_value,
+                &graph,
+                revision,
+                &members,
+                field(row, "region")?,
+            )? {
+                out.push((target, allowed.clone()));
+            }
+        }
+        Ok(out)
     };
     let readers = rules("readers", "reader_count")?;
     let writers = rules("writers", "writer_count")?;
@@ -593,18 +668,6 @@ pub(super) fn normalize_for_schema(
                     .map_err(|error| error.to_string())
             })
             .collect::<Result<Vec<_>, String>>()?,
-    );
-    let mut described = issuance
-        .iter()
-        .flat_map(|rows| rows.iter())
-        .cloned()
-        .collect::<Vec<_>>();
-    described.extend(
-        readers
-            .iter()
-            .chain(&writers)
-            .flat_map(|(_, values)| values)
-            .cloned(),
     );
     crate::source_state::reflection::construction::authenticate_callable_descriptions(
         source, &described,

@@ -2537,3 +2537,337 @@ machine main(view: @CellView) -> u32 {
         "generated accessor boundary inside static-reach caller must accept: {verdicts:?}"
     );
 }
+
+fn evaluate_domain_plans(source: &str, entry_name: &str) -> crate::source_state::TypedTrees {
+    let mut typed = typed_source(source);
+    let entry = typed.realized_machine_named(entry_name).unwrap().symbol;
+    let entries = [entry];
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &entries,
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut typed, request, &mut accounting).expect("evaluate domain access policy");
+    typed
+}
+
+fn domain_plan<'a>(
+    typed: &'a crate::source_state::TypedTrees,
+    domain_name: &str,
+) -> &'a crate::source_state::domain::AccessPlanJudgment {
+    &typed
+        .domain_definitions
+        .iter()
+        .map(|(_, domain)| domain)
+        .find(|domain| domain.name.as_str() == domain_name)
+        .and_then(|domain| domain.access_policy.as_ref())
+        .expect("domain retains its access policy")
+        .plan
+}
+
+#[test]
+fn whole_subject_and_field_collection_overloads_match_named_fields_and_reject_foreign_subjects() {
+    let base = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+public data Account { balance: u32; limit: u32; }
+public data Other { value: u32; }
+
+public domain Account::Whole access WholePolicy;
+public domain Account::Enumerated access EnumeratedPolicy;
+public domain Account::Named access NamedPolicy;
+public domain Account::Subset access SubsetPolicy;
+public domain Account::ForeignSchema access ForeignSchemaPolicy;
+public domain Account::ForeignFields access ForeignFieldsPolicy;
+public domain Account::ForeignSlice access ForeignSlicePolicy;
+
+machine read_account(account: @Account) -> u32 { account.balance }
+machine write_account(account: @mutable Account) { account.balance = 1; }
+
+WholePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read_account)]);
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(write_account)]);
+        plan
+    }
+}
+
+EnumeratedPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::fields(Account),
+            [|reflect|::callable(read_account)],
+        );
+        |access|::allow_writers(
+            @mutable plan,
+            |reflect|::fields_from_schema(@schema),
+            [|reflect|::callable(write_account)],
+        );
+        plan
+    }
+}
+
+NamedPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(Account::balance),
+            [|reflect|::callable(read_account)],
+        );
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(Account::limit),
+            [|reflect|::callable(read_account)],
+        );
+        |access|::allow_writers(
+            @mutable plan,
+            |reflect|::field(Account::balance),
+            [|reflect|::callable(write_account)],
+        );
+        |access|::allow_writers(
+            @mutable plan,
+            |reflect|::field(Account::limit),
+            [|reflect|::callable(write_account)],
+        );
+        plan
+    }
+}
+
+SubsetPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            [|reflect|::field(Account::balance)],
+            [|reflect|::callable(read_account)],
+        );
+        |access|::allow_writers(@mutable plan, [], [|reflect|::callable(write_account)]);
+        plan
+    }
+}
+
+ForeignSchemaPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(
+            @mutable plan,
+            |reflect|::schema::<Other>(),
+            [|reflect|::callable(write_account)],
+        );
+        plan
+    }
+}
+
+ForeignFieldsPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::fields(Other),
+            [|reflect|::callable(read_account)],
+        );
+        plan
+    }
+}
+
+ForeignSlicePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(
+            @mutable plan,
+            [|reflect|::field(Other::value)],
+            [|reflect|::callable(write_account)],
+        );
+        plan
+    }
+}
+
+machine main(
+    _whole: Account in Whole,
+    _enumerated: Account in Enumerated,
+    _named: Account in Named,
+    _subset: Account in Subset,
+    _foreign_schema: Account in ForeignSchema,
+    _foreign_fields: Account in ForeignFields,
+    _foreign_slice: Account in ForeignSlice
+) {}
+"#;
+
+    let typed = evaluate_domain_plans(base, "main");
+    let whole = match domain_plan(&typed, "Account::Whole") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("whole-subject policy must evaluate cleanly: {other:?}"),
+    };
+    assert_eq!(whole.normalized.readers.len(), 1);
+    assert_eq!(
+        whole.normalized.readers[0].0,
+        whole.normalized.schema.root()
+    );
+    assert_eq!(whole.normalized.writers.len(), 1);
+    assert_eq!(
+        whole.normalized.writers[0].0,
+        whole.normalized.schema.root()
+    );
+
+    let named = match domain_plan(&typed, "Account::Named") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("named-field policy must evaluate cleanly: {other:?}"),
+    };
+    let subset = match domain_plan(&typed, "Account::Subset") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("subset and empty-slice policy must evaluate cleanly: {other:?}"),
+    };
+    assert_eq!(subset.normalized.readers.len(), 1);
+    assert_eq!(
+        subset.normalized.readers[0].0, named.normalized.readers[0].0,
+        "subset slice must target only the selected field"
+    );
+    assert!(
+        subset.normalized.writers.is_empty(),
+        "empty field slice must add zero writer rules"
+    );
+
+    let enumerated = match domain_plan(&typed, "Account::Enumerated") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("field-collection policy must evaluate cleanly: {other:?}"),
+    };
+    assert_eq!(enumerated.normalized.readers.len(), 2);
+    assert_eq!(enumerated.normalized.writers.len(), 2);
+    assert_eq!(
+        enumerated.normalized.readers, named.normalized.readers,
+        "enumerated field reader rules must match direct named-field rules"
+    );
+    assert_eq!(
+        enumerated.normalized.writers, named.normalized.writers,
+        "enumerated field writer rules must match direct named-field rules"
+    );
+
+    for (domain, expected_reason) in [
+        (
+            "Account::ForeignSchema",
+            "whole-subject rule describes another actual schema",
+        ),
+        (
+            "Account::ForeignFields",
+            "another owner, application or source revision",
+        ),
+        (
+            "Account::ForeignSlice",
+            "another owner, application or source revision",
+        ),
+    ] {
+        let crate::source_state::domain::AccessPlanJudgment::Unjudged(reason) =
+            domain_plan(&typed, domain)
+        else {
+            panic!("{domain} must reject foreign schema or field rules");
+        };
+        assert!(
+            reason.contains(expected_reason),
+            "{domain} expected `{expected_reason}`, got `{reason}`"
+        );
+    }
+}
+
+#[test]
+fn u32_empty_field_selection_differs_from_whole_subject_restriction() {
+    let source = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+public domain u32::EmptySelection access EmptySelectionPolicy;
+public domain u32::WholeScalar access WholeScalarPolicy;
+
+EmptySelectionPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, |reflect|::fields(u32), []);
+        |access|::allow_writers(@mutable plan, |reflect|::fields_from_schema(@schema), []);
+        plan
+    }
+}
+
+WholeScalarPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, []);
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+machine main(_empty: u32 in EmptySelection, _whole: u32 in WholeScalar) {}
+"#;
+
+    let typed = evaluate_domain_plans(source, "main");
+    let empty = match domain_plan(&typed, "u32::EmptySelection") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("empty field selection on u32 must evaluate cleanly: {other:?}"),
+    };
+    assert!(
+        empty.normalized.readers.is_empty(),
+        "fields(u32) selects zero fields and adds no reader restriction"
+    );
+    assert!(
+        empty.normalized.writers.is_empty(),
+        "fields_from_schema(u32) selects zero fields and adds no writer restriction"
+    );
+
+    let whole = match domain_plan(&typed, "u32::WholeScalar") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("whole-subject restriction on u32 must evaluate cleanly: {other:?}"),
+    };
+    assert_eq!(
+        whole.normalized.readers,
+        vec![(whole.normalized.schema.root(), Vec::new())],
+        "passing u32's schema restricts reading the whole scalar"
+    );
+    assert_eq!(
+        whole.normalized.writers,
+        vec![(whole.normalized.schema.root(), Vec::new())],
+        "passing u32's schema restricts writing the whole scalar"
+    );
+}
+
+#[test]
+fn removed_type_schema_root_is_no_longer_resolved() {
+    let source = r#"
+use {omega}/language/core/reflect/reflect.omg;
+machine main() {
+    let schema: |reflect|::TypeSchema = |reflect|::schema::<u32>();
+    let _region = |reflect|::TypeSchema::root(@schema);
+}
+"#;
+    let result = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        source,
+        semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap(),
+        &[],
+    );
+    assert!(
+        result.is_err(),
+        "core TypeSchema::root must be removed and refused by resolution"
+    );
+}
