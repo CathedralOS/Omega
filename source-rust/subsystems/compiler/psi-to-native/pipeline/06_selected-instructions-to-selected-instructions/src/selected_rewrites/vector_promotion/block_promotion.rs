@@ -1,0 +1,950 @@
+use super::*;
+
+impl<'a> BlockCtx<'a> {
+    pub(super) fn promote_block(
+        &mut self,
+        block: &mut SelectedBlock,
+    ) -> Result<(), StructuralRewriteError> {
+        let orig_insts = std::mem::take(&mut block.instructions);
+        let block_local_ptrs =
+            collect_block_local_ptrs(&orig_insts, self.local_slots, self.multi_def_vregs);
+        let mut out: Vec<SelectedInstruction> = Vec::with_capacity(orig_insts.len());
+
+        for idx in 0..orig_insts.len() {
+            let inst = &orig_insts[idx];
+            match &inst.kind {
+                SelectedInstructionKind::MaterializeI64 { value } => {
+                    if let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
+                        && !self.multi_def_vregs.contains(&dst)
+                        && let Some(c) = integer_value_to_u64(*value)
+                    {
+                        self.gpr_const.insert(dst, c);
+                        self.gpr_bytes.insert(dst, const_bytes_u64(c));
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } => {
+                    if self.local_slots.contains(slot)
+                        && let Some(dst) = inst.operands.first().map(|o| o.virtual_register)
+                        && !self.multi_def_vregs.contains(&dst)
+                    {
+                        self.ptr_origin.insert(
+                            dst,
+                            PtrOrigin::Local {
+                                slot: *slot,
+                                offset: *byte_offset,
+                            },
+                        );
+                        if *byte_offset == 0 {
+                            self.materialized_local_addr.entry(*slot).or_insert(dst);
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::CopyI64 => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            if let Some(orig) = self.resolve_ptr(src) {
+                                self.ptr_origin.insert(dst, orig);
+                            }
+                            if let Some(&c) = self.gpr_const.get(&src) {
+                                self.gpr_const.insert(dst, c);
+                            }
+                            if let Some(&b) = self.gpr_bytes.get(&src) {
+                                self.gpr_bytes.insert(dst, b);
+                            } else {
+                                self.gpr_bytes.insert(dst, self.gpr_bytes_or_symbolic(src));
+                            }
+                            if let Some(&lin) = self.gpr_linear_offset.get(&src) {
+                                self.gpr_linear_offset.insert(dst, lin);
+                            }
+                            if let Some(&sc) = self.gpr_scaled.get(&src) {
+                                self.gpr_scaled.insert(dst, sc);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::ExactAddI64 { .. }
+                | SelectedInstructionKind::WrappingAddI64 => {
+                    if inst.operands.len() == 3 {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let matched = if let Some(&k) = self.gpr_const.get(&rhs) {
+                                (!self.multi_def_vregs.contains(&lhs)).then_some((lhs, k))
+                            } else if let Some(&k) = self.gpr_const.get(&lhs) {
+                                (!self.multi_def_vregs.contains(&rhs)).then_some((rhs, k))
+                            } else {
+                                None
+                            };
+                            if let Some((var, k)) = matched {
+                                let (root, prev_k) = self
+                                    .gpr_linear_offset
+                                    .get(&var)
+                                    .copied()
+                                    .unwrap_or((var, 0));
+                                self.gpr_linear_offset
+                                    .insert(dst, (root, prev_k.wrapping_add(k)));
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+                    if inst.operands.len() == 2 {
+                        let var = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&var)
+                            && let Some(k) = integer_value_to_u64(*immediate)
+                        {
+                            let (root, prev_k) = self
+                                .gpr_linear_offset
+                                .get(&var)
+                                .copied()
+                                .unwrap_or((var, 0));
+                            self.gpr_linear_offset
+                                .insert(dst, (root, prev_k.wrapping_add(k)));
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::WrappingMultiplyI64 => {
+                    if inst.operands.len() == 3 {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let matched = if let Some(&stride) = self.gpr_const.get(&rhs) {
+                                (!self.multi_def_vregs.contains(&lhs)).then_some((lhs, stride))
+                            } else if let Some(&stride) = self.gpr_const.get(&lhs) {
+                                (!self.multi_def_vregs.contains(&rhs)).then_some((rhs, stride))
+                            } else {
+                                None
+                            };
+                            if let Some((idx, stride)) = matched {
+                                let (root_idx, k) = self
+                                    .gpr_linear_offset
+                                    .get(&idx)
+                                    .copied()
+                                    .unwrap_or((idx, 0));
+                                let extra = k.wrapping_mul(stride);
+                                self.gpr_scaled.insert(dst, (root_idx, stride, extra));
+                                if k == 0 {
+                                    self.materialized_scaled_mul
+                                        .entry((root_idx, stride))
+                                        .or_insert(dst);
+                                }
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::ByteViewAddress => {
+                    out.push(inst.clone());
+                    if inst.operands.len() == 3 {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let matched = [(lhs, rhs), (rhs, lhs)].into_iter().find_map(
+                                |(ptr_op, idx_op)| {
+                                    let Some(PtrOrigin::External {
+                                        base,
+                                        offset: off_l,
+                                    }) = self.resolve_ptr(ptr_op)
+                                    else {
+                                        return None;
+                                    };
+                                    if self.multi_def_vregs.contains(&base) {
+                                        return None;
+                                    }
+                                    let &(root_idx, stride, extra_off) =
+                                        self.gpr_scaled.get(&idx_op)?;
+                                    let total_u64 = u64::from(off_l).checked_add(extra_off)?;
+                                    if total_u64 > i32::MAX as u64 {
+                                        return None;
+                                    }
+                                    Some((
+                                        base,
+                                        off_l,
+                                        root_idx,
+                                        stride,
+                                        extra_off,
+                                        total_u64 as u32,
+                                    ))
+                                },
+                            );
+                            if let Some((base, off_l, root_idx, stride, extra_off, total_off)) =
+                                matched
+                            {
+                                let scaled_vreg = if let Some(&m) =
+                                    self.materialized_scaled_mul.get(&(root_idx, stride))
+                                {
+                                    m
+                                } else {
+                                    let c_stride =
+                                        self.get_or_materialize_gpr_const(&mut out, stride)?;
+                                    let (_, m) = self.emit_def_inst(
+                                        &mut out,
+                                        SelectedInstructionKind::WrappingMultiplyI64,
+                                        self.keys.multiply_i64,
+                                        &[c_stride, root_idx],
+                                        false,
+                                        SelectedInstructionProvenance::default(),
+                                    )?;
+                                    self.materialized_scaled_mul.insert((root_idx, stride), m);
+                                    m
+                                };
+                                let indexed_base = if let Some(&b) =
+                                    self.materialized_indexed_base.get(&(base, scaled_vreg))
+                                {
+                                    b
+                                } else if off_l == 0 && extra_off == 0 {
+                                    self.materialized_indexed_base
+                                        .insert((base, scaled_vreg), dst);
+                                    dst
+                                } else {
+                                    let (_, b) = self.emit_def_inst(
+                                        &mut out,
+                                        SelectedInstructionKind::ByteViewAddress,
+                                        inst.constraint,
+                                        &[base, scaled_vreg],
+                                        false,
+                                        SelectedInstructionProvenance::default(),
+                                    )?;
+                                    self.materialized_indexed_base
+                                        .insert((base, scaled_vreg), b);
+                                    b
+                                };
+                                self.ptr_origin.insert(
+                                    dst,
+                                    PtrOrigin::External {
+                                        base: indexed_base,
+                                        offset: total_off,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset } => {
+                    if inst.operands.len() == 2 {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && let Some(orig) = self.resolve_ptr(src)
+                        {
+                            match orig {
+                                PtrOrigin::Local { slot, offset } => {
+                                    if let Some(sum) = offset.checked_add(*byte_offset) {
+                                        self.ptr_origin
+                                            .insert(dst, PtrOrigin::Local { slot, offset: sum });
+                                    }
+                                }
+                                PtrOrigin::External { base, offset } => {
+                                    if let Some(sum) = offset.checked_add(*byte_offset)
+                                        && sum <= i32::MAX as u32
+                                    {
+                                        self.ptr_origin
+                                            .insert(dst, PtrOrigin::External { base, offset: sum });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Load8 { byte_offset }
+                | SelectedInstructionKind::Load16 { byte_offset }
+                | SelectedInstructionKind::Load32 { byte_offset }
+                | SelectedInstructionKind::Load64 { byte_offset } => {
+                    let width: u32 = match inst.kind {
+                        SelectedInstructionKind::Load8 { .. } => 1,
+                        SelectedInstructionKind::Load16 { .. } => 2,
+                        SelectedInstructionKind::Load32 { .. } => 4,
+                        SelectedInstructionKind::Load64 { .. } => 8,
+                        _ => unreachable!(),
+                    };
+                    if inst.operands.len() == 2
+                        && let Some(PtrOrigin::Local { slot, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        let total_off = offset + *byte_offset;
+                        let can_elide_flush = self.load_overlaps_pending(slot, total_off, width)
+                            && self.dst_consumed_only_symbolically(
+                                &orig_insts[(idx + 1)..],
+                                block,
+                                &block_local_ptrs,
+                                dst,
+                                &self.slot_bytes[&slot]
+                                    [(total_off as usize)..(total_off as usize + width as usize)],
+                            );
+                        if !can_elide_flush {
+                            self.flush_pending_overlap(&mut out, slot, total_off, width, false)?;
+                        }
+                        if !self.multi_def_vregs.contains(&dst) {
+                            let mut bytes = [SymByte::Const(0); 8];
+                            let src_slice = &self.slot_bytes[&slot]
+                                [(total_off as usize)..(total_off as usize + width as usize)];
+                            bytes[..(width as usize)].copy_from_slice(src_slice);
+                            self.gpr_bytes.insert(dst, bytes);
+                            if let Some((c, _)) = extract_const_pair(&bytes) {
+                                self.gpr_const.insert(dst, c);
+                            }
+                        }
+                    } else if matches!(inst.kind, SelectedInstructionKind::Load64 { .. })
+                        && inst.operands.len() == 2
+                        && is_pure_provenance(&inst.provenance)
+                        && let Some(PtrOrigin::External { base, offset }) =
+                            self.resolve_ptr(inst.operands[0].virtual_register)
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&base)
+                            && !self.multi_def_vregs.contains(&dst)
+                            && let Some(eff_off) = offset.checked_add(*byte_offset)
+                            && eff_off <= i32::MAX as u32
+                        {
+                            self.ext_load8_origin.insert(
+                                dst,
+                                ExtLoad8Origin {
+                                    base,
+                                    offset: eff_off,
+                                    inst_id: inst.id,
+                                },
+                            );
+                        }
+                    }
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if self.local_slots.contains(slot) => {
+                    let val = inst.operands[0].virtual_register;
+                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, 8, true)?;
+                    let bytes = self.gpr_bytes_or_symbolic(val);
+                    let target = self.slot_bytes.get_mut(slot).unwrap();
+                    target[(*byte_offset as usize)..(*byte_offset as usize + 8)]
+                        .copy_from_slice(&bytes);
+                    out.push(inst.clone());
+                }
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } => {
+                    let ptr = inst.operands[0].virtual_register;
+                    let val = inst.operands[1].virtual_register;
+                    match self.resolve_ptr(ptr) {
+                        Some(PtrOrigin::Local { slot, offset }) => {
+                            let off = offset + *byte_offset;
+                            let sz = *byte_size as u32;
+                            self.flush_pending_overlap(&mut out, slot, off, sz, true)?;
+                            let src_bytes = self.gpr_bytes_or_symbolic(val);
+                            let target = self.slot_bytes.get_mut(&slot).unwrap();
+                            target[(off as usize)..(off as usize + sz as usize)]
+                                .copy_from_slice(&src_bytes[..(sz as usize)]);
+                            out.push(inst.clone());
+                        }
+                        Some(PtrOrigin::External { base, offset })
+                            if offset
+                                .checked_add(*byte_offset)
+                                .is_some_and(|s| s <= i32::MAX as u32) =>
+                        {
+                            let eff_off = offset + *byte_offset;
+                            let src_bytes = self.gpr_bytes_or_symbolic(val);
+                            if *byte_size == 4
+                                && let Some(v) = match_vec_lanes(&src_bytes[0..4], 0)
+                            {
+                                let store_inst = self.make_inst(
+                                    SelectedInstructionKind::PackedStore32 {
+                                        byte_offset: eff_off,
+                                    },
+                                    self.packed_keys.store_32,
+                                    &[base, v],
+                                    inst.provenance.clone(),
+                                )?;
+                                self.mem_remap
+                                    .entry(inst.id)
+                                    .or_default()
+                                    .push((false, store_inst.id));
+                                out.push(store_inst);
+                            } else if *byte_size == 8
+                                && let Some(v) = match_vec_lanes(&src_bytes[0..8], 0)
+                            {
+                                let store_inst = self.make_inst(
+                                    SelectedInstructionKind::PackedStore64 {
+                                        byte_offset: eff_off,
+                                    },
+                                    self.packed_keys.store_64,
+                                    &[base, v],
+                                    inst.provenance.clone(),
+                                )?;
+                                self.ext_store8_info.insert(
+                                    store_inst.id,
+                                    ExtStore8Info {
+                                        base,
+                                        offset: eff_off,
+                                        source: ExtStore8Source::VecLow8(v),
+                                    },
+                                );
+                                self.mem_remap
+                                    .entry(inst.id)
+                                    .or_default()
+                                    .push((false, store_inst.id));
+                                out.push(store_inst);
+                            } else {
+                                if *byte_size == 8 {
+                                    if src_bytes.iter().all(|b| matches!(b, SymByte::Const(0))) {
+                                        self.ext_store8_info.insert(
+                                            inst.id,
+                                            ExtStore8Info {
+                                                base,
+                                                offset: eff_off,
+                                                source: ExtStore8Source::Zero,
+                                            },
+                                        );
+                                    } else if let Some(v) = match_vec_lanes(&src_bytes[0..8], 8) {
+                                        self.ext_store8_info.insert(
+                                            inst.id,
+                                            ExtStore8Info {
+                                                base,
+                                                offset: eff_off,
+                                                source: ExtStore8Source::VecHigh8(v),
+                                            },
+                                        );
+                                    }
+                                }
+                                out.push(inst.clone());
+                            }
+                            self.invalidate_ext_loads();
+                        }
+                        _ => {
+                            self.invalidate_ext_loads();
+                            out.push(inst.clone());
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(spec) = packed_op_spec(&inst.kind) {
+                        self.promote_packed_inst(&mut out, inst, spec)?;
+                    } else {
+                        self.invalidate_ext_loads();
+                        out.push(inst.clone());
+                    }
+                }
+            }
+        }
+
+        // Remaining deferred Local writes are never read inside the block (and non-escaping).
+        self.pending_vec_writes.clear();
+        block.instructions = out;
+        Ok(())
+    }
+
+    pub(super) fn load_overlaps_pending(
+        &self,
+        slot: LocalStorageSlotId,
+        off: u32,
+        len: u32,
+    ) -> bool {
+        let Some(entries) = self.pending_vec_writes.get(&slot) else {
+            return false;
+        };
+        let end = off.saturating_add(len);
+        entries
+            .iter()
+            .any(|e| e.offset < end && off < e.offset.saturating_add(e.len))
+    }
+
+    /// Conservatively check whether every downstream use of `loaded_vreg` (within this block)
+    /// consumes `loaded_slice` purely through Local copies or promotable External stores (including
+    /// high-8-byte partner stores on the same base), meaning the memory load can avoid flushing.
+    pub(super) fn dst_consumed_only_symbolically(
+        &self,
+        rest: &[SelectedInstruction],
+        block: &SelectedBlock,
+        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        loaded_vreg: VirtualRegisterId,
+        loaded_slice: &[SymByte],
+    ) -> bool {
+        if self.multi_def_vregs.contains(&loaded_vreg) {
+            return false;
+        }
+        let term = terminator_instruction(&block.terminator);
+        if term
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == loaded_vreg)
+        {
+            return false;
+        }
+        for succ in terminator_successors(&block.terminator) {
+            if succ.bindings.iter().any(|b| {
+                matches!(
+                    b.transport,
+                    selected_instructions::SelectedValueTransport::Registers { argument, .. }
+                        if argument == loaded_vreg
+                )
+            }) {
+                return false;
+            }
+            for sb in &succ.structural_bindings {
+                let uses_vreg = match sb.transport {
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument: r,
+                        ..
+                    } => r == loaded_vreg,
+                    _ => false,
+                };
+                if uses_vreg {
+                    return false;
+                }
+            }
+        }
+
+        // Only permit CopyI64, Store64(Local), Store(Local), or Store(External) matching a
+        // promotable pattern; no chained external reads or arithmetic.
+        let mut tracked: HashSet<VirtualRegisterId> = HashSet::new();
+        tracked.insert(loaded_vreg);
+        let is_low_vec = (loaded_slice.len() == 4 || loaded_slice.len() == 8)
+            && match_vec_lanes(loaded_slice, 0).is_some();
+        let is_high_vec = loaded_slice.len() == 8 && match_vec_lanes(loaded_slice, 8).is_some();
+        let is_const = extract_const_pair(loaded_slice).is_some();
+
+        // Check in forward order while also tracking CopyI64 derivatives ONLY if transitive
+        // CopyI64 chains don't leak to terminator (check conservatively: disallow CopyI64 unless
+        // single-use? Actually check every instruction against tracked!).
+        let mut copy_origin_local = HashMap::new();
+        for (at, inst) in rest.iter().enumerate() {
+            match &inst.kind {
+                SelectedInstructionKind::CopyI64
+                    if inst.operands.len() == 2
+                        && tracked.contains(&inst.operands[0].virtual_register) =>
+                {
+                    let dst = inst.operands[1].virtual_register;
+                    if self.multi_def_vregs.contains(&dst) {
+                        return false;
+                    }
+                    if !self.dst_only_local_or_promotable_store(
+                        rest,
+                        block,
+                        block_local_ptrs,
+                        dst,
+                        is_low_vec,
+                        is_high_vec,
+                        is_const,
+                    ) {
+                        return false;
+                    }
+                    tracked.insert(dst);
+                    copy_origin_local.insert(dst, true);
+                }
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } if self.local_slots.contains(s) => {
+                    if tracked.contains(&inst.operands[0].virtual_register)
+                        && slot_read_later(&rest[(at + 1)..], block_local_ptrs, *s)
+                    {
+                        return false;
+                    }
+                }
+                SelectedInstructionKind::Store { byte_size, .. } => {
+                    if inst.operands[0].virtual_register != loaded_vreg
+                        && tracked.contains(&inst.operands[0].virtual_register)
+                    {
+                        return false;
+                    }
+                    if tracked.contains(&inst.operands[1].virtual_register) {
+                        let ptr = inst.operands[0].virtual_register;
+                        match block_local_ptrs
+                            .get(&ptr)
+                            .copied()
+                            .or_else(|| self.resolve_ptr(ptr))
+                        {
+                            Some(PtrOrigin::Local { slot, .. }) => {
+                                if slot_read_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                    return false;
+                                }
+                            }
+                            Some(PtrOrigin::External { .. }) => {
+                                if (*byte_size == 4 && loaded_slice.len() == 4 && is_low_vec)
+                                    || (*byte_size == 8 && loaded_slice.len() == 8 && is_low_vec)
+                                {
+                                    // Will emit PackedStore32 / PackedStore64 directly.
+                                } else if *byte_size == 8 && is_const {
+                                    // Wait: external Store(Const) still uses loaded_vreg unless
+                                    // coalesced with zero partner! Conservatively flush if Const.
+                                    return false;
+                                } else if *byte_size == 8 && is_high_vec {
+                                    // High half cannot be emitted without partner coalescing ->
+                                    // conservatively require flush unless coalesced cleanly.
+                                    return false;
+                                } else {
+                                    return false;
+                                }
+                            }
+                            None => return false,
+                        }
+                    }
+                }
+                _ => {
+                    if inst
+                        .operands
+                        .iter()
+                        .any(|op| tracked.contains(&op.virtual_register))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        let _ = copy_origin_local;
+        true
+    }
+
+    pub(super) fn dst_only_local_or_promotable_store(
+        &self,
+        rest: &[SelectedInstruction],
+        block: &SelectedBlock,
+        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        vreg: VirtualRegisterId,
+        is_low_vec: bool,
+        is_high_vec: bool,
+        is_const: bool,
+    ) -> bool {
+        let term = terminator_instruction(&block.terminator);
+        if term.operands.iter().any(|op| op.virtual_register == vreg) {
+            return false;
+        }
+        for succ in terminator_successors(&block.terminator) {
+            if succ.bindings.iter().any(|b| {
+                matches!(
+                    b.transport,
+                    selected_instructions::SelectedValueTransport::Registers { argument, .. }
+                        if argument == vreg
+                )
+            }) {
+                return false;
+            }
+        }
+        for (at, inst) in rest.iter().enumerate() {
+            for (pos, op) in inst.operands.iter().enumerate() {
+                if op.virtual_register != vreg || matches!(op.access, RegisterOperandAccess::Def) {
+                    continue;
+                }
+                match &inst.kind {
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(s),
+                        ..
+                    } if self.local_slots.contains(s) && pos == 0 => {
+                        if slot_read_later(&rest[(at + 1)..], block_local_ptrs, *s) {
+                            return false;
+                        }
+                    }
+                    SelectedInstructionKind::Store { byte_size, .. } if pos == 1 => {
+                        let ptr = inst.operands[0].virtual_register;
+                        match block_local_ptrs
+                            .get(&ptr)
+                            .copied()
+                            .or_else(|| self.resolve_ptr(ptr))
+                        {
+                            Some(PtrOrigin::Local { slot, .. }) => {
+                                if slot_read_later(&rest[(at + 1)..], block_local_ptrs, slot) {
+                                    return false;
+                                }
+                            }
+                            Some(PtrOrigin::External { .. }) => {
+                                let ok = (*byte_size == 4 || *byte_size == 8) && is_low_vec;
+                                let _ = (is_high_vec, is_const);
+                                if !ok {
+                                    return false;
+                                }
+                            }
+                            None => return false,
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn promote_packed_inst(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        inst: &SelectedInstruction,
+        spec: PackedOpSpec,
+    ) -> Result<(), StructuralRewriteError> {
+        let mut remapped_reads: Vec<SelectedInstructionId> = Vec::new();
+        let mut inputs = Vec::with_capacity(spec.in_count);
+
+        // For single-instruction LoadI16x4ZeroExtend, pass provenance directly to input resolve if
+        // we can produce the zero-extended vector in one instruction.
+        let is_zero_ext_load = matches!(
+            inst.kind,
+            SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+        );
+        for i in 0..spec.in_count {
+            let need_zext = is_zero_ext_load
+                || matches!(inst.kind, SelectedInstructionKind::PackedWidenU8x4ToI16x8);
+            let prov_for_only = if is_zero_ext_load {
+                Some(inst.provenance.clone())
+            } else {
+                None
+            };
+            let (read_id, v) = self.resolve_packed_input(
+                out,
+                inst.operands[i].virtual_register,
+                spec.in_widths[i],
+                need_zext,
+                prov_for_only,
+            )?;
+            if let Some(id) = read_id {
+                remapped_reads.push(id);
+            }
+            inputs.push(v);
+        }
+
+        let (main_id_opt, v_out) = match &inst.kind {
+            SelectedInstructionKind::PackedAddI16x8 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedAddI16x8Reg,
+                    self.packed_keys.add_reg,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedSubI16x8 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedSubI16x8Reg,
+                    self.packed_keys.sub_reg,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShuffleI16x8 { lanes } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShuffleI16x8Reg { lanes: *lanes },
+                    self.packed_keys.shuffle_reg,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count: *count },
+                    self.packed_keys.shift_right_reg,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8
+            | SelectedInstructionKind::PackedWidenU8x4ToI16x8 => {
+                let hz = matches!(inst.kind, SelectedInstructionKind::PackedWidenU8x4ToI16x8);
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                    self.packed_keys.widen_u8x8_reg,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, hz);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
+            | SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
+                    self.packed_keys.narrow_u8x8_reg,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedAddU8x16
+            | SelectedInstructionKind::PackedMinI16x8
+            | SelectedInstructionKind::PackedCmpGtI16x8
+            | SelectedInstructionKind::PackedBitAndI16x8
+            | SelectedInstructionKind::PackedBitAndNotI16x8 => {
+                let (reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedAddU8x16 => (
+                        SelectedInstructionKind::PackedAddU8x16Reg,
+                        self.packed_keys.add_u8x16_reg,
+                    ),
+                    SelectedInstructionKind::PackedMinI16x8 => (
+                        SelectedInstructionKind::PackedMinI16x8Reg,
+                        self.packed_keys.min_i16x8_reg,
+                    ),
+                    SelectedInstructionKind::PackedCmpGtI16x8 => (
+                        SelectedInstructionKind::PackedCmpGtI16x8Reg,
+                        self.packed_keys.cmpgt_i16x8_reg,
+                    ),
+                    SelectedInstructionKind::PackedBitAndI16x8 => (
+                        SelectedInstructionKind::PackedBitAndI16x8Reg,
+                        self.packed_keys.bit_and_i16x8_reg,
+                    ),
+                    SelectedInstructionKind::PackedBitAndNotI16x8 => (
+                        SelectedInstructionKind::PackedBitAndNotI16x8Reg,
+                        self.packed_keys.bit_andnot_i16x8_reg,
+                    ),
+                    _ => unreachable!(),
+                };
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    reg_kind,
+                    reg_key,
+                    &[inputs[0], inputs[1]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedAbsI16x8 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedAbsI16x8Reg,
+                    self.packed_keys.abs_i16x8_reg,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedLoadI16x4ZeroExtend => {
+                // resolve_packed_input already got prov_for_only and returned zero-extended v.
+                if remapped_reads.is_empty() && !is_pure_provenance(&inst.provenance) {
+                    // Rare case: input resolved via reused register/materialized const while provenance
+                    // had non-empty work/obligations/edges; force an explicit instruction to carry it.
+                    let (id, v) = if let Some(&v_in) = inputs.first() {
+                        let ptr_origin = self.resolve_ptr(inst.operands[0].virtual_register);
+                        let _ = v_in;
+                        if let Some(PtrOrigin::Local { slot, offset }) = ptr_origin {
+                            self.flush_pending_overlap(out, slot, offset, 8, false)?;
+                            let addr = self.local_addr_vreg(out, slot)?;
+                            self.emit_def_inst(
+                                out,
+                                SelectedInstructionKind::PackedLoad64ZeroExtend {
+                                    byte_offset: offset,
+                                },
+                                self.packed_keys.load_64,
+                                &[addr],
+                                true,
+                                inst.provenance.clone(),
+                            )?
+                        } else {
+                            return Err(StructuralRewriteError::custody());
+                        }
+                    } else {
+                        return Err(StructuralRewriteError::custody());
+                    };
+                    self.vec_high8_zero.insert(v, true);
+                    remapped_reads.push(id);
+                    (None, v)
+                } else {
+                    (None, inputs[0])
+                }
+            }
+            _ => unreachable!(),
+        };
+
+        let dst_ptr = inst.operands[spec.in_count].virtual_register;
+        let mut store_id_opt = None;
+        match self.resolve_ptr(dst_ptr) {
+            Some(PtrOrigin::Local { slot, offset }) => {
+                self.record_local_vec_write(out, slot, offset, spec.out_bytes, v_out)?;
+            }
+            Some(PtrOrigin::External { base, offset }) => {
+                let (kind, key) = match spec.out_bytes {
+                    16 => (
+                        SelectedInstructionKind::PackedStore128 {
+                            byte_offset: offset,
+                        },
+                        self.packed_keys.store_128,
+                    ),
+                    8 => (
+                        SelectedInstructionKind::PackedStore64 {
+                            byte_offset: offset,
+                        },
+                        self.packed_keys.store_64,
+                    ),
+                    4 => (
+                        SelectedInstructionKind::PackedStore32 {
+                            byte_offset: offset,
+                        },
+                        self.packed_keys.store_32,
+                    ),
+                    _ => return Err(StructuralRewriteError::custody()),
+                };
+                let s_inst = self.make_inst(
+                    kind,
+                    key,
+                    &[base, v_out],
+                    if main_id_opt.is_none() && remapped_reads.is_empty() {
+                        inst.provenance.clone()
+                    } else {
+                        SelectedInstructionProvenance::default()
+                    },
+                )?;
+                store_id_opt = Some(s_inst.id);
+                out.push(s_inst);
+                self.invalidate_ext_loads();
+            }
+            None => return Err(StructuralRewriteError::custody()),
+        }
+
+        // Update memory_accesses mapping for `inst.id`.
+        if remapped_reads.is_empty() && store_id_opt.is_none() {
+            self.mem_delete.insert(inst.id);
+        } else {
+            let entry = self.mem_remap.entry(inst.id).or_default();
+            for r in remapped_reads {
+                entry.push((true, r));
+            }
+            if let Some(s) = store_id_opt {
+                entry.push((false, s));
+            }
+        }
+        Ok(())
+    }
+}
