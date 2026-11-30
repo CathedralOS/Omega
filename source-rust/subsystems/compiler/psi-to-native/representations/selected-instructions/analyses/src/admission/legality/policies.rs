@@ -19,8 +19,12 @@ pub(super) fn all_environment_allocatable_views(
     });
     let policy = if needs_owner {
         let model = environment.physical().model();
+        let owner_name = match environment.target().architecture {
+            target::Architecture::X86_64 => "r12",
+            target::Architecture::Aarch64 => "x19",
+        };
         let owner = model
-            .view_named("r12")
+            .view_named(owner_name)
             .ok_or(OptimizedAllocationLegalityCustodyError::MissingFixedActivationOwnerRegister)?;
         let reserved = environment.reservations().reserved_units();
         let views = model

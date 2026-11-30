@@ -22,6 +22,7 @@ pub enum Aarch64NormalizedForeignCallFixupKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aarch64NormalizedForeignCallFixupState {
     UnresolvedImportFieldV1,
+    UnresolvedFixedActivationFieldV1,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +71,8 @@ pub fn encode_aarch64_selected_normalized_foreign_call_template(
     };
     let bytes = canonical_call_bytes(callback_destinations)
         .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
-    let fixup = callback_fixup(boundary, ordinal, callback_destinations)
+    let fixed = record.call.binding.fixed_activation().is_some();
+    let fixup = callback_fixup(boundary, ordinal, fixed, callback_destinations)
         .ok_or(Aarch64NormalizedForeignCallTemplateError::AlternativeMismatch)?;
     validate_aarch64_selected_normalized_foreign_call_template(
         target,
@@ -150,7 +152,8 @@ pub fn validate_aarch64_selected_normalized_foreign_call_template(
     if bytes != expected_bytes.as_slice() {
         return Err(Aarch64NormalizedForeignCallTemplateError::MalformedTemplate);
     }
-    let expected_fixup = callback_fixup(boundary, ordinal, callback_destinations)
+    let fixed = record.call.binding.fixed_activation().is_some();
+    let expected_fixup = callback_fixup(boundary, ordinal, fixed, callback_destinations)
         .ok_or(Aarch64NormalizedForeignCallTemplateError::FixupMismatch)?;
     if fixup != expected_fixup {
         return Err(Aarch64NormalizedForeignCallTemplateError::FixupMismatch);
@@ -218,6 +221,7 @@ pub(super) fn callback_group_bytes(
 fn callback_fixup(
     boundary: BoundaryMachineId,
     ordinal: u32,
+    fixed: bool,
     destinations: &[Aarch64CallbackMaterializationDestination],
 ) -> Option<Aarch64NormalizedForeignCallFixup> {
     let mut mats = Vec::with_capacity(destinations.len());
@@ -235,7 +239,11 @@ fn callback_fixup(
     }
     Some(Aarch64NormalizedForeignCallFixup {
         kind: Aarch64NormalizedForeignCallFixupKind::BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
-        state: Aarch64NormalizedForeignCallFixupState::UnresolvedImportFieldV1,
+        state: if fixed {
+            Aarch64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+        } else {
+            Aarch64NormalizedForeignCallFixupState::UnresolvedImportFieldV1
+        },
         boundary,
         ordinal,
         opcode_byte_offset: offset,

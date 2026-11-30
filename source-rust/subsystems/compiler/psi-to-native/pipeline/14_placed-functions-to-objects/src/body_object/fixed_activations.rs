@@ -31,11 +31,7 @@ pub fn resolved_text<'a>(
     if fields.is_empty() && routines.is_empty() {
         return Ok(Cow::Borrowed(original));
     }
-    if source.text().target != target::NativeTarget::linux_x64() {
-        return Err(Error::Unsupported(
-            "fixed activation placement has no target contract",
-        ));
-    }
+    let arch = source.text().target.architecture;
     let mut resolved = original.to_vec();
     let mut offsets = Vec::with_capacity(routines.len());
     for routine in routines {
@@ -59,6 +55,12 @@ pub fn resolved_text<'a>(
                 "fixed activation routine differs from its reached calling plan",
             ));
         }
+        if arch == target::Architecture::Aarch64 {
+            // Keep AArch64 routine entries 4-byte aligned.
+            while !resolved.len().is_multiple_of(4) {
+                resolved.push(0);
+            }
+        }
         let start = resolved.len();
         resolved.extend_from_slice(routine.bytes());
         match (call.action, routine.worker_call()) {
@@ -70,12 +72,15 @@ pub fn resolved_text<'a>(
                 ))?;
                 // The local field must be inside this routine, even when previous routines exist.
                 let end = offset.checked_add(4).ok_or(Error::Overflow)?;
-                if offset == 0 || end > routine.bytes().len() {
+                if (arch == target::Architecture::X86_64 && offset == 0)
+                    || end > routine.bytes().len()
+                {
                     return Err(Error::Mismatch(
                         "fixed activation worker call lies outside its routine",
                     ));
                 }
                 resolve_call(
+                    arch,
                     &mut resolved,
                     start.checked_add(offset).ok_or(Error::Overflow)?,
                     host(target.section_offset)?,
@@ -116,38 +121,79 @@ pub fn resolved_text<'a>(
                 "fixed activation field lacks one issued routine",
             ));
         };
+        let valid_field_layout = match arch {
+            target::Architecture::X86_64 => {
+                field.field_section_offset.checked_add(4)
+                    == Some(field.next_instruction_section_offset)
+                    && field.opcode_section_offset.checked_add(1)
+                        == Some(field.field_section_offset)
+            }
+            target::Architecture::Aarch64 => {
+                field.opcode_section_offset == field.field_section_offset
+                    && field.next_instruction_section_offset == field.field_section_offset
+            }
+        };
         if field.field_byte_width != 4
             || field.addend != 0
-            || field.field_section_offset.checked_add(4)
-                != Some(field.next_instruction_section_offset)
-            || field.opcode_section_offset.checked_add(1) != Some(field.field_section_offset)
+            || !valid_field_layout
             || offset.checked_add(4).is_none_or(|end| end > original.len())
         {
             return Err(Error::Mismatch(
                 "fixed activation field is not a direct local call",
             ));
         }
-        resolve_call(&mut resolved, offset, target)?;
+        resolve_call(arch, &mut resolved, offset, target)?;
     }
     Ok(Cow::Owned(resolved))
 }
 
 /// All offsets are section-relative. Only the selected four-byte operand may change.
-fn resolve_call(text: &mut [u8], field: usize, target: usize) -> Result<(), Error> {
-    let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
-    let end = field.checked_add(4).ok_or(Error::Overflow)?;
-    if text.get(opcode..end) != Some(&[0xe8, 0, 0, 0, 0]) {
-        return Err(Error::Mismatch(
-            "fixed activation does not have the issued call field",
-        ));
+fn resolve_call(
+    arch: target::Architecture,
+    text: &mut [u8],
+    field: usize,
+    target: usize,
+) -> Result<(), Error> {
+    match arch {
+        target::Architecture::X86_64 => {
+            let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            if text.get(opcode..end) != Some(&[0xe8, 0, 0, 0, 0]) {
+                return Err(Error::Mismatch(
+                    "fixed activation does not have the issued call field",
+                ));
+            }
+            let displacement = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
+                .and_then(|delta| i32::try_from(delta).ok())
+                .ok_or(Error::Overflow)?;
+            text[field..end].copy_from_slice(&displacement.to_le_bytes());
+            Ok(())
+        }
+        target::Architecture::Aarch64 => {
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            if !field.is_multiple_of(4)
+                || !target.is_multiple_of(4)
+                || text.get(field..end) != Some(&0x9400_0000_u32.to_le_bytes())
+            {
+                return Err(Error::Mismatch(
+                    "fixed activation does not have the issued AArch64 bl field",
+                ));
+            }
+            let delta = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
+                .ok_or(Error::Overflow)?;
+            let words = delta / 4;
+            if !(-(1 << 25)..(1 << 25)).contains(&words) {
+                return Err(Error::Overflow);
+            }
+            let instruction = 0x9400_0000_u32 | ((words as u32) & 0x03ff_ffff);
+            text[field..end].copy_from_slice(&instruction.to_le_bytes());
+            Ok(())
+        }
     }
-    let displacement = i64::try_from(target)
-        .map_err(|_| Error::Overflow)?
-        .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
-        .and_then(|delta| i32::try_from(delta).ok())
-        .ok_or(Error::Overflow)?;
-    text[field..end].copy_from_slice(&displacement.to_le_bytes());
-    Ok(())
 }
 
 #[cfg(test)]
@@ -157,11 +203,31 @@ mod tests {
     #[test]
     fn one_object_can_link_a_caller_forward_and_its_selected_worker_backward() {
         let mut text = [0x90, 0xe8, 0, 0, 0, 0, 0xc3, 0xe8, 0, 0, 0, 0, 0xc3];
-        resolve_call(&mut text, 2, 7).unwrap();
-        resolve_call(&mut text, 8, 0).unwrap();
+        resolve_call(target::Architecture::X86_64, &mut text, 2, 7).unwrap();
+        resolve_call(target::Architecture::X86_64, &mut text, 8, 0).unwrap();
         assert_eq!(i32::from_le_bytes(text[2..6].try_into().unwrap()), 1);
         assert_eq!(i32::from_le_bytes(text[8..12].try_into().unwrap()), -12);
         assert_eq!(text[6], 0xc3);
+    }
+
+    #[test]
+    fn aarch64_bl_links_forward_and_backward() {
+        let bl0 = 0x9400_0000_u32.to_le_bytes();
+        let ret = 0xd65f_03c0_u32.to_le_bytes();
+        let mut text = Vec::new();
+        text.extend_from_slice(&bl0); // 0 -> target 8 (+2 words)
+        text.extend_from_slice(&ret); // 4
+        text.extend_from_slice(&bl0); // 8 -> target 0 (-2 words)
+        resolve_call(target::Architecture::Aarch64, &mut text, 0, 8).unwrap();
+        resolve_call(target::Architecture::Aarch64, &mut text, 8, 0).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(text[0..4].try_into().unwrap()),
+            0x9400_0002
+        );
+        assert_eq!(
+            u32::from_le_bytes(text[8..12].try_into().unwrap()),
+            0x9400_0000 | ((-2i32 as u32) & 0x03ff_ffff)
+        );
     }
 
     #[test]
@@ -172,7 +238,7 @@ mod tests {
             ([0x90, 0, 0, 0, 0], 1),
         ] {
             let original = text;
-            assert!(resolve_call(&mut text, field, 0).is_err());
+            assert!(resolve_call(target::Architecture::X86_64, &mut text, field, 0).is_err());
             assert_eq!(text, original);
         }
     }

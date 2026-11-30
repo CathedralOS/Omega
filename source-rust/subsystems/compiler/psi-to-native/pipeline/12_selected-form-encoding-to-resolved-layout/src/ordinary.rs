@@ -367,7 +367,7 @@ fn validate_foreign_fixup(
     };
     if (fixup.state
         == SelectedFormNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
-        && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
+        && !fixup.callbacks.is_empty())
         || fixup.boundary != boundary
         || fixup.ordinal != ordinal
         || fixup.addend != 0

@@ -188,16 +188,31 @@ public machine main() blocks crashes Abort crashes Trap {
         String::from_utf8_lossy(&psi_run.stderr),
     );
 
-    // Verify native compilation + execution agreement on hosts that support
-    // caller-funded fixed activation transfer (`linux_x86_64`).
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        let native = program::project::build_and_run_command(
-            omega_cmd(&app_dir).args(["build", "build.omg"]),
+    // Verify native compilation + execution agreement on the host target.
+    let native =
+        program::project::build_and_run_command(omega_cmd(&app_dir).args(["build", "build.omg"]));
+    assert!(native.compiler.status.success(), "{:?}", native.compiler);
+    let guest = native.execution.unwrap();
+    assert!(guest.status.success(), "native guest failed: {guest:?}");
+
+    // Verify cross-target native fixed-activation compilation across all five hosted targets.
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let cross = omega_cmd(&app_dir)
+            .args(["build", "--target", target, "build.omg"])
+            .output()
+            .unwrap();
+        assert!(
+            cross.status.success(),
+            "cross-target fixed-activation build failed for {target}:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&cross.stdout),
+            String::from_utf8_lossy(&cross.stderr),
         );
-        assert!(native.compiler.status.success(), "{:?}", native.compiler);
-        let guest = native.execution.unwrap();
-        assert!(guest.status.success(), "native guest failed: {guest:?}");
     }
 
     // 2. Negative: mutually dependent completion promises across packages must reject.

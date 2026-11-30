@@ -931,6 +931,9 @@ fn encode_normalized_foreign_call(
                 Aarch64NormalizedForeignCallFixupState::UnresolvedImportFieldV1 => {
                     SelectedFormNormalizedForeignCallFixupState::UnresolvedImportFieldV1
                 }
+                Aarch64NormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1 => {
+                    SelectedFormNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+                }
             };
             let callbacks = target_fixup
                 .callbacks

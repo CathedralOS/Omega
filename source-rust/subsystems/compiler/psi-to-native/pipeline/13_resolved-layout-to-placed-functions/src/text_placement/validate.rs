@@ -533,7 +533,7 @@ pub(super) fn check_foreign_call(
     if (call.invocation_site.operation().is_none() && !fixup.callbacks.is_empty())
         || (fixup.state
             == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
-            && (architecture != Architecture::X86_64 || !fixup.callbacks.is_empty()))
+            && !fixup.callbacks.is_empty())
         || fixup.addend != 0
         || fixup.patch_byte_width != 4
     {

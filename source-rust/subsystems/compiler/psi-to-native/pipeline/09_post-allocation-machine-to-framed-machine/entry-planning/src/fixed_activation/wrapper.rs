@@ -2,8 +2,8 @@
 //! protocol. Neither case numbers nor payload positions are inferred here.
 use super::plan_transfer;
 use crate::bridge_values::{Encoding, ValueStorage, WordLocation, value_storage};
-use calling_conventions::{MachineRegister as R, ValueClass};
-use physical_recipes::fixed_activation::{BACKING_BASE, BACKING_LENGTH, FixedCall, FixedCallPlan};
+use calling_conventions::{CallingPolicy, MachineRegister as R, ValueClass};
+use physical_recipes::fixed_activation::{FixedCall, FixedCallPlan, FixedControlLayout};
 use post_allocation_machine::adapters::{AdapterInstructions as Ops, AdapterOperation as Op};
 use target_vocabulary::{
     FixedActivationAction as Action, FixedCallFrame as Frame, FixedCase, FixedField,
@@ -12,19 +12,61 @@ use target_vocabulary::{
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Home = (u32, u32);
-const TRANSPORT: &str = "fixed activation value has no complete System V transport";
+const TRANSPORT: &str = "fixed activation value has no complete target ABI transport";
+
+struct HelperAbi {
+    args: [R; 5],
+    prepare_owner_ret: R,
+    indirect_ret: Option<R>,
+}
+
+impl HelperAbi {
+    fn for_policy(policy: CallingPolicy) -> Result<Self> {
+        match policy {
+            CallingPolicy::SystemVAMD64 => Ok(Self {
+                args: [R::X86Rdi, R::X86Rsi, R::X86Rdx, R::X86Rcx, R::X86R8],
+                prepare_owner_ret: R::X86Rdx,
+                indirect_ret: Some(R::X86Rax),
+            }),
+            CallingPolicy::MicrosoftX64 => Ok(Self {
+                args: [R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9, R::X86R10],
+                prepare_owner_ret: R::X86Rdx,
+                indirect_ret: Some(R::X86Rax),
+            }),
+            CallingPolicy::Aapcs64 | CallingPolicy::DarwinAapcs64 => Ok(Self {
+                args: [
+                    R::Aarch64X(0),
+                    R::Aarch64X(1),
+                    R::Aarch64X(2),
+                    R::Aarch64X(3),
+                    R::Aarch64X(4),
+                ],
+                prepare_owner_ret: R::Aarch64X(2),
+                indirect_ret: None,
+            }),
+            CallingPolicy::LinuxSyscallX86_64 | CallingPolicy::LinuxSyscallAarch64 => {
+                Err("unsupported fixed activation calling policy")
+            }
+        }
+    }
+}
 
 pub fn plan_call(
     body: &frame_planning::PhysicalFrameProgram,
     installations: installation_admission::EntryInstallationResources<'_>,
     binding: &NormalizedForeignCallBinding,
 ) -> Result<bound_framed_machine::entries::BoundFixedActivationCall<crate::PhysicalRecipeOrigin>> {
-    if body.instructions.target != target::NativeTarget::linux_x64() {
-        return Err("unsupported fixed activation target");
-    }
+    let target = body.instructions.target;
+    let architecture = target.architecture;
+    let policy = CallingPolicy::native_for_target(target);
+    let control = FixedControlLayout::for_target(target);
+    let helper_abi = HelperAbi::for_policy(policy)?;
     let fixed = binding
         .fixed_activation()
         .ok_or("expected a compiler-issued fixed activation")?;
+    if fixed.target.native_target() != target {
+        return Err("fixed activation target differs from body target");
+    }
     if matches!(fixed.action, Action::Park { .. }) {
         require_stepped_park(body, fixed.boundary)?;
     }
@@ -44,20 +86,32 @@ pub fn plan_call(
         }
         transfer = Some(plan_transfer(body, entry)?.1);
     }
+    let (model, scratch, address_scratch) = match architecture {
+        target::Architecture::X86_64 => (
+            target_x86_64::validated_x86_64_physical_register_model(),
+            R::X86R10,
+            R::X86R11,
+        ),
+        target::Architecture::Aarch64 => (
+            target_aarch64::validated_aarch64_physical_register_model(),
+            R::Aarch64X(9),
+            R::Aarch64X(10),
+        ),
+    };
     let wrap = Wrapper {
         frame: &frame,
         encoding: Encoding {
-            architecture: target::Architecture::X86_64,
-            model: target_x86_64::validated_x86_64_physical_register_model(),
-            scratch: R::X86R10,
-            address_scratch: R::X86R11,
+            architecture,
+            model,
+            scratch,
+            address_scratch,
             aligned_homes: Vec::new(),
         },
     };
-    let mut before = blank();
-    let mut zero = blank();
+    let mut before = Ops::new(architecture);
+    let mut zero = Ops::new(architecture);
     let mut nonzero = None;
-    let mut finish = blank();
+    let mut finish = Ops::new(architecture);
     let call = &binding.boundary_entry_plan.call;
     let inputs = call
         .parameters
@@ -70,22 +124,25 @@ pub fn plan_call(
         .as_ref()
         .map(|p| value_storage(p, frame.result.1).map_err(|_| TRANSPORT))
         .transpose()?;
-    let granule =
-        frame_admission::frame_layout::stack_commit_granule_bytes(body.instructions.target)
-            .ok_or("unclosed wrapper stack granule")?;
+    let granule = frame_admission::frame_layout::stack_commit_granule_bytes(target)
+        .ok_or("unclosed wrapper stack granule")?;
     let touches = if u64::from(frame.frame_bytes) > granule {
         u32::try_from(u64::from(frame.frame_bytes).div_ceil(granule)).map_err(|_| TRANSPORT)?
     } else {
         0
     };
     before.frame(frame.frame_bytes, granule, touches, true);
-    let stack_bias = frame.frame_bytes + 8;
+    let stack_bias = frame.stack_bias;
     let enc = &wrap.encoding;
+    if let Some(lr_slot) = frame.lr_slot {
+        enc.memory(&mut before, R::Aarch64X(30), lr_slot, 8, false)
+            .map_err(|_| TRANSPORT)?;
+    }
     // First preserve all incoming registers; stack copying can use volatile scratch.
     if let Some(ValueStorage::Indirect { pointer, .. }) = &output {
-        enc.capture_registers(&mut before, &[*pointer], Frame::OUTPUT_POINTER)
+        enc.capture_registers(&mut before, &[*pointer], frame.output_pointer)
             .map_err(|_| TRANSPORT)?;
-        enc.capture_stack(&mut before, &[*pointer], Frame::OUTPUT_POINTER, stack_bias)
+        enc.capture_stack(&mut before, &[*pointer], frame.output_pointer, stack_bias)
             .map_err(|_| TRANSPORT)?;
     }
     for (input, (offset, _)) in inputs.iter().zip(&frame.inputs) {
@@ -96,9 +153,9 @@ pub fn plan_call(
         enc.capture_stack(&mut before, input.pieces(), *offset, stack_bias)
             .map_err(|_| TRANSPORT)?;
         if input.is_indirect() {
-            enc.copy_word(&mut before, *offset, Frame::INPUT_POINTER, 8)
+            enc.copy_word(&mut before, *offset, frame.input_pointer, 8)
                 .map_err(|_| TRANSPORT)?;
-            enc.copy_indirect(&mut before, *offset, Frame::INPUT_POINTER, *n, true)
+            enc.copy_indirect(&mut before, *offset, frame.input_pointer, *n, true)
                 .map_err(|_| TRANSPORT)?;
         }
     }
@@ -126,22 +183,22 @@ pub fn plan_call(
                 if backing.1 != 8 || call.parameters[1].shape.byte_size != 16 {
                     return Err(TRANSPORT);
                 }
-                enc.copy_indirect(&mut before, Frame::BACKING, backing.0, 16, true)
+                enc.copy_indirect(&mut before, frame.backing, backing.0, 16, true)
                     .map_err(|_| TRANSPORT)?;
             } else {
-                wrap.copy(&mut before, *backing, (Frame::BACKING, 16))?;
+                wrap.copy(&mut before, *backing, (frame.backing, 16))?;
             }
-            wrap.load(&mut before, R::X86Rdi, Frame::BACKING)?;
-            wrap.load(&mut before, R::X86Rsi, Frame::BACKING + 8)?;
-            wrap.address(&mut before, R::X86Rdx, argument.0)?;
-            let accepted = nonzero.insert(blank());
+            wrap.load(&mut before, helper_abi.args[0], frame.backing)?;
+            wrap.load(&mut before, helper_abi.args[1], frame.backing + 8)?;
+            wrap.address(&mut before, helper_abi.args[2], argument.0)?;
+            let accepted = nonzero.insert(Ops::new(architecture));
             wrap.tag(accepted, tag, ready)?;
             let owner = sub(frame.result, ready.fields[0], 8)?;
-            enc.memory(accepted, R::X86Rdx, owner, 8, false)
+            enc.memory(accepted, helper_abi.prepare_owner_ret, owner, 8, false)
                 .map_err(|_| TRANSPORT)?;
             wrap.tag(&mut zero, tag, rejected)?;
             wrap.field(&mut zero, rejected.fields[0], *argument)?;
-            wrap.field(&mut zero, rejected.fields[1], (Frame::BACKING, 16))?;
+            wrap.field(&mut zero, rejected.fields[1], (frame.backing, 16))?;
         }
         Action::Step {
             tag,
@@ -155,8 +212,8 @@ pub fn plan_call(
             if owner.1 != 8 {
                 return Err(TRANSPORT);
             }
-            wrap.load(&mut before, R::X86Rdi, owner.0)?;
-            let suspended = nonzero.insert(blank());
+            wrap.load(&mut before, helper_abi.args[0], owner.0)?;
+            let suspended = nonzero.insert(Ops::new(architecture));
             wrap.tag(suspended, tag, parked)?;
             wrap.field(suspended, parked.fields[0], *owner)?;
             wrap.tag(&mut zero, tag, returned)?;
@@ -178,10 +235,17 @@ pub fn plan_call(
             if backing.1 != 16 {
                 return Err("returned backing is not a complete mutable slice");
             }
-            enc.copy_indirect_at(&mut zero, backing.0, owner.0, BACKING_BASE, 8, true)
+            enc.copy_indirect_at(&mut zero, backing.0, owner.0, control.backing_base, 8, true)
                 .map_err(|_| TRANSPORT)?;
-            enc.copy_indirect_at(&mut zero, backing.0 + 8, owner.0, BACKING_LENGTH, 8, true)
-                .map_err(|_| TRANSPORT)?;
+            enc.copy_indirect_at(
+                &mut zero,
+                backing.0 + 8,
+                owner.0,
+                control.backing_length,
+                8,
+                true,
+            )
+            .map_err(|_| TRANSPORT)?;
         }
         Action::Park {
             anchor,
@@ -194,10 +258,14 @@ pub fn plan_call(
             if reply_bytes != frame.result.1 {
                 return Err(TRANSPORT);
             }
-            wrap.load(&mut before, R::X86Rdi, sub(*publication, anchor, 8)?)?;
-            wrap.address(&mut before, R::X86Rsi, frame.result.0)?;
-            constant(&mut before, R::X86Rdx, u64::from(reply_type.0));
-            constant(&mut before, R::X86Rcx, u64::from(reply_bytes));
+            wrap.load(
+                &mut before,
+                helper_abi.args[0],
+                sub(*publication, anchor, 8)?,
+            )?;
+            wrap.address(&mut before, helper_abi.args[1], frame.result.0)?;
+            constant(&mut before, helper_abi.args[2], u64::from(reply_type.0));
+            constant(&mut before, helper_abi.args[3], u64::from(reply_bytes));
         }
         Action::Resume {
             anchor,
@@ -214,12 +282,12 @@ pub fn plan_call(
             if owner.1 != 8 || reply.1 != reply_bytes {
                 return Err(TRANSPORT);
             }
-            wrap.load(&mut before, R::X86Rdi, owner.0)?;
-            wrap.load(&mut before, R::X86Rsi, sub(*permit, anchor, 8)?)?;
-            wrap.address(&mut before, R::X86Rdx, reply.0)?;
-            constant(&mut before, R::X86Rcx, u64::from(reply_bytes));
-            constant(&mut before, R::X86R8, u64::from(reply_type.0));
-            let matched = nonzero.insert(blank());
+            wrap.load(&mut before, helper_abi.args[0], owner.0)?;
+            wrap.load(&mut before, helper_abi.args[1], sub(*permit, anchor, 8)?)?;
+            wrap.address(&mut before, helper_abi.args[2], reply.0)?;
+            constant(&mut before, helper_abi.args[3], u64::from(reply_bytes));
+            constant(&mut before, helper_abi.args[4], u64::from(reply_type.0));
+            let matched = nonzero.insert(Ops::new(architecture));
             wrap.tag(matched, tag, ready)?;
             wrap.field(matched, ready.fields[0], *owner)?;
             wrap.tag(&mut zero, tag, mismatch)?;
@@ -233,12 +301,14 @@ pub fn plan_call(
             enc.copy_indirect(
                 &mut finish,
                 frame.result.0,
-                Frame::OUTPUT_POINTER,
+                frame.output_pointer,
                 frame.result.1,
                 false,
             )
             .map_err(|_| TRANSPORT)?;
-            wrap.load(&mut finish, R::X86Rax, Frame::OUTPUT_POINTER)?;
+            if let Some(indirect_ret) = helper_abi.indirect_ret {
+                wrap.load(&mut finish, indirect_ret, frame.output_pointer)?;
+            }
         }
         Some(ValueStorage::Direct(pieces)) => {
             if pieces
@@ -252,11 +322,16 @@ pub fn plan_call(
         }
         None => {}
     }
+    if let Some(lr_slot) = frame.lr_slot {
+        enc.memory(&mut finish, R::Aarch64X(30), lr_slot, 8, true)
+            .map_err(|_| TRANSPORT)?;
+    }
     finish.frame(frame.frame_bytes, granule, touches, false);
     finish.push(Op::Return);
     let plan = FixedCallPlan::from_planner(
         crate::PhysicalRecipeOrigin(()),
         FixedCall {
+            target,
             physical_identity: body.instructions.identity,
             frame: body.frame.shared_plan(),
             binding: binding.clone(),
@@ -318,9 +393,6 @@ struct Wrapper<'a> {
     frame: &'a Frame,
     encoding: Encoding,
 }
-fn blank() -> Ops {
-    Ops::new(target::Architecture::X86_64)
-}
 fn constant(code: &mut Ops, register: R, value: u64) {
     code.push(Op::Constant { register, value });
 }
@@ -349,10 +421,11 @@ impl Wrapper<'_> {
         Ok(())
     }
     fn clear_result(&self, code: &mut Ops) -> Result<()> {
-        constant(code, R::X86R10, 0);
+        let scratch = self.encoding.scratch;
+        constant(code, scratch, 0);
         for (offset, width) in words(self.frame.result.1) {
             self.encoding
-                .memory(code, R::X86R10, self.frame.result.0 + offset, width, false)
+                .memory(code, scratch, self.frame.result.0 + offset, width, false)
                 .map_err(|_| TRANSPORT)?;
         }
         Ok(())
@@ -374,9 +447,10 @@ impl Wrapper<'_> {
         case: FixedCase<N>,
     ) -> Result<()> {
         let slot = sub(self.frame.result, tag, 4)?;
-        constant(code, R::X86R10, u64::from(case.tag));
+        let scratch = self.encoding.scratch;
+        constant(code, scratch, u64::from(case.tag));
         self.encoding
-            .memory(code, R::X86R10, slot, 4, false)
+            .memory(code, scratch, slot, 4, false)
             .map_err(|_| TRANSPORT)
     }
 }
