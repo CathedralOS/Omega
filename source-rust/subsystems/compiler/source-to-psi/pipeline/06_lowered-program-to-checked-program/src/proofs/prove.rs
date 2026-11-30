@@ -975,6 +975,11 @@ pub(crate) struct Prover<'a> {
     /// A split could not start because the obligation's combinations ran
     /// out. The refusal is then a resource diagnostic, not "no proof".
     case_combinations_exhausted: bool,
+    /// Whether the current `prove` subgoal (or a branch it spawned) hit
+    /// case-combination exhaustion. Unlike the sticky `case_combinations_exhausted`
+    /// flag, this is scoped per `prove` frame so an earlier exhausted split does
+    /// not disable `failed_goals` memoization for later direct subgoals.
+    subgoal_case_exhausted: bool,
     /// A branch already assumes one alternative of each cut on this path.
     /// Splitting that exact predicate again supplies no new information.
     active_cuts: Vec<ActiveCut>,
@@ -1570,6 +1575,7 @@ impl<'a> Prover<'a> {
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
+            subgoal_case_exhausted: false,
             active_cuts: Vec::new(),
             initial_active_cuts: 0,
             active_goals: Vec::new(),
@@ -2146,6 +2152,7 @@ impl<'a> Prover<'a> {
         let depth = self.active_goals.len();
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
+        let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
         self.active_goals.push(goal.clone());
         let result = self.prove_goal(goal);
         self.active_goals.pop();
@@ -2156,6 +2163,7 @@ impl<'a> Prover<'a> {
         }
         let inner_hit_mask = self.active_goal_hit_mask;
         let inner_hit_overflow = self.active_goal_hit_overflow;
+        let inner_case_exhausted = self.subgoal_case_exhausted;
         let dep_mask = if depth < 128 {
             inner_hit_mask & ((1u128 << depth) - 1)
         } else {
@@ -2163,10 +2171,11 @@ impl<'a> Prover<'a> {
         };
         self.active_goal_hit_mask = saved_hit_mask | dep_mask;
         self.active_goal_hit_overflow = saved_hit_overflow || inner_hit_overflow;
+        self.subgoal_case_exhausted = saved_case_exhausted || inner_case_exhausted;
         if let Err(reason) = result
             && self.active_cuts.len() == self.initial_active_cuts
             && !self.steps_exhausted
-            && !self.case_combinations_exhausted
+            && !inner_case_exhausted
             && !inner_hit_overflow
             && depth < 128
         {
@@ -2263,6 +2272,7 @@ impl<'a> Prover<'a> {
             .or_else(|| self.split_boolean_alternatives(goal));
         if fallback.is_none() && share_conjunction_split {
             self.case_combinations_exhausted = true;
+            self.subgoal_case_exhausted = true;
         }
         fallback.ok_or(if self.case_combinations_exhausted {
             "the bounded disjunction search was exhausted"
@@ -2589,11 +2599,14 @@ impl<'a> Prover<'a> {
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             unreachable!("a split candidate is a disjunctive fact");
         };
-        let before = reserve_cases(
+        let Some(before) = reserve_cases(
             &mut self.remaining_case_combinations,
             &mut self.case_combinations_exhausted,
             parts.len(),
-        )?;
+        ) else {
+            self.subgoal_case_exhausted = true;
+            return None;
+        };
         let parts = parts.clone();
         self.active_cuts.push(ActiveCut {
             proposition: self.facts[index].proposition().clone(),
@@ -2671,11 +2684,14 @@ impl<'a> Prover<'a> {
         let value = ScalarTerm::value(id, ScalarType::Boolean);
         let parts = [false, true]
             .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
-        let before = reserve_cases(
+        let Some(before) = reserve_cases(
             &mut self.remaining_case_combinations,
             &mut self.case_combinations_exhausted,
             parts.len(),
-        )?;
+        ) else {
+            self.subgoal_case_exhausted = true;
+            return None;
+        };
         let branches = self.prove_alternatives(&parts, goal, before)?;
         let cases = node(
             Proposition::Disjunction(parts.into()),
@@ -2906,6 +2922,7 @@ impl<'a> Prover<'a> {
         self.active_cuts = branch.active_cuts;
         self.remaining_case_combinations = branch.remaining_case_combinations;
         self.case_combinations_exhausted = branch.case_combinations_exhausted;
+        self.subgoal_case_exhausted |= branch.subgoal_case_exhausted;
         self.remaining_steps = branch.remaining_steps;
         self.steps_exhausted = branch.steps_exhausted;
         proof
