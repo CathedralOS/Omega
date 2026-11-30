@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "the placement plan does not permit this operation"
+    "is not writable under its access policy"
   ]
 }

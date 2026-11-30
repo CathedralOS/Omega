@@ -366,6 +366,11 @@ impl PolicySource<'_> {
         review: &mut ReviewedProviders,
     ) -> Result<(), Vec<Diagnostic>> {
         let typed = self.typed();
+        let module = declarations.accepted.module();
+        if !module.access.access_view_plans.is_empty() {
+            terminal_semantics::validate_access_view_plans(module)
+                .map_err(|_| unavailable("the accepted module's validated access view plans"))?;
+        }
         let originals = &declarations.accepted.closure().elaboration().boundaries;
         let mut reviewed = Vec::new();
         let mut primitives = Vec::new();
@@ -373,13 +378,30 @@ impl PolicySource<'_> {
             if review.boundaries.binary_search(&boundary.id).is_ok() {
                 continue;
             }
+            // A compiler-generated field accessor belongs to an already-validated
+            // access view plan and carries no independent service or crash authority.
+            if boundary.owning_service.is_none()
+                && boundary.published_service_ceiling.is_empty()
+                && boundary.published_synchronous_entries.is_empty()
+                && boundary.crash_routes.is_empty()
+                && module.access.access_view_plans.iter().any(|plan| {
+                    plan.fields.iter().any(|field| {
+                        field
+                            .operations
+                            .iter()
+                            .any(|operation| operation.boundary == boundary.id)
+                    })
+                })
+            {
+                reviewed.push(boundary.id);
+                continue;
+            }
             // A hosted primitive executes a distinct, authenticated declaration
             // of an ordinary service requirement. The public requirement and
             // the receiver's terminal permission retain their own identities.
             if let Some(requirement) =
                 terminal_semantics::closed_conformances::hosted_primitive_requirement(
-                    declarations.accepted.module(),
-                    boundary,
+                    module, boundary,
                 )
                 .map_err(unavailable)?
             {

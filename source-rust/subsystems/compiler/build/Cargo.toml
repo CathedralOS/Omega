@@ -8,6 +8,7 @@ version.workspace = true
 path = "project_build.rs"
 
 [dependencies]
+access-vocabulary = { path = "../psi/access/policies" }
 build-providers = { path = "providers" }
 provider-admission = { path = "../psi-to-native/verification/provider-admission" }
 bounded-process = { path = "../../../foundation/bounded-process" }

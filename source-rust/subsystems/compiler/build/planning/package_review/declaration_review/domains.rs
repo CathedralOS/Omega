@@ -3,37 +3,37 @@ use super::super::{
     contracts::ContractScope, declarations::unavailable, input::PolicySource,
     telescope::SignatureScope,
 };
+use access_vocabulary::{AccessExposure, ExternalRead, ObservationDemand};
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyDomainShape, PackageReviewByteSequencePredicate, PackageReviewContractCallTarget,
-    PackageReviewContractExpression, PackageReviewContractFact, PackageReviewDomainAtom,
-    PackageReviewDomainEstablishmentRoute as ReviewedIssuer, PackageReviewDomainRequirements,
-    PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+    PackageReviewContractExpression, PackageReviewContractFact, PackageReviewDomainAccessCaller,
+    PackageReviewDomainAccessCallerRule, PackageReviewDomainAccessExposure,
+    PackageReviewDomainAccessPlan, PackageReviewDomainAccessRegion, PackageReviewDomainAtom,
+    PackageReviewDomainEstablishmentRoute as ReviewedIssuer, PackageReviewDomainExternalRead,
+    PackageReviewDomainFieldObservation, PackageReviewDomainObservationDemand,
+    PackageReviewDomainRequirements, PackageReviewSemanticDependencyExposure,
+    PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::domain::{
-    DomainDefinition, DomainIssuance, ProofFact, expanded_alias_members,
-    inherited_domain_applications, refinement_parent,
+    AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance, DomainDefinition, ProofFact,
+    expanded_alias_members, inherited_domain_applications, refinement_parent,
 };
 use source_compiler::representations::source_state::evidence::byte_predicates::{
     ByteSequencePredicate, byte_domain_predicate,
 };
+use source_compiler::representations::source_state::reflection::{
+    CallableDescription, SchemaNode, SchemaNodeHandle, construction::callable_description_sources,
+};
 
 impl PolicySource<'_> {
-    fn domain_issuance(
+    fn review_establishment_routes(
         &self,
-        domain: &DomainDefinition,
-    ) -> Result<Option<Vec<ReviewedIssuer>>, Vec<Diagnostic>> {
+        routes: &[source_declarations::DomainEstablishmentRoute],
+    ) -> Result<Vec<ReviewedIssuer>, Vec<Diagnostic>> {
         use source_declarations::DomainEstablishmentRoute as Source;
 
-        if domain.requires_access_retention() {
-            return Err(unavailable("the domain's evaluated access rules"));
-        }
-        let routes = match domain.issuance() {
-            DomainIssuance::Unrestricted => return Ok(None),
-            DomainIssuance::Only(routes) => routes,
-            DomainIssuance::Planned(_) => return Err(unavailable("domain issuance authority")),
-        };
         let mut result = Vec::with_capacity(routes.len());
         for route in routes {
             result.push(match *route {
@@ -58,7 +58,228 @@ impl PolicySource<'_> {
         }
         result.sort();
         result.dedup();
-        Ok(Some(result))
+        Ok(result)
+    }
+
+    fn domain_issuance_and_access(
+        &self,
+        domain: &DomainDefinition,
+    ) -> Result<
+        (
+            Option<Vec<ReviewedIssuer>>,
+            Option<PackageReviewDomainAccessPlan>,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let Some(policy) = &domain.access_policy else {
+            let issuance = if domain.establishment_routes.is_empty() {
+                None
+            } else {
+                Some(self.review_establishment_routes(&domain.establishment_routes)?)
+            };
+            return Ok((issuance, None));
+        };
+        let AccessPlanJudgment::Checked(checked) = &policy.plan else {
+            return Err(unavailable("domain issuance authority"));
+        };
+        if checked.normalized.reach.services().len() != 0 {
+            return Err(unavailable("an access plan's required boundary reach"));
+        }
+        let issuance = match &checked.issuance {
+            CheckedIssuance::Unrestricted => None,
+            CheckedIssuance::Only(routes) => Some(self.review_establishment_routes(routes)?),
+        };
+        let access_plan = if checked.normalized.has_operation_rules() {
+            Some(self.domain_access_plan(policy.implementation(), checked)?)
+        } else {
+            None
+        };
+        Ok((issuance, access_plan))
+    }
+
+    fn domain_access_plan(
+        &self,
+        policy_symbol: symbols::SymbolHandle,
+        checked: &CheckedDomainAccessPlan,
+    ) -> Result<PackageReviewDomainAccessPlan, Vec<Diagnostic>> {
+        let policy = self.nominal(policy_symbol)?;
+        let schema = &checked.normalized.schema;
+        let fields = schema.governed_fields().map_err(unavailable)?;
+
+        let field_identity =
+            |handle: SchemaNodeHandle| -> Result<(Option<String>, String), Vec<Diagnostic>> {
+                let index = fields
+                    .binary_search_by_key(&handle, |(candidate, _)| *candidate)
+                    .map_err(|_| unavailable("an access rule's governed field"))?;
+                let field = fields[index].1;
+                let case_name = if field.owner_case.is_valid() {
+                    let SchemaNode::Case(case) = schema.node(field.owner_case) else {
+                        return Err(unavailable("an access rule's owning case"));
+                    };
+                    Some(case.name.clone())
+                } else {
+                    None
+                };
+                Ok((case_name, field.name.clone()))
+            };
+
+        let region_of =
+            |handle: SchemaNodeHandle| -> Result<PackageReviewDomainAccessRegion, Vec<Diagnostic>> {
+                if handle == schema.root() {
+                    Ok(PackageReviewDomainAccessRegion::Subject)
+                } else {
+                    let (case_name, field_name) = field_identity(handle)?;
+                    Ok(PackageReviewDomainAccessRegion::Field {
+                        case_name,
+                        field_name,
+                    })
+                }
+            };
+
+        let mut requested: Vec<CallableDescription> = checked
+            .normalized
+            .readers
+            .iter()
+            .chain(&checked.normalized.writers)
+            .flat_map(|(_, callers)| callers.iter().cloned())
+            .collect();
+        requested.sort_unstable();
+        requested.dedup();
+        let bindings = callable_description_sources(self.typed(), &requested)
+            .map_err(|_| unavailable("an access caller rule's source declaration"))?;
+        let mut resolved_callers = Vec::with_capacity(bindings.len());
+        for (description, selected, _) in bindings {
+            let route = if let Some((owner, requirement)) =
+                self.typed().trait_machine_signature(selected.symbol)
+            {
+                if owner.is_boundary {
+                    ReviewedIssuer::BoundaryRequirement {
+                        trait_identity: self.nominal(owner.symbol)?,
+                        requirement_identity: self.nominal(requirement.symbol)?,
+                    }
+                } else {
+                    ReviewedIssuer::CheckedRequirement {
+                        trait_identity: self.nominal(owner.symbol)?,
+                        requirement_identity: self.nominal(requirement.symbol)?,
+                    }
+                }
+            } else {
+                ReviewedIssuer::ExactMachine {
+                    machine_identity: self.nominal(selected.symbol)?,
+                }
+            };
+            let application = if description.1[1] != description.1[0] {
+                Some(
+                    std::str::from_utf8(&description.1[1])
+                        .map_err(|_| unavailable("an access caller's canonical application"))?
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            resolved_callers.push((
+                description.clone(),
+                PackageReviewDomainAccessCaller { route, application },
+            ));
+        }
+        resolved_callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+
+        let review_rules = |rows: &[(SchemaNodeHandle, Vec<CallableDescription>)]| -> Result<
+            Vec<PackageReviewDomainAccessCallerRule>,
+            Vec<Diagnostic>,
+        > {
+            let mut result = Vec::with_capacity(rows.len());
+            for (region, callers) in rows {
+                let mut reviewed_callers = Vec::with_capacity(callers.len());
+                for caller in callers {
+                    let index = resolved_callers
+                        .binary_search_by(|(candidate, _)| candidate.cmp(caller))
+                        .map_err(|_| unavailable("an access caller rule's resolved target"))?;
+                    reviewed_callers.push(resolved_callers[index].1.clone());
+                }
+                reviewed_callers.sort();
+                reviewed_callers.dedup();
+                result.push(PackageReviewDomainAccessCallerRule {
+                    region: region_of(*region)?,
+                    callers: reviewed_callers,
+                });
+            }
+            result.sort();
+            result.dedup();
+            Ok(result)
+        };
+
+        let readers = review_rules(&checked.normalized.readers)?;
+        let writers = review_rules(&checked.normalized.writers)?;
+
+        let mut observations = Vec::with_capacity(checked.normalized.observations.len());
+        for (region, demand) in &checked.normalized.observations {
+            let (case_name, field_name) = field_identity(*region)?;
+            let demand = demand.map(|(demand, exposure)| {
+                let exposure = match exposure {
+                    AccessExposure::Exported => PackageReviewDomainAccessExposure::Exported,
+                    AccessExposure::BindingPrivate => {
+                        PackageReviewDomainAccessExposure::BindingPrivate
+                    }
+                };
+                match demand {
+                    ObservationDemand::Stable {
+                        read,
+                        take,
+                        write,
+                        swap,
+                    } => PackageReviewDomainObservationDemand::Stable {
+                        read,
+                        take,
+                        write,
+                        swap,
+                        exposure,
+                    },
+                    ObservationDemand::External { read, write } => {
+                        PackageReviewDomainObservationDemand::External {
+                            read: match read {
+                                ExternalRead::None => PackageReviewDomainExternalRead::None,
+                                ExternalRead::Read => PackageReviewDomainExternalRead::Read,
+                                ExternalRead::Take => PackageReviewDomainExternalRead::Take,
+                            },
+                            write,
+                            exposure,
+                        }
+                    }
+                    ObservationDemand::Atomic(ops) => {
+                        PackageReviewDomainObservationDemand::Atomic {
+                            load: ops.load,
+                            store: ops.store,
+                            fetch_add: ops.fetch_add,
+                            fetch_sub: ops.fetch_sub,
+                            fetch_xor: ops.fetch_xor,
+                            fetch_or: ops.fetch_or,
+                            fetch_and: ops.fetch_and,
+                            swap: ops.swap,
+                            compare_exchange: ops.compare_exchange,
+                            compare_exchange_once: ops.compare_exchange_once,
+                            try_exchange: ops.try_exchange,
+                            try_exchange_once: ops.try_exchange_once,
+                            exposure,
+                        }
+                    }
+                }
+            });
+            observations.push(PackageReviewDomainFieldObservation {
+                case_name,
+                field_name,
+                demand,
+            });
+        }
+        observations.sort();
+        observations.dedup();
+
+        Ok(PackageReviewDomainAccessPlan {
+            policy,
+            readers,
+            writers,
+            observations,
+        })
     }
 
     pub(in crate::planning::package_review) fn public_domains(
@@ -114,6 +335,7 @@ impl PolicySource<'_> {
             predicate_facts.sort();
             predicate_facts.dedup();
             let scope = SignatureScope::declaration(self, &[definition.symbol])?;
+            let (issuance, access_plan) = self.domain_issuance_and_access(definition)?;
             rows.push(PackagePolicyDomainShape {
                 identity: self.nominal(definition.symbol)?,
                 type_parameters: self.scoped_parameters(definition.symbol, &scope)?,
@@ -128,7 +350,8 @@ impl PolicySource<'_> {
                 requirements: self.domain_requirements(definition)?,
                 classification: definition.classification,
                 semantic_roles: Vec::new(),
-                issuance: self.domain_issuance(definition)?,
+                issuance,
+                access_plan,
             });
         }
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
@@ -184,10 +407,12 @@ impl PolicySource<'_> {
                 .into_iter()
                 .map(|canonical| PackageReviewTypeIdentity { canonical })
                 .collect();
+            let (issuance, access_plan) = self.domain_issuance_and_access(member)?;
             atoms.push(PackageReviewDomainAtom {
                 declaration: declaring,
                 arguments,
-                issuance: self.domain_issuance(member)?,
+                issuance,
+                access_plan,
             });
             pending.extend(inherited_domain_applications(typed, member));
         }

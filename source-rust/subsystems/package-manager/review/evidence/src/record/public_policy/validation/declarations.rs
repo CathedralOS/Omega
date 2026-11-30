@@ -6,6 +6,9 @@ use crate::record::PackagePolicyDomainShape;
 use crate::record::PackagePolicyOperatorShape;
 use crate::record::PackagePolicyPublicApi;
 use crate::record::PackagePolicyTraitShape;
+use crate::record::PackageReviewDomainAccessCallerRule;
+use crate::record::PackageReviewDomainAccessPlan;
+use crate::record::PackageReviewDomainAccessRegion;
 use crate::record::PackageReviewDomainEstablishmentRoute;
 use crate::record::PackageReviewDomainRequirements;
 use crate::record::PackageReviewEvidenceInterface;
@@ -171,13 +174,14 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
                 PackageReviewDomainRequirements::Alias(_)
             ) && (atoms.is_empty()
                 || value.issuance.is_some()
+                || value.access_plan.is_some()
                 || value.classification.is_some()
                 || !value.semantic_roles.is_empty()
                 || value.predicate_presence.is_present()
                 || !value.predicate_facts.is_empty())
             {
                 return Err(
-                    "a transparent domain alias needs constituents and cannot declare predicates, roles or issuance",
+                    "a transparent domain alias needs constituents and cannot declare predicates, roles, issuance or access rules",
                 );
             }
             super::ordered_by(atoms, |left, right| {
@@ -189,29 +193,81 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
                     value_type(argument)?;
                 }
                 domain_issuance(atom.issuance.as_deref())?;
+                if let Some(access_plan) = &atom.access_plan {
+                    domain_access_plan(access_plan)?;
+                }
             }
         }
     }
     ordered(&value.semantic_roles)?;
-    domain_issuance(value.issuance.as_deref())
+    domain_issuance(value.issuance.as_deref())?;
+    if let Some(access_plan) = &value.access_plan {
+        domain_access_plan(access_plan)?;
+    }
+    Ok(())
 }
 
 fn domain_issuance(routes: Option<&[PackageReviewDomainEstablishmentRoute]>) -> Result {
     let routes = routes.unwrap_or_default();
     ordered(routes)?;
     for route in routes {
-        match route {
-            PackageReviewDomainEstablishmentRoute::CheckedRequirement {
-                trait_identity,
-                requirement_identity,
-            }
-            | PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
-                trait_identity,
-                requirement_identity,
-            } => owned_pair(trait_identity, requirement_identity)?,
-            PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => {
-                machine_identity.validate_resolved()?
-            }
+        domain_establishment_route(route)?;
+    }
+    Ok(())
+}
+
+fn domain_establishment_route(route: &PackageReviewDomainEstablishmentRoute) -> Result {
+    match route {
+        PackageReviewDomainEstablishmentRoute::CheckedRequirement {
+            trait_identity,
+            requirement_identity,
+        }
+        | PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
+            trait_identity,
+            requirement_identity,
+        } => owned_pair(trait_identity, requirement_identity),
+        PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => {
+            machine_identity.validate_resolved()
+        }
+    }
+}
+
+fn domain_access_plan(plan: &PackageReviewDomainAccessPlan) -> Result {
+    plan.policy.validate_resolved()?;
+    if plan.readers.is_empty() && plan.writers.is_empty() && plan.observations.is_empty() {
+        return Err("reviewed domain access plan must retain at least one rule");
+    }
+    for rules in [&plan.readers, &plan.writers] {
+        ordered(rules)?;
+        for rule in rules {
+            domain_access_caller_rule(rule)?;
+        }
+    }
+    ordered(&plan.observations)?;
+    for observation in &plan.observations {
+        if observation.field_name.is_empty()
+            || observation.case_name.as_deref().is_some_and(str::is_empty)
+        {
+            return Err("reviewed domain observation has an empty field or case name");
+        }
+    }
+    Ok(())
+}
+
+fn domain_access_caller_rule(rule: &PackageReviewDomainAccessCallerRule) -> Result {
+    if let PackageReviewDomainAccessRegion::Field {
+        case_name,
+        field_name,
+    } = &rule.region
+        && (field_name.is_empty() || case_name.as_deref().is_some_and(str::is_empty))
+    {
+        return Err("reviewed domain caller rule has an empty field or case name");
+    }
+    ordered(&rule.callers)?;
+    for caller in &rule.callers {
+        domain_establishment_route(&caller.route)?;
+        if caller.application.as_deref().is_some_and(str::is_empty) {
+            return Err("reviewed domain caller has an empty application identity");
         }
     }
     Ok(())
