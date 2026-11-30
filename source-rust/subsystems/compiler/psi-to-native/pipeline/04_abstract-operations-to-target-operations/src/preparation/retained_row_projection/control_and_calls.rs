@@ -256,6 +256,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
     };
     let origins = BoundaryOriginFacts {
         program_entry: None,
+        installation: None,
         target_context: None,
         module: &module,
     };

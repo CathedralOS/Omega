@@ -108,10 +108,11 @@ pub(crate) mod optimized {
         references.dedup();
         references
     }
-    fn boundary_origins(
-        input: &AdmittedLoweringFacts,
-    ) -> crate::preparation::BoundaryOriginFacts<'_> {
-        crate::preparation::BoundaryOriginFacts::from_lowering(input)
+    fn boundary_origins<'a>(
+        input: &'a AdmittedLoweringFacts,
+        installation: Option<&'a AdmittedProviderInstallation>,
+    ) -> crate::preparation::BoundaryOriginFacts<'a> {
+        crate::preparation::BoundaryOriginFacts::from_lowering(input, installation)
     }
 
     pub struct OptimizedTargetLoweringRequest<'a> {
@@ -146,7 +147,12 @@ pub(crate) mod optimized {
                 Some(&lowering_facts),
             )
             .map_err(|error| error.with_boundary_context(optimized.plan()))?;
-        let prepared = Arc::new(prepare(&optimized, &lowering_facts, &program)?);
+        let prepared = Arc::new(prepare(
+            &optimized,
+            &lowering_facts,
+            installation.as_ref(),
+            &program,
+        )?);
         let private_references = retained_private_references(&prepared, &lowering_facts);
         let selection = legalized_operations::PreparedInstructionSelection {
             plan: Arc::clone(&prepared),
@@ -161,6 +167,7 @@ pub(crate) mod optimized {
                     &mut facts,
                     optimized,
                     lowering_facts,
+                    installation,
                     Arc::new(program),
                     prepared,
                 )
@@ -190,6 +197,7 @@ pub(crate) mod optimized {
     fn prepare(
         optimized: &OptimizedAbstractProgram,
         lowering_facts: &AdmittedLoweringFacts,
+        installation: Option<&AdmittedProviderInstallation>,
         program: &TargetOperationPlan,
     ) -> Result<legalized_operations::PreparedExecutionPlan, LoweringError> {
         let custody = || {
@@ -227,7 +235,7 @@ pub(crate) mod optimized {
                 work_schedule: unit.work_schedule,
                 accepted_obligation_facts: &unit.accepted_obligation_facts,
             },
-            boundary_origins(lowering_facts),
+            boundary_origins(lowering_facts, installation),
             &callable_invocations,
             lowering_facts.installed_interrupts(),
             &types,

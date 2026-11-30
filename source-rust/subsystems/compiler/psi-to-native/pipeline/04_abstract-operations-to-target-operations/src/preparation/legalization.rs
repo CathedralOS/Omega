@@ -320,10 +320,11 @@ pub fn verify_execution_plan(
     target: &TargetOperationPlan,
     optimized: &optimization_unit::OptimizedAbstractProgram,
     lowering: &verified_optimization_input::AdmittedLoweringFacts,
+    installation: Option<&provider_admission::AdmittedProviderInstallation>,
 ) -> Result<(), LegalizationError> {
     let abstract_plan = optimized.plan();
     let unit = optimized.unit();
-    let origins = crate::preparation::BoundaryOriginFacts::from_lowering(lowering);
+    let origins = crate::preparation::BoundaryOriginFacts::from_lowering(lowering, installation);
     let installed_interrupts = lowering.installed_interrupts();
     let closed_module = lowering.closed_module();
     let callable_bindings = super::NativeCallableBindings::from_target_plan(lowering, target)

@@ -4,6 +4,7 @@
 
 use legalized_operations::PreparedExecutionPlan;
 use optimization_unit::OptimizedAbstractProgram;
+use provider_admission::AdmittedProviderInstallation;
 use std::sync::Arc;
 use target_operations::TargetOperationPlan;
 use target_vocabulary::publication::SemanticEmissionFacts;
@@ -17,6 +18,7 @@ pub struct TargetOperationsForReplay {
     publication: SemanticEmissionFacts,
     optimized: OptimizedAbstractProgram,
     lowering: AdmittedLoweringFacts,
+    installation: Option<AdmittedProviderInstallation>,
     working: Arc<TargetOperationPlan>,
     prepared: Arc<PreparedExecutionPlan>,
 }
@@ -25,12 +27,16 @@ pub(crate) fn retain_target_operations(
     facts: &mut SemanticEmissionFacts,
     optimized: OptimizedAbstractProgram,
     lowering: AdmittedLoweringFacts,
+    installation: Option<AdmittedProviderInstallation>,
     working: Arc<TargetOperationPlan>,
     prepared: Arc<PreparedExecutionPlan>,
 ) -> Result<RetainedTargetOperations, &'static str> {
     let plan = prepared.plan();
     if facts.retains_stage_inputs()
         || !lowering.owns_emission_admission(&facts.admission)
+        || installation
+            .as_ref()
+            .is_some_and(|installation| installation.psi() != working.psi)
         || facts.program.psi != working.psi
         || facts.program.entry != working.entry
         || facts.projection.selection != optimized.selections().identity()
@@ -55,6 +61,7 @@ pub(crate) fn retain_target_operations(
             publication: facts.clone(),
             optimized,
             lowering,
+            installation,
             working,
             prepared,
         },
@@ -79,6 +86,9 @@ impl TargetOperationsForReplay {
     pub fn lowering_facts(&self) -> &AdmittedLoweringFacts {
         &self.lowering
     }
+    pub fn installation(&self) -> Option<&AdmittedProviderInstallation> {
+        self.installation.as_ref()
+    }
     pub fn target(&self) -> target::NativeTarget {
         self.working.target
     }
@@ -90,7 +100,7 @@ impl TargetOperationsForReplay {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn boundary_origins(&self) -> BoundaryOriginFacts<'_> {
-        BoundaryOriginFacts::from_lowering(&self.lowering)
+        BoundaryOriginFacts::from_lowering(&self.lowering, self.installation.as_ref())
     }
 }
 
@@ -98,12 +108,16 @@ impl TargetOperationsForReplay {
 #[derive(Debug, Clone, Copy)]
 pub struct BoundaryOriginFacts<'a> {
     pub program_entry: Option<target_operations::ProgramEntryOrigin>,
+    pub installation: Option<&'a AdmittedProviderInstallation>,
     pub target_context: Option<&'a psi_target_layouts::TerminalTargetContext>,
     pub module: &'a terminal_psi::TerminalModule,
 }
 
 impl<'a> BoundaryOriginFacts<'a> {
-    pub fn from_lowering(input: &'a AdmittedLoweringFacts) -> Self {
+    pub fn from_lowering(
+        input: &'a AdmittedLoweringFacts,
+        installation: Option<&'a AdmittedProviderInstallation>,
+    ) -> Self {
         Self {
             program_entry: input.program_entry().map(|call| {
                 target_operations::ProgramEntryOrigin {
@@ -112,6 +126,7 @@ impl<'a> BoundaryOriginFacts<'a> {
                     source_signature: call.source_signature(),
                 }
             }),
+            installation,
             target_context: input.target_context(),
             module: input.module(),
         }
