@@ -275,7 +275,8 @@ pub(super) fn derive_boundary_internal_call_child(
         return Err("installed provider internal call changed its selection or completion custody");
     }
     let conformances = module
-        .interfaces.provider_candidates
+        .interfaces
+        .provider_candidates
         .iter()
         .filter(|conformance| *conformance == provider)
         .collect::<Vec<_>>();

@@ -91,7 +91,9 @@ fn nearest_fma_is_unsupported_only_in_the_selected_execution_scope() {
     let entry_scope = reach(entry);
     let helper_scope = reach(helper);
     assert_eq!(validate(Some(&entry_scope)), Ok(()));
-    let unsupported = Err("native target lowering does not support nearest IEEE floating-point fused multiply-add");
+    let unsupported = Err(
+        "native target lowering does not support nearest IEEE floating-point fused multiply-add",
+    );
     assert_eq!(validate(Some(&helper_scope)), unsupported);
     assert_eq!(validate(None), unsupported);
 }
@@ -386,7 +388,8 @@ fn closed_import_reports_rejoin_original_execution_and_reject_plan_substitution(
             provider_plan_digest: digest,
             selected_requirement_identity: identities.index_of(selected).unwrap(),
             requirement_identity: identities.index_of(closed).unwrap(),
-        });
+        },
+    );
     let execution = NativeProviderExecution {
         requirement_identity: selected.into(),
         provider_plan_report_identity: 7,

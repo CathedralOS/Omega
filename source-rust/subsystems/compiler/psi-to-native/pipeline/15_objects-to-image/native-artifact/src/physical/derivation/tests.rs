@@ -1024,7 +1024,8 @@ fn normalized_foreign_parent_identity_binds_the_structural_call_custody() {
     )
     .expect("valid normalized Windows import");
     let mechanism = |locator: &target::NormalizedForeignLocator, admission: [u8; 32]| {
-        let commitment = provider_stack_contribution::SameStackProviderPlanCommitment::from_digest(admission);
+        let commitment =
+            provider_stack_contribution::SameStackProviderPlanCommitment::from_digest(admission);
         let identities = terminal_psi::TerminalIdentityTable::from(vec![
             String::new(),
             "Input::read".to_owned(),
