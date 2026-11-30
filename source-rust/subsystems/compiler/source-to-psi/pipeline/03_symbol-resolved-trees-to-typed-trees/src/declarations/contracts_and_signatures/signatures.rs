@@ -338,6 +338,9 @@ pub(crate) mod type_parameters {
                     resolved::data::MachineParameterContract::Inferred => {
                         return Err(Diagnostic::error(
                             "an inferred callable parameter reached typed lowering without an exact originating type",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::InvalidMachineParameterContract,
                         ));
                     }
                     resolved::data::MachineParameterContract::RequirementIdentity => {
@@ -351,6 +354,9 @@ pub(crate) mod type_parameters {
                     resolved::data::MachineParameterContract::AuthoredNominal { .. } => {
                         return Err(Diagnostic::error(
                             "an unresolved nominal machine-parameter requirement reached typed lowering",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::InvalidMachineParameterContract,
                         ));
                     }
                     resolved::data::MachineParameterContract::Nominal {
@@ -362,11 +368,17 @@ pub(crate) mod type_parameters {
                         let [trait_path @ .., requirement_name] = authored_path.as_slice() else {
                             return Err(Diagnostic::error(
                                 "a nominal machine-parameter requirement lost its authored `Trait::requirement` path before typed lowering",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::InvalidMachineParameterContract,
                             ));
                         };
                         if trait_path.is_empty() {
                             return Err(Diagnostic::error(
                                 "a nominal machine-parameter requirement lost its authored trait path before typed lowering",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::InvalidMachineParameterContract,
                             ));
                         }
                         crate::types::type_reference::retain_path_selection(
@@ -410,7 +422,9 @@ pub(crate) mod type_parameters {
                     return Err(Diagnostic::error(format!(
                         "relation family `{}` must end in the foundation type `Type`, with its universe level elided",
                         contract.name.as_str()
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidRelationFamily)
+                    .with_source_span(contract.name.source_span()));
                 };
                 if lowerer
                     .source_trees
@@ -421,7 +435,9 @@ pub(crate) mod type_parameters {
                     return Err(Diagnostic::error(format!(
                         "relation family `{}` must end in the foundation type `Type`, a family of types",
                         contract.name.as_str()
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidRelationFamily)
+                    .with_source_span(contract.name.source_span()));
                 }
                 let mut parameters = arena::HandleSpan::empty();
                 for parameter in lowerer.source_trees.state_parameters(contract.parameters) {

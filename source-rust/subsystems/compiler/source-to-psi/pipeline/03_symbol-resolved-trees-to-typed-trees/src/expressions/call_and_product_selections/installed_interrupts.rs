@@ -2,7 +2,7 @@ use crate::declaration_selection::AuthoredDeclarationSelectionExposure as Select
 use crate::expressions::expression::lower_static_machine_argument;
 use crate::source_resolved as resolved;
 use crate::source_state::expression::InstalledInterruptOperationRequest;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::sealed_intrinsics::SealedIntrinsic;
 use language_core::static_interrupts::StaticInterruptOperation;
 use symbols::SymbolKind;
@@ -46,19 +46,22 @@ pub(crate) fn lower_request(
             .map(|entry| program.machine_state(*entry).symbol)
             != Some(target_symbol)
     {
-        return Err(Diagnostic::error(
-            "interrupt installation lost its exact declaration's entry",
-        ));
+        return Err(
+            Diagnostic::error("interrupt installation lost its exact declaration's entry")
+                .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt),
+        );
     }
     let [registrar, timer_slot, ..] = machine_arguments else {
         return Err(Diagnostic::error(
             "interrupt installation needs its exact registrar application and timer slot",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt));
     };
     if registrar.const_literal.is_some() || registrar.evidence_projection.is_some() {
         return Err(Diagnostic::error(
             "interrupt installation requires a registrar declaration, not a value or evidence projection",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt));
     }
     let mut continuation = registrar;
     while let Some(application) = &continuation.application
@@ -68,6 +71,7 @@ pub(crate) fn lower_request(
             .static_member(application.member)
             .ok_or_else(|| {
                 Diagnostic::error("interrupt registrar member has no owning resolved record")
+                    .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
             })?;
     }
     let registrar_selection = if let Some((first, last)) =
@@ -88,6 +92,7 @@ pub(crate) fn lower_request(
             return Err(Diagnostic::error(
                 "interrupt registrar lost its unique authored requirement selection",
             )
+            .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
             .with_source_span(span));
         }
         selected
@@ -100,11 +105,13 @@ pub(crate) fn lower_request(
             Diagnostic::error(
                 "interrupt registrar lost its prepared signature-free requirement selection",
             )
+            .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
         })?
         .map_err(|reason| {
             Diagnostic::error(format!(
                 "interrupt installation registrar declaration cannot be selected: {reason:?}"
             ))
+            .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
         })?;
     let registrar_trait = selected.trait_definition;
     let mut registrar =
@@ -124,6 +131,7 @@ pub(crate) fn lower_request(
                 .static_member_mut(member_handle)
                 .ok_or_else(|| {
                     Diagnostic::error("interrupt registrar member has no owning typed record")
+                        .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt)
                 })?;
             let next = member
                 .application
@@ -144,7 +152,8 @@ pub(crate) fn lower_request(
     {
         return Err(Diagnostic::error(
             "interrupt installation must identify one exact private callback slot conformance",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::InvalidInstalledInterrupt));
     }
     Ok(Some(InstalledInterruptOperationRequest {
         prepared: None,

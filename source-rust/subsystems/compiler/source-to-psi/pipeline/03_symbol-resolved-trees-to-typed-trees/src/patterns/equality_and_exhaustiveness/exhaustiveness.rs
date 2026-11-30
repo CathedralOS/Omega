@@ -2,7 +2,7 @@ use crate::expressions::call_results::declared_call_return;
 use crate::source_resolved as resolved;
 use crate::tables::resolved_expressions;
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use resolved::SymbolResolvedTrees;
 use resolved::data::{DataDefinition, DataMember, DataVariant};
 use resolved::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, TableNamePath};
@@ -43,7 +43,13 @@ mod tests {
             let error =
                 validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
                     .expect_err("separate invocations do not name one unchanged subject");
-            assert!(error.message.contains("can fall through"), "{error:?}");
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    TypingRefusalKind::DispatchUncoveredSubject
+                )),
+                "{error:?}"
+            );
         }
     }
 
@@ -110,7 +116,13 @@ mod tests {
         let missing = complete.replace(", false -> 0u64", "");
         let error = crate::lower_symbol_resolved_trees(&resolve(&missing))
             .expect_err("the false value still needs an arm");
-        assert!(error.message.contains("can fall through"), "{error:?}");
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::DispatchUncoveredSubject
+            )),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -160,8 +172,11 @@ mod tests {
                     .expect_err(
                         "mutable storage, reference carriers and selectors retain their versions",
                     );
-            assert!(
-                error.message.contains("can fall through"),
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    TypingRefusalKind::DispatchUncoveredSubject
+                )),
                 "{source}: {error:?}"
             );
         }
@@ -695,7 +710,8 @@ fn check_dispatch_run(
             MatrixCoverage::TooLarge => {
                 return Err(Diagnostic::error(format!(
                     "transition pattern matrix in `{location}` is too large for the exhaustiveness proof; add a `_` arm"
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::DispatchMatrixTooLarge));
             }
             MatrixCoverage::Uncovered(assignment) => {
                 if axes
@@ -704,7 +720,8 @@ fn check_dispatch_run(
                 {
                     return Err(Diagnostic::error(format!(
                         "transition dispatch in `{location}` can fall through: no arm matches when every guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the `true`/`false` pair)"
-                    )));
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::DispatchUncoveredSubject));
                 }
                 if axes.len() == 1
                     && let FiniteAxisKind::Case { data_index } = axes[0].kind
@@ -732,7 +749,8 @@ fn check_dispatch_run(
                     if !uncounted_claims.is_empty() || has_opaque_arm {
                         return Err(Diagnostic::error(format!(
                             "match over `{type_name}` is not exhaustive: it relies on arms the compiler cannot count (predicate domains, guarded patterns, or value compares); add a `_` arm"
-                        )));
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::DispatchUncountableArms));
                     }
                     let uncovered = uncovered_case_names(program, data_definition, &covered);
                     return Err(Diagnostic::error(format!(
@@ -742,18 +760,21 @@ fn check_dispatch_run(
                             .map(|case| format!("`{type_name}::{case}`"))
                             .collect::<Vec<_>>()
                             .join(", ")
-                    )));
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::DispatchUncoveredSubject));
                 }
 
                 if !uncounted_claims.is_empty() || has_opaque_arm {
                     return Err(Diagnostic::error(format!(
                         "transition pattern matrix in `{location}` is not exhaustive: it relies on arms the compiler cannot count (predicate domains, guarded patterns, or value compares); add a `_` arm"
-                    )));
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::DispatchUncountableArms));
                 }
                 return Err(Diagnostic::error(format!(
                     "transition pattern matrix in `{location}` does not cover {}; add an arm or `_`",
                     format_assignment(program, &axes, &assignment)
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::DispatchUncoveredSubject));
             }
         }
     }
@@ -762,7 +783,8 @@ fn check_dispatch_run(
         "transition dispatch in `{location}` can fall through: no arm matches when every \
      guard is false, and no `_` arm exists; add a `_ ->` arm (or complete the \
      `true`/`false` pair)"
-    )))
+    ))
+    .with_refusal_kind(TypingRefusalKind::DispatchUncoveredSubject))
 }
 
 struct FiniteAxis {
