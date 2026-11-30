@@ -1,0 +1,1436 @@
+// Layer C: 7-assumption set-quotient scheme + 13 checked derived theorems (20 declarations total),
+// 1:1 port of source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/quotient/.
+// Every declaration is constructed by a small focused top-level helper machine.
+
+use levels.omg as lvl;
+use term.omg as tm;
+
+public const QUOTIENT_IS_SET: u32          = 0;
+public const QUOTIENT: u32                 = 1;
+public const QUOTIENT_PROJECT: u32         = 2;
+public const QUOTIENT_SET: u32             = 3;
+public const QUOTIENT_SOUND: u32           = 4;
+public const QUOTIENT_EFFECTIVE: u32       = 5;
+public const QUOTIENT_TRANSPORT: u32       = 6;
+public const QUOTIENT_ELIM: u32            = 7;
+public const QUOTIENT_BETA: u32            = 8;
+public const QUOTIENT_ID_TRANS: u32        = 9;
+public const QUOTIENT_TRANSPORT_CONST: u32 = 10;
+public const QUOTIENT_LIFT: u32            = 11;
+public const QUOTIENT_ID_SYM: u32          = 12;
+public const QUOTIENT_ID_CANCEL: u32       = 13;
+public const QUOTIENT_PROP_IS_SET: u32     = 14;
+public const QUOTIENT_BOX_PROP: u32        = 15;
+public const QUOTIENT_IND_PROP: u32        = 16;
+public const QUOTIENT_COVERAGE: u32        = 17;
+public const QUOTIENT_UNIQUE: u32          = 18;
+public const QUOTIENT_LIFT_BETA: u32       = 19;
+
+// Expected exact bitmask of the 7 quotient assumptions: {1, 2, 3, 4, 5, 7, 8}
+// = (1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5)|(1<<7)|(1<<8) = 2+4+8+16+32+128+256 = 446
+public const QUOTIENT_ALL_ASSUMPTIONS_MASK: u64 = 446;
+
+// --- Compact term construction helpers ---
+
+machine q_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 {
+    let lp: u16 = |lvl|::level_param(la, p);
+    |tm|::term_sort(la, ta, lp, false)
+}
+
+machine q_strict(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 {
+    let lp: u16 = |lvl|::level_param(la, p);
+    |tm|::term_sort(la, ta, lp, true)
+}
+
+machine q_carrier_lvl(la: @mutable |lvl|::LevelArena) -> u16 {
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let l1: u16 = |lvl|::level_param(la, 1);
+    |lvl|::level_max(la, l0, l1)
+}
+
+machine q_c1(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16) -> u32 {
+    let ls: [u16; 1] = [l0];
+    |tm|::term_const(la, ta, decl, @ls[0..1])
+}
+
+machine q_c2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16) -> u32 {
+    let ls: [u16; 2] = [l0, l1];
+    |tm|::term_const(la, ta, decl, @ls[0..2])
+}
+
+machine q_c3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16, l2: u16) -> u32 {
+    let ls: [u16; 3] = [l0, l1, l2];
+    |tm|::term_const(la, ta, decl, @ls[0..3])
+}
+
+machine q_uv(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 {
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let l1: u16 = |lvl|::level_param(la, 1);
+    q_c2(la, ta, decl, l0, l1)
+}
+
+machine q_uvw(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 {
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let l1: u16 = |lvl|::level_param(la, 1);
+    let l2: u16 = |lvl|::level_param(la, 2);
+    q_c3(la, ta, decl, l0, l1, l2)
+}
+
+machine a2(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32) -> u32 {
+    let t0: u32 = |tm|::term_app(ta, f, x0);
+    |tm|::term_app(ta, t0, x1)
+}
+
+machine a3(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32) -> u32 {
+    let t0: u32 = a2(ta, f, x0, x1);
+    |tm|::term_app(ta, t0, x2)
+}
+
+machine a4(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32) -> u32 {
+    let t0: u32 = a3(ta, f, x0, x1, x2);
+    |tm|::term_app(ta, t0, x3)
+}
+
+machine a5(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32) -> u32 {
+    let t0: u32 = a4(ta, f, x0, x1, x2, x3);
+    |tm|::term_app(ta, t0, x4)
+}
+
+machine a6(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32) -> u32 {
+    let t0: u32 = a5(ta, f, x0, x1, x2, x3, x4);
+    |tm|::term_app(ta, t0, x5)
+}
+
+machine a7(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32, x6: u32) -> u32 {
+    let t0: u32 = a6(ta, f, x0, x1, x2, x3, x4, x5);
+    |tm|::term_app(ta, t0, x6)
+}
+
+// Wrap `(A : Type u) -> (R : A -> A -> Type v) -> rest`
+machine wrap_ar_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 {
+    let ty0: u32 = q_ty(la, ta, 0);
+    let ty1: u32 = q_ty(la, ta, 1);
+    let v0: u32 = |tm|::term_var(ta, 0);
+    let v1: u32 = |tm|::term_var(ta, 1);
+    let _h0: u32 = |tm|::term_pi(ta, v1, ty1);
+    let rel_ty: u32 = |tm|::term_pi(ta, v0, _h0);
+    let p1: u32 = |tm|::term_pi(ta, rel_ty, rest);
+    |tm|::term_pi(ta, ty0, p1)
+}
+
+machine wrap_ar_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, body: u32) -> u32 {
+    let ty0: u32 = q_ty(la, ta, 0);
+    let ty1: u32 = q_ty(la, ta, 1);
+    let v0: u32 = |tm|::term_var(ta, 0);
+    let v1: u32 = |tm|::term_var(ta, 1);
+    let _h1: u32 = |tm|::term_pi(ta, v1, ty1);
+    let rel_ty: u32 = |tm|::term_pi(ta, v0, _h1);
+    let l1: u32 = |tm|::term_lam(ta, rel_ty, body);
+    |tm|::term_lam(ta, ty0, l1)
+}
+
+// Q(A, R) where A is at de Bruijn `a_idx` and R is at `a_idx - 1`.
+machine q_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32) -> u32
+requires a_idx >= 1 {
+    let qc: u32 = q_uv(la, ta, QUOTIENT);
+    let va: u32 = |tm|::term_var(ta, a_idx);
+    let vr: u32 = |tm|::term_var(ta, a_idx - 1);
+    a2(ta, qc, va, vr)
+}
+
+// project(A, R, rep) where A is at `a_idx` and R is at `a_idx - 1`.
+machine proj_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32, rep: u32) -> u32
+requires a_idx >= 1 {
+    let pc: u32 = q_uv(la, ta, QUOTIENT_PROJECT);
+    let va: u32 = |tm|::term_var(ta, a_idx);
+    let vr: u32 = |tm|::term_var(ta, a_idx - 1);
+    a3(ta, pc, va, vr, rep)
+}
+
+// sound(A, R, l, r, ev) where A is at `a_idx` and R is at `a_idx - 1`.
+machine sound_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32, l: u32, r: u32, ev: u32) -> u32
+requires a_idx >= 1 {
+    let sc: u32 = q_uv(la, ta, QUOTIENT_SOUND);
+    let va: u32 = |tm|::term_var(ta, a_idx);
+    let vr: u32 = |tm|::term_var(ta, a_idx - 1);
+    a5(ta, sc, va, vr, l, r, ev)
+}
+
+// R l r where R is at `r_idx`.
+machine rel_of(ta: @mutable |tm|::TermArena, r_idx: u32, l: u32, r: u32) -> u32 {
+    let vr: u32 = |tm|::term_var(ta, r_idx);
+    a2(ta, vr, l, r)
+}
+
+// is_set[lvl](X)
+machine is_set_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, l: u16, xty: u32) -> u32 {
+    let ic: u32 = q_c1(la, ta, QUOTIENT_IS_SET, l);
+    |tm|::term_app(ta, ic, xty)
+}
+
+// --- 0: QUOTIENT_IS_SET (theorem, level_arity=1) ---
+// (X : Type u) -> Type u := \X. (x y : X) -> (p q : Id X x y) -> Id (Id X x y) p q
+machine decl_0_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    // Inside [X(4), x(3), y(2), p(1), q(0)]:
+    let _h2: u32 = |tm|::term_var(ta, 4);
+    let _h3: u32 = |tm|::term_var(ta, 3);
+    let _h4: u32 = |tm|::term_var(ta, 2);
+    let id4: u32 = |tm|::term_id(ta, _h2, _h3, _h4);
+    let _h5: u32 = |tm|::term_var(ta, 1);
+    let _h6: u32 = |tm|::term_var(ta, 0);
+    let ret: u32 = |tm|::term_id(ta, id4, _h5, _h6);
+    // Under [X(3), x(2), y(1), p(0)] -> q : Id X x y
+    let _h7: u32 = |tm|::term_var(ta, 3);
+    let _h8: u32 = |tm|::term_var(ta, 2);
+    let _h9: u32 = |tm|::term_var(ta, 1);
+    let id3: u32 = |tm|::term_id(ta, _h7, _h8, _h9);
+    let t1: u32 = |tm|::term_pi(ta, id3, ret);
+    // Under [X(2), x(1), y(0)] -> p : Id X x y
+    let _h10: u32 = |tm|::term_var(ta, 2);
+    let _h11: u32 = |tm|::term_var(ta, 1);
+    let _h12: u32 = |tm|::term_var(ta, 0);
+    let id2: u32 = |tm|::term_id(ta, _h10, _h11, _h12);
+    let t2: u32 = |tm|::term_pi(ta, id2, t1);
+    // Under [X(1), x(0)] -> y : X
+    let _h13: u32 = |tm|::term_var(ta, 1);
+    let t3: u32 = |tm|::term_pi(ta, _h13, t2);
+    // Under [X(0)] -> x : X
+    let _h14: u32 = |tm|::term_var(ta, 0);
+    let t4: u32 = |tm|::term_pi(ta, _h14, t3);
+    let dty: u32 = |tm|::term_pi(ta, ty0, ty0);
+    let body: u32 = |tm|::term_lam(ta, ty0, t4);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// --- 1: QUOTIENT (assumption, level_arity=2) ---
+// (A : Type u) -> (R : A -> A -> Type v) -> Type (max u v)
+machine decl_1_quotient(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let cl: u16 = q_carrier_lvl(la);
+    let cs: u32 = |tm|::term_sort(la, ta, cl, false);
+    let _h15: u32 = wrap_ar_pi(la, ta, cs);
+    |tm|::decl_assumption(2, _h15)
+}
+
+// --- 2: QUOTIENT_PROJECT (assumption, level_arity=2) ---
+// (A : Type u) -> (R : A -> A -> Type v) -> A -> Q A R
+machine decl_2_project(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(2), R(1), a(0)]: Q A R
+    let q2: u32 = q_of(la, ta, 2);
+    let _h16: u32 = |tm|::term_var(ta, 1);
+    let p: u32 = |tm|::term_pi(ta, _h16, q2);
+    let _h17: u32 = wrap_ar_pi(la, ta, p);
+    |tm|::decl_assumption(2, _h17)
+}
+
+// --- 3: QUOTIENT_SET (assumption, level_arity=2) ---
+// (A : Type u) -> (R : A -> A -> Type v) -> is_set[max u v] (Q A R)
+machine decl_3_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let cl: u16 = q_carrier_lvl(la);
+    let q1: u32 = q_of(la, ta, 1);
+    let _h18: u32 = is_set_of(la, ta, cl, q1);
+    let _h19: u32 = wrap_ar_pi(la, ta, _h18);
+    |tm|::decl_assumption(2, _h19)
+}
+
+// --- 4: QUOTIENT_SOUND (assumption, level_arity=2) ---
+// (A : Type u) -> (R : A -> A -> Type v) -> (a b : A) -> R a b -> Id (Q A R) (proj a) (proj b)
+machine decl_4_sound(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(4), R(3), a(2), b(1), r(0)]:
+    let q4: u32 = q_of(la, ta, 4);
+    let _h20: u32 = |tm|::term_var(ta, 2);
+    let pa: u32 = proj_of(la, ta, 4, _h20);
+    let _h21: u32 = |tm|::term_var(ta, 1);
+    let pb: u32 = proj_of(la, ta, 4, _h21);
+    let ret: u32 = |tm|::term_id(ta, q4, pa, pb);
+    // Under [A(3), R(2), a(1), b(0)] -> r : R a b
+    let _h22: u32 = |tm|::term_var(ta, 1);
+    let _h23: u32 = |tm|::term_var(ta, 0);
+    let rab: u32 = rel_of(ta, 2, _h22, _h23);
+    let p1: u32 = |tm|::term_pi(ta, rab, ret);
+    let _h24: u32 = |tm|::term_var(ta, 2);
+    let p2: u32 = |tm|::term_pi(ta, _h24, p1);
+    let _h25: u32 = |tm|::term_var(ta, 1);
+    let p3: u32 = |tm|::term_pi(ta, _h25, p2);
+    let _h26: u32 = wrap_ar_pi(la, ta, p3);
+    |tm|::decl_assumption(2, _h26)
+}
+
+// --- 5: QUOTIENT_EFFECTIVE (assumption, level_arity=2) ---
+// (A R) -> (prop) -> (refl) -> (sym) -> (trans) -> (a b : A) -> Id (Q A R) (proj a) (proj b) -> R a b
+machine decl_5_effective(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(8), R(7), prop(6), refl(5), sym(4), trans(3), a(2), b(1), eq(0)]: R a b
+    let _h27: u32 = |tm|::term_var(ta, 2);
+    let _h28: u32 = |tm|::term_var(ta, 1);
+    let ret: u32 = rel_of(ta, 7, _h27, _h28);
+    // Under [A(7), R(6), ..., a(1), b(0)] -> eq : Id (Q A R) (proj a) (proj b)
+    let _h29: u32 = q_of(la, ta, 7);
+    let _h30: u32 = |tm|::term_var(ta, 1);
+    let _h31: u32 = proj_of(la, ta, 7, _h30);
+    let _h32: u32 = |tm|::term_var(ta, 0);
+    let _h33: u32 = proj_of(la, ta, 7, _h32);
+    let eq_ty: u32 = |tm|::term_id(ta, _h29, _h31, _h33);
+    let p_eq: u32 = |tm|::term_pi(ta, eq_ty, ret);
+    let _h34: u32 = |tm|::term_var(ta, 6);
+    let p_b: u32 = |tm|::term_pi(ta, _h34, p_eq);
+    let _h35: u32 = |tm|::term_var(ta, 5);
+    let p_a: u32 = |tm|::term_pi(ta, _h35, p_b);
+    // trans under [A(4), R(3), prop(2), refl(1), sym(0)]:
+    //   (a:A)(b:A)(c:A)(R a b)(R b c) -> R a c
+    let _h36: u32 = |tm|::term_var(ta, 4);
+    let _h37: u32 = |tm|::term_var(ta, 2);
+    let tr_ret: u32 = rel_of(ta, 8, _h36, _h37);
+    let _h38: u32 = |tm|::term_var(ta, 2);
+    let _h39: u32 = |tm|::term_var(ta, 1);
+    let tr_bc: u32 = rel_of(ta, 7, _h38, _h39);
+    let _h40: u32 = |tm|::term_var(ta, 2);
+    let _h41: u32 = |tm|::term_var(ta, 1);
+    let tr_ab: u32 = rel_of(ta, 6, _h40, _h41);
+    let _h42: u32 = |tm|::term_var(ta, 4);
+    let _h43: u32 = |tm|::term_var(ta, 5);
+    let _h44: u32 = |tm|::term_var(ta, 6);
+    let _h45: u32 = |tm|::term_pi(ta, tr_bc, tr_ret);
+    let _h46: u32 = |tm|::term_pi(ta, tr_ab, _h45);
+    let _h47: u32 = |tm|::term_pi(ta, _h44, _h46);
+    let _h48: u32 = |tm|::term_pi(ta, _h43, _h47);
+    let tr_ty: u32 = |tm|::term_pi(ta, _h42, _h48);
+    let p_tr: u32 = |tm|::term_pi(ta, tr_ty, p_a);
+    // sym under [A(3), R(2), prop(1), refl(0)]: (a:A)(b:A)(R a b) -> R b a
+    let _h49: u32 = |tm|::term_var(ta, 1);
+    let _h50: u32 = |tm|::term_var(ta, 2);
+    let sy_ret: u32 = rel_of(ta, 5, _h49, _h50);
+    let _h51: u32 = |tm|::term_var(ta, 1);
+    let _h52: u32 = |tm|::term_var(ta, 0);
+    let sy_ab: u32 = rel_of(ta, 4, _h51, _h52);
+    let _h53: u32 = |tm|::term_var(ta, 3);
+    let _h54: u32 = |tm|::term_var(ta, 4);
+    let _h55: u32 = |tm|::term_pi(ta, sy_ab, sy_ret);
+    let _h56: u32 = |tm|::term_pi(ta, _h54, _h55);
+    let sy_ty: u32 = |tm|::term_pi(ta, _h53, _h56);
+    let p_sy: u32 = |tm|::term_pi(ta, sy_ty, p_tr);
+    // refl under [A(2), R(1), prop(0)]: (a:A) -> R a a
+    let _h57: u32 = |tm|::term_var(ta, 2);
+    let _h58: u32 = |tm|::term_var(ta, 0);
+    let _h59: u32 = |tm|::term_var(ta, 0);
+    let _h60: u32 = rel_of(ta, 2, _h58, _h59);
+    let rf_ty: u32 = |tm|::term_pi(ta, _h57, _h60);
+    let p_rf: u32 = |tm|::term_pi(ta, rf_ty, p_sy);
+    // prop under [A(1), R(0)]: (a:A)(b:A)(r:R a b)(s:R a b) -> Id (R a b) r s
+    let _h61: u32 = |tm|::term_var(ta, 3);
+    let _h62: u32 = |tm|::term_var(ta, 2);
+    let pr_r4: u32 = rel_of(ta, 4, _h61, _h62);
+    let _h63: u32 = |tm|::term_var(ta, 1);
+    let _h64: u32 = |tm|::term_var(ta, 0);
+    let pr_ret: u32 = |tm|::term_id(ta, pr_r4, _h63, _h64);
+    let _h65: u32 = |tm|::term_var(ta, 2);
+    let _h66: u32 = |tm|::term_var(ta, 1);
+    let pr_r3: u32 = rel_of(ta, 3, _h65, _h66);
+    let _h67: u32 = |tm|::term_var(ta, 1);
+    let _h68: u32 = |tm|::term_var(ta, 0);
+    let pr_r2: u32 = rel_of(ta, 2, _h67, _h68);
+    let _h69: u32 = |tm|::term_var(ta, 1);
+    let _h70: u32 = |tm|::term_var(ta, 2);
+    let _h71: u32 = |tm|::term_pi(ta, pr_r3, pr_ret);
+    let _h72: u32 = |tm|::term_pi(ta, pr_r2, _h71);
+    let _h73: u32 = |tm|::term_pi(ta, _h70, _h72);
+    let pr_ty: u32 = |tm|::term_pi(ta, _h69, _h73);
+    let p_pr: u32 = |tm|::term_pi(ta, pr_ty, p_rf);
+    let _h74: u32 = wrap_ar_pi(la, ta, p_pr);
+    |tm|::decl_assumption(2, _h74)
+}
+
+// --- 6: QUOTIENT_TRANSPORT (theorem, level_arity=3) ---
+// (A R) (P : Q A R -> Type w) (a b : A) (r : R a b) (h : P (proj a)) -> P (proj b)
+machine decl_6_transport(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(6), R(5), P(4), a(3), b(2), r(1), h(0)]:
+    // motive = \y:Q. \_:Id Q (proj a) y. P y
+    let q7: u32 = q_of(la, ta, 7);
+    let q6: u32 = q_of(la, ta, 6);
+    let _h75: u32 = |tm|::term_var(ta, 4);
+    let _h76: u32 = proj_of(la, ta, 7, _h75);
+    let _h77: u32 = |tm|::term_var(ta, 0);
+    let id_y: u32 = |tm|::term_id(ta, q7, _h76, _h77);
+    let _h78: u32 = |tm|::term_var(ta, 6);
+    let _h79: u32 = |tm|::term_var(ta, 1);
+    let _h80: u32 = |tm|::term_app(ta, _h78, _h79);
+    let mot_inner: u32 = |tm|::term_lam(ta, id_y, _h80);
+    let mot: u32 = |tm|::term_lam(ta, q6, mot_inner);
+    let _h81: u32 = |tm|::term_var(ta, 3);
+    let _h82: u32 = |tm|::term_var(ta, 2);
+    let _h83: u32 = |tm|::term_var(ta, 1);
+    let snd: u32 = sound_of(la, ta, 6, _h81, _h82, _h83);
+    let _h84: u32 = |tm|::term_var(ta, 0);
+    let _h85: u32 = |tm|::term_var(ta, 2);
+    let _h86: u32 = proj_of(la, ta, 6, _h85);
+    let je: u32 = |tm|::term_id_elim(ta, mot, _h84, _h86, snd);
+    // Wrap h : P (proj a), r : R a b, b : A, a : A, P : Q -> Type w, R, A
+    let _h87: u32 = |tm|::term_var(ta, 3);
+    let _h88: u32 = |tm|::term_var(ta, 2);
+    let _h89: u32 = proj_of(la, ta, 5, _h88);
+    let pa_ty: u32 = |tm|::term_app(ta, _h87, _h89);
+    let _h90: u32 = |tm|::term_var(ta, 4);
+    let _h91: u32 = |tm|::term_var(ta, 2);
+    let _h92: u32 = proj_of(la, ta, 6, _h91);
+    let pb_ty: u32 = |tm|::term_app(ta, _h90, _h92);
+    let _h93: u32 = |tm|::term_var(ta, 1);
+    let _h94: u32 = |tm|::term_var(ta, 0);
+    let rab: u32 = rel_of(ta, 3, _h93, _h94);
+    let _h95: u32 = q_of(la, ta, 1);
+    let _h96: u32 = q_ty(la, ta, 2);
+    let p_ty: u32 = |tm|::term_pi(ta, _h95, _h96);
+
+    let t1: u32 = |tm|::term_pi(ta, pa_ty, pb_ty);
+    let t2: u32 = |tm|::term_pi(ta, rab, t1);
+    let _h97: u32 = |tm|::term_var(ta, 3);
+    let t3: u32 = |tm|::term_pi(ta, _h97, t2);
+    let _h98: u32 = |tm|::term_var(ta, 2);
+    let t4: u32 = |tm|::term_pi(ta, _h98, t3);
+    let t5: u32 = |tm|::term_pi(ta, p_ty, t4);
+
+    let b1: u32 = |tm|::term_lam(ta, pa_ty, je);
+    let b2: u32 = |tm|::term_lam(ta, rab, b1);
+    let _h99: u32 = |tm|::term_var(ta, 3);
+    let b3: u32 = |tm|::term_lam(ta, _h99, b2);
+    let _h100: u32 = |tm|::term_var(ta, 2);
+    let b4: u32 = |tm|::term_lam(ta, _h100, b3);
+    let b5: u32 = |tm|::term_lam(ta, p_ty, b4);
+
+    let _h101: u32 = wrap_ar_pi(la, ta, t5);
+    let _h102: u32 = wrap_ar_lam(la, ta, b5);
+    |tm|::decl_definition(3, _h101, _h102)
+}
+
+// Helper for QUOTIENT_ELIM & QUOTIENT_BETA: wraps `(P)(sets)(d)(c) -> rest`
+// where `rest` is in context `[A(5), R(4), P(3), sets(2), d(1), c(0)]`.
+machine wrap_elim_cases(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 {
+    // c : (a:A)(b:A)(r:R a b) -> Id (P (proj b)) (transport A R P a b r (d a)) (d b)
+    // Inside c [A(7), R(6), P(5), sets(4), d(3), a(2), b(1), r(0)]:
+    let tr_c: u32 = q_uvw(la, ta, QUOTIENT_TRANSPORT);
+    let _h103: u32 = |tm|::term_var(ta, 7);
+    let _h104: u32 = |tm|::term_var(ta, 6);
+    let _h105: u32 = |tm|::term_var(ta, 5);
+    let _h106: u32 = |tm|::term_var(ta, 2);
+    let _h107: u32 = |tm|::term_var(ta, 1);
+    let _h108: u32 = |tm|::term_var(ta, 0);
+    let _h109: u32 = |tm|::term_var(ta, 3);
+    let _h110: u32 = |tm|::term_var(ta, 2);
+    let _h111: u32 = |tm|::term_app(ta, _h109, _h110);
+    let tr_app: u32 = a7(ta, tr_c, _h103, _h104, _h105, _h106, _h107, _h108, _h111);
+    let _h112: u32 = |tm|::term_var(ta, 5);
+    let _h113: u32 = |tm|::term_var(ta, 1);
+    let _h114: u32 = proj_of(la, ta, 7, _h113);
+    let _h115: u32 = |tm|::term_app(ta, _h112, _h114);
+    let _h116: u32 = |tm|::term_var(ta, 3);
+    let _h117: u32 = |tm|::term_var(ta, 1);
+    let _h118: u32 = |tm|::term_app(ta, _h116, _h117);
+    let c_ret: u32 = |tm|::term_id(ta, _h115, tr_app, _h118);
+    let _h119: u32 = |tm|::term_var(ta, 4);
+    let _h120: u32 = |tm|::term_var(ta, 5);
+    let _h121: u32 = |tm|::term_var(ta, 1);
+    let _h122: u32 = |tm|::term_var(ta, 0);
+    let _h123: u32 = rel_of(ta, 5, _h121, _h122);
+    let _h124: u32 = |tm|::term_pi(ta, _h123, c_ret);
+    let _h125: u32 = |tm|::term_pi(ta, _h120, _h124);
+    let c_ty: u32 = |tm|::term_pi(ta, _h119, _h125);
+    // d under [A(3), R(2), P(1), sets(0)]: (a:A) -> P (proj a)
+    let _h126: u32 = |tm|::term_var(ta, 3);
+    let _h127: u32 = |tm|::term_var(ta, 2);
+    let _h128: u32 = |tm|::term_var(ta, 0);
+    let _h129: u32 = proj_of(la, ta, 4, _h128);
+    let _h130: u32 = |tm|::term_app(ta, _h127, _h129);
+    let d_ty: u32 = |tm|::term_pi(ta, _h126, _h130);
+    // sets under [A(2), R(1), P(0)]: (z:Q A R) -> is_set[w] (P z)
+    let l2: u16 = |lvl|::level_param(la, 2);
+    let _h131: u32 = q_of(la, ta, 2);
+    let _h132: u32 = |tm|::term_var(ta, 1);
+    let _h133: u32 = |tm|::term_var(ta, 0);
+    let _h134: u32 = |tm|::term_app(ta, _h132, _h133);
+    let _h135: u32 = is_set_of(la, ta, l2, _h134);
+    let sets_ty: u32 = |tm|::term_pi(ta, _h131, _h135);
+    // P under [A(1), R(0)]: Q A R -> Type w
+    let _h136: u32 = q_of(la, ta, 1);
+    let _h137: u32 = q_ty(la, ta, 2);
+    let p_ty: u32 = |tm|::term_pi(ta, _h136, _h137);
+    let _h138: u32 = |tm|::term_pi(ta, c_ty, rest);
+    let _h139: u32 = |tm|::term_pi(ta, d_ty, _h138);
+    let _h140: u32 = |tm|::term_pi(ta, sets_ty, _h139);
+    |tm|::term_pi(ta, p_ty, _h140)
+}
+
+// --- 7: QUOTIENT_ELIM (assumption, level_arity=3) ---
+machine decl_7_elim(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(5), R(4), P(3), sets(2), d(1), c(0)] -> (z:Q) -> P z
+    let _h141: u32 = q_of(la, ta, 5);
+    let _h142: u32 = |tm|::term_var(ta, 4);
+    let _h143: u32 = |tm|::term_var(ta, 0);
+    let _h144: u32 = |tm|::term_app(ta, _h142, _h143);
+    let rest: u32 = |tm|::term_pi(ta, _h141, _h144);
+    let _h145: u32 = wrap_elim_cases(la, ta, rest);
+    let _h146: u32 = wrap_ar_pi(la, ta, _h145);
+    |tm|::decl_assumption(3, _h146)
+}
+
+// --- 8: QUOTIENT_BETA (assumption, level_arity=3) ---
+machine decl_8_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(6), R(5), P(4), sets(3), d(2), c(1), a(0)]:
+    let ec: u32 = q_uvw(la, ta, QUOTIENT_ELIM);
+    let _h147: u32 = |tm|::term_var(ta, 6);
+    let _h148: u32 = |tm|::term_var(ta, 5);
+    let _h149: u32 = |tm|::term_var(ta, 4);
+    let _h150: u32 = |tm|::term_var(ta, 3);
+    let _h151: u32 = |tm|::term_var(ta, 2);
+    let _h152: u32 = |tm|::term_var(ta, 1);
+    let _h153: u32 = |tm|::term_var(ta, 0);
+    let _h154: u32 = proj_of(la, ta, 6, _h153);
+    let sec: u32 = a7(ta, ec, _h147, _h148, _h149, _h150, _h151, _h152, _h154);
+    let _h155: u32 = |tm|::term_var(ta, 4);
+    let _h156: u32 = |tm|::term_var(ta, 0);
+    let _h157: u32 = proj_of(la, ta, 6, _h156);
+    let _h158: u32 = |tm|::term_app(ta, _h155, _h157);
+    let _h159: u32 = |tm|::term_var(ta, 2);
+    let _h160: u32 = |tm|::term_var(ta, 0);
+    let _h161: u32 = |tm|::term_app(ta, _h159, _h160);
+    let eq: u32 = |tm|::term_id(ta, _h158, sec, _h161);
+    let _h162: u32 = |tm|::term_var(ta, 5);
+    let rest: u32 = |tm|::term_pi(ta, _h162, eq);
+    let _h163: u32 = wrap_elim_cases(la, ta, rest);
+    let _h164: u32 = wrap_ar_pi(la, ta, _h163);
+    |tm|::decl_assumption(3, _h164)
+}
+
+// --- 9: QUOTIENT_ID_TRANS (theorem, level_arity=1) ---
+// (B:Type u)(x y z:B)(p:Id B x y)(q:Id B y z) -> Id B x z
+machine decl_9_id_trans(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    // Inside [B(5), x(4), y(3), z(2), p(1), q(0)]:
+    let _h165: u32 = |tm|::term_var(ta, 6);
+    let _h166: u32 = |tm|::term_var(ta, 4);
+    let _h167: u32 = |tm|::term_var(ta, 0);
+    let id_yz2: u32 = |tm|::term_id(ta, _h165, _h166, _h167);
+    let _h168: u32 = |tm|::term_var(ta, 7);
+    let _h169: u32 = |tm|::term_var(ta, 6);
+    let _h170: u32 = |tm|::term_var(ta, 1);
+    let id_xz2: u32 = |tm|::term_id(ta, _h168, _h169, _h170);
+    let _h171: u32 = |tm|::term_var(ta, 5);
+    let _h172: u32 = |tm|::term_lam(ta, id_yz2, id_xz2);
+    let mot: u32 = |tm|::term_lam(ta, _h171, _h172);
+    let _h173: u32 = |tm|::term_var(ta, 1);
+    let _h174: u32 = |tm|::term_var(ta, 2);
+    let _h175: u32 = |tm|::term_var(ta, 0);
+    let je: u32 = |tm|::term_id_elim(ta, mot, _h173, _h174, _h175);
+    let _h176: u32 = |tm|::term_var(ta, 5);
+    let _h177: u32 = |tm|::term_var(ta, 4);
+    let _h178: u32 = |tm|::term_var(ta, 2);
+    let ret: u32 = |tm|::term_id(ta, _h176, _h177, _h178);
+    // Domains for q, p, z, y, x, B:
+    let _h179: u32 = |tm|::term_var(ta, 4);
+    let _h180: u32 = |tm|::term_var(ta, 2);
+    let _h181: u32 = |tm|::term_var(ta, 1);
+    let dq: u32 = |tm|::term_id(ta, _h179, _h180, _h181);
+    let _h182: u32 = |tm|::term_var(ta, 3);
+    let _h183: u32 = |tm|::term_var(ta, 2);
+    let _h184: u32 = |tm|::term_var(ta, 1);
+    let dp: u32 = |tm|::term_id(ta, _h182, _h183, _h184);
+    let _h185: u32 = |tm|::term_var(ta, 0);
+    let _h186: u32 = |tm|::term_var(ta, 1);
+    let _h187: u32 = |tm|::term_var(ta, 2);
+    let _h188: u32 = |tm|::term_pi(ta, dq, ret);
+    let _h189: u32 = |tm|::term_pi(ta, dp, _h188);
+    let _h190: u32 = |tm|::term_pi(ta, _h187, _h189);
+    let _h191: u32 = |tm|::term_pi(ta, _h186, _h190);
+    let _h192: u32 = |tm|::term_pi(ta, _h185, _h191);
+    let dty: u32 = |tm|::term_pi(ta, ty0, _h192);
+    let _h193: u32 = |tm|::term_var(ta, 0);
+    let _h194: u32 = |tm|::term_var(ta, 1);
+    let _h195: u32 = |tm|::term_var(ta, 2);
+    let _h196: u32 = |tm|::term_lam(ta, dq, je);
+    let _h197: u32 = |tm|::term_lam(ta, dp, _h196);
+    let _h198: u32 = |tm|::term_lam(ta, _h195, _h197);
+    let _h199: u32 = |tm|::term_lam(ta, _h194, _h198);
+    let _h200: u32 = |tm|::term_lam(ta, _h193, _h199);
+    let body: u32 = |tm|::term_lam(ta, ty0, _h200);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// --- 10: QUOTIENT_TRANSPORT_CONST (theorem, level_arity=2) ---
+// (A:Type u)(B:Type v)(x y:A)(p:Id A x y)(b:B) -> Id B (J (\_ _. B) b y p) b
+machine decl_10_transport_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    let ty1: u32 = q_ty(la, ta, 1);
+    // Inside [A(5), B(4), x(3), y(2), p(1), b(0)]:
+    let _h201: u32 = |tm|::term_var(ta, 5);
+    let _h202: u32 = |tm|::term_var(ta, 6);
+    let _h203: u32 = |tm|::term_var(ta, 4);
+    let _h204: u32 = |tm|::term_var(ta, 0);
+    let _h205: u32 = |tm|::term_id(ta, _h202, _h203, _h204);
+    let _h206: u32 = |tm|::term_var(ta, 6);
+    let _h207: u32 = |tm|::term_lam(ta, _h205, _h206);
+    let cm_in: u32 = |tm|::term_lam(ta, _h201, _h207);
+    let _h208: u32 = |tm|::term_var(ta, 0);
+    let _h209: u32 = |tm|::term_var(ta, 2);
+    let _h210: u32 = |tm|::term_var(ta, 1);
+    let inner: u32 = |tm|::term_id_elim(ta, cm_in, _h208, _h209, _h210);
+    let _h211: u32 = |tm|::term_var(ta, 4);
+    let _h212: u32 = |tm|::term_var(ta, 0);
+    let ret: u32 = |tm|::term_id(ta, _h211, inner, _h212);
+    // Outer motive under [A(5), B(4), x(3), y(2), p(1), b(0), y2(1), p2(0)] -> [A(7), B(6), x(5), y(4), p(3), b(2), y2(1), p2(0)]:
+    let _h213: u32 = |tm|::term_var(ta, 7);
+    let _h214: u32 = |tm|::term_var(ta, 8);
+    let _h215: u32 = |tm|::term_var(ta, 6);
+    let _h216: u32 = |tm|::term_var(ta, 0);
+    let _h217: u32 = |tm|::term_id(ta, _h214, _h215, _h216);
+    let _h218: u32 = |tm|::term_var(ta, 8);
+    let _h219: u32 = |tm|::term_lam(ta, _h217, _h218);
+    let cm_out: u32 = |tm|::term_lam(ta, _h213, _h219);
+    let _h220: u32 = |tm|::term_var(ta, 2);
+    let _h221: u32 = |tm|::term_var(ta, 1);
+    let _h222: u32 = |tm|::term_var(ta, 0);
+    let je_in: u32 = |tm|::term_id_elim(ta, cm_out, _h220, _h221, _h222);
+    let _h223: u32 = |tm|::term_var(ta, 6);
+    let _h224: u32 = |tm|::term_var(ta, 2);
+    let om_body: u32 = |tm|::term_id(ta, _h223, je_in, _h224);
+    let _h225: u32 = |tm|::term_var(ta, 5);
+    let _h226: u32 = |tm|::term_var(ta, 6);
+    let _h227: u32 = |tm|::term_var(ta, 4);
+    let _h228: u32 = |tm|::term_var(ta, 0);
+    let _h229: u32 = |tm|::term_id(ta, _h226, _h227, _h228);
+    let _h230: u32 = |tm|::term_lam(ta, _h229, om_body);
+    let om: u32 = |tm|::term_lam(ta, _h225, _h230);
+    let _h231: u32 = |tm|::term_var(ta, 4);
+    let _h232: u32 = |tm|::term_var(ta, 0);
+    let _h233: u32 = |tm|::term_refl(ta, _h231, _h232);
+    let _h234: u32 = |tm|::term_var(ta, 2);
+    let _h235: u32 = |tm|::term_var(ta, 1);
+    let je: u32 = |tm|::term_id_elim(ta, om, _h233, _h234, _h235);
+
+    let _h236: u32 = |tm|::term_var(ta, 3);
+    let _h237: u32 = |tm|::term_var(ta, 1);
+    let _h238: u32 = |tm|::term_var(ta, 0);
+    let dp: u32 = |tm|::term_id(ta, _h236, _h237, _h238);
+    let _h239: u32 = |tm|::term_var(ta, 1);
+    let _h240: u32 = |tm|::term_var(ta, 2);
+    let _h241: u32 = |tm|::term_var(ta, 3);
+    let _h242: u32 = |tm|::term_pi(ta, _h241, ret);
+    let _h243: u32 = |tm|::term_pi(ta, dp, _h242);
+    let _h244: u32 = |tm|::term_pi(ta, _h240, _h243);
+    let _h245: u32 = |tm|::term_pi(ta, _h239, _h244);
+    let _h246: u32 = |tm|::term_pi(ta, ty1, _h245);
+    let dty: u32 = |tm|::term_pi(ta, ty0, _h246);
+    let _h247: u32 = |tm|::term_var(ta, 1);
+    let _h248: u32 = |tm|::term_var(ta, 2);
+    let _h249: u32 = |tm|::term_var(ta, 3);
+    let _h250: u32 = |tm|::term_lam(ta, _h249, je);
+    let _h251: u32 = |tm|::term_lam(ta, dp, _h250);
+    let _h252: u32 = |tm|::term_lam(ta, _h248, _h251);
+    let _h253: u32 = |tm|::term_lam(ta, _h247, _h252);
+    let _h254: u32 = |tm|::term_lam(ta, ty1, _h253);
+    let body: u32 = |tm|::term_lam(ta, ty0, _h254);
+    |tm|::decl_definition(2, dty, body)
+}
+
+// Shared helper for lift & lift_beta: builds `coherence` under `[A(a), R(a-1), B(a-2), setB(a-3), f(a-4), respect(a-5), ...]`.
+// `extra` is 1 when called under `z` or `a` (so `A` is at `6`), or 0 if `A` is at `5`.
+machine lift_coherence(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32) -> u32
+requires a_idx >= 5, a_idx < 100 {
+    // Under +3 binders [a(2), b(1), r(0)]: A is at a_idx+3, R at a_idx+2, B at a_idx+1, f at a_idx-1, respect at a_idx-2
+    let ai3: u32 = a_idx + 3;
+    let r3: u32 = a_idx + 2;
+    let b3: u32 = a_idx + 1;
+    let f3: u32 = a_idx - 1;
+    let resp3: u32 = a_idx - 2;
+    let q_3: u32 = q_of(la, ta, ai3);
+    let _h255: u32 = |tm|::term_var(ta, 2);
+    let pa: u32 = proj_of(la, ta, ai3, _h255);
+    let _h256: u32 = |tm|::term_var(ta, 1);
+    let pb: u32 = proj_of(la, ta, ai3, _h256);
+    let _h257: u32 = |tm|::term_var(ta, f3);
+    let _h258: u32 = |tm|::term_var(ta, 2);
+    let fa: u32 = |tm|::term_app(ta, _h257, _h258);
+    let _h259: u32 = |tm|::term_var(ta, f3);
+    let _h260: u32 = |tm|::term_var(ta, 1);
+    let fb: u32 = |tm|::term_app(ta, _h259, _h260);
+    let _h261: u32 = |tm|::term_var(ta, 2);
+    let _h262: u32 = |tm|::term_var(ta, 1);
+    let _h263: u32 = |tm|::term_var(ta, 0);
+    let snd: u32 = sound_of(la, ta, ai3, _h261, _h262, _h263);
+    let l2: u16 = |lvl|::level_param(la, 2);
+    let _h264: u16 = q_carrier_lvl(la);
+    let tc_c: u32 = q_c2(la, ta, QUOTIENT_TRANSPORT_CONST, _h264, l2);
+    let _h265: u32 = |tm|::term_var(ta, b3);
+    let tc_app: u32 = a6(ta, tc_c, q_3, _h265, pa, pb, snd, fa);
+    let _h266: u32 = |tm|::term_var(ta, b3 + 1);
+    let cfam: u32 = |tm|::term_lam(ta, q_3, _h266);
+    let tr_c: u32 = q_uvw(la, ta, QUOTIENT_TRANSPORT);
+    let _h267: u32 = |tm|::term_var(ta, ai3);
+    let _h268: u32 = |tm|::term_var(ta, r3);
+    let _h269: u32 = |tm|::term_var(ta, 2);
+    let _h270: u32 = |tm|::term_var(ta, 1);
+    let _h271: u32 = |tm|::term_var(ta, 0);
+    let tr_app: u32 = a7(ta, tr_c, _h267, _h268, cfam, _h269, _h270, _h271, fa);
+    let it_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l2);
+    let _h272: u32 = |tm|::term_var(ta, resp3);
+    let _h273: u32 = |tm|::term_var(ta, 2);
+    let _h274: u32 = |tm|::term_var(ta, 1);
+    let _h275: u32 = |tm|::term_var(ta, 0);
+    let resp_app: u32 = a3(ta, _h272, _h273, _h274, _h275);
+    let _h276: u32 = |tm|::term_var(ta, b3);
+    let body: u32 = a6(ta, it_c, _h276, tr_app, fa, fb, tc_app, resp_app);
+    // Wrap \a:A. \b:A. \r:R a b. body
+    let _h277: u32 = |tm|::term_var(ta, 1);
+    let _h278: u32 = |tm|::term_var(ta, 0);
+    let rab: u32 = rel_of(ta, a_idx + 1, _h277, _h278);
+    let _h279: u32 = |tm|::term_var(ta, a_idx);
+    let _h280: u32 = |tm|::term_var(ta, a_idx + 1);
+    let _h281: u32 = |tm|::term_lam(ta, rab, body);
+    let _h282: u32 = |tm|::term_lam(ta, _h280, _h281);
+    |tm|::term_lam(ta, _h279, _h282)
+}
+
+// Wrap `(B:Type w)(setB:is_set[w] B)(f:A->B)(respect:(a b:A)->R a b -> Id B (f a)(f b))` as Pi or Lam.
+machine wrap_lift_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, is_lam: bool, rest: u32) -> u32 {
+    let ty2: u32 = q_ty(la, ta, 2);
+    let l2: u16 = |lvl|::level_param(la, 2);
+    // setB under [A(2), R(1), B(0)]: is_set[w] B
+    let _h283: u32 = |tm|::term_var(ta, 0);
+    let setb: u32 = is_set_of(la, ta, l2, _h283);
+    // f under [A(3), R(2), B(1), setB(0)]: A -> B
+    let _h284: u32 = |tm|::term_var(ta, 3);
+    let _h285: u32 = |tm|::term_var(ta, 2);
+    let fty: u32 = |tm|::term_pi(ta, _h284, _h285);
+    // respect under [A(4), R(3), B(2), setB(1), f(0)]: (a:A)(b:A)(r:R a b) -> Id B (f a) (f b)
+    let _h286: u32 = |tm|::term_var(ta, 5);
+    let _h287: u32 = |tm|::term_var(ta, 3);
+    let _h288: u32 = |tm|::term_var(ta, 2);
+    let _h289: u32 = |tm|::term_app(ta, _h287, _h288);
+    let _h290: u32 = |tm|::term_var(ta, 3);
+    let _h291: u32 = |tm|::term_var(ta, 1);
+    let _h292: u32 = |tm|::term_app(ta, _h290, _h291);
+    let resp_ret: u32 = |tm|::term_id(ta, _h286, _h289, _h292);
+    let _h293: u32 = |tm|::term_var(ta, 4);
+    let _h294: u32 = |tm|::term_var(ta, 5);
+    let _h295: u32 = |tm|::term_var(ta, 1);
+    let _h296: u32 = |tm|::term_var(ta, 0);
+    let _h297: u32 = rel_of(ta, 5, _h295, _h296);
+    let _h298: u32 = |tm|::term_pi(ta, _h297, resp_ret);
+    let _h299: u32 = |tm|::term_pi(ta, _h294, _h298);
+    let resp_ty: u32 = |tm|::term_pi(ta, _h293, _h299);
+    transition is_lam {
+        true -> do_lam(la, ta, ty2, setb, fty, resp_ty, rest),
+        _ -> do_pi(la, ta, ty2, setb, fty, resp_ty, rest)
+    }
+    machine do_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 {
+        let l1: u32 = |tm|::term_lam(ta, resp_ty, rest);
+        let l2: u32 = |tm|::term_lam(ta, fty, l1);
+        let l3: u32 = |tm|::term_lam(ta, setb, l2);
+        let l4: u32 = |tm|::term_lam(ta, ty2, l3);
+        wrap_ar_lam(la, ta, l4)
+    }
+    machine do_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 {
+        let p1: u32 = |tm|::term_pi(ta, resp_ty, rest);
+        let p2: u32 = |tm|::term_pi(ta, fty, p1);
+        let p3: u32 = |tm|::term_pi(ta, setb, p2);
+        let p4: u32 = |tm|::term_pi(ta, ty2, p3);
+        wrap_ar_pi(la, ta, p4)
+    }
+}
+
+// --- 11: QUOTIENT_LIFT (theorem, level_arity=3) ---
+machine decl_11_lift(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(5), R(4), B(3), setB(2), f(1), respect(0)]: Q A R -> B
+    let q5: u32 = q_of(la, ta, 5);
+    let _h308: u32 = |tm|::term_var(ta, 4);
+    let stmt: u32 = |tm|::term_pi(ta, q5, _h308);
+    // Body under [A(6), R(5), B(4), setB(3), f(2), respect(1), z(0)]:
+    let q6: u32 = q_of(la, ta, 6);
+    let _h309: u32 = |tm|::term_var(ta, 5);
+    let fam: u32 = |tm|::term_lam(ta, q6, _h309);
+    let _h310: u32 = |tm|::term_var(ta, 4);
+    let sets: u32 = |tm|::term_lam(ta, q6, _h310);
+    let coh: u32 = lift_coherence(la, ta, 6);
+    let ec: u32 = q_uvw(la, ta, QUOTIENT_ELIM);
+    let _h311: u32 = |tm|::term_var(ta, 6);
+    let _h312: u32 = |tm|::term_var(ta, 5);
+    let _h313: u32 = |tm|::term_var(ta, 2);
+    let _h314: u32 = |tm|::term_var(ta, 0);
+    let sec: u32 = a7(ta, ec, _h311, _h312, fam, sets, _h313, coh, _h314);
+    let body: u32 = |tm|::term_lam(ta, q5, sec);
+    let _h315: u32 = wrap_lift_binders(la, ta, false, stmt);
+    let _h316: u32 = wrap_lift_binders(la, ta, true, body);
+    |tm|::decl_definition(3, _h315, _h316)
+}
+
+// --- 12: QUOTIENT_ID_SYM (theorem, level_arity=1) ---
+// (X:Type u)(x y:X)(p:Id X x y) -> Id X y x
+machine decl_12_id_sym(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    // Inside [X(3), x(2), y(1), p(0)]:
+    let _h317: u32 = |tm|::term_var(ta, 3);
+    let _h318: u32 = |tm|::term_var(ta, 4);
+    let _h319: u32 = |tm|::term_var(ta, 3);
+    let _h320: u32 = |tm|::term_var(ta, 0);
+    let _h321: u32 = |tm|::term_id(ta, _h318, _h319, _h320);
+    let _h322: u32 = |tm|::term_var(ta, 5);
+    let _h323: u32 = |tm|::term_var(ta, 1);
+    let _h324: u32 = |tm|::term_var(ta, 4);
+    let _h325: u32 = |tm|::term_id(ta, _h322, _h323, _h324);
+    let _h326: u32 = |tm|::term_lam(ta, _h321, _h325);
+    let mot: u32 = |tm|::term_lam(ta, _h317, _h326);
+    let _h327: u32 = |tm|::term_var(ta, 3);
+    let _h328: u32 = |tm|::term_var(ta, 2);
+    let _h329: u32 = |tm|::term_refl(ta, _h327, _h328);
+    let _h330: u32 = |tm|::term_var(ta, 1);
+    let _h331: u32 = |tm|::term_var(ta, 0);
+    let je: u32 = |tm|::term_id_elim(ta, mot, _h329, _h330, _h331);
+    let _h332: u32 = |tm|::term_var(ta, 3);
+    let _h333: u32 = |tm|::term_var(ta, 1);
+    let _h334: u32 = |tm|::term_var(ta, 2);
+    let ret: u32 = |tm|::term_id(ta, _h332, _h333, _h334);
+    let _h335: u32 = |tm|::term_var(ta, 2);
+    let _h336: u32 = |tm|::term_var(ta, 1);
+    let _h337: u32 = |tm|::term_var(ta, 0);
+    let dp: u32 = |tm|::term_id(ta, _h335, _h336, _h337);
+    let _h338: u32 = |tm|::term_var(ta, 0);
+    let _h339: u32 = |tm|::term_var(ta, 1);
+    let _h340: u32 = |tm|::term_pi(ta, dp, ret);
+    let _h341: u32 = |tm|::term_pi(ta, _h339, _h340);
+    let _h342: u32 = |tm|::term_pi(ta, _h338, _h341);
+    let dty: u32 = |tm|::term_pi(ta, ty0, _h342);
+    let _h343: u32 = |tm|::term_var(ta, 0);
+    let _h344: u32 = |tm|::term_var(ta, 1);
+    let _h345: u32 = |tm|::term_lam(ta, dp, je);
+    let _h346: u32 = |tm|::term_lam(ta, _h344, _h345);
+    let _h347: u32 = |tm|::term_lam(ta, _h343, _h346);
+    let body: u32 = |tm|::term_lam(ta, ty0, _h347);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// Helper: `id_trans X endpt x endpt (id_sym X x endpt proof) proof`
+machine mk_cancelled(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vx: u32, vx0: u32, vend: u32, vprf: u32) -> u32 {
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let sym_c: u32 = q_c1(la, ta, QUOTIENT_ID_SYM, l0);
+    let tr_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l0);
+    let sym_p: u32 = a4(ta, sym_c, vx, vx0, vend, vprf);
+    a6(ta, tr_c, vx, vend, vx0, vend, sym_p, vprf)
+}
+
+// --- 13: QUOTIENT_ID_CANCEL (theorem, level_arity=1) ---
+machine decl_13_id_cancel(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    // Inside [X(3), x(2), y(1), p(0)]:
+    let _h348: u32 = |tm|::term_var(ta, 3);
+    let _h349: u32 = |tm|::term_var(ta, 2);
+    let _h350: u32 = |tm|::term_var(ta, 1);
+    let _h351: u32 = |tm|::term_var(ta, 0);
+    let ret_c: u32 = mk_cancelled(la, ta, _h348, _h349, _h350, _h351);
+    let _h352: u32 = |tm|::term_var(ta, 3);
+    let _h353: u32 = |tm|::term_var(ta, 1);
+    let _h354: u32 = |tm|::term_var(ta, 1);
+    let _h355: u32 = |tm|::term_id(ta, _h352, _h353, _h354);
+    let _h356: u32 = |tm|::term_var(ta, 3);
+    let _h357: u32 = |tm|::term_var(ta, 1);
+    let _h358: u32 = |tm|::term_refl(ta, _h356, _h357);
+    let ret: u32 = |tm|::term_id(ta, _h355, ret_c, _h358);
+    // Motive under [X(5), x(4), y(3), p(2), y2(1), p2(0)]:
+    let _h359: u32 = |tm|::term_var(ta, 5);
+    let _h360: u32 = |tm|::term_var(ta, 4);
+    let _h361: u32 = |tm|::term_var(ta, 1);
+    let _h362: u32 = |tm|::term_var(ta, 0);
+    let mc: u32 = mk_cancelled(la, ta, _h359, _h360, _h361, _h362);
+    let _h363: u32 = |tm|::term_var(ta, 5);
+    let _h364: u32 = |tm|::term_var(ta, 1);
+    let _h365: u32 = |tm|::term_var(ta, 1);
+    let _h366: u32 = |tm|::term_id(ta, _h363, _h364, _h365);
+    let _h367: u32 = |tm|::term_var(ta, 5);
+    let _h368: u32 = |tm|::term_var(ta, 1);
+    let _h369: u32 = |tm|::term_refl(ta, _h367, _h368);
+    let mb: u32 = |tm|::term_id(ta, _h366, mc, _h369);
+    let _h370: u32 = |tm|::term_var(ta, 3);
+    let _h371: u32 = |tm|::term_var(ta, 4);
+    let _h372: u32 = |tm|::term_var(ta, 3);
+    let _h373: u32 = |tm|::term_var(ta, 0);
+    let _h374: u32 = |tm|::term_id(ta, _h371, _h372, _h373);
+    let _h375: u32 = |tm|::term_lam(ta, _h374, mb);
+    let mot: u32 = |tm|::term_lam(ta, _h370, _h375);
+    let _h376: u32 = |tm|::term_var(ta, 3);
+    let _h377: u32 = |tm|::term_var(ta, 2);
+    let _h378: u32 = |tm|::term_var(ta, 2);
+    let _h379: u32 = |tm|::term_id(ta, _h376, _h377, _h378);
+    let _h380: u32 = |tm|::term_var(ta, 3);
+    let _h381: u32 = |tm|::term_var(ta, 2);
+    let _h382: u32 = |tm|::term_refl(ta, _h380, _h381);
+    let base: u32 = |tm|::term_refl(ta, _h379, _h382);
+    let _h383: u32 = |tm|::term_var(ta, 1);
+    let _h384: u32 = |tm|::term_var(ta, 0);
+    let je: u32 = |tm|::term_id_elim(ta, mot, base, _h383, _h384);
+    let _h385: u32 = |tm|::term_var(ta, 2);
+    let _h386: u32 = |tm|::term_var(ta, 1);
+    let _h387: u32 = |tm|::term_var(ta, 0);
+    let dp: u32 = |tm|::term_id(ta, _h385, _h386, _h387);
+    let _h388: u32 = |tm|::term_var(ta, 0);
+    let _h389: u32 = |tm|::term_var(ta, 1);
+    let _h390: u32 = |tm|::term_pi(ta, dp, ret);
+    let _h391: u32 = |tm|::term_pi(ta, _h389, _h390);
+    let _h392: u32 = |tm|::term_pi(ta, _h388, _h391);
+    let dty: u32 = |tm|::term_pi(ta, ty0, _h392);
+    let _h393: u32 = |tm|::term_var(ta, 0);
+    let _h394: u32 = |tm|::term_var(ta, 1);
+    let _h395: u32 = |tm|::term_lam(ta, dp, je);
+    let _h396: u32 = |tm|::term_lam(ta, _h394, _h395);
+    let _h397: u32 = |tm|::term_lam(ta, _h393, _h396);
+    let body: u32 = |tm|::term_lam(ta, ty0, _h397);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// Helper for prop_is_set: `normal(endpt) = id_trans X x x endpt (id_sym X x x (f x x)) (f x endpt)`
+machine mk_prop_normal(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vX: u32, vf: u32, vx: u32, vend: u32) -> u32 {
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let sym_c: u32 = q_c1(la, ta, QUOTIENT_ID_SYM, l0);
+    let tr_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l0);
+    let fxx: u32 = a2(ta, vf, vx, vx);
+    let fxe: u32 = a2(ta, vf, vx, vend);
+    let _h398: u32 = a4(ta, sym_c, vX, vx, vx, fxx);
+    a6(ta, tr_c, vX, vx, vx, vend, _h398, fxe)
+}
+
+// --- 14: QUOTIENT_PROP_IS_SET (theorem, level_arity=1) ---
+machine decl_14_prop_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let ty0: u32 = q_ty(la, ta, 0);
+    let l0: u16 = |lvl|::level_param(la, 0);
+    // is_prop under [X(0)]: (x2:X)(y2:X) -> Id X x2 y2
+    let _h399: u32 = |tm|::term_var(ta, 0);
+    let _h400: u32 = |tm|::term_var(ta, 1);
+    let _h401: u32 = |tm|::term_var(ta, 2);
+    let _h402: u32 = |tm|::term_var(ta, 1);
+    let _h403: u32 = |tm|::term_var(ta, 0);
+    let _h404: u32 = |tm|::term_id(ta, _h401, _h402, _h403);
+    let _h405: u32 = |tm|::term_pi(ta, _h400, _h404);
+    let is_prop: u32 = |tm|::term_pi(ta, _h399, _h405);
+    let _h406: u32 = |tm|::term_var(ta, 1);
+    let ret: u32 = is_set_of(la, ta, l0, _h406);
+    // Body under [X(5), f(4), x(3), y(2), p(1), q(0)]:
+    let _h407: u32 = |tm|::term_var(ta, 5);
+    let _h408: u32 = |tm|::term_var(ta, 3);
+    let _h409: u32 = |tm|::term_var(ta, 2);
+    let id_xy: u32 = |tm|::term_id(ta, _h407, _h408, _h409);
+    let _h410: u32 = |tm|::term_var(ta, 5);
+    let _h411: u32 = |tm|::term_var(ta, 4);
+    let _h412: u32 = |tm|::term_var(ta, 3);
+    let _h413: u32 = |tm|::term_var(ta, 2);
+    let norm_y: u32 = mk_prop_normal(la, ta, _h410, _h411, _h412, _h413);
+    // path_motive under [X(7), f(6), x(5), y(4), p(3), q(2), y2(1), p2(0)]:
+    let _h414: u32 = |tm|::term_var(ta, 7);
+    let _h415: u32 = |tm|::term_var(ta, 6);
+    let _h416: u32 = |tm|::term_var(ta, 5);
+    let _h417: u32 = |tm|::term_var(ta, 1);
+    let norm_y2: u32 = mk_prop_normal(la, ta, _h414, _h415, _h416, _h417);
+    let _h418: u32 = |tm|::term_var(ta, 7);
+    let _h419: u32 = |tm|::term_var(ta, 5);
+    let _h420: u32 = |tm|::term_var(ta, 1);
+    let _h421: u32 = |tm|::term_id(ta, _h418, _h419, _h420);
+    let _h422: u32 = |tm|::term_var(ta, 0);
+    let pm_body: u32 = |tm|::term_id(ta, _h421, _h422, norm_y2);
+    let _h423: u32 = |tm|::term_var(ta, 5);
+    let _h424: u32 = |tm|::term_var(ta, 6);
+    let _h425: u32 = |tm|::term_var(ta, 4);
+    let _h426: u32 = |tm|::term_var(ta, 0);
+    let _h427: u32 = |tm|::term_id(ta, _h424, _h425, _h426);
+    let _h428: u32 = |tm|::term_lam(ta, _h427, pm_body);
+    let pm: u32 = |tm|::term_lam(ta, _h423, _h428);
+    // path_base under [X(5), f(4), x(3), y(2), p(1), q(0)]:
+    let _h429: u32 = |tm|::term_var(ta, 5);
+    let _h430: u32 = |tm|::term_var(ta, 3);
+    let _h431: u32 = |tm|::term_var(ta, 3);
+    let id_xx: u32 = |tm|::term_id(ta, _h429, _h430, _h431);
+    let _h432: u32 = |tm|::term_var(ta, 5);
+    let _h433: u32 = |tm|::term_var(ta, 4);
+    let _h434: u32 = |tm|::term_var(ta, 3);
+    let _h435: u32 = |tm|::term_var(ta, 3);
+    let norm_x: u32 = mk_prop_normal(la, ta, _h432, _h433, _h434, _h435);
+    let can_c: u32 = q_c1(la, ta, QUOTIENT_ID_CANCEL, l0);
+    let sym_c: u32 = q_c1(la, ta, QUOTIENT_ID_SYM, l0);
+    let tr_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l0);
+    let _h436: u32 = |tm|::term_var(ta, 5);
+    let _h437: u32 = |tm|::term_var(ta, 3);
+    let _h438: u32 = |tm|::term_refl(ta, _h436, _h437);
+    let _h439: u32 = |tm|::term_var(ta, 5);
+    let _h440: u32 = |tm|::term_var(ta, 3);
+    let _h441: u32 = |tm|::term_var(ta, 3);
+    let _h442: u32 = |tm|::term_var(ta, 4);
+    let _h443: u32 = |tm|::term_var(ta, 3);
+    let _h444: u32 = |tm|::term_var(ta, 3);
+    let _h445: u32 = a2(ta, _h442, _h443, _h444);
+    let _h446: u32 = a4(ta, can_c, _h439, _h440, _h441, _h445);
+    let pbase: u32 = a4(ta, sym_c, id_xx, norm_x, _h438, _h446);
+    let _h447: u32 = |tm|::term_var(ta, 2);
+    let _h448: u32 = |tm|::term_var(ta, 1);
+    let path_p: u32 = |tm|::term_id_elim(ta, pm, pbase, _h447, _h448);
+    let _h449: u32 = |tm|::term_var(ta, 2);
+    let _h450: u32 = |tm|::term_var(ta, 0);
+    let path_q: u32 = |tm|::term_id_elim(ta, pm, pbase, _h449, _h450);
+    let _h451: u32 = |tm|::term_var(ta, 1);
+    let _h452: u32 = |tm|::term_var(ta, 0);
+    let _h453: u32 = |tm|::term_var(ta, 0);
+    let _h454: u32 = a4(ta, sym_c, id_xy, _h453, norm_y, path_q);
+    let inner: u32 = a6(ta, tr_c, id_xy, _h451, norm_y, _h452, path_p, _h454);
+    let _h455: u32 = |tm|::term_var(ta, 4);
+    let _h456: u32 = |tm|::term_var(ta, 2);
+    let _h457: u32 = |tm|::term_var(ta, 1);
+    let id_xy3: u32 = |tm|::term_id(ta, _h455, _h456, _h457);
+    let _h458: u32 = |tm|::term_var(ta, 3);
+    let _h459: u32 = |tm|::term_var(ta, 1);
+    let _h460: u32 = |tm|::term_var(ta, 0);
+    let id_xy2: u32 = |tm|::term_id(ta, _h458, _h459, _h460);
+    let _h461: u32 = |tm|::term_var(ta, 1);
+    let _h462: u32 = |tm|::term_var(ta, 2);
+    let _h463: u32 = |tm|::term_lam(ta, id_xy3, inner);
+    let _h464: u32 = |tm|::term_lam(ta, id_xy2, _h463);
+    let _h465: u32 = |tm|::term_lam(ta, _h462, _h464);
+    let lam4: u32 = |tm|::term_lam(ta, _h461, _h465);
+    let _h466: u32 = |tm|::term_pi(ta, is_prop, ret);
+    let dty: u32 = |tm|::term_pi(ta, ty0, _h466);
+    let _h467: u32 = |tm|::term_lam(ta, is_prop, lam4);
+    let body: u32 = |tm|::term_lam(ta, ty0, _h467);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// --- 15: QUOTIENT_BOX_PROP (theorem, level_arity=1) ---
+// (S:Strict u)(x y:Box S) -> Id (Box S) x y
+machine decl_15_box_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let st0: u32 = q_strict(la, ta, 0);
+    // Inside [S(2), x(1), y(0)]:
+    let _h468: u32 = |tm|::term_var(ta, 2);
+    let bs2: u32 = |tm|::term_box(ta, _h468);
+    let _h469: u32 = |tm|::term_var(ta, 3);
+    let bs3: u32 = |tm|::term_box(ta, _h469);
+    let _h470: u32 = |tm|::term_var(ta, 4);
+    let bs4: u32 = |tm|::term_box(ta, _h470);
+    let _h471: u32 = |tm|::term_var(ta, 5);
+    let bs5: u32 = |tm|::term_box(ta, _h471);
+    // outer_motive = \x2:Box S. (y2:Box S) -> Id (Box S) x2 y2
+    let _h472: u32 = |tm|::term_var(ta, 1);
+    let _h473: u32 = |tm|::term_var(ta, 0);
+    let _h474: u32 = |tm|::term_id(ta, bs4, _h472, _h473);
+    let _h475: u32 = |tm|::term_pi(ta, bs3, _h474);
+    let om: u32 = |tm|::term_lam(ta, bs2, _h475);
+    // inner_motive under [S(4), x(3), y(2), a(1), y2(0)]: \y3:Box S. Id (Box S) (box_intro S a) y3
+    let _h476: u32 = |tm|::term_var(ta, 5);
+    let _h477: u32 = |tm|::term_var(ta, 2);
+    let _h478: u32 = |tm|::term_box_intro(ta, _h476, _h477);
+    let _h479: u32 = |tm|::term_var(ta, 0);
+    let _h480: u32 = |tm|::term_id(ta, bs5, _h478, _h479);
+    let im: u32 = |tm|::term_lam(ta, bs4, _h480);
+    // inner body: \b:S. refl (Box S) (box_intro S a)
+    let _h481: u32 = |tm|::term_var(ta, 4);
+    let _h482: u32 = |tm|::term_var(ta, 5);
+    let _h483: u32 = |tm|::term_var(ta, 2);
+    let _h484: u32 = |tm|::term_box_intro(ta, _h482, _h483);
+    let _h485: u32 = |tm|::term_refl(ta, bs5, _h484);
+    let ib: u32 = |tm|::term_lam(ta, _h481, _h485);
+    let _h486: u32 = |tm|::term_var(ta, 2);
+    let _h487: u32 = |tm|::term_var(ta, 0);
+    let _h488: u32 = |tm|::term_box_elim(ta, im, ib, _h487);
+    let _h489: u32 = |tm|::term_lam(ta, bs3, _h488);
+    let case_fn: u32 = |tm|::term_lam(ta, _h486, _h489);
+    let _h490: u32 = |tm|::term_var(ta, 1);
+    let _h491: u32 = |tm|::term_box_elim(ta, om, case_fn, _h490);
+    let _h492: u32 = |tm|::term_var(ta, 0);
+    let be: u32 = |tm|::term_app(ta, _h491, _h492);
+    let _h493: u32 = |tm|::term_var(ta, 1);
+    let _h494: u32 = |tm|::term_var(ta, 0);
+    let ret: u32 = |tm|::term_id(ta, bs2, _h493, _h494);
+    let _h495: u32 = |tm|::term_var(ta, 0);
+    let bs0: u32 = |tm|::term_box(ta, _h495);
+    let _h496: u32 = |tm|::term_var(ta, 1);
+    let bs1: u32 = |tm|::term_box(ta, _h496);
+    let _h497: u32 = |tm|::term_pi(ta, bs1, ret);
+    let _h498: u32 = |tm|::term_pi(ta, bs0, _h497);
+    let dty: u32 = |tm|::term_pi(ta, st0, _h498);
+    let _h499: u32 = |tm|::term_lam(ta, bs1, be);
+    let _h500: u32 = |tm|::term_lam(ta, bs0, _h499);
+    let body: u32 = |tm|::term_lam(ta, st0, _h500);
+    |tm|::decl_definition(1, dty, body)
+}
+
+// --- 16: QUOTIENT_IND_PROP (theorem, level_arity=3) ---
+// (A R)(P:Q->Strict w)(d:(a:A)->P(proj a))(z:Q) -> P z
+machine decl_16_ind_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let l2: u16 = |lvl|::level_param(la, 2);
+    // Inside [A(4), R(3), P(2), d(1), z(0)]:
+    let q4: u32 = q_of(la, ta, 4);
+    let q5: u32 = q_of(la, ta, 5);
+    let _h501: u32 = |tm|::term_var(ta, 3);
+    let _h502: u32 = |tm|::term_var(ta, 0);
+    let _h503: u32 = |tm|::term_app(ta, _h501, _h502);
+    let _h504: u32 = |tm|::term_box(ta, _h503);
+    let bfam: u32 = |tm|::term_lam(ta, q4, _h504);
+    let pis_c: u32 = q_c1(la, ta, QUOTIENT_PROP_IS_SET, l2);
+    let bp_c: u32 = q_c1(la, ta, QUOTIENT_BOX_PROP, l2);
+    let _h505: u32 = |tm|::term_var(ta, 3);
+    let _h506: u32 = |tm|::term_var(ta, 0);
+    let pz3: u32 = |tm|::term_app(ta, _h505, _h506);
+    let _h507: u32 = |tm|::term_box(ta, pz3);
+    let _h508: u32 = |tm|::term_app(ta, bp_c, pz3);
+    let _h509: u32 = a2(ta, pis_c, _h507, _h508);
+    let sets: u32 = |tm|::term_lam(ta, q4, _h509);
+    let _h510: u32 = |tm|::term_var(ta, 4);
+    let _h511: u32 = |tm|::term_var(ta, 3);
+    let _h512: u32 = |tm|::term_var(ta, 0);
+    let _h513: u32 = proj_of(la, ta, 5, _h512);
+    let _h514: u32 = |tm|::term_app(ta, _h511, _h513);
+    let _h515: u32 = |tm|::term_var(ta, 2);
+    let _h516: u32 = |tm|::term_var(ta, 0);
+    let _h517: u32 = |tm|::term_app(ta, _h515, _h516);
+    let _h518: u32 = |tm|::term_box_intro(ta, _h514, _h517);
+    let case_fn: u32 = |tm|::term_lam(ta, _h510, _h518);
+    // coherence under [A(7), R(6), P(5), d(4), z(3), a(2), b(1), r(0)]:
+    let q7: u32 = q_of(la, ta, 7);
+    let _h519: u32 = |tm|::term_var(ta, 6);
+    let _h520: u32 = |tm|::term_var(ta, 0);
+    let _h521: u32 = |tm|::term_app(ta, _h519, _h520);
+    let _h522: u32 = |tm|::term_box(ta, _h521);
+    let bfam7: u32 = |tm|::term_lam(ta, q7, _h522);
+    let _h523: u32 = |tm|::term_var(ta, 7);
+    let _h524: u32 = |tm|::term_var(ta, 6);
+    let _h525: u32 = |tm|::term_var(ta, 0);
+    let _h526: u32 = proj_of(la, ta, 8, _h525);
+    let _h527: u32 = |tm|::term_app(ta, _h524, _h526);
+    let _h528: u32 = |tm|::term_var(ta, 5);
+    let _h529: u32 = |tm|::term_var(ta, 0);
+    let _h530: u32 = |tm|::term_app(ta, _h528, _h529);
+    let _h531: u32 = |tm|::term_box_intro(ta, _h527, _h530);
+    let case7: u32 = |tm|::term_lam(ta, _h523, _h531);
+    let tr_c: u32 = q_uvw(la, ta, QUOTIENT_TRANSPORT);
+    let _h532: u32 = |tm|::term_var(ta, 7);
+    let _h533: u32 = |tm|::term_var(ta, 6);
+    let _h534: u32 = |tm|::term_var(ta, 2);
+    let _h535: u32 = |tm|::term_var(ta, 1);
+    let _h536: u32 = |tm|::term_var(ta, 0);
+    let _h537: u32 = |tm|::term_var(ta, 2);
+    let _h538: u32 = |tm|::term_app(ta, case7, _h537);
+    let tr_app: u32 = a7(ta, tr_c, _h532, _h533, bfam7, _h534, _h535, _h536, _h538);
+    let _h539: u32 = |tm|::term_var(ta, 5);
+    let _h540: u32 = |tm|::term_var(ta, 1);
+    let _h541: u32 = proj_of(la, ta, 7, _h540);
+    let _h542: u32 = |tm|::term_app(ta, _h539, _h541);
+    let _h543: u32 = |tm|::term_var(ta, 1);
+    let _h544: u32 = |tm|::term_app(ta, case7, _h543);
+    let coh_b: u32 = a3(ta, bp_c, _h542, tr_app, _h544);
+    let _h545: u32 = |tm|::term_var(ta, 4);
+    let _h546: u32 = |tm|::term_var(ta, 5);
+    let _h547: u32 = |tm|::term_var(ta, 1);
+    let _h548: u32 = |tm|::term_var(ta, 0);
+    let _h549: u32 = rel_of(ta, 5, _h547, _h548);
+    let _h550: u32 = |tm|::term_lam(ta, _h549, coh_b);
+    let _h551: u32 = |tm|::term_lam(ta, _h546, _h550);
+    let coh: u32 = |tm|::term_lam(ta, _h545, _h551);
+    let ec: u32 = q_uvw(la, ta, QUOTIENT_ELIM);
+    let _h552: u32 = |tm|::term_var(ta, 4);
+    let _h553: u32 = |tm|::term_var(ta, 3);
+    let _h554: u32 = |tm|::term_var(ta, 0);
+    let sec: u32 = a7(ta, ec, _h552, _h553, bfam, sets, case_fn, coh, _h554);
+    let _h555: u32 = |tm|::term_var(ta, 2);
+    let _h556: u32 = |tm|::term_var(ta, 0);
+    let pz: u32 = |tm|::term_app(ta, _h555, _h556);
+    let _h557: u32 = |tm|::term_var(ta, 3);
+    let _h558: u32 = |tm|::term_var(ta, 1);
+    let pz_s: u32 = |tm|::term_app(ta, _h557, _h558);
+    let _h559: u32 = |tm|::term_box(ta, pz);
+    let _h560: u32 = |tm|::term_lam(ta, _h559, pz_s);
+    let _h561: u32 = |tm|::term_var(ta, 0);
+    let _h562: u32 = |tm|::term_lam(ta, pz, _h561);
+    let unbox: u32 = |tm|::term_box_elim(ta, _h560, _h562, sec);
+
+    let _h563: u32 = q_of(la, ta, 1);
+    let _h564: u32 = q_strict(la, ta, 2);
+    let p_ty: u32 = |tm|::term_pi(ta, _h563, _h564);
+    let _h565: u32 = |tm|::term_var(ta, 2);
+    let _h566: u32 = |tm|::term_var(ta, 1);
+    let _h567: u32 = |tm|::term_var(ta, 0);
+    let _h568: u32 = proj_of(la, ta, 3, _h567);
+    let _h569: u32 = |tm|::term_app(ta, _h566, _h568);
+    let d_ty: u32 = |tm|::term_pi(ta, _h565, _h569);
+    let z_ty: u32 = q_of(la, ta, 3);
+    let _h570: u32 = |tm|::term_pi(ta, z_ty, pz);
+    let _h571: u32 = |tm|::term_pi(ta, d_ty, _h570);
+    let _h572: u32 = |tm|::term_pi(ta, p_ty, _h571);
+    let dty: u32 = wrap_ar_pi(la, ta, _h572);
+    let _h573: u32 = |tm|::term_lam(ta, z_ty, unbox);
+    let _h574: u32 = |tm|::term_lam(ta, d_ty, _h573);
+    let _h575: u32 = |tm|::term_lam(ta, p_ty, _h574);
+    let body: u32 = wrap_ar_lam(la, ta, _h575);
+    |tm|::decl_definition(3, dty, body)
+}
+
+// --- 17: QUOTIENT_COVERAGE (theorem, level_arity=2) ---
+// (A R)(z:Q A R) -> Squash (Sigma a2:A. Id (Q A R) (proj a2) z)
+machine decl_17_coverage(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Inside [A(2), R(1), z(0)]:
+    let _h576: u32 = |tm|::term_var(ta, 2);
+    let _h577: u32 = q_of(la, ta, 3);
+    let _h578: u32 = |tm|::term_var(ta, 0);
+    let _h579: u32 = proj_of(la, ta, 3, _h578);
+    let _h580: u32 = |tm|::term_var(ta, 1);
+    let _h581: u32 = |tm|::term_id(ta, _h577, _h579, _h580);
+    let _h582: u32 = |tm|::term_sigma(ta, _h576, _h581);
+    let ret: u32 = |tm|::term_squash(ta, _h582);
+    // motive = \z2:Q. Squash (Sigma a2:A. Id Q (proj a2) z2)
+    let _h583: u32 = q_of(la, ta, 2);
+    let _h584: u32 = |tm|::term_var(ta, 3);
+    let _h585: u32 = q_of(la, ta, 4);
+    let _h586: u32 = |tm|::term_var(ta, 0);
+    let _h587: u32 = proj_of(la, ta, 4, _h586);
+    let _h588: u32 = |tm|::term_var(ta, 1);
+    let _h589: u32 = |tm|::term_id(ta, _h585, _h587, _h588);
+    let _h590: u32 = |tm|::term_sigma(ta, _h584, _h589);
+    let _h591: u32 = |tm|::term_squash(ta, _h590);
+    let mot: u32 = |tm|::term_lam(ta, _h583, _h591);
+    // case = \a:A. squash_intro (Sigma a2:A. Id Q (proj a2) (proj a)) (a, refl Q (proj a))
+    let _h592: u32 = |tm|::term_var(ta, 3);
+    let _h593: u32 = q_of(la, ta, 4);
+    let _h594: u32 = |tm|::term_var(ta, 0);
+    let _h595: u32 = proj_of(la, ta, 4, _h594);
+    let _h596: u32 = |tm|::term_var(ta, 1);
+    let _h597: u32 = proj_of(la, ta, 4, _h596);
+    let _h598: u32 = |tm|::term_id(ta, _h593, _h595, _h597);
+    let sig_a: u32 = |tm|::term_sigma(ta, _h592, _h598);
+    let _h599: u32 = |tm|::term_var(ta, 0);
+    let _h600: u32 = q_of(la, ta, 3);
+    let _h601: u32 = |tm|::term_var(ta, 0);
+    let _h602: u32 = proj_of(la, ta, 3, _h601);
+    let _h603: u32 = |tm|::term_refl(ta, _h600, _h602);
+    let pr_a: u32 = |tm|::term_pair(ta, _h599, _h603);
+    let _h604: u32 = |tm|::term_var(ta, 2);
+    let _h605: u32 = |tm|::term_squash_intro(ta, sig_a, pr_a);
+    let case_fn: u32 = |tm|::term_lam(ta, _h604, _h605);
+    let l0: u16 = |lvl|::level_param(la, 0);
+    let l1: u16 = |lvl|::level_param(la, 1);
+    let _h606: u16 = q_carrier_lvl(la);
+    let ic: u32 = q_c3(la, ta, QUOTIENT_IND_PROP, l0, l1, _h606);
+    let _h607: u32 = |tm|::term_var(ta, 2);
+    let _h608: u32 = |tm|::term_var(ta, 1);
+    let _h609: u32 = |tm|::term_var(ta, 0);
+    let body_in: u32 = a5(ta, ic, _h607, _h608, mot, case_fn, _h609);
+    let z_ty: u32 = q_of(la, ta, 1);
+    let _h610: u32 = |tm|::term_pi(ta, z_ty, ret);
+    let _h611: u32 = wrap_ar_pi(la, ta, _h610);
+    let _h612: u32 = |tm|::term_lam(ta, z_ty, body_in);
+    let _h613: u32 = wrap_ar_lam(la, ta, _h612);
+    |tm|::decl_definition(2, _h611, _h613)
+}
+
+// --- 18: QUOTIENT_UNIQUE (theorem, level_arity=3) ---
+machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    let l2: u16 = |lvl|::level_param(la, 2);
+    // Inside [A(7), R(6), P(5), sets(4), s1(3), s2(2), h(1), z(0)]:
+    let q7: u32 = q_of(la, ta, 7);
+    let _h614: u32 = |tm|::term_var(ta, 5);
+    let _h615: u32 = |tm|::term_var(ta, 0);
+    let _h616: u32 = |tm|::term_app(ta, _h614, _h615);
+    let _h617: u32 = |tm|::term_var(ta, 3);
+    let _h618: u32 = |tm|::term_var(ta, 0);
+    let _h619: u32 = |tm|::term_app(ta, _h617, _h618);
+    let _h620: u32 = |tm|::term_var(ta, 2);
+    let _h621: u32 = |tm|::term_var(ta, 0);
+    let _h622: u32 = |tm|::term_app(ta, _h620, _h621);
+    let ret: u32 = |tm|::term_id(ta, _h616, _h619, _h622);
+    // id_family = \z2:Q. Id (P z2) (s1 z2) (s2 z2)
+    let _h623: u32 = |tm|::term_var(ta, 6);
+    let _h624: u32 = |tm|::term_var(ta, 0);
+    let _h625: u32 = |tm|::term_app(ta, _h623, _h624);
+    let _h626: u32 = |tm|::term_var(ta, 4);
+    let _h627: u32 = |tm|::term_var(ta, 0);
+    let _h628: u32 = |tm|::term_app(ta, _h626, _h627);
+    let _h629: u32 = |tm|::term_var(ta, 3);
+    let _h630: u32 = |tm|::term_var(ta, 0);
+    let _h631: u32 = |tm|::term_app(ta, _h629, _h630);
+    let _h632: u32 = |tm|::term_id(ta, _h625, _h628, _h631);
+    let id_fam: u32 = |tm|::term_lam(ta, q7, _h632);
+    // sets = \z3:Q. prop_is_set[w] (Id (P z3) (s1 z3) (s2 z3)) (sets z3 (s1 z3) (s2 z3))
+    let pis_c: u32 = q_c1(la, ta, QUOTIENT_PROP_IS_SET, l2);
+    let _h633: u32 = |tm|::term_var(ta, 6);
+    let _h634: u32 = |tm|::term_var(ta, 0);
+    let _h635: u32 = |tm|::term_app(ta, _h633, _h634);
+    let _h636: u32 = |tm|::term_var(ta, 4);
+    let _h637: u32 = |tm|::term_var(ta, 0);
+    let _h638: u32 = |tm|::term_app(ta, _h636, _h637);
+    let _h639: u32 = |tm|::term_var(ta, 3);
+    let _h640: u32 = |tm|::term_var(ta, 0);
+    let _h641: u32 = |tm|::term_app(ta, _h639, _h640);
+    let ag3: u32 = |tm|::term_id(ta, _h635, _h638, _h641);
+    let _h642: u32 = |tm|::term_var(ta, 5);
+    let _h643: u32 = |tm|::term_var(ta, 0);
+    let _h644: u32 = |tm|::term_var(ta, 4);
+    let _h645: u32 = |tm|::term_var(ta, 0);
+    let _h646: u32 = |tm|::term_app(ta, _h644, _h645);
+    let _h647: u32 = |tm|::term_var(ta, 3);
+    let _h648: u32 = |tm|::term_var(ta, 0);
+    let _h649: u32 = |tm|::term_app(ta, _h647, _h648);
+    let _h650: u32 = a3(ta, _h642, _h643, _h646, _h649);
+    let _h651: u32 = a2(ta, pis_c, ag3, _h650);
+    let sets_fn: u32 = |tm|::term_lam(ta, q7, _h651);
+    // coherence under [A(10), R(9), P(8), sets(7), s1(6), s2(5), h(4), z(3), a(2), b(1), r(0)]:
+    let q10: u32 = q_of(la, ta, 10);
+    let _h652: u32 = |tm|::term_var(ta, 9);
+    let _h653: u32 = |tm|::term_var(ta, 0);
+    let _h654: u32 = |tm|::term_app(ta, _h652, _h653);
+    let _h655: u32 = |tm|::term_var(ta, 7);
+    let _h656: u32 = |tm|::term_var(ta, 0);
+    let _h657: u32 = |tm|::term_app(ta, _h655, _h656);
+    let _h658: u32 = |tm|::term_var(ta, 6);
+    let _h659: u32 = |tm|::term_var(ta, 0);
+    let _h660: u32 = |tm|::term_app(ta, _h658, _h659);
+    let _h661: u32 = |tm|::term_id(ta, _h654, _h657, _h660);
+    let id_fam10: u32 = |tm|::term_lam(ta, q10, _h661);
+    let tr_c: u32 = q_uvw(la, ta, QUOTIENT_TRANSPORT);
+    let _h662: u32 = |tm|::term_var(ta, 10);
+    let _h663: u32 = |tm|::term_var(ta, 9);
+    let _h664: u32 = |tm|::term_var(ta, 2);
+    let _h665: u32 = |tm|::term_var(ta, 1);
+    let _h666: u32 = |tm|::term_var(ta, 0);
+    let _h667: u32 = |tm|::term_var(ta, 4);
+    let _h668: u32 = |tm|::term_var(ta, 2);
+    let _h669: u32 = |tm|::term_app(ta, _h667, _h668);
+    let tr_app: u32 = a7(ta, tr_c, _h662, _h663, id_fam10, _h664, _h665, _h666, _h669);
+    let _h670: u32 = |tm|::term_var(ta, 1);
+    let pb10: u32 = proj_of(la, ta, 10, _h670);
+    let _h671: u32 = |tm|::term_var(ta, 7);
+    let _h672: u32 = |tm|::term_var(ta, 6);
+    let _h673: u32 = |tm|::term_app(ta, _h672, pb10);
+    let _h674: u32 = |tm|::term_var(ta, 5);
+    let _h675: u32 = |tm|::term_app(ta, _h674, pb10);
+    let _h676: u32 = |tm|::term_var(ta, 4);
+    let _h677: u32 = |tm|::term_var(ta, 1);
+    let _h678: u32 = |tm|::term_app(ta, _h676, _h677);
+    let coh_b: u32 = a5(ta, _h671, pb10, _h673, _h675, tr_app, _h678);
+    let _h679: u32 = |tm|::term_var(ta, 7);
+    let _h680: u32 = |tm|::term_var(ta, 8);
+    let _h681: u32 = |tm|::term_var(ta, 1);
+    let _h682: u32 = |tm|::term_var(ta, 0);
+    let _h683: u32 = rel_of(ta, 8, _h681, _h682);
+    let _h684: u32 = |tm|::term_lam(ta, _h683, coh_b);
+    let _h685: u32 = |tm|::term_lam(ta, _h680, _h684);
+    let coh: u32 = |tm|::term_lam(ta, _h679, _h685);
+    let ec: u32 = q_uvw(la, ta, QUOTIENT_ELIM);
+    let _h686: u32 = |tm|::term_var(ta, 7);
+    let _h687: u32 = |tm|::term_var(ta, 6);
+    let _h688: u32 = |tm|::term_var(ta, 1);
+    let _h689: u32 = |tm|::term_var(ta, 0);
+    let body_in: u32 = a7(ta, ec, _h686, _h687, id_fam, sets_fn, _h688, coh, _h689);
+
+    // Binder domains: P, sets, s1, s2, h, z
+    let _h690: u32 = q_of(la, ta, 1);
+    let _h691: u32 = q_ty(la, ta, 2);
+    let p_ty: u32 = |tm|::term_pi(ta, _h690, _h691);
+    let _h692: u32 = q_of(la, ta, 2);
+    let _h693: u32 = |tm|::term_var(ta, 1);
+    let _h694: u32 = |tm|::term_var(ta, 0);
+    let _h695: u32 = |tm|::term_app(ta, _h693, _h694);
+    let _h696: u32 = is_set_of(la, ta, l2, _h695);
+    let sets_ty: u32 = |tm|::term_pi(ta, _h692, _h696);
+    let _h697: u32 = q_of(la, ta, 3);
+    let _h698: u32 = |tm|::term_var(ta, 2);
+    let _h699: u32 = |tm|::term_var(ta, 0);
+    let _h700: u32 = |tm|::term_app(ta, _h698, _h699);
+    let s1_ty: u32 = |tm|::term_pi(ta, _h697, _h700);
+    let _h701: u32 = q_of(la, ta, 4);
+    let _h702: u32 = |tm|::term_var(ta, 3);
+    let _h703: u32 = |tm|::term_var(ta, 0);
+    let _h704: u32 = |tm|::term_app(ta, _h702, _h703);
+    let s2_ty: u32 = |tm|::term_pi(ta, _h701, _h704);
+    let _h705: u32 = |tm|::term_var(ta, 0);
+    let pa6: u32 = proj_of(la, ta, 6, _h705);
+    let _h706: u32 = |tm|::term_var(ta, 5);
+    let _h707: u32 = |tm|::term_var(ta, 4);
+    let _h708: u32 = |tm|::term_app(ta, _h707, pa6);
+    let _h709: u32 = |tm|::term_var(ta, 2);
+    let _h710: u32 = |tm|::term_app(ta, _h709, pa6);
+    let _h711: u32 = |tm|::term_var(ta, 1);
+    let _h712: u32 = |tm|::term_app(ta, _h711, pa6);
+    let _h713: u32 = |tm|::term_id(ta, _h708, _h710, _h712);
+    let h_ty: u32 = |tm|::term_pi(ta, _h706, _h713);
+    let z_ty: u32 = q_of(la, ta, 6);
+
+    let _h714: u32 = |tm|::term_pi(ta, z_ty, ret);
+    let _h715: u32 = |tm|::term_pi(ta, h_ty, _h714);
+    let _h716: u32 = |tm|::term_pi(ta, s2_ty, _h715);
+    let _h717: u32 = |tm|::term_pi(ta, s1_ty, _h716);
+    let _h718: u32 = |tm|::term_pi(ta, sets_ty, _h717);
+    let _h719: u32 = |tm|::term_pi(ta, p_ty, _h718);
+    let dty: u32 = wrap_ar_pi(la, ta, _h719);
+    let _h720: u32 = |tm|::term_lam(ta, z_ty, body_in);
+    let _h721: u32 = |tm|::term_lam(ta, h_ty, _h720);
+    let _h722: u32 = |tm|::term_lam(ta, s2_ty, _h721);
+    let _h723: u32 = |tm|::term_lam(ta, s1_ty, _h722);
+    let _h724: u32 = |tm|::term_lam(ta, sets_ty, _h723);
+    let _h725: u32 = |tm|::term_lam(ta, p_ty, _h724);
+    let body: u32 = wrap_ar_lam(la, ta, _h725);
+    |tm|::decl_definition(3, dty, body)
+}
+
+// --- 19: QUOTIENT_LIFT_BETA (theorem, level_arity=3) ---
+machine decl_19_lift_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+    // Under [A(6), R(5), B(4), setB(3), f(2), respect(1), a(0)]:
+    let lc: u32 = q_uvw(la, ta, QUOTIENT_LIFT);
+    let _h726: u32 = |tm|::term_var(ta, 0);
+    let pa: u32 = proj_of(la, ta, 6, _h726);
+    let _h727: u32 = |tm|::term_var(ta, 6);
+    let _h728: u32 = |tm|::term_var(ta, 5);
+    let _h729: u32 = |tm|::term_var(ta, 4);
+    let _h730: u32 = |tm|::term_var(ta, 3);
+    let _h731: u32 = |tm|::term_var(ta, 2);
+    let _h732: u32 = |tm|::term_var(ta, 1);
+    let lifted: u32 = a7(ta, lc, _h727, _h728, _h729, _h730, _h731, _h732, pa);
+    let _h733: u32 = |tm|::term_var(ta, 4);
+    let _h734: u32 = |tm|::term_var(ta, 2);
+    let _h735: u32 = |tm|::term_var(ta, 0);
+    let _h736: u32 = |tm|::term_app(ta, _h734, _h735);
+    let eq: u32 = |tm|::term_id(ta, _h733, lifted, _h736);
+    let q6: u32 = q_of(la, ta, 6);
+    let _h737: u32 = |tm|::term_var(ta, 5);
+    let fam: u32 = |tm|::term_lam(ta, q6, _h737);
+    let _h738: u32 = |tm|::term_var(ta, 4);
+    let sets: u32 = |tm|::term_lam(ta, q6, _h738);
+    let coh: u32 = lift_coherence(la, ta, 6);
+    let bc: u32 = q_uvw(la, ta, QUOTIENT_BETA);
+    let _h739: u32 = |tm|::term_var(ta, 6);
+    let _h740: u32 = |tm|::term_var(ta, 5);
+    let _h741: u32 = |tm|::term_var(ta, 2);
+    let _h742: u32 = |tm|::term_var(ta, 0);
+    let b_in: u32 = a7(ta, bc, _h739, _h740, fam, sets, _h741, coh, _h742);
+    let _h743: u32 = |tm|::term_var(ta, 5);
+    let stmt: u32 = |tm|::term_pi(ta, _h743, eq);
+    let _h744: u32 = |tm|::term_var(ta, 5);
+    let body: u32 = |tm|::term_lam(ta, _h744, b_in);
+    let _h745: u32 = wrap_lift_binders(la, ta, false, stmt);
+    let _h746: u32 = wrap_lift_binders(la, ta, true, body);
+    |tm|::decl_definition(3, _h745, _h746)
+}
+
+// Populate `out[0..20]` with the full 20-declaration set-quotient scheme (7 assumptions + 13 theorems).
+public machine quotient_scheme(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    out: @mutable [|tm|::Declaration; 64]
+) -> u32 {
+    out[0]  = decl_0_is_set(la, ta);
+    out[1]  = decl_1_quotient(la, ta);
+    out[2]  = decl_2_project(la, ta);
+    out[3]  = decl_3_set(la, ta);
+    out[4]  = decl_4_sound(la, ta);
+    out[5]  = decl_5_effective(la, ta);
+    out[6]  = decl_6_transport(la, ta);
+    out[7]  = decl_7_elim(la, ta);
+    out[8]  = decl_8_beta(la, ta);
+    out[9]  = decl_9_id_trans(la, ta);
+    out[10] = decl_10_transport_const(la, ta);
+    out[11] = decl_11_lift(la, ta);
+    out[12] = decl_12_id_sym(la, ta);
+    out[13] = decl_13_id_cancel(la, ta);
+    out[14] = decl_14_prop_is_set(la, ta);
+    out[15] = decl_15_box_prop(la, ta);
+    out[16] = decl_16_ind_prop(la, ta);
+    out[17] = decl_17_coverage(la, ta);
+    out[18] = decl_18_unique(la, ta);
+    out[19] = decl_19_lift_beta(la, ta);
+    20
+}

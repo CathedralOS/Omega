@@ -1,0 +1,2827 @@
+// Layer A: Iterative bidirectional typing, sort inference, and sort-gated typed conversion.
+// Strict definitional proof irrelevance without K/UIP, typed function & pair eta,
+// Id/Refl/J, Squash/Box, CaseTwo, EmptyElim, and O(K) dirty-reset InferredTypes memo cache.
+
+use levels.omg as lvl;
+use term.omg as tm;
+use subst.omg as sub;
+use whnf.omg as whnf;
+
+public data InferredTypes [copy] {
+    keys_scope: [u16; 1024];
+    keys_term: [u32; 1024];
+    vals: [u32; 1024];
+    occupied: [u8; 1024];
+    dirty_slots: [u16; 1024];
+    dirty_len: u32;
+
+    scope_parent: [u16; 128];
+    scope_bind: [u32; 128];
+    scope_count: u16;
+    initial_bindings: u32;
+    last_gen: u64;
+    last_scope: u16;
+}
+
+public machine inferred_reset(inf: @mutable InferredTypes) {
+    let n: u32 = inf.dirty_len;
+    clear(inf, 0, n);
+    inf.dirty_len = 0;
+    inf.scope_count = 0;
+    inf.initial_bindings = 0;
+    inf.last_gen = 0;
+    inf.last_scope = 0;
+
+    machine clear(inf: @mutable InferredTypes, i: u32, n: u32) {
+        transition i < n && i < 1024 {
+            true -> clr_one(inf, i, n),
+            _ -> done()
+        }
+    }
+    machine clr_one(inf: @mutable InferredTypes, i: u32, n: u32)
+    requires i < 1024 {
+        let slot: u32 = inf.dirty_slots[i] as u32;
+        transition slot < 1024 {
+            true -> do_clr(inf, slot, i, n),
+            _ -> clear(inf, i + 1, n)
+        }
+    }
+    machine do_clr(inf: @mutable InferredTypes, slot: u32, i: u32, n: u32)
+    requires slot < 1024, i < 1024 {
+        inf.occupied[slot] = 0;
+        clear(inf, i + 1, n)
+    }
+    machine done() {}
+}
+
+machine inf_hash(scope: u16, term: u32) -> u32 {
+    (((term & 1023) * 31) + (((scope as u32) & 1023) * 17)) & 1023
+}
+
+machine inferred_get(inf: @InferredTypes, scope: u16, term: u32) -> u32 {
+    let h0: u32 = inf_hash(scope, term);
+    transition h0 < 1024 {
+        true -> probe(inf, scope, term, h0, 0),
+        _ -> 0
+    }
+    machine probe(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32) -> u32
+    requires h0 < 1024 {
+        transition step < 16 {
+            true -> chk(inf, scope, term, h0, step),
+            _ -> 0
+        }
+    }
+    machine chk(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32) -> u32
+    requires h0 < 1024, step < 16 {
+        let idx: u32 = (h0 + step) & 1023;
+        transition idx < 1024 {
+            true -> test_s(inf, scope, term, h0, step, idx),
+            _ -> 0
+        }
+    }
+    machine test_s(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32, idx: u32) -> u32
+    requires h0 < 1024, step < 16, idx < 1024 {
+        transition inf.occupied[idx] == 0 {
+            true -> 0,
+            _ -> cmp_k(inf, scope, term, h0, step, idx)
+        }
+    }
+    machine cmp_k(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32, idx: u32) -> u32
+    requires h0 < 1024, step < 16, idx < 1024 {
+        let ks: u16 = inf.keys_scope[idx];
+        let kt: u32 = inf.keys_term[idx];
+        transition ks == scope && kt == term {
+            true -> inf.vals[idx],
+            _ -> probe(inf, scope, term, h0, step + 1)
+        }
+    }
+}
+
+machine inferred_put(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32) {
+    let h0: u32 = inf_hash(scope, term);
+    transition h0 < 1024 {
+        true -> probe(inf, scope, term, ty, h0, 0),
+        _ -> done()
+    }
+    machine probe(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32)
+    requires h0 < 1024 {
+        transition step < 16 {
+            true -> chk(inf, scope, term, ty, h0, step),
+            _ -> done()
+        }
+    }
+    machine chk(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32)
+    requires h0 < 1024, step < 16 {
+        let idx: u32 = (h0 + step) & 1023;
+        transition idx < 1024 {
+            true -> test_s(inf, scope, term, ty, h0, step, idx),
+            _ -> done()
+        }
+    }
+    machine test_s(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32, idx: u32)
+    requires h0 < 1024, step < 16, idx < 1024 {
+        transition inf.occupied[idx] == 0 {
+            true -> ins_new(inf, scope, term, ty, idx),
+            _ -> cmp_k(inf, scope, term, ty, h0, step, idx)
+        }
+    }
+    machine ins_new(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, idx: u32)
+    requires idx < 1024 {
+        inf.occupied[idx] = 1;
+        inf.keys_scope[idx] = scope;
+        inf.keys_term[idx] = term;
+        inf.vals[idx] = ty;
+        let dl: u32 = inf.dirty_len;
+        transition dl < 1024 {
+            true -> rec_d(inf, dl, idx),
+            _ -> done()
+        }
+    }
+    machine rec_d(inf: @mutable InferredTypes, dl: u32, idx: u32)
+    requires dl < 1024, idx < 1024 {
+        inf.dirty_slots[dl] = idx as u16;
+        inf.dirty_len = dl + 1;
+    }
+    machine cmp_k(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32, idx: u32)
+    requires h0 < 1024, step < 16, idx < 1024 {
+        let ks: u16 = inf.keys_scope[idx];
+        let kt: u32 = inf.keys_term[idx];
+        transition ks == scope && kt == term {
+            true -> upd(inf, ty, idx),
+            _ -> probe(inf, scope, term, ty, h0, step + 1)
+        }
+    }
+    machine upd(inf: @mutable InferredTypes, ty: u32, idx: u32)
+    requires idx < 1024 {
+        inf.vals[idx] = ty;
+    }
+    machine done() {}
+}
+
+public data TypingScratch [copy] {
+    cont_tag: [u8; 256];
+    ca: [u32; 256];
+    cb: [u32; 256];
+    cc: [u32; 256];
+    cd: [u32; 256];
+    ce: [u32; 256];
+    cf: [u32; 256];
+    cp: u32;
+
+    ctx_bind: [u32; 128];
+    ctx_len: u32;
+    ctx_gen: u64;
+    level_arity: u32;
+    retained_mask: u64;
+}
+
+public data SortRes [copy] {
+    level: u16;
+    is_strict: bool;
+    err: u8;
+}
+
+public data BoolRes [copy] {
+    value: bool;
+    err: u8;
+}
+
+machine ctx_bump_gen(ts: @mutable TypingScratch) {
+    ts.ctx_gen = match ts.ctx_gen < 4000000000 {
+        true -> ts.ctx_gen + 1,
+        _ -> 1
+    };
+}
+
+machine ctx_restore_len(ts: @mutable TypingScratch, n: u32) {
+    ts.ctx_len = n;
+    ctx_bump_gen(ts);
+}
+
+public machine ctx_reset(ts: @mutable TypingScratch, larity: u32) {
+    ts.ctx_len = 0;
+    ctx_bump_gen(ts);
+    ts.level_arity = larity;
+    ts.retained_mask = 0;
+    ts.cp = 0;
+}
+
+public machine ctx_push(ts: @mutable TypingScratch, ty: u32) -> u8 {
+    let n: u32 = ts.ctx_len;
+    transition n < 128 {
+        true -> do_p(ts, n, ty),
+        _ -> |lvl|::ERR_CONTEXT_OVERFLOW
+    }
+    machine do_p(ts: @mutable TypingScratch, n: u32, ty: u32) -> u8
+    requires n < 128 {
+        ts.ctx_bind[n] = ty;
+        ts.ctx_len = n + 1;
+        ctx_bump_gen(ts);
+        |lvl|::ERR_OK
+    }
+}
+
+machine ctx_lookup(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    rs: @mutable |sub|::RemapScratch,
+    ts: @TypingScratch,
+    index: u32
+) -> |sub|::TermRes {
+    let cl: u32 = ts.ctx_len;
+    transition index < cl && cl <= 128 {
+        true -> do_lkp(la, ta, rs, ts, index),
+        _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_UNBOUND_VARIABLE }
+    }
+    machine do_lkp(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        rs: @mutable |sub|::RemapScratch,
+        ts: @TypingScratch,
+        index: u32
+    ) -> |sub|::TermRes
+    requires index < ts.ctx_len, ts.ctx_len <= 128 {
+        let dist: u32 = index + 1;
+        let pos: u32 = ts.ctx_len - dist;
+        let stored: u32 = ts.ctx_bind[pos];
+        let shifted: u32 = |sub|::shift(la, ta, rs, stored, 0, dist);
+        |sub|::TermRes { handle: shifted, err: |lvl|::ERR_OK }
+    }
+}
+
+// Compute scope key in InferredTypes for current context bindings above `initial_bindings`.
+machine inf_scope(inf: @mutable InferredTypes, ts: @TypingScratch) -> u16 {
+    transition inf.last_gen == ts.ctx_gen && inf.last_gen != 0 {
+        true -> inf.last_scope,
+        _ -> compute(inf, ts)
+    }
+    machine compute(inf: @mutable InferredTypes, ts: @TypingScratch) -> u16 {
+        let init_b: u32 = inf.initial_bindings;
+        let sc: u16 = walk(inf, ts, init_b, 0);
+        inf.last_gen = ts.ctx_gen;
+        inf.last_scope = sc;
+        sc
+    }
+    machine walk(inf: @mutable InferredTypes, ts: @TypingScratch, i: u32, sc: u16) -> u16 {
+        transition i < ts.ctx_len && i < 128 {
+            true -> step(inf, ts, i, sc),
+            _ -> sc
+        }
+    }
+    machine step(inf: @mutable InferredTypes, ts: @TypingScratch, i: u32, sc: u16) -> u16
+    requires i < 128 {
+        let b: u32 = ts.ctx_bind[i];
+        let found: u16 = find_child(inf, sc, b, 0, inf.scope_count as u32);
+        transition found != 0 {
+            true -> walk(inf, ts, i + 1, found),
+            _ -> add_child(inf, ts, i, sc, b)
+        }
+    }
+    machine find_child(inf: @InferredTypes, parent: u16, b: u32, j: u32, n: u32) -> u16 {
+        transition j < n && j < 128 {
+            true -> chk_c(inf, parent, b, j, n),
+            _ -> 0
+        }
+    }
+    machine chk_c(inf: @InferredTypes, parent: u16, b: u32, j: u32, n: u32) -> u16
+    requires j < 128 {
+        let sp: u16 = inf.scope_parent[j];
+        let sb: u32 = inf.scope_bind[j];
+        transition sp == parent && sb == b {
+            true -> (j + 1) as u16,
+            _ -> find_child(inf, parent, b, j + 1, n)
+        }
+    }
+    machine add_child(inf: @mutable InferredTypes, ts: @TypingScratch, i: u32, parent: u16, b: u32) -> u16
+    requires i < 128 {
+        let n: u32 = inf.scope_count as u32;
+        transition n < 128 {
+            true -> do_add(inf, ts, i, parent, b, n),
+            _ -> 65535
+        }
+    }
+    machine do_add(inf: @mutable InferredTypes, ts: @TypingScratch, i: u32, parent: u16, b: u32, n: u32) -> u16
+    requires i < 128, n < 128 {
+        inf.scope_parent[n] = parent;
+        inf.scope_bind[n] = b;
+        inf.scope_count = (n + 1) as u16;
+        walk(inf, ts, i + 1, (n + 1) as u16)
+    }
+}
+
+public machine box_body_type(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    rs: @mutable |sub|::RemapScratch,
+    payload: u32,
+    motive: u32
+) -> u32 {
+    let sm: u32 = |sub|::shift(la, ta, rs, motive, 0, 1);
+    let sp: u32 = |sub|::shift(la, ta, rs, payload, 0, 1);
+    let bound: u32 = |tm|::term_var(ta, 0);
+    let boxed: u32 = |tm|::term_box_intro(ta, sp, bound);
+    let cod: u32 = |tm|::term_app(ta, sm, boxed);
+    |tm|::term_pi(ta, payload, cod)
+}
+
+machine inferred_sort_from_ty(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    inferred: u32,
+    budget: @mutable |lvl|::Budget
+) -> SortRes {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    transition hr.err == |lvl|::ERR_OK {
+        true -> check_sort(ta, hr.handle),
+        _ -> SortRes { level: 0, is_strict: false, err: hr.err }
+    }
+    machine check_sort(ta: @|tm|::TermArena, h: u32) -> SortRes {
+        transition h < |tm|::MAX_TERMS {
+            true -> read_s(ta, h),
+            _ -> SortRes { level: 0, is_strict: false, err: |lvl|::ERR_NOT_A_SORT }
+        }
+    }
+    machine read_s(ta: @|tm|::TermArena, h: u32) -> SortRes
+    requires h < 16384 {
+        let lvl_u: u32 = ta.c0[h];
+        transition ta.tag[h] == |tm|::T_SORT && lvl_u < 512 {
+            true -> mk_s(lvl_u, ta.c1[h] == |tm|::SORT_STRICT),
+            _ -> SortRes { level: 0, is_strict: false, err: |lvl|::ERR_NOT_A_SORT }
+        }
+    }
+    machine mk_s(lvl_u: u32, is_s: bool) -> SortRes
+    requires lvl_u < 512 {
+        SortRes { level: lvl_u as u16, is_strict: is_s, err: |lvl|::ERR_OK }
+    }
+}
+
+// Leaf type inference (Dummy, Variable, Sort, Two, TwoZero, TwoOne, Empty, Constant).
+machine infer_leaf(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ts: @TypingScratch,
+    term: u32
+) -> |sub|::TermRes {
+    transition term < |tm|::MAX_TERMS {
+        true -> dispatch(la, ta, sa, rs, ts, term),
+        _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
+    }
+    machine dispatch(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ts: @TypingScratch,
+        term: u32
+    ) -> |sub|::TermRes
+    requires term < 16384 {
+        let t: u8 = ta.tag[term];
+        let a0: u32 = ta.c0[term];
+        let a1: u32 = ta.c1[term];
+        let a2: u32 = ta.c2[term];
+        transition t == |tm|::T_DUMMY {
+            true -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM },
+            _ -> chk_var(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine chk_var(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_VAR {
+            true -> ctx_lookup(la, ta, rs, ts, a0),
+            _ -> chk_sort(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine chk_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_SORT && a0 < 512 {
+            true -> do_sort(la, ta, ts.level_arity, a0),
+            _ -> chk_two(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine do_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, arity: u32, a0: u32) -> |sub|::TermRes
+    requires a0 < 512 {
+        let cerr: u8 = |lvl|::level_check(la, arity, a0 as u16);
+        transition cerr == |lvl|::ERR_OK {
+            true -> succ_sort(la, ta, a0 as u16),
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: cerr }
+        }
+    }
+    machine succ_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, lh: u16) -> |sub|::TermRes {
+        let sr: |lvl|::LevelRes = |lvl|::level_succ(la, lh);
+        transition sr.err == |lvl|::ERR_OK {
+            true -> |sub|::TermRes { handle: |tm|::term_sort(la, ta, sr.handle, false), err: |lvl|::ERR_OK },
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: sr.err }
+        }
+    }
+    machine chk_two(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_TWO {
+            true -> mk_type0(la, ta),
+            _ -> chk_two_val(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine mk_type0(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |sub|::TermRes {
+        let z: u16 = |lvl|::level_const(la, 0);
+        |sub|::TermRes { handle: |tm|::term_sort(la, ta, z, false), err: |lvl|::ERR_OK }
+    }
+    machine chk_two_val(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_TWO_ZERO || t == |tm|::T_TWO_ONE {
+            true -> |sub|::TermRes { handle: |tm|::term_two(ta), err: |lvl|::ERR_OK },
+            _ -> chk_empty(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine chk_empty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_EMPTY {
+            true -> mk_strict0(la, ta),
+            _ -> chk_const(la, ta, sa, rs, ts, t, a0, a1, a2)
+        }
+    }
+    machine mk_strict0(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |sub|::TermRes {
+        let z: u16 = |lvl|::level_const(la, 0);
+        |sub|::TermRes { handle: |tm|::term_sort(la, ta, z, true), err: |lvl|::ERR_OK }
+    }
+    machine chk_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, decl: u32, lstart: u32, llen: u32) -> |sub|::TermRes {
+        transition t == |tm|::T_CONST {
+            true -> do_const(la, ta, sa, rs, ts, decl, lstart, llen),
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine do_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, decl: u32, lstart: u32, llen: u32) -> |sub|::TermRes {
+        transition decl < sa.count && decl < 64 {
+            true -> chk_arity(la, ta, sa, rs, ts, decl, lstart, llen),
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_UNKNOWN_DECLARATION }
+        }
+    }
+    machine chk_arity(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, decl: u32, lstart: u32, llen: u32) -> |sub|::TermRes
+    requires decl < 64 {
+        let expected: u32 = sa.level_arity[decl] as u32;
+        transition llen == expected && llen <= 8 {
+            true -> chk_lvls(la, ta, sa, rs, ts, decl, lstart, llen),
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DECL_ARITY_MISMATCH }
+        }
+    }
+    machine chk_lvls(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, decl: u32, lstart: u32, llen: u32) -> |sub|::TermRes
+    requires decl < 64, llen <= 8 {
+        let mutable buf: [u16; 8];
+        let err: u8 = read_and_check_lvls(la, ta, ts.level_arity, lstart, 0, llen, @mutable buf);
+        transition err == |lvl|::ERR_OK {
+            true -> inst_decl_ty(la, ta, sa, rs, decl, llen, @buf),
+            _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: err }
+        }
+    }
+    machine read_and_check_lvls(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8]) -> u8
+    requires n <= 8 {
+        transition i < n && i < 8 && start < 4096 {
+            true -> rc_pos(la, ta, arity, start, i, n, buf),
+            _ -> |lvl|::ERR_OK
+        }
+    }
+    machine rc_pos(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8]) -> u8
+    requires n <= 8, i < 8, start < 4096 {
+        let pos: u32 = start + i;
+        transition pos < 4096 {
+            true -> rc_one(la, ta, arity, start, i, n, buf, pos),
+            _ -> |lvl|::ERR_ARENA_OVERFLOW
+        }
+    }
+    machine rc_one(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8], pos: u32) -> u8
+    requires n <= 8, i < 8, pos < 4096 {
+        let lh: u16 = ta.const_levels[pos];
+        let cerr: u8 = |lvl|::level_check(la, arity, lh);
+        transition cerr == |lvl|::ERR_OK {
+            true -> rc_store(la, ta, arity, start, i, n, buf, lh),
+            _ -> cerr
+        }
+    }
+    machine rc_store(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8], lh: u16) -> u8
+    requires n <= 8, i < 8 {
+        buf[i] = lh;
+        read_and_check_lvls(la, ta, arity, start, i + 1, n, buf)
+    }
+    machine inst_decl_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, decl: u32, llen: u32, buf: @[u16; 8]) -> |sub|::TermRes
+    requires decl < 64, llen <= 8 {
+        let dty: u32 = sa.ty[decl];
+        transition llen == 0 || (dty < 16384 && read_lp(ta, dty) == 0) {
+            true -> |sub|::TermRes { handle: dty, err: |lvl|::ERR_OK },
+            _ -> |sub|::instantiate_levels(la, ta, rs, dty, @buf[0..(llen as u64)])
+        }
+    }
+    machine read_lp(ta: @|tm|::TermArena, h: u32) -> u8 {
+        transition h < 16384 { true -> get_it(ta, h), _ -> 0 }
+        machine get_it(ta: @|tm|::TermArena, h: u32) -> u8 requires h < 16384 { ta.has_lparam[h] }
+    }
+}
+
+// Continuation tags
+const K_REMEMBER_INFER: u8    = 1;
+const K_CONV_TYPE: u8         = 2;
+const K_CONV_LEFT: u8         = 3;
+const K_CONV_RIGHT: u8        = 4;
+const K_CONV_SCOPE: u8        = 5;
+const K_CHECK_SCOPE: u8       = 6;
+const K_CHECK_EXPECTED: u8    = 7;
+const K_CHECK_ACTUAL: u8      = 8;
+const K_CHECK_PAIR_SND: u8    = 9;
+const K_CHECK_LAM_DOM: u8     = 10;
+const K_CHECK_LAM_ANN: u8     = 11;
+const K_CMP_CHECK: u8         = 12;
+const K_CMP_ANN: u8           = 13;
+const K_FORM_DOM: u8          = 14;
+const K_FORM_COD: u8          = 15;
+const K_LAYER: u8             = 16;
+const K_LAM_DOM: u8           = 17;
+const K_LAM_BODY: u8          = 18;
+const K_PAIR_FIRST: u8        = 19;
+const K_PAIR_SECOND: u8       = 20;
+const K_APP_FUNC: u8          = 21;
+const K_APP_PAIR: u8          = 22;
+const K_APP_ARG: u8           = 23;
+const K_APP_DOM: u8           = 24;
+const K_CMP_ARG: u8           = 25;
+const K_PROJ: u8              = 26;
+const K_ID_DOM: u8            = 27;
+const K_ID_LEFT: u8           = 28;
+const K_ID_RIGHT: u8          = 29;
+const K_REFL_VAL: u8          = 30;
+const K_LAYER_DOM: u8         = 31;
+const K_LAYER_INTRO: u8       = 32;
+const K_EMPTY_TARGET: u8      = 33;
+const K_RET_TYPE: u8          = 34;
+const K_RET_APP: u8           = 35;
+const K_MOTIVE_TYPE: u8       = 36;
+const K_MOTIVE_DOM: u8        = 37;
+const K_CMP_MOTIVE: u8        = 38;
+const K_CASE_SCRUT: u8        = 39;
+const K_CASE_ZERO: u8         = 40;
+const K_BOX_SCRUT: u8         = 41;
+const K_SQUASH_SCRUT: u8      = 42;
+const K_SQUASH_TARGET: u8     = 43;
+const K_ID_PROOF: u8          = 44;
+const K_ID_ENDPT: u8          = 45;
+const K_CMP_ID_ENDPT: u8      = 46;
+const K_ID_MOTIVE_DOM: u8     = 47;
+const K_CMP_ID_MOTIVE: u8     = 48;
+const K_ID_BASE: u8           = 49;
+// Conversion work continuations
+const K_CMP_SHARED_SORT: u8   = 50;
+const K_CMP_THEN: u8          = 51;
+const K_CMP_TYPE_SORT: u8     = 52;
+const K_CMP_BINDERS: u8       = 53;
+const K_CMP_BINDER_COD: u8    = 54;
+const K_CMP_PAIR_FIRST: u8    = 55;
+const K_CMP_FUNC_TY: u8       = 56;
+const K_CMP_PROJ_TY: u8       = 57;
+const K_CMP_ID_TAIL: u8       = 58;
+const K_CMP_EMPTY_TAIL: u8    = 59;
+const K_CMP_SQUASH_TAIL: u8   = 60;
+const K_CMP_SQUASH_TY: u8     = 61;
+const K_CMP_SQUASH_SCRUT: u8  = 62;
+const K_CMP_MOTIVE_TY: u8     = 63;
+const K_CMP_ELIM_TWO: u8      = 64;
+const K_CMP_CASE_SCRUT: u8    = 65;
+const K_CMP_CASE_ZERO: u8     = 66;
+const K_CMP_ELIM_ID: u8       = 67;
+const K_CMP_ID_PROOF_TY: u8   = 68;
+const K_CMP_ID_ENDPTS: u8     = 69;
+const K_CMP_ID_PROOFS: u8     = 70;
+const K_CMP_ELIM_BOX: u8      = 71;
+const K_CMP_BOX_TY: u8        = 72;
+const K_CMP_BOX_SCRUT: u8     = 73;
+
+// Operation tags
+const OP_INFER: u8         = 0;
+const OP_CHECK: u8         = 1;
+const OP_CHECK_FORMED: u8  = 2;
+const OP_CONVERT: u8       = 3;
+const OP_CHECK_CONVERT: u8 = 4;
+
+// Value kinds
+const VAL_INFERRED: u8  = 0;
+const VAL_CHECKED: u8   = 1;
+const VAL_CONVERTED: u8 = 2;
+
+data DriveRes [copy] {
+    val: u32;
+    err: u8;
+}
+
+machine push_cont(ts: @mutable TypingScratch, tag: u8, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> u8 {
+    let p: u32 = ts.cp;
+    transition p < 256 {
+        true -> do_push(ts, p, tag, a, b, c, d, e, f),
+        _ -> |lvl|::ERR_ARENA_OVERFLOW
+    }
+    machine do_push(ts: @mutable TypingScratch, p: u32, tag: u8, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> u8
+    requires p < 256 {
+        ts.cont_tag[p] = tag;
+        ts.ca[p] = a;
+        ts.cb[p] = b;
+        ts.cc[p] = c;
+        ts.cd[p] = d;
+        ts.ce[p] = e;
+        ts.cf[p] = f;
+        ts.cp = p + 1;
+        |lvl|::ERR_OK
+    }
+}
+
+data StepOut [copy] {
+    kind: u8;
+    p0: u32;
+    p1: u32;
+    p2: u32;
+    p3: u32;
+    err: u8;
+}
+
+machine tr_infer(term: u32) -> StepOut { StepOut { kind: 0, p0: term, p1: 0, p2: 0, p3: 0, err: 0 } }
+machine tr_check(term: u32, expected: u32) -> StepOut { StepOut { kind: 1, p0: term, p1: expected, p2: 0, p3: 0, err: 0 } }
+machine tr_check_formed(term: u32, expected: u32, mode: u32, err_code: u32) -> StepOut { StepOut { kind: 2, p0: term, p1: expected, p2: mode, p3: err_code, err: 0 } }
+machine tr_convert(left: u32, right: u32, ty: u32) -> StepOut { StepOut { kind: 3, p0: left, p1: right, p2: ty, p3: 0, err: 0 } }
+machine tr_check_convert(left: u32, right: u32, ty: u32) -> StepOut { StepOut { kind: 4, p0: left, p1: right, p2: ty, p3: 0, err: 0 } }
+machine tr_resume(kind: u8, val: u32) -> StepOut { StepOut { kind: 5, p0: kind as u32, p1: val, p2: 0, p3: 0, err: 0 } }
+machine tr_done(val: u32, err: u8) -> StepOut { StepOut { kind: 6, p0: val, p1: 0, p2: 0, p3: 0, err: err } }
+
+machine drive_step(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    st: StepOut
+) -> StepOut {
+    transition st.kind {
+        0 -> op_infer(la, ta, sa, rs, ws, ts, inf, budget, st.p0),
+        1 -> op_check(la, ta, sa, rs, ws, ts, inf, budget, st.p0, st.p1),
+        2 -> op_check_formed(la, ta, sa, rs, ws, ts, inf, budget, st.p0, st.p1, st.p2, st.p3),
+        3 -> op_convert(la, ta, sa, rs, ws, ts, inf, budget, st.p0, st.p1, st.p2),
+        4 -> op_check_convert(la, ta, sa, rs, ws, ts, inf, budget, st.p0, st.p1, st.p2),
+        5 -> do_res(la, ta, sa, rs, ws, ts, inf, budget, st.p0, st.p1),
+        _ -> st
+    }
+    machine do_res(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, k: u32, v: u32) -> StepOut {
+        transition k < 256 {
+            true -> call_res(la, ta, sa, rs, ws, ts, inf, budget, k, v),
+            _ -> tr_done(0, |lvl|::ERR_DUMMY_TERM)
+        }
+    }
+    machine call_res(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, k: u32, v: u32) -> StepOut
+    requires k < 256 {
+        resume(la, ta, sa, rs, ws, ts, inf, budget, k as u8, v)
+    }
+}
+
+machine drive_loop(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    st: StepOut
+) -> DriveRes {
+    transition st.kind == 6 {
+        true -> DriveRes { val: st.p0, err: st.err },
+        _ -> cont(la, ta, sa, rs, ws, ts, inf, budget, st)
+    }
+    machine cont(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, st: StepOut) -> DriveRes {
+        let nxt: StepOut = drive_step(la, ta, sa, rs, ws, ts, inf, budget, st);
+        drive_loop(la, ta, sa, rs, ws, ts, inf, budget, nxt)
+    }
+}
+
+machine drive(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    op: u8,
+    p0: u32,
+    p1: u32,
+    p2: u32,
+    p3: u32
+) -> DriveRes {
+    let saved_ctx: u32 = ts.ctx_len;
+    ts.cp = 0;
+    let init: StepOut = StepOut { kind: op, p0: p0, p1: p1, p2: p2, p3: p3, err: 0 };
+    let r: DriveRes = drive_loop(la, ta, sa, rs, ws, ts, inf, budget, init);
+    ctx_restore_len(ts, saved_ctx);
+    r
+}
+
+// --- OP_CHECK_CONVERT (left, right, shared_type) ---
+machine op_check_convert(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    left: u32,
+    right: u32,
+    shared_ty: u32
+) -> StepOut {
+    let pe: u8 = push_cont(ts, K_CONV_TYPE, left, right, shared_ty, 0, 0, 0);
+    transition pe == |lvl|::ERR_OK {
+        true -> tr_infer(shared_ty),
+        _ -> tr_done(0, pe )
+    }
+}
+
+// --- OP_CONVERT (left, right, shared_type) ---
+machine op_convert(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    left: u32,
+    right: u32,
+    shared_ty: u32
+) -> StepOut {
+    transition |tm|::term_structurally_equal(la, ta, left, right) {
+        true -> tr_resume(VAL_CONVERTED, 1),
+        _ -> do_conv(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty)
+    }
+}
+machine do_conv(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    left: u32,
+    right: u32,
+    shared_ty: u32
+) -> StepOut {
+    let pfx: u32 = ts.ctx_len;
+    let e1: u8 = push_cont(ts, K_CONV_SCOPE, pfx, 0, 0, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_SHARED_SORT, left, right, shared_ty, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(shared_ty),
+        _ -> tr_done(0, e2 )
+    }
+}
+
+// --- OP_CHECK (term, expected) ---
+machine op_check(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32
+) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CHECK_EXPECTED, term, expected, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_infer(expected),
+        _ -> tr_done(0, e1 )
+    }
+}
+
+// --- OP_CHECK_FORMED (term, expected, has_sort_and_strict, sort_level) ---
+// p2: 0 = no sort, 1 = Type(p3), 2 = Strict(p3)
+machine op_check_formed(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32
+) -> StepOut {
+    let pfx: u32 = ts.ctx_len;
+    let e1: u8 = push_cont(ts, K_CHECK_SCOPE, pfx, 0, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK && term < |tm|::MAX_TERMS {
+        true -> chk_pair_or_lam(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, pfx),
+        _ -> tr_done(0, |lvl|::ERR_DUMMY_TERM )
+    }
+}
+machine chk_pair_or_lam(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    pfx: u32
+) -> StepOut
+requires term < 16384 {
+    let tt: u8 = ta.tag[term];
+    let a0: u32 = ta.c0[term];
+    let a1: u32 = ta.c1[term];
+    transition tt == |tm|::T_PAIR {
+        true -> try_pair(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, pfx, a0, a1),
+        _ -> chk_lam(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, tt, a0, a1)
+    }
+}
+machine try_pair(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    pfx: u32,
+    first: u32,
+    second: u32
+) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, expected, budget);
+    transition hr.err == |lvl|::ERR_OK {
+        true -> chk_sigma_head(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, pfx, first, second, hr.handle),
+        _ -> tr_done(0, hr.err )
+    }
+}
+machine chk_sigma_head(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    pfx: u32,
+    first: u32,
+    second: u32,
+    head: u32
+) -> StepOut {
+    transition head < |tm|::MAX_TERMS {
+        true -> do_sigma_chk(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, pfx, first, second, head),
+        _ -> fallback_check(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl)
+    }
+}
+machine do_sigma_chk(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    pfx: u32,
+    first: u32,
+    second: u32,
+    head: u32
+) -> StepOut
+requires head < 16384 {
+    let dom: u32 = ta.c0[head];
+    let cod: u32 = ta.c1[head];
+    transition ta.tag[head] == |tm|::T_SIGMA {
+        true -> push_pair_snd(la, ta, sa, rs, ws, ts, inf, budget, first, second, dom, cod, pfx),
+        _ -> fallback_check(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl)
+    }
+}
+machine push_pair_snd(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    first: u32,
+    second: u32,
+    dom: u32,
+    cod: u32,
+    pfx: u32
+) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CHECK_PAIR_SND, first, second, cod, pfx, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check_formed(first, dom, 0, 0),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine chk_lam(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    tt: u8,
+    dom: u32,
+    body: u32
+) -> StepOut {
+    transition tt == |tm|::T_LAMBDA {
+        true -> try_lam(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, dom, body),
+        _ -> fallback_check(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl)
+    }
+}
+machine try_lam(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    dom: u32,
+    body: u32
+) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, expected, budget);
+    transition hr.err == |lvl|::ERR_OK {
+        true -> chk_pi_head(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, dom, body, hr.handle),
+        _ -> tr_done(0, hr.err )
+    }
+}
+machine chk_pi_head(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    dom: u32,
+    body: u32,
+    head: u32
+) -> StepOut {
+    transition head < |tm|::MAX_TERMS {
+        true -> do_pi_chk(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl, dom, body, head),
+        _ -> fallback_check(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl)
+    }
+}
+machine do_pi_chk(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32,
+    dom: u32,
+    body: u32,
+    head: u32
+) -> StepOut
+requires head < 16384 {
+    let exp_dom: u32 = ta.c0[head];
+    let cod: u32 = ta.c1[head];
+    transition ta.tag[head] == |tm|::T_PI {
+        true -> push_lam_dom(la, ta, sa, rs, ws, ts, inf, budget, dom, body, exp_dom, cod),
+        _ -> fallback_check(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind, slvl)
+    }
+}
+machine push_lam_dom(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    dom: u32,
+    body: u32,
+    exp_dom: u32,
+    cod: u32
+) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CHECK_LAM_DOM, dom, body, exp_dom, cod, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_infer(exp_dom),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine fallback_check(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    skind: u32,
+    slvl: u32
+) -> StepOut {
+    transition skind == 0 {
+        true -> tr_check(term, expected),
+        _ -> check_with_sort(la, ta, sa, rs, ws, ts, inf, budget, term, expected, skind == 2, slvl)
+    }
+}
+machine check_with_sort(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    is_strict: bool,
+    slvl: u32
+) -> StepOut {
+    transition slvl < 512 {
+        true -> do_cws(la, ta, sa, rs, ws, ts, inf, budget, term, expected, is_strict, slvl),
+        _ -> tr_done(0, |lvl|::ERR_ARENA_OVERFLOW )
+    }
+}
+machine do_cws(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    expected: u32,
+    is_strict: bool,
+    slvl: u32
+) -> StepOut
+requires slvl < 512 {
+    let shared_ty: u32 = |tm|::term_sort(la, ta, slvl as u16, is_strict);
+    let e1: u8 = push_cont(ts, K_CHECK_ACTUAL, expected, shared_ty, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_infer(term),
+        _ -> tr_done(0, e1 )
+    }
+}
+
+// --- OP_INFER (term) with InferredTypes memoization ---
+machine op_infer(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32
+) -> StepOut {
+    transition term < |tm|::MAX_TERMS {
+        true -> check_cache(la, ta, sa, rs, ws, ts, inf, budget, term),
+        _ -> tr_done(0, |lvl|::ERR_DUMMY_TERM )
+    }
+}
+machine check_cache(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32
+) -> StepOut
+requires term < 16384 {
+    let tg: u8 = ta.tag[term];
+    transition tg == |tm|::T_VAR || tg == |tm|::T_SORT || tg == |tm|::T_TWO || tg == |tm|::T_TWO_ZERO || tg == |tm|::T_TWO_ONE {
+        true -> dispatch_infer(la, ta, sa, rs, ws, ts, inf, budget, term),
+        _ -> lookup_cache(la, ta, sa, rs, ws, ts, inf, budget, term)
+    }
+}
+machine lookup_cache(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32
+) -> StepOut
+requires term < 16384 {
+    let rb: u16 = ta.req_bind[term];
+    let sc: u16 = match rb == 0 { true -> 0, _ -> inf_scope(inf, ts) };
+    let cached: u32 = inferred_get(inf, sc, term);
+    transition cached != 0 {
+        true -> tr_resume(VAL_INFERRED, cached),
+        _ -> miss_infer(la, ta, sa, rs, ws, ts, inf, budget, term, sc)
+    }
+}
+machine miss_infer(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32,
+    sc: u16
+) -> StepOut
+requires term < 16384 {
+    let e1: u8 = push_cont(ts, K_REMEMBER_INFER, sc as u32, term, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> dispatch_infer(la, ta, sa, rs, ws, ts, inf, budget, term),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine dispatch_infer(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    term: u32
+) -> StepOut
+requires term < 16384 {
+    let t: u8 = ta.tag[term];
+    let a0: u32 = ta.c0[term];
+    let a1: u32 = ta.c1[term];
+    let a2: u32 = ta.c2[term];
+    let a3: u32 = ta.c3[term];
+    transition t {
+        3  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_FORM_DOM, 0, a0, a1, 0, 0, 0, a0), // T_PI
+        4  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_LAM_DOM, a0, a1, 0, 0, 0, 0, a0), // T_LAMBDA
+        5  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_APP_FUNC, a0, a1, 0, 0, 0, 0, a0), // T_APPLY
+        6  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_FORM_DOM, 1, a0, a1, 0, 0, 0, a0), // T_SIGMA
+        7  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_PAIR_FIRST, a1, 0, 0, 0, 0, 0, a0), // T_PAIR
+        8  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_PROJ, 1, a0, 0, 0, 0, 0, a0), // T_FST
+        9  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_PROJ, 0, a0, 0, 0, 0, 0, a0), // T_SND
+        13 -> di_case_two(la, ta, sa, rs, ws, ts, inf, budget, a0, a1, a2, a3), // T_CASE_TWO
+        14 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_ID_DOM, a0, 0, a1, a2, 0, 0, a0), // T_ID
+        15 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_ID_DOM, a0, 1, a1, 0, 0, 0, a0), // T_REFL
+        16 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_ID_PROOF, a0, a1, a2, a3, 0, 0, a3), // T_ID_ELIM
+        18 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_EMPTY_TARGET, a0, a1, 0, 0, 0, 0, a0), // T_EMPTY_ELIM
+        19 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_LAYER, 0, a0, 0, 0, 0, 0, a0), // T_SQUASH
+        20 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_LAYER_DOM, 0, a0, a1, 0, 0, 0, a0), // T_SQUASH_INTRO
+        21 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_SQUASH_SCRUT, a0, a1, a2, 0, 0, 0, a2), // T_SQUASH_ELIM
+        22 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_LAYER, 1, a0, 0, 0, 0, 0, a0), // T_BOX
+        23 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_LAYER_DOM, 1, a0, a1, 0, 0, 0, a0), // T_BOX_INTRO
+        24 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_BOX_SCRUT, a0, a1, a2, 0, 0, 0, a2), // T_BOX_ELIM
+        _  -> di_leaf(la, ta, sa, rs, ws, ts, inf, budget, term)
+    }
+}
+machine push_and_infer(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    ktag: u8,
+    ka: u32,
+    kb: u32,
+    kc: u32,
+    kd: u32,
+    ke: u32,
+    kf: u32,
+    next_term: u32
+) -> StepOut {
+    let e1: u8 = push_cont(ts, ktag, ka, kb, kc, kd, ke, kf);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_infer(next_term),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine di_case_two(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, m: u32, zb: u32, ob: u32, scr: u32) -> StepOut {
+    let two: u32 = |tm|::term_two(ta);
+    push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_MOTIVE_TYPE, m, two, 1, zb, ob, scr, m)
+}
+machine di_leaf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, term: u32) -> StepOut {
+    let lr: |sub|::TermRes = infer_leaf(la, ta, sa, rs, ts, term);
+    transition lr.err == |lvl|::ERR_OK {
+        true -> tr_resume(VAL_INFERRED, lr.handle),
+        _ -> tr_done(0, lr.err )
+    }
+}
+
+// --- Resume continuation stack ---
+machine resume(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    vkind: u8,
+    vval: u32
+) -> StepOut {
+    let cp: u32 = ts.cp;
+    transition cp > 0 && cp <= 256 {
+        true -> pop_k(la, ta, sa, rs, ws, ts, inf, budget, vkind, vval, cp - 1),
+        _ -> tr_done(vval, |lvl|::ERR_OK )
+    }
+}
+machine pop_k(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    budget: @mutable |lvl|::Budget,
+    vkind: u8,
+    vval: u32,
+    ncp: u32
+) -> StepOut
+requires ncp < 256 {
+    ts.cp = ncp;
+    let tag: u8 = ts.cont_tag[ncp];
+    let ka: u32 = ts.ca[ncp];
+    let kb: u32 = ts.cb[ncp];
+    let kc: u32 = ts.cc[ncp];
+    let kd: u32 = ts.cd[ncp];
+    let ke: u32 = ts.ce[ncp];
+    let kf: u32 = ts.cf[ncp];
+    transition tag {
+        1  -> k_rem_inf(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        2  -> k_conv_type(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        3  -> k_conv_left(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf),
+        4  -> k_conv_right(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd),
+        5  -> k_trunc(la, ta, sa, rs, ws, ts, inf, budget, vkind, vval, ka),
+        6  -> k_trunc(la, ta, sa, rs, ws, ts, inf, budget, vkind, vval, ka),
+        7  -> k_chk_exp(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        8  -> k_chk_act(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        9  -> k_pair_snd(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd),
+        10 -> k_lam_chk_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        11 -> k_lam_ann(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke),
+        12 -> k_cmp_chk(la, ta, sa, rs, ws, ts, inf, budget, vval),
+        13 -> k_cmp_ann(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kd, vval),
+        14 -> k_form_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        15 -> k_form_cod(la, ta, sa, rs, ws, ts, inf, budget, ka, kc, kd, ke, vval),
+        16 -> k_layer(la, ta, sa, rs, ws, ts, inf, budget, ka, vval),
+        17 -> k_lam_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        18 -> k_lam_body(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        19 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_PAIR_SECOND, vval, 0, 0, 0, 0, 0, ka),
+        20 -> k_pair_second(la, ta, sa, rs, ws, ts, inf, budget, ka, vval),
+        21 -> k_app_func(la, ta, sa, rs, ws, ts, inf, budget, kb, vval),
+        22 -> k_app_pair(la, ta, sa, rs, ws, ts, inf, budget, ka, kb),
+        23 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_APP_DOM, ka, kb, kc, vval, 0, 0, ka),
+        24 -> k_app_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        25 -> k_cmp_arg(la, ta, sa, rs, ws, ts, inf, budget, kb, kc, vval),
+        26 -> k_proj(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        27 -> k_id_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        28 -> k_id_left(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc),
+        29 -> k_id_right(la, ta, sa, rs, ws, ts, inf, budget, ka),
+        30 -> k_refl_v(la, ta, sa, rs, ws, ts, inf, budget, ka, kb),
+        31 -> k_layer_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        32 -> k_li_ret(la, ta, sa, rs, ws, ts, inf, budget, ka, kb),
+        33 -> k_empty_tgt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        34 -> tr_resume(VAL_INFERRED, ka),
+        35 -> k_ra_ret(la, ta, sa, rs, ws, ts, inf, budget, ka, kb),
+        36 -> k_mot_ty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf, vval),
+        37 -> k_mot_dom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        38 -> k_cmp_mot(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf, vval),
+        39 -> k_case_scr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd),
+        40 -> k_case_zero(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc),
+        41 -> k_box_scr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        42 -> k_sq_scr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        43 -> k_sq_tgt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        44 -> k_id_proof(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        45 -> k_id_endpt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf),
+        46 -> k_cmp_ide(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        47 -> k_id_mdom(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        48 -> k_cmp_idm(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, kf, vval),
+        49 -> k_id_base(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc),
+        50 -> k_cmp_shared(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        51 -> k_cmp_then(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        52 -> k_cmp_tsort(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        53 -> k_cmp_bind(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        55 -> k_cmp_pf(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        56 -> k_cmp_fty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        57 -> k_cmp_pty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        58 -> k_cmp_idt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        59 -> k_cmp_empt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, vval),
+        60 -> k_cmp_sqt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        61 -> k_cmp_sqty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        62 -> k_cmp_sqscr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        63 -> tr_convert(ka, kb, vval),
+        64 -> k_cmp_e2(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        65 -> k_cmp_cscr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        66 -> k_cmp_cz(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, vval),
+        67 -> k_cmp_eid(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        68 -> k_cmp_idpt(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval),
+        70 -> k_cmp_idpr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        71 -> k_cmp_ebx(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        72 -> k_cmp_bxty(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, ke, vval),
+        _  -> k_cmp_bxscr(la, ta, sa, rs, ws, ts, inf, budget, ka, kb, kc, kd, vval)
+    }
+}
+machine k_rem_inf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, sc: u32, term: u32, ty: u32) -> StepOut {
+    transition sc < 65535 {
+        true -> put_and_res(la, ta, sa, rs, ws, ts, inf, budget, sc, term, ty),
+        _ -> tr_resume(VAL_INFERRED, ty)
+    }
+    machine put_and_res(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, sc: u32, term: u32, ty: u32) -> StepOut
+    requires sc < 65535 {
+        inferred_put(inf, sc as u16, term, ty);
+        tr_resume(VAL_INFERRED, ty)
+    }
+}
+machine k_conv_type(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    transition hr.err == |lvl|::ERR_OK {
+        true -> k_conv_type2(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty, hr.handle),
+        _ -> tr_done(0, hr.err )
+    }
+}
+machine k_conv_type2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, shared_sort: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, shared_sort, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_conv_type3(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty, shared_sort, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_conv_type3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, shared_sort: u32, slvl: u16, sstrict: bool) -> StepOut {
+    let sk: u32 = match sstrict { true -> 2, _ -> 1 };
+    let e1: u8 = push_cont(ts, K_CONV_LEFT, left, right, shared_ty, sk, slvl as u32, shared_sort);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check_formed(left, shared_ty, sk, slvl as u32),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_conv_left(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, sk: u32, slvl: u32, shared_sort: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CONV_RIGHT, left, right, shared_ty, shared_sort, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check_formed(right, shared_ty, sk, slvl),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_conv_right(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, shared_sort: u32) -> StepOut {
+    let pfx: u32 = ts.ctx_len;
+    let e1: u8 = push_cont(ts, K_CONV_SCOPE, pfx, 0, 0, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_SHARED_SORT, left, right, shared_ty, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_resume(VAL_INFERRED, shared_sort),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine k_trunc(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, vkind: u8, vval: u32, pfx: u32) -> StepOut {
+    ctx_restore_len(ts, pfx);
+    tr_resume(vkind, vval)
+}
+machine k_chk_exp(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, term: u32, expected: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> tr_check_formed(term, expected, match sr.is_strict { true -> 2, _ -> 1 }, sr.level as u32),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_chk_act(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, expected: u32, shared_ty: u32, actual: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_CHECK, expected, actual, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(actual, expected, shared_ty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_pair_snd(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, first: u32, second: u32, cod: u32, pfx: u32) -> StepOut {
+    ctx_restore_len(ts, pfx);
+    let exp2: u32 = |sub|::substitute(la, ta, rs, cod, first);
+    tr_check_formed(second, exp2, 0, 0)
+}
+machine k_lam_chk_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, exp_dom: u32, cod: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_lam_chk_dom2(la, ta, sa, rs, ws, ts, inf, budget, dom, body, exp_dom, cod, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_lam_chk_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, exp_dom: u32, cod: u32, slvl: u16, sstrict: bool) -> StepOut {
+    let shared_dom: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
+    let e1: u8 = push_cont(ts, K_CHECK_LAM_ANN, dom, body, exp_dom, cod, shared_dom, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> k_lam_chk_dom3(la, ta, sa, rs, ws, ts, inf, budget, dom, exp_dom, shared_dom),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_lam_chk_dom3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, exp_dom: u32, shared_dom: u32) -> StepOut {
+    transition |tm|::term_structurally_equal(la, ta, dom, exp_dom) {
+        true -> tr_resume(VAL_CHECKED, 0),
+        _ -> tr_check(dom, shared_dom)
+    }
+}
+machine k_lam_ann(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, exp_dom: u32, cod: u32, shared_dom: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_ANN, dom, body, exp_dom, cod, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(dom, exp_dom, shared_dom),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_chk(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> tr_resume(VAL_CHECKED, 0),
+        _ -> tr_done(0, |lvl|::ERR_TYPE_MISMATCH )
+    }
+}
+machine k_cmp_ann(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, cod: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> push_and_chk(la, ta, sa, rs, ws, ts, inf, budget, dom, body, cod),
+        _ -> tr_done(0, |lvl|::ERR_TYPE_MISMATCH )
+    }
+    machine push_and_chk(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, cod: u32) -> StepOut {
+        let e1: u8 = ctx_push(ts, dom);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(body, cod),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_form_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dom: u32, cod: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_form_dom2(la, ta, sa, rs, ws, ts, inf, budget, is_sig, dom, cod, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_form_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dom: u32, cod: u32, dlvl: u16, dstrict: bool) -> StepOut {
+    let pfx: u32 = ts.ctx_len;
+    let e1: u8 = ctx_push(ts, dom);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_FORM_COD, is_sig, cod, dlvl as u32, match dstrict { true -> 1, _ -> 0 }, pfx, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(cod),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine k_form_cod(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dlvl: u32, dstrict: u32, pfx: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    ctx_restore_len(ts, pfx);
+    transition sr.err == |lvl|::ERR_OK && dlvl < 512 {
+        true -> k_form_cod2(la, ta, sa, rs, ws, ts, inf, budget, is_sig, dlvl, dstrict, sr.level, sr.is_strict),
+        _ -> tr_done(0, match sr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> sr.err  })
+    }
+}
+machine k_form_cod2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dlvl: u32, dstrict: u32, clvl: u16, cstrict: bool) -> StepOut
+requires dlvl < 512 {
+    let ml: u16 = |lvl|::level_max(la, dlvl as u16, clvl);
+    let res_strict: bool = match is_sig == 0 {
+        true -> cstrict,
+        _ -> (dstrict != 0) && cstrict
+    };
+    let st: u32 = |tm|::term_sort(la, ta, ml, res_strict);
+    tr_resume(VAL_INFERRED, st)
+}
+machine k_layer(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_layer2(la, ta, sa, rs, ws, ts, inf, budget, is_box, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_layer2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, slvl: u16, sstrict: bool) -> StepOut {
+    transition is_box == 0 {
+        true -> chk_sq(la, ta, sa, rs, ws, ts, inf, budget, slvl, sstrict),
+        _ -> chk_bx(la, ta, sa, rs, ws, ts, inf, budget, slvl, sstrict)
+    }
+    machine chk_sq(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u16, sstrict: bool) -> StepOut {
+        transition sstrict {
+            true -> tr_done(0, |lvl|::ERR_STRICT_SQUASH_DOMAIN ),
+            _ -> ret_sq(la, ta, sa, rs, ws, ts, inf, budget, slvl)
+        }
+        machine ret_sq(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u16) -> StepOut {
+            let st: u32 = |tm|::term_sort(la, ta, slvl, true);
+            tr_resume(VAL_INFERRED, st)
+        }
+    }
+    machine chk_bx(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u16, sstrict: bool) -> StepOut {
+        transition sstrict {
+            true -> ret_bx(la, ta, sa, rs, ws, ts, inf, budget, slvl),
+            _ -> tr_done(0, |lvl|::ERR_NON_STRICT_BOX_DOMAIN )
+        }
+        machine ret_bx(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u16) -> StepOut {
+            let st: u32 = |tm|::term_sort(la, ta, slvl, false);
+            tr_resume(VAL_INFERRED, st)
+        }
+    }
+}
+machine k_lam_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_lam_dom2(la, ta, sa, rs, ws, ts, inf, budget, dom, body),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_lam_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, body: u32) -> StepOut {
+    let pfx: u32 = ts.ctx_len;
+    let e1: u8 = ctx_push(ts, dom);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_LAM_BODY, dom, pfx, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(body),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine k_lam_body(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, pfx: u32, cod: u32) -> StepOut {
+    ctx_restore_len(ts, pfx);
+    let pt: u32 = |tm|::term_pi(ta, dom, cod);
+    tr_resume(VAL_INFERRED, pt)
+}
+machine k_pair_second(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, first_ty: u32, second_ty: u32) -> StepOut {
+    let cod: u32 = |sub|::shift(la, ta, rs, second_ty, 0, 1);
+    let st: u32 = |tm|::term_sigma(ta, first_ty, cod);
+    tr_resume(VAL_INFERRED, st)
+}
+machine k_app_func(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, arg: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    transition hr.err == |lvl|::ERR_OK {
+        true -> k_app_func2(la, ta, sa, rs, ws, ts, inf, budget, arg, hr.handle),
+        _ -> tr_done(0, hr.err )
+    }
+}
+machine k_app_func2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, arg: u32, head: u32) -> StepOut {
+    transition head < |tm|::MAX_TERMS && arg < |tm|::MAX_TERMS {
+        true -> k_app_func3(la, ta, sa, rs, ws, ts, inf, budget, arg, head),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_FUNCTION )
+    }
+}
+machine k_app_func3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, arg: u32, head: u32) -> StepOut
+requires head < 16384, arg < 16384 {
+    let dom: u32 = ta.c0[head];
+    let cod: u32 = ta.c1[head];
+    let is_pair: bool = ta.tag[arg] == |tm|::T_PAIR;
+    transition ta.tag[head] == |tm|::T_PI {
+        true -> k_app_dispatch(la, ta, sa, rs, ws, ts, inf, budget, dom, cod, arg, is_pair),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_FUNCTION )
+    }
+}
+machine k_app_dispatch(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, cod: u32, arg: u32, is_pair: bool) -> StepOut {
+    transition is_pair {
+        true -> do_pair_arg(la, ta, sa, rs, ws, ts, inf, budget, dom, cod, arg),
+        _ -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_APP_ARG, dom, cod, arg, 0, 0, 0, arg)
+    }
+    machine do_pair_arg(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, cod: u32, arg: u32) -> StepOut {
+        let e1: u8 = push_cont(ts, K_APP_PAIR, arg, cod, 0, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(arg, dom),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_app_pair(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, arg: u32, cod: u32) -> StepOut {
+    let rt: u32 = |sub|::substitute(la, ta, rs, cod, arg);
+    tr_resume(VAL_INFERRED, rt)
+}
+machine k_app_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, cod: u32, arg: u32, arg_ty: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_app_dom2(la, ta, sa, rs, ws, ts, inf, budget, dom, cod, arg, arg_ty, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_app_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, cod: u32, arg: u32, arg_ty: u32, slvl: u16, sstrict: bool) -> StepOut {
+    let shared_ty: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
+    let e1: u8 = push_cont(ts, K_CMP_ARG, dom, cod, arg, arg_ty, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(arg_ty, dom, shared_ty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_arg(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, cod: u32, arg: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> k_app_pair(la, ta, sa, rs, ws, ts, inf, budget, arg, cod),
+        _ -> tr_done(0, |lvl|::ERR_ARG_TYPE_MISMATCH )
+    }
+}
+
+// === Group 2: tags 26..49 (Proj, Id/Refl/J, LayerIntro, Empty, CaseTwo, BoxElim, SquashElim) ===
+machine k_proj(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_fst: u32, pair: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_proj2(la, ta, sa, rs, ws, ts, inf, budget, is_fst, pair, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_NOT_A_PAIR, _ -> hr.err  })
+    }
+}
+machine k_proj2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_fst: u32, pair: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let dom: u32 = ta.c0[head];
+    let cod: u32 = ta.c1[head];
+    transition ta.tag[head] == |tm|::T_SIGMA {
+        true -> k_proj3(la, ta, sa, rs, ws, ts, inf, budget, is_fst, pair, dom, cod),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_PAIR )
+    }
+}
+machine k_proj3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_fst: u32, pair: u32, dom: u32, cod: u32) -> StepOut {
+    transition is_fst != 0 {
+        true -> tr_resume(VAL_INFERRED, dom),
+        _ -> k_proj_snd(la, ta, sa, rs, ws, ts, inf, budget, pair, cod)
+    }
+    machine k_proj_snd(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, pair: u32, cod: u32) -> StepOut {
+        let p1: u32 = |tm|::term_fst(ta, pair);
+        let rt: u32 = |sub|::substitute(la, ta, rs, cod, p1);
+        tr_resume(VAL_INFERRED, rt)
+    }
+}
+machine k_id_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, is_refl: u32, a: u32, b: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_id_dom2(la, ta, sa, rs, ws, ts, inf, budget, ty, is_refl, a, b, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_id_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, is_refl: u32, a: u32, b: u32, slvl: u16, sstrict: bool) -> StepOut {
+    transition sstrict {
+        true -> tr_done(0, |lvl|::ERR_STRICT_ID_DOMAIN ),
+        _ -> k_id_dom3(la, ta, sa, rs, ws, ts, inf, budget, ty, is_refl, a, b, slvl)
+    }
+}
+machine k_id_dom3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, is_refl: u32, a: u32, b: u32, slvl: u16) -> StepOut {
+    let e1: u8 = match is_refl == 0 {
+        true -> push_cont(ts, K_ID_LEFT, ty, b, slvl as u32, 0, 0, 0),
+        _ -> push_cont(ts, K_REFL_VAL, ty, a, 0, 0, 0, 0)
+    };
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check(a, ty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_id_left(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, right: u32, slvl: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_ID_RIGHT, slvl, 0, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check(right, ty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_id_right(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u32) -> StepOut {
+    transition slvl < 512 {
+        true -> mk_r(la, ta, sa, rs, ws, ts, inf, budget, slvl),
+        _ -> tr_done(0, |lvl|::ERR_ARENA_OVERFLOW )
+    }
+    machine mk_r(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u32) -> StepOut
+    requires slvl < 512 {
+        let st: u32 = |tm|::term_sort(la, ta, slvl as u16, false);
+        tr_resume(VAL_INFERRED, st)
+    }
+}
+machine k_refl_v(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, val: u32) -> StepOut {
+    let idt: u32 = |tm|::term_id(ta, ty, val, val);
+    tr_resume(VAL_INFERRED, idt)
+}
+machine k_li_ret(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, ty: u32) -> StepOut {
+    let lt: u32 = match is_box == 0 { true -> |tm|::term_squash(ta, ty), _ -> |tm|::term_box(ta, ty) };
+    tr_resume(VAL_INFERRED, lt)
+}
+machine k_ra_ret(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, f: u32, a: u32) -> StepOut {
+    let ap: u32 = |tm|::term_app(ta, f, a);
+    tr_resume(VAL_INFERRED, ap)
+}
+machine k_layer_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, ty: u32, val: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_layer_dom2(la, ta, sa, rs, ws, ts, inf, budget, is_box, ty, val, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_layer_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, ty: u32, val: u32, sstrict: bool) -> StepOut {
+    transition is_box == 0 && sstrict {
+        true -> tr_done(0, |lvl|::ERR_STRICT_SQUASH_DOMAIN ),
+        _ -> chk_bx_i(la, ta, sa, rs, ws, ts, inf, budget, is_box, ty, val, sstrict)
+    }
+    machine chk_bx_i(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, ty: u32, val: u32, sstrict: bool) -> StepOut {
+        transition is_box != 0 && !sstrict {
+            true -> tr_done(0, |lvl|::ERR_NON_STRICT_BOX_DOMAIN ),
+            _ -> do_li(la, ta, sa, rs, ws, ts, inf, budget, is_box, ty, val)
+        }
+    }
+    machine do_li(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_box: u32, ty: u32, val: u32) -> StepOut {
+        let e1: u8 = push_cont(ts, K_LAYER_INTRO, is_box, ty, 0, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(val, ty),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_empty_tgt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, scr: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> do_et(la, ta, sa, rs, ws, ts, inf, budget, ty, scr),
+        _ -> tr_done(0, sr.err )
+    }
+    machine do_et(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ty: u32, scr: u32) -> StepOut {
+        let emp: u32 = |tm|::term_empty(ta);
+        let e1: u8 = push_cont(ts, K_RET_TYPE, ty, 0, 0, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(scr, emp),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+// K_MOTIVE_TYPE: ka=motive, kb=scrut_ty, kc=use_kind (1=Two, 2=Box, 3=Id), kd/ke/kf=payload
+// For use_kind=3 (Id), we save extra Id fields on a companion K_ID_BASE frame underneath or encode cleanly:
+// Actually for Id, K_MOTIVE_TYPE has ka=motive, kb=ty, kc=3, kd=base, ke=endpt, kf=proof, and fixed is stored on K_ID_ENDPT/below!
+// Wait: to keep every field clean in 6 u32s, we handle Id motive in K_MOTIVE_TYPE with fixed passed via K_ID_BASE(motive, endpt, proof, ty, fixed, base)!
+machine k_mot_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, scr_ty: u32, ukind: u32, d: u32, e: u32, f: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_mot_ty2(la, ta, sa, rs, ws, ts, inf, budget, motive, scr_ty, ukind, d, e, f, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_NOT_A_FUNCTION, _ -> hr.err  })
+    }
+}
+machine k_mot_ty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, scr_ty: u32, ukind: u32, d: u32, e: u32, f: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let dom: u32 = ta.c0[head];
+    let cod: u32 = ta.c1[head];
+    transition ta.tag[head] == |tm|::T_PI {
+        true -> k_mot_ty3(la, ta, sa, rs, ws, ts, inf, budget, motive, scr_ty, ukind, d, e, f, dom, cod),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_FUNCTION )
+    }
+}
+machine k_mot_ty3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, scr_ty: u32, ukind: u32, d: u32, e: u32, f: u32, dom: u32, cod: u32) -> StepOut {
+    // Push payload frame then K_MOTIVE_DOM
+    let e1: u8 = push_cont(ts, K_CMP_MOTIVE, motive, ukind, d, e, f, cod);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_MOTIVE_DOM, dom, scr_ty, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(dom),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine k_mot_dom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, scr_ty: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_mot_dom2(la, ta, sa, rs, ws, ts, inf, budget, dom, scr_ty, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_mot_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, scr_ty: u32, slvl: u16, sstrict: bool) -> StepOut {
+    let shared_dom: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
+    tr_convert(dom, scr_ty, shared_dom)
+}
+machine k_cmp_mot(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ukind: u32, d: u32, e: u32, f: u32, cod: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> k_cmp_mot2(la, ta, sa, rs, ws, ts, inf, budget, motive, ukind, d, e, f, cod),
+        _ -> tr_done(0, |lvl|::ERR_TYPE_MISMATCH )
+    }
+}
+machine k_cmp_mot2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ukind: u32, d: u32, e: u32, f: u32, cod: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, cod, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_mot3(la, ta, sa, rs, ws, ts, inf, budget, motive, ukind, d, e, f, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_mot3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ukind: u32, d: u32, e: u32, f: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let ht: u8 = ta.tag[head];
+    let h0: u32 = ta.c0[head];
+    let h1: u32 = ta.c1[head];
+    transition ukind == 1 {
+        true -> mot_two(la, ta, sa, rs, ws, ts, inf, budget, motive, d, e, f, ht, h1),
+        _ -> mot_box_or_id(la, ta, sa, rs, ws, ts, inf, budget, motive, ukind, d, e, f, ht, h0, h1)
+    }
+}
+machine mot_two(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, zb: u32, ob: u32, scr: u32, ht: u8, h1: u32) -> StepOut {
+    transition ht == |tm|::T_SORT {
+        true -> mot_two_s(la, ta, sa, rs, ws, ts, inf, budget, motive, zb, ob, scr, h1),
+        _ -> tr_done(0, |lvl|::ERR_CASE_MOTIVE_NOT_UNIV )
+    }
+    machine mot_two_s(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, zb: u32, ob: u32, scr: u32, h1: u32) -> StepOut {
+        transition h1 == |tm|::SORT_STRICT {
+            true -> tr_done(0, |lvl|::ERR_STRICT_CASE_MOTIVE ),
+            _ -> do_two(la, ta, sa, rs, ws, ts, inf, budget, motive, zb, ob, scr)
+        }
+    }
+    machine do_two(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, zb: u32, ob: u32, scr: u32) -> StepOut {
+        let two: u32 = |tm|::term_two(ta);
+        let e1: u8 = push_cont(ts, K_CASE_SCRUT, motive, zb, ob, scr, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(scr, two),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine mot_box_or_id(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ukind: u32, d: u32, e: u32, f: u32, ht: u8, h0: u32, h1: u32) -> StepOut {
+    transition ukind == 2 {
+        true -> mot_box(la, ta, sa, rs, ws, ts, inf, budget, motive, d, e, f, ht),
+        _ -> mot_id(la, ta, sa, rs, ws, ts, inf, budget, motive, d, e, f, ht, h0, h1)
+    }
+}
+machine mot_box(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, payload: u32, body: u32, scr: u32, ht: u8) -> StepOut {
+    transition ht == |tm|::T_SORT {
+        true -> do_box(la, ta, sa, rs, ws, ts, inf, budget, motive, payload, body, scr),
+        _ -> tr_done(0, |lvl|::ERR_BOX_MOTIVE_NOT_UNIV )
+    }
+    machine do_box(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, payload: u32, body: u32, scr: u32) -> StepOut {
+        let bty: u32 = box_body_type(la, ta, rs, payload, motive);
+        let e1: u8 = push_cont(ts, K_RET_APP, motive, scr, 0, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(body, bty),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+// mot_id: d = ty, e = fixed, f = base; (endpoint, proof) are on K_ID_BASE already pushed underneath!
+machine mot_id(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, ht: u8, proof_dom: u32, mot_cod: u32) -> StepOut {
+    transition ht == |tm|::T_PI {
+        true -> do_mid(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base, proof_dom, mot_cod),
+        _ -> tr_done(0, |lvl|::ERR_ID_MOTIVE_NOT_FUNC )
+    }
+    machine do_mid(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, proof_dom: u32, mot_cod: u32) -> StepOut {
+        let pfx: u32 = ts.ctx_len;
+        let e0: u8 = ctx_push(ts, ty);
+        let sty: u32 = |sub|::shift(la, ta, rs, ty, 0, 1);
+        let sfix: u32 = |sub|::shift(la, ta, rs, fixed, 0, 1);
+        let v0: u32 = |tm|::term_var(ta, 0);
+        let exp_dom: u32 = |tm|::term_id(ta, sty, sfix, v0);
+        let e1: u8 = match e0 == |lvl|::ERR_OK {
+            true -> push_cont(ts, K_CMP_ID_MOTIVE, motive, ty, fixed, base, mot_cod, pfx),
+            _ -> e0
+        };
+        let e2: u8 = match e1 == |lvl|::ERR_OK {
+            true -> push_cont(ts, K_ID_MOTIVE_DOM, proof_dom, exp_dom, 0, 0, 0, 0),
+            _ -> e1
+        };
+        transition e2 == |lvl|::ERR_OK {
+            true -> tr_infer(proof_dom),
+            _ -> tr_done(0, e2 )
+        }
+    }
+}
+machine k_case_scr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, zb: u32, ob: u32, scr: u32) -> StepOut {
+    let z0: u32 = |tm|::term_two_zero(ta);
+    let zty: u32 = |tm|::term_app(ta, motive, z0);
+    let e1: u8 = push_cont(ts, K_CASE_ZERO, motive, ob, scr, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check(zb, zty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_case_zero(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ob: u32, scr: u32) -> StepOut {
+    let o1: u32 = |tm|::term_two_one(ta);
+    let oty: u32 = |tm|::term_app(ta, motive, o1);
+    let e1: u8 = push_cont(ts, K_RET_APP, motive, scr, 0, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_check(ob, oty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_box_scr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, body: u32, scr: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_box_scr2(la, ta, sa, rs, ws, ts, inf, budget, motive, body, scr, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_NOT_A_BOX, _ -> hr.err  })
+    }
+}
+machine k_box_scr2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, body: u32, scr: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let payload: u32 = ta.c0[head];
+    transition ta.tag[head] == |tm|::T_BOX {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_MOTIVE_TYPE, motive, head, 2, payload, body, scr, motive),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_BOX )
+    }
+}
+machine k_sq_scr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_sq_scr2(la, ta, sa, rs, ws, ts, inf, budget, prop, func, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_NOT_A_SQUASH, _ -> hr.err  })
+    }
+}
+machine k_sq_scr2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let carrier: u32 = ta.c0[head];
+    transition ta.tag[head] == |tm|::T_SQUASH {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_SQUASH_TARGET, prop, func, carrier, 0, 0, 0, prop),
+        _ -> tr_done(0, |lvl|::ERR_NOT_A_SQUASH )
+    }
+}
+machine k_sq_tgt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, carrier: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_sq_tgt2(la, ta, sa, rs, ws, ts, inf, budget, prop, func, carrier, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_sq_tgt2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, carrier: u32, sstrict: bool) -> StepOut {
+    transition sstrict {
+        true -> do_st(la, ta, sa, rs, ws, ts, inf, budget, prop, func, carrier),
+        _ -> tr_done(0, |lvl|::ERR_SQUASH_TARGET_NOT_STRICT )
+    }
+    machine do_st(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, carrier: u32) -> StepOut {
+        let cod: u32 = |sub|::shift(la, ta, rs, prop, 0, 1);
+        let fty: u32 = |tm|::term_pi(ta, carrier, cod);
+        let e1: u8 = push_cont(ts, K_RET_TYPE, prop, 0, 0, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_check(func, fty),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_id_proof(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, base: u32, endpt: u32, proof: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_id_proof2(la, ta, sa, rs, ws, ts, inf, budget, motive, base, endpt, proof, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_NOT_AN_IDENTITY, _ -> hr.err  })
+    }
+}
+machine k_id_proof2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, base: u32, endpt: u32, proof: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let ty: u32 = ta.c0[head];
+    let fixed: u32 = ta.c1[head];
+    let rec_r: u32 = ta.c2[head];
+    transition ta.tag[head] == |tm|::T_ID {
+        true -> k_id_proof3(la, ta, sa, rs, ws, ts, inf, budget, motive, base, endpt, proof, ty, fixed, rec_r),
+        _ -> tr_done(0, |lvl|::ERR_NOT_AN_IDENTITY )
+    }
+}
+machine k_id_proof3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, base: u32, endpt: u32, proof: u32, ty: u32, fixed: u32, rec_r: u32) -> StepOut {
+    // Push K_ID_BASE (to construct final motive endpt proof) underneath, then K_ID_ENDPT
+    let e1: u8 = push_cont(ts, K_ID_BASE, motive, endpt, proof, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_ID_ENDPT, motive, base, endpt, ty, fixed, rec_r),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_check(endpt, ty),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine k_id_endpt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, base: u32, endpt: u32, ty: u32, fixed: u32, rec_r: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_ID_ENDPT, motive, ty, fixed, base, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(rec_r, endpt, ty),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_ide(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_MOTIVE_TYPE, motive, ty, 3, ty, fixed, base, motive),
+        _ -> tr_done(0, |lvl|::ERR_TYPE_MISMATCH )
+    }
+}
+machine k_id_mdom(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, proof_dom: u32, exp_dom: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_id_mdom2(la, ta, sa, rs, ws, ts, inf, budget, proof_dom, exp_dom, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+    machine k_id_mdom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, proof_dom: u32, exp_dom: u32, slvl: u16, sstrict: bool) -> StepOut {
+        let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
+        tr_convert(proof_dom, exp_dom, st)
+    }
+}
+machine k_cmp_idm(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, mot_cod: u32, pfx: u32, eq: u32) -> StepOut {
+    ctx_restore_len(ts, pfx);
+    transition eq != 0 {
+        true -> k_cmp_idm2(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base, mot_cod),
+        _ -> tr_done(0, |lvl|::ERR_TYPE_MISMATCH )
+    }
+}
+machine k_cmp_idm2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, mot_cod: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, mot_cod, budget);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_idm3(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_ID_MOTIVE_NOT_UNIV, _ -> hr.err  })
+    }
+}
+machine k_cmp_idm3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let ht: u8 = ta.tag[head];
+    let h1: u32 = ta.c1[head];
+    transition ht == |tm|::T_SORT {
+        true -> chk_not_strict(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base, h1),
+        _ -> tr_done(0, |lvl|::ERR_ID_MOTIVE_NOT_UNIV )
+    }
+    machine chk_not_strict(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, h1: u32) -> StepOut {
+        transition h1 == |tm|::SORT_STRICT {
+            true -> tr_done(0, |lvl|::ERR_STRICT_ID_MOTIVE ),
+            _ -> chk_base(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base)
+        }
+    }
+    machine chk_base(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32) -> StepOut {
+        let rf: u32 = |tm|::term_refl(ta, ty, fixed);
+        let af: u32 = |tm|::term_app(ta, motive, fixed);
+        let bty: u32 = |tm|::term_app(ta, af, rf);
+        tr_check(base, bty)
+    }
+}
+machine k_id_base(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, endpt: u32, proof: u32) -> StepOut {
+    let ae: u32 = |tm|::term_app(ta, motive, endpt);
+    let rt: u32 = |tm|::term_app(ta, ae, proof);
+    tr_resume(VAL_INFERRED, rt)
+}
+
+// === Group 3: tags 50..73 (Typed Conversion & Structural/Eta/Strict-Proof-Irrelevance Comparison) ===
+machine k_cmp_shared(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_cmp_shared2(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+}
+machine k_cmp_shared2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32, is_strict: bool) -> StepOut {
+    // Strict definitional proof irrelevance gated solely on the shared type's Strict sort!
+    transition is_strict || |tm|::term_structurally_equal(la, ta, left, right) {
+        true -> tr_resume(VAL_CONVERTED, 1),
+        _ -> k_cmp_whnf(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty)
+    }
+}
+machine k_cmp_whnf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, left: u32, right: u32, shared_ty: u32) -> StepOut {
+    let rmask: u64 = ts.retained_mask;
+    let rl: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, left, budget, rmask);
+    transition rl.err == |lvl|::ERR_OK {
+        true -> k_cmp_whnf_r(la, ta, sa, rs, ws, ts, inf, budget, rl.handle, right, shared_ty, rmask),
+        _ -> tr_done(0, rl.err )
+    }
+}
+machine k_cmp_whnf_r(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lh: u32, right: u32, shared_ty: u32, rmask: u64) -> StepOut {
+    let rr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, right, budget, rmask);
+    transition rr.err == |lvl|::ERR_OK {
+        true -> k_cmp_heads(la, ta, sa, rs, ws, ts, inf, budget, lh, rr.handle, shared_ty),
+        _ -> tr_done(0, rr.err )
+    }
+}
+machine k_cmp_heads(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, shared_ty: u32) -> StepOut {
+    transition |tm|::term_structurally_equal(la, ta, l, r) {
+        true -> tr_resume(VAL_CONVERTED, 1),
+        _ -> enter_heads(la, ta, sa, rs, ws, ts, inf, budget, l, r, shared_ty)
+    }
+}
+
+// enter_heads: exact port of Rust comparison::enter_heads (structural + typed Lambda/Pair eta).
+machine enter_heads(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, shared_ty: u32) -> StepOut {
+    transition l < |tm|::MAX_TERMS && r < |tm|::MAX_TERMS {
+        true -> eh_disp(la, ta, sa, rs, ws, ts, inf, budget, l, r, shared_ty),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_disp(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, shared_ty: u32) -> StepOut
+requires l < 16384, r < 16384 {
+    let lt: u8 = ta.tag[l];
+    let rt: u8 = ta.tag[r];
+    let l0: u32 = ta.c0[l];
+    let l1: u32 = ta.c1[l];
+    let l2: u32 = ta.c2[l];
+    let l3: u32 = ta.c3[l];
+    let r0: u32 = ta.c0[r];
+    let r1: u32 = ta.c1[r];
+    let r2: u32 = ta.c2[r];
+    let r3: u32 = ta.c3[r];
+    // Lambda vs anything (includes Lambda vs Lambda & function eta!)
+    transition lt == |tm|::T_LAMBDA || rt == |tm|::T_LAMBDA {
+        true -> eh_lambda(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l1, r1, shared_ty),
+        _ -> eh_pair_chk(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, l2, l3, r0, r1, r2, r3, shared_ty)
+    }
+}
+machine eh_lambda(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, lb: u32, rb: u32, shared_ty: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> eh_lam2(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, lb, rb, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine eh_lam2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, lb: u32, rb: u32, ty: u32) -> StepOut
+requires ty < 16384 {
+    let dom: u32 = ta.c0[ty];
+    let cod: u32 = ta.c1[ty];
+    transition ta.tag[ty] == |tm|::T_PI {
+        true -> eh_lam3(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, lb, rb, dom, cod),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_lam3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, lb: u32, rb: u32, dom: u32, cod: u32) -> StepOut {
+    let e1: u8 = ctx_push(ts, dom);
+    transition e1 == |lvl|::ERR_OK {
+        true -> eh_lam4(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, lb, rb, cod),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine eh_lam4(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, lb: u32, rb: u32, cod: u32) -> StepOut {
+    transition lt == |tm|::T_LAMBDA && rt == |tm|::T_LAMBDA {
+        true -> tr_convert(lb, rb, cod),
+        _ -> eh_lam_eta(la, ta, sa, rs, ws, ts, inf, budget, match lt == |tm|::T_LAMBDA { true -> lb, _ -> rb }, match lt == |tm|::T_LAMBDA { true -> r, _ -> l }, cod)
+    }
+}
+machine eh_lam_eta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, body: u32, other: u32, cod: u32) -> StepOut {
+    let lifted: u32 = |sub|::shift(la, ta, rs, other, 0, 1);
+    let v0: u32 = |tm|::term_var(ta, 0);
+    let app: u32 = |tm|::term_app(ta, lifted, v0);
+    tr_convert(body, app, cod)
+}
+
+machine eh_pair_chk(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, l2: u32, l3: u32, r0: u32, r1: u32, r2: u32, r3: u32, shared_ty: u32) -> StepOut {
+    transition lt == |tm|::T_PAIR || rt == |tm|::T_PAIR {
+        true -> eh_pair(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, r0, r1, shared_ty),
+        _ -> eh_same_tag(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, l2, l3, r0, r1, r2, r3, shared_ty)
+    }
+}
+machine eh_pair(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, r0: u32, r1: u32, shared_ty: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> eh_pair2(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, r0, r1, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine eh_pair2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, r0: u32, r1: u32, ty: u32) -> StepOut
+requires ty < 16384 {
+    let dom: u32 = ta.c0[ty];
+    let cod: u32 = ta.c1[ty];
+    transition ta.tag[ty] == |tm|::T_SIGMA {
+        true -> eh_pair3(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, r0, r1, dom, cod),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_pair3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, r0: u32, r1: u32, dom: u32, cod: u32) -> StepOut {
+    let f_l: u32 = match lt == |tm|::T_PAIR { true -> l0, _ -> |tm|::term_fst(ta, l) };
+    let f_r: u32 = match rt == |tm|::T_PAIR { true -> r0, _ -> |tm|::term_fst(ta, r) };
+    let s_l: u32 = match lt == |tm|::T_PAIR { true -> l1, _ -> |tm|::term_snd(ta, l) };
+    let s_r: u32 = match rt == |tm|::T_PAIR { true -> r1, _ -> |tm|::term_snd(ta, r) };
+    let sub_v: u32 = match lt == |tm|::T_PAIR && rt == |tm|::T_PAIR { true -> l0, _ -> match lt == |tm|::T_PAIR { true -> f_r, _ -> f_l } };
+    let e1: u8 = push_cont(ts, K_CMP_PAIR_FIRST, s_l, s_r, cod, sub_v, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(f_l, f_r, dom),
+        _ -> tr_done(0, e1 )
+    }
+}
+
+machine eh_same_tag(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, l2: u32, l3: u32, r0: u32, r1: u32, r2: u32, r3: u32, shared_ty: u32) -> StepOut {
+    transition lt == rt {
+        true -> eh_tag_switch(la, ta, sa, rs, ws, ts, inf, budget, lt, l0, l1, l2, l3, r0, r1, r2, r3, shared_ty),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_tag_switch(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, t: u8, l0: u32, l1: u32, l2: u32, l3: u32, r0: u32, r1: u32, r2: u32, r3: u32, shared_ty: u32) -> StepOut {
+    transition t {
+        3  -> eh_binders(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1), // T_PI
+        5  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_FUNC_TY, l0, r0, l1, r1, 0, 0, l0), // T_APPLY
+        6  -> eh_binders(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1), // T_SIGMA
+        8  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_PROJ_TY, l0, r0, 0, 0, 0, 0, l0), // T_FST
+        9  -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_PROJ_TY, l0, r0, 0, 0, 0, 0, l0), // T_SND
+        13 -> eh_c2(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1, l2, r2, l3, r3), // T_CASE_TWO
+        14 -> eh_id(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1, l2, r2), // T_ID
+        15 -> eh_intro(la, ta, sa, rs, ws, ts, inf, budget, t, l1, r1, shared_ty), // T_REFL
+        16 -> eh_ide(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1, l2, r2, l3, r3), // T_ID_ELIM
+        18 -> eh_empty(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1), // T_EMPTY_ELIM
+        19 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_TYPE_SORT, l0, r0, 0, 0, 0, 0, l0), // T_SQUASH
+        20 -> eh_intro(la, ta, sa, rs, ws, ts, inf, budget, t, l1, r1, shared_ty), // T_SQUASH_INTRO
+        21 -> eh_sqe(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1, l2, r2), // T_SQUASH_ELIM
+        22 -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_TYPE_SORT, l0, r0, 0, 0, 0, 0, l0), // T_BOX
+        23 -> eh_intro(la, ta, sa, rs, ws, ts, inf, budget, t, l1, r1, shared_ty), // T_BOX_INTRO
+        24 -> eh_bxe(la, ta, sa, rs, ws, ts, inf, budget, l0, r0, l1, r1, l2, r2), // T_BOX_ELIM
+        _  -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ld: u32, rd: u32, lc: u32, rc: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_BINDERS, ld, lc, rc, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_TYPE_SORT, ld, rd, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(ld),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine eh_id(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lt: u32, rt: u32, ll: u32, rl: u32, lr: u32, rr: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_ID_TAIL, lt, ll, rl, lr, rr, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_TYPE_SORT, lt, rt, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(lt),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine eh_intro(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, t: u8, lv: u32, rv: u32, shared_ty: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> eh_intro2(la, ta, sa, rs, ws, ts, inf, budget, t, lv, rv, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine eh_intro2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, t: u8, lv: u32, rv: u32, ty: u32) -> StepOut
+requires ty < 16384 {
+    let tt: u8 = ta.tag[ty];
+    let inner: u32 = ta.c0[ty];
+    let ok: bool = (t == |tm|::T_REFL && tt == |tm|::T_ID)
+        || (t == |tm|::T_SQUASH_INTRO && tt == |tm|::T_SQUASH)
+        || (t == |tm|::T_BOX_INTRO && tt == |tm|::T_BOX);
+    transition ok {
+        true -> tr_convert(lv, rv, inner),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine eh_empty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lt: u32, rt: u32, ls: u32, rs_: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_EMPTY_TAIL, ls, rs_, 0, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_TYPE_SORT, lt, rt, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(lt),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine eh_sqe(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lp: u32, rp: u32, lf: u32, rf: u32, ls: u32, rs_: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_SQUASH_TAIL, lp, lf, rf, ls, rs_, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_TYPE_SORT, lp, rp, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(lp),
+        _ -> tr_done(0, e2 )
+    }
+}
+machine eh_c2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, rm: u32, lz: u32, rz: u32, lo: u32, ro: u32, ls: u32, rs_: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_CASE_ZERO, lm, lo, ro, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_ELIM_TWO, lm, lz, rz, ls, rs_, 0),
+        _ -> e1
+    };
+    let e3: u8 = match e2 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_MOTIVE_TY, lm, rm, 0, 0, 0, 0),
+        _ -> e2
+    };
+    transition e3 == |lvl|::ERR_OK {
+        true -> tr_infer(lm),
+        _ -> tr_done(0, e3 )
+    }
+}
+machine eh_ide(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, rm: u32, lb: u32, rb: u32, le: u32, re: u32, lp: u32, rp: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_ID_PROOFS, lm, lb, rb, 0, 0, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_ELIM_ID, le, re, lp, rp, 0, 0),
+        _ -> e1
+    };
+    let e3: u8 = match e2 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_MOTIVE_TY, lm, rm, 0, 0, 0, 0),
+        _ -> e2
+    };
+    transition e3 == |lvl|::ERR_OK {
+        true -> tr_infer(lm),
+        _ -> tr_done(0, e3 )
+    }
+}
+machine eh_bxe(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, rm: u32, lb: u32, rb: u32, ls: u32, rs_: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_ELIM_BOX, lm, lb, rb, ls, rs_, 0);
+    let e2: u8 = match e1 == |lvl|::ERR_OK {
+        true -> push_cont(ts, K_CMP_MOTIVE_TY, lm, rm, 0, 0, 0, 0),
+        _ -> e1
+    };
+    transition e2 == |lvl|::ERR_OK {
+        true -> tr_infer(lm),
+        _ -> tr_done(0, e2 )
+    }
+}
+
+// Conversion continuation handlers (51..73)
+machine k_cmp_then(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, ty: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> tr_convert(l, r, ty),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_tsort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lt: u32, rt: u32, inferred: u32) -> StepOut {
+    let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
+    transition sr.err == |lvl|::ERR_OK {
+        true -> k_cmp_tsort2(la, ta, sa, rs, ws, ts, inf, budget, lt, rt, sr.level, sr.is_strict),
+        _ -> tr_done(0, sr.err )
+    }
+    machine k_cmp_tsort2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lt: u32, rt: u32, slvl: u16, sstrict: bool) -> StepOut {
+        let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
+        tr_convert(lt, rt, st)
+    }
+}
+machine k_cmp_bind(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, lc: u32, rc: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_cb(la, ta, sa, rs, ws, ts, inf, budget, dom, lc, rc),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_cb(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, dom: u32, lc: u32, rc: u32) -> StepOut {
+        let e1: u8 = ctx_push(ts, dom);
+        let e2: u8 = match e1 == |lvl|::ERR_OK {
+            true -> push_cont(ts, K_CMP_TYPE_SORT, lc, rc, 0, 0, 0, 0),
+            _ -> e1
+        };
+        transition e2 == |lvl|::ERR_OK {
+            true -> tr_infer(lc),
+            _ -> tr_done(0, e2 )
+        }
+    }
+}
+machine k_cmp_pf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, sl: u32, sr: u32, cod: u32, subv: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_pf(la, ta, sa, rs, ws, ts, inf, budget, sl, sr, cod, subv),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_pf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, sl: u32, sr: u32, cod: u32, subv: u32) -> StepOut {
+        let ty2: u32 = |sub|::substitute(la, ta, rs, cod, subv);
+        tr_convert(sl, sr, ty2)
+    }
+}
+machine k_cmp_fty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lf: u32, rf: u32, la_: u32, ra: u32, fty: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, fty, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_fty2(la, ta, sa, rs, ws, ts, inf, budget, lf, rf, la_, ra, fty, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_fty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lf: u32, rf: u32, la_: u32, ra: u32, fty: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let dom: u32 = ta.c0[head];
+    transition ta.tag[head] == |tm|::T_PI {
+        true -> k_cmp_fty3(la, ta, sa, rs, ws, ts, inf, budget, lf, rf, la_, ra, fty, dom),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_fty3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lf: u32, rf: u32, la_: u32, ra: u32, fty: u32, dom: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_THEN, lf, rf, fty, 0, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(la_, ra, dom),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_pty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lp: u32, rp: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_pty2(la, ta, sa, rs, ws, ts, inf, budget, lp, rp, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_pty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lp: u32, rp: u32, head: u32) -> StepOut
+requires head < 16384 {
+    transition ta.tag[head] == |tm|::T_SIGMA {
+        true -> tr_convert(lp, rp, head),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_idt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, carrier: u32, ll: u32, rl: u32, lr: u32, rr: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_idt(la, ta, sa, rs, ws, ts, inf, budget, carrier, ll, rl, lr, rr),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_idt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, carrier: u32, ll: u32, rl: u32, lr: u32, rr: u32) -> StepOut {
+        let e1: u8 = push_cont(ts, K_CMP_THEN, lr, rr, carrier, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_convert(ll, rl, carrier),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_cmp_empt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ls: u32, rs_: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_em(la, ta, sa, rs, ws, ts, inf, budget, ls, rs_),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_em(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, ls: u32, rs_: u32) -> StepOut {
+        let emp: u32 = |tm|::term_empty(ta);
+        tr_convert(ls, rs_, emp)
+    }
+}
+machine k_cmp_sqt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, ls: u32, rs_: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_SQUASH_TY, prop, lf, rf, ls, rs_, 0, ls),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_sqty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, ls: u32, rs_: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_sqty2(la, ta, sa, rs, ws, ts, inf, budget, prop, lf, rf, ls, rs_, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_sqty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, ls: u32, rs_: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let carrier: u32 = ta.c0[head];
+    transition ta.tag[head] == |tm|::T_SQUASH {
+        true -> k_cmp_sqty3(la, ta, sa, rs, ws, ts, inf, budget, prop, lf, rf, ls, rs_, head, carrier),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_sqty3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, ls: u32, rs_: u32, head: u32, carrier: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_SQUASH_SCRUT, prop, lf, rf, carrier, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(ls, rs_, head),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_sqscr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, carrier: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_sqs(la, ta, sa, rs, ws, ts, inf, budget, prop, lf, rf, carrier),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_sqs(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, carrier: u32) -> StepOut {
+        let cod: u32 = |sub|::shift(la, ta, rs, prop, 0, 1);
+        let fty: u32 = |tm|::term_pi(ta, carrier, cod);
+        tr_convert(lf, rf, fty)
+    }
+}
+machine k_cmp_e2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lz: u32, rz: u32, ls: u32, rs_: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_e2(la, ta, sa, rs, ws, ts, inf, budget, lm, lz, rz, ls, rs_),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_e2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lz: u32, rz: u32, ls: u32, rs_: u32) -> StepOut {
+        let two: u32 = |tm|::term_two(ta);
+        let e1: u8 = push_cont(ts, K_CMP_CASE_SCRUT, lm, lz, rz, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_convert(ls, rs_, two),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_cmp_cscr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lz: u32, rz: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_cs(la, ta, sa, rs, ws, ts, inf, budget, lm, lz, rz),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_cs(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lz: u32, rz: u32) -> StepOut {
+        let z0: u32 = |tm|::term_two_zero(ta);
+        let ap: u32 = |tm|::term_app(ta, lm, z0);
+        tr_convert(lz, rz, ap)
+    }
+}
+machine k_cmp_cz(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lo: u32, ro: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_cz(la, ta, sa, rs, ws, ts, inf, budget, lm, lo, ro),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_cz(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lo: u32, ro: u32) -> StepOut {
+        let o1: u32 = |tm|::term_two_one(ta);
+        let ap: u32 = |tm|::term_app(ta, lm, o1);
+        tr_convert(lo, ro, ap)
+    }
+}
+machine k_cmp_eid(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_ID_PROOF_TY, le, re, lp, rp, 0, 0, lp),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_idpt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_idpt2(la, ta, sa, rs, ws, ts, inf, budget, le, re, lp, rp, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_idpt2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let ty: u32 = ta.c0[head];
+    let fixed: u32 = ta.c1[head];
+    transition ta.tag[head] == |tm|::T_ID {
+        true -> k_cmp_idpt3(la, ta, sa, rs, ws, ts, inf, budget, le, re, lp, rp, head, ty, fixed),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_idpt3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, pty: u32, ty: u32, fixed: u32) -> StepOut {
+    // Patch the K_CMP_ID_PROOFS frame just below (at cp - 1) with ty and fixed!
+    let p: u32 = ts.cp;
+    transition p > 0 && p <= 256 {
+        true -> patch_and_go(la, ta, sa, rs, ws, ts, inf, budget, le, re, lp, rp, pty, ty, fixed, p - 1),
+        _ -> tr_done(0, |lvl|::ERR_ARENA_OVERFLOW )
+    }
+    machine patch_and_go(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, pty: u32, ty: u32, fixed: u32, idx: u32) -> StepOut
+    requires idx < 256 {
+        ts.cd[idx] = ty;
+        ts.ce[idx] = fixed;
+        let e1: u8 = push_cont(ts, K_CMP_THEN, lp, rp, pty, 0, 0, 0);
+        transition e1 == |lvl|::ERR_OK {
+            true -> tr_convert(le, re, ty),
+            _ -> tr_done(0, e1 )
+        }
+    }
+}
+machine k_cmp_idpr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ty: u32, fixed: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_idpr(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, ty, fixed),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_idpr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ty: u32, fixed: u32) -> StepOut {
+        let rf: u32 = |tm|::term_refl(ta, ty, fixed);
+        let af: u32 = |tm|::term_app(ta, lm, fixed);
+        let bty: u32 = |tm|::term_app(ta, af, rf);
+        tr_convert(lb, rb, bty)
+    }
+}
+machine k_cmp_ebx(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ls: u32, rs_: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_CMP_BOX_TY, lm, lb, rb, ls, rs_, 0, ls),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_bxty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ls: u32, rs_: u32, inferred: u32) -> StepOut {
+    let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
+    let _hre: u8 = hr.err;
+    let _hrh: u32 = hr.handle;
+    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+        true -> k_cmp_bxty2(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, ls, rs_, _hrh),
+        _ -> tr_done(0, match hr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_DUMMY_TERM, _ -> hr.err  })
+    }
+}
+machine k_cmp_bxty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ls: u32, rs_: u32, head: u32) -> StepOut
+requires head < 16384 {
+    let payload: u32 = ta.c0[head];
+    transition ta.tag[head] == |tm|::T_BOX {
+        true -> k_cmp_bxty3(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, ls, rs_, head, payload),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+}
+machine k_cmp_bxty3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ls: u32, rs_: u32, head: u32, payload: u32) -> StepOut {
+    let e1: u8 = push_cont(ts, K_CMP_BOX_SCRUT, lm, lb, rb, payload, 0, 0);
+    transition e1 == |lvl|::ERR_OK {
+        true -> tr_convert(ls, rs_, head),
+        _ -> tr_done(0, e1 )
+    }
+}
+machine k_cmp_bxscr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, payload: u32, eq: u32) -> StepOut {
+    transition eq != 0 {
+        true -> do_bxs(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, payload),
+        _ -> tr_resume(VAL_CONVERTED, 0)
+    }
+    machine do_bxs(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, payload: u32) -> StepOut {
+        let bty: u32 = box_body_type(la, ta, rs, payload, lm);
+        tr_convert(lb, rb, bty)
+    }
+}
+
+// === Public Layer A Entry Points ===
+
+public machine infer_type(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    term: u32,
+    budget: @mutable |lvl|::Budget
+) -> |sub|::TermRes {
+    inferred_reset(inf);
+    inf.initial_bindings = ts.ctx_len;
+    ts.retained_mask = 0;
+    let r: DriveRes = drive(la, ta, sa, rs, ws, ts, inf, budget, OP_INFER, term, 0, 0, 0);
+    |sub|::TermRes { handle: r.val, err: r.err }
+}
+
+public machine infer_sort(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    term: u32,
+    budget: @mutable |lvl|::Budget
+) -> SortRes {
+    let tr: |sub|::TermRes = infer_type(la, ta, sa, rs, ws, ts, inf, term, budget);
+    transition tr.err == |lvl|::ERR_OK {
+        true -> inferred_sort_from_ty(la, ta, sa, rs, ws, tr.handle, budget),
+        _ -> SortRes { level: 0, is_strict: false, err: tr.err }
+    }
+}
+
+public machine check_type(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    term: u32,
+    expected: u32,
+    budget: @mutable |lvl|::Budget
+) -> u8 {
+    inferred_reset(inf);
+    inf.initial_bindings = ts.ctx_len;
+    ts.retained_mask = 0;
+    let r: DriveRes = drive(la, ta, sa, rs, ws, ts, inf, budget, OP_CHECK, term, expected, 0, 0);
+    r.err
+}
+
+public machine convertible_retaining(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    left: u32,
+    right: u32,
+    shared_ty: u32,
+    budget: @mutable |lvl|::Budget,
+    retained_mask: u64
+) -> BoolRes {
+    inferred_reset(inf);
+    inf.initial_bindings = ts.ctx_len;
+    ts.retained_mask = retained_mask;
+    let r: DriveRes = drive(la, ta, sa, rs, ws, ts, inf, budget, OP_CHECK_CONVERT, left, right, shared_ty, 0);
+    ts.retained_mask = 0;
+    BoolRes { value: r.val != 0, err: r.err }
+}
+
+public machine convertible(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    left: u32,
+    right: u32,
+    shared_ty: u32,
+    budget: @mutable |lvl|::Budget
+) -> BoolRes {
+    convertible_retaining(la, ta, sa, rs, ws, ts, inf, left, right, shared_ty, budget, 0)
+}
+
+public machine check_certificate_context(
+    la: @mutable |lvl|::LevelArena,
+    ta: @mutable |tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    rs: @mutable |sub|::RemapScratch,
+    ws: @mutable |whnf|::WhnfScratch,
+    ts: @mutable TypingScratch,
+    inf: @mutable InferredTypes,
+    larity: u32,
+    bindings: @[u32],
+    term: u32,
+    expected: u32,
+    budget: @mutable |lvl|::Budget
+) -> u8 {
+    ctx_reset(ts, larity);
+    inferred_reset(inf);
+    walk_b(la, ta, sa, rs, ws, ts, inf, bindings, 0, term, expected, budget)
+
+    machine walk_b(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable TypingScratch,
+        inf: @mutable InferredTypes,
+        bindings: @[u32],
+        i: u64,
+        term: u32,
+        expected: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
+        transition i < bindings.length {
+            true -> chk_one(la, ta, sa, rs, ws, ts, inf, bindings, i, term, expected, budget),
+            _ -> check_type(la, ta, sa, rs, ws, ts, inf, term, expected, budget)
+        }
+    }
+    machine chk_one(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable TypingScratch,
+        inf: @mutable InferredTypes,
+        bindings: @[u32],
+        i: u64,
+        term: u32,
+        expected: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8
+    requires i < bindings.length {
+        let b: u32 = bindings[i];
+        let sr: SortRes = infer_sort(la, ta, sa, rs, ws, ts, inf, b, budget);
+        transition sr.err == |lvl|::ERR_OK {
+            true -> push_and_next(la, ta, sa, rs, ws, ts, inf, bindings, i, term, expected, budget, b),
+            _ -> sr.err
+        }
+    }
+    machine push_and_next(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable TypingScratch,
+        inf: @mutable InferredTypes,
+        bindings: @[u32],
+        i: u64,
+        term: u32,
+        expected: u32,
+        budget: @mutable |lvl|::Budget,
+        b: u32
+    ) -> u8
+    requires i < bindings.length {
+        let pe: u8 = ctx_push(ts, b);
+        transition pe == |lvl|::ERR_OK {
+            true -> walk_b(la, ta, sa, rs, ws, ts, inf, bindings, i + 1, term, expected, budget),
+            _ -> pe
+        }
+    }
+}
