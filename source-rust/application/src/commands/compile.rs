@@ -319,8 +319,7 @@ fn compile_subject(
     // Target preparation now contains the timed projection of each shared source
     // publication. Leave the timeline available to record those nested intervals.
     let preparation_start = started.elapsed().as_micros();
-    let prepared =
-        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage);
+    let prepared = preparation::prepare_targets(arguments, plans.as_ref(), targets);
     timeline.borrow_mut().push(
         "prepare_targets",
         preparation_start,
@@ -631,8 +630,10 @@ fn compile_target(
             advisories = checked.for_target(profile)?;
             test_roster = tests.execute()?;
         }
-        PreparedProduct::Native(deployment) => {
+        PreparedProduct::Native(shared) => {
             kind = "native artifact";
+            let deployment =
+                shared.take_deployment(arguments, planned, profile, declaration_usage, timeline)?;
             let assumptions = arguments
                 .installation_assumptions
                 .iter()
