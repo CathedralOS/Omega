@@ -8,11 +8,12 @@ mod descriptor_input;
 mod emission_facts;
 mod preparation;
 mod target_lowering;
+mod target_replay;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub use abstract_input::AbstractInputError;
 pub use target_lowering::{LoweringError, OptimizedTargetLoweringRequest};
-pub use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
+pub use target_replay::RetainedTargetOperations;
 
 #[derive(Debug)]
 pub enum NativeBodyPlanningError {
@@ -57,4 +58,5 @@ pub mod replay {
         verify_target_operation_plan_with_closed_module,
     };
     pub use crate::target_lowering::require_lowering_context;
+    pub use crate::target_replay::{BoundaryOriginFacts, TargetOperationsForReplay};
 }

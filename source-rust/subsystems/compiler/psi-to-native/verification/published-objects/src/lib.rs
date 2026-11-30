@@ -8,7 +8,7 @@ mod allocation;
 mod backing_geometry;
 
 use image_emission::{FragmentReplay, ObjectArtifact};
-use verified_optimization_input::publication::target_replay::RetainedTargetOperations;
+use target_lowering::RetainedTargetOperations;
 
 use machine::RetainedPostAllocationMachine;
 use register_allocation::RetainedAllocation;

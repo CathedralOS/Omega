@@ -2,12 +2,12 @@
 //! The emitted facts and the archive receive the same fresh origin. A retained
 //! object can only use the archive issued with its own publication.
 
-use super::SemanticEmissionFacts;
-use crate::AdmittedLoweringFacts;
 use legalized_operations::PreparedExecutionPlan;
 use optimization_unit::OptimizedAbstractProgram;
 use std::sync::Arc;
 use target_operations::TargetOperationPlan;
+use target_vocabulary::publication::SemanticEmissionFacts;
+use verified_optimization_input::AdmittedLoweringFacts;
 
 #[derive(Debug, Clone)]
 pub struct RetainedTargetOperations(Arc<TargetOperationsForReplay>);
@@ -21,7 +21,7 @@ pub struct TargetOperationsForReplay {
     prepared: Arc<PreparedExecutionPlan>,
 }
 
-pub fn retain_target_operations(
+pub(crate) fn retain_target_operations(
     facts: &mut SemanticEmissionFacts,
     optimized: OptimizedAbstractProgram,
     lowering: AdmittedLoweringFacts,
@@ -30,7 +30,7 @@ pub fn retain_target_operations(
 ) -> Result<RetainedTargetOperations, &'static str> {
     let plan = prepared.plan();
     if facts.retains_stage_inputs()
-        || !crate::emission_admission::admission_belongs_to(&facts.admission, &lowering)
+        || !lowering.owns_emission_admission(&facts.admission)
         || facts.program.psi != working.psi
         || facts.program.entry != working.entry
         || facts.projection.selection != optimized.selections().identity()

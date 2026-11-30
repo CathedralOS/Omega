@@ -146,7 +146,7 @@ pub use callable_invocations::PreparedCallableInvocations;
 mod publication;
 pub use publication::capture_source_publication;
 
-pub use verified_optimization_input::publication::target_replay::BoundaryOriginFacts;
+pub use crate::target_replay::BoundaryOriginFacts;
 
 pub(crate) mod installed_interrupts;
 pub(crate) mod interrupt_installation;

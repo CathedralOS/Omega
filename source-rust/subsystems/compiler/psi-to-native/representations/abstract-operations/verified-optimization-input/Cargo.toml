@@ -13,7 +13,6 @@ abstract-operations = { path = ".." }
 build-providers = { path = "../../../../build/providers" }
 calling-conventions = { path = "../../../targets/calling-conventions" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
-legalized-operations = { path = "../../target-operations/legalized-operations" }
 native-behavior-exclusions = { path = "../../../verification/behavior-exclusions" }
 optimization-unit = { path = "../optimization-unit" }
 provider-admission = { path = "../../../verification/provider-admission" }
@@ -27,7 +26,6 @@ runtime-abi = { path = "../../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 target = { path = "../../../targets/target" }
 target-bound-program = { path = "../../target-bound-program" }
-target-operations = { path = "../../target-operations" }
 target-vocabulary = { path = "../../target-operations/target-vocabulary" }
 terminal-codec = { path = "../../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../../psi" }
