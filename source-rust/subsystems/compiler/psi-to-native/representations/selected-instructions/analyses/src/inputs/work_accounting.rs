@@ -1,0 +1,101 @@
+/*
+  Bounded optimization work-usage accounting (`WorkDefect`, `charge_step`,
+  `admit_budget`) shared across selected-instruction analyses and rewrites.
+
+  Accumulates visitor step counts into an `OptimizationWorkUsage` receipt and
+  enforces deterministic refusal on arithmetic overflow or budget exhaustion.
+*/
+
+use optimization_core::{OptimizationWorkBudget, OptimizationWorkUsage};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkDefect {
+    Overflow,
+    BudgetExceeded {
+        required: OptimizationWorkUsage,
+        budget: OptimizationWorkBudget,
+    },
+}
+
+failed_display!(WorkDefect, "bounded work accounting refused");
+
+pub(crate) fn count(value: usize) -> Result<u64, WorkDefect> {
+    u64::try_from(value).map_err(|_| WorkDefect::Overflow)
+}
+
+pub fn combine(
+    left: OptimizationWorkUsage,
+    right: OptimizationWorkUsage,
+) -> Result<OptimizationWorkUsage, WorkDefect> {
+    Ok(OptimizationWorkUsage {
+        rule_evaluations: checked(left.rule_evaluations, right.rule_evaluations)?,
+        candidates: checked(left.candidates, right.candidates)?,
+        validation_steps: checked(left.validation_steps, right.validation_steps)?,
+        commits: checked(left.commits, right.commits)?,
+        iterations: checked(left.iterations, right.iterations)?,
+    })
+}
+
+fn checked(left: u64, right: u64) -> Result<u64, WorkDefect> {
+    left.checked_add(right).ok_or(WorkDefect::Overflow)
+}
+
+pub fn admit<E>(
+    usage: OptimizationWorkUsage,
+    budget: OptimizationWorkBudget,
+    refused: impl FnOnce(OptimizationWorkUsage, OptimizationWorkBudget) -> E,
+) -> Result<(), E> {
+    if usage.within(budget) {
+        Ok(())
+    } else {
+        Err(refused(usage, budget))
+    }
+}
+
+pub(crate) struct Work {
+    usage: OptimizationWorkUsage,
+}
+
+impl Work {
+    pub const fn new(initial: OptimizationWorkUsage) -> Self {
+        Self { usage: initial }
+    }
+
+    pub(crate) fn rule_evaluations(&mut self, amount: u64) -> Result<(), WorkDefect> {
+        add(&mut self.usage.rule_evaluations, amount)
+    }
+
+    pub(crate) fn candidates(&mut self, amount: u64) -> Result<(), WorkDefect> {
+        add(&mut self.usage.candidates, amount)
+    }
+
+    pub(crate) fn validation_steps(&mut self, amount: u64) -> Result<(), WorkDefect> {
+        add(&mut self.usage.validation_steps, amount)
+    }
+
+    pub(crate) fn commits(&mut self, amount: u64) -> Result<(), WorkDefect> {
+        add(&mut self.usage.commits, amount)
+    }
+
+    pub(crate) fn iterations(&mut self, amount: u64) -> Result<(), WorkDefect> {
+        add(&mut self.usage.iterations, amount)
+    }
+
+    pub(crate) fn finish(
+        self,
+        budget: OptimizationWorkBudget,
+    ) -> Result<OptimizationWorkUsage, WorkDefect> {
+        admit(self.usage, budget, |required, budget| {
+            WorkDefect::BudgetExceeded { required, budget }
+        })?;
+        Ok(self.usage)
+    }
+}
+
+fn add(target: &mut u64, amount: u64) -> Result<(), WorkDefect> {
+    *target = target.checked_add(amount).ok_or(WorkDefect::Overflow)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
