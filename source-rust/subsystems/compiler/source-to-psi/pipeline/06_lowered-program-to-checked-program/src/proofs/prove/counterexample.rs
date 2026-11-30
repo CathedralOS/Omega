@@ -76,15 +76,16 @@ impl Prover<'_> {
         integer: IntegerType,
         minimum: IntegerValue,
         maximum: IntegerValue,
+        candidates: &[IntegerValue],
     ) -> [Option<IntegerValue>; 2] {
         let range = self.projected_endpoints(subject, Interval::new(integer, minimum, maximum));
         let seeds = self.integer_seeds();
+        let observe = |assigned: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>| {
+            assigned(id).map(|(_, n)| n)
+        };
         // A low value for the subject can require high values for its peers.
-        [false, true].map(|upper| {
+        let mut models = [false, true].map(|upper| {
             let endpoint = range.endpoint(upper);
-            let observe = |assigned: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>| {
-                assigned(id).map(|(_, n)| n)
-            };
             let ordinary = self.observe_scalar_assignment(upper, &seeds, None, observe);
             if ordinary == Some(endpoint) {
                 return ordinary;
@@ -106,7 +107,72 @@ impl Prover<'_> {
                 }
                 _ => ordinary.or(crossed),
             }
-        })
+        });
+        let ty = ScalarType::Integer(integer);
+        if let Some(&first) = candidates.first()
+            && models[0].is_none_or(|v| integer.compare(first, v) == Some(Ordering::Less))
+        {
+            for &candidate in candidates {
+                if models[0].is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Less))
+                {
+                    break;
+                }
+                let hit = self
+                    .observe_scalar_assignment(false, &seeds, Some((id, ty, candidate)), observe)
+                    .or_else(|| {
+                        self.observe_scalar_assignment(
+                            true,
+                            &seeds,
+                            Some((id, ty, candidate)),
+                            observe,
+                        )
+                    });
+                if let Some(found) = hit {
+                    if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                        models[0] = Some(found);
+                    }
+                    if models[1]
+                        .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
+                    {
+                        models[1] = Some(found);
+                    }
+                    break;
+                }
+            }
+        }
+        if let Some(&last) = candidates.last()
+            && models[1].is_none_or(|v| integer.compare(last, v) == Some(Ordering::Greater))
+        {
+            for &candidate in candidates.iter().rev() {
+                if models[1]
+                    .is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Greater))
+                {
+                    break;
+                }
+                let hit = self
+                    .observe_scalar_assignment(true, &seeds, Some((id, ty, candidate)), observe)
+                    .or_else(|| {
+                        self.observe_scalar_assignment(
+                            false,
+                            &seeds,
+                            Some((id, ty, candidate)),
+                            observe,
+                        )
+                    });
+                if let Some(found) = hit {
+                    if models[1]
+                        .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
+                    {
+                        models[1] = Some(found);
+                    }
+                    if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                        models[0] = Some(found);
+                    }
+                    break;
+                }
+            }
+        }
+        models
     }
 
     fn observe_scalar_assignment<T>(
