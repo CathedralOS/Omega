@@ -11,6 +11,7 @@ pub enum RefusalKind {
     Typing(TypingRefusalKind),
     Preparation(PreparationRefusalKind),
     Lowering(LoweringRefusalKind),
+    Checking(CheckingRefusalKind),
 }
 
 impl RefusalKind {
@@ -22,6 +23,7 @@ impl RefusalKind {
             Self::Typing(kind) => kind.identity(),
             Self::Preparation(kind) => kind.identity(),
             Self::Lowering(kind) => kind.identity(),
+            Self::Checking(kind) => kind.identity(),
         }
     }
 }
@@ -53,6 +55,12 @@ impl From<PreparationRefusalKind> for RefusalKind {
 impl From<LoweringRefusalKind> for RefusalKind {
     fn from(kind: LoweringRefusalKind) -> Self {
         Self::Lowering(kind)
+    }
+}
+
+impl From<CheckingRefusalKind> for RefusalKind {
+    fn from(kind: CheckingRefusalKind) -> Self {
+        Self::Checking(kind)
     }
 }
 
@@ -410,6 +418,123 @@ impl LoweringRefusalKind {
     }
 }
 
+/// Structured checking refusals produced in Stage 06 (`lowered-program-to-checked-program`)
+/// and callable-formation diagnostics in `terminal-check-tables`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum CheckingRefusalKind {
+    /// A bound callable implementation had no executable entry state.
+    CallableFormationNoEntry,
+    /// A bound callable implementation did not match its requirement's calling shape.
+    CallableFormationShapeMismatch,
+    /// A bound callable implementation lacked supplied evidence for a requirement contract.
+    CallableFormationUnsuppliedEvidence,
+    /// A retained domain membership obligation was not proved.
+    UnprovedDomainMembership,
+    /// A positive integer width obligation was not proved.
+    UnprovedIntegerWidthPositive,
+    /// An operation safety obligation was not proved.
+    UnprovedOperationSafety,
+    /// A supplied theorem premise obligation was not proved.
+    UnprovedTheoremRequirement,
+    /// A callee `requires` obligation was not proved at a call site.
+    UnprovedCallRequirement,
+    /// A machine `ensures` guarantee obligation was not proved.
+    UnprovedGuarantee,
+    /// A data type default-domain `requires` obligation was not proved.
+    UnprovedDataDomain,
+    /// A block arrival invariant obligation was not proved.
+    UnprovedArrivalInvariant,
+    /// A crash coverage obligation was not proved.
+    UnprovedCrashCoverage,
+    /// A termination well-foundedness or rank-comparison obligation was not proved.
+    UnprovedTermination,
+    /// A conserved ownership, loan, restoration-window, domain-debt, or establishment-debt obligation was not proved.
+    UnprovedConservedObligation,
+    /// A same-family record index compatibility obligation was not proved.
+    UnprovedRecordIndexCompatibility,
+    /// A value was consumed while an enclosing default-domain invariant window remained unclosed.
+    UnclosedInvariantWindow,
+    /// Companion diagnostic naming the write that opened an unclosed invariant window.
+    InvariantWindowOpening,
+    /// Storage was used before every path established its gated domain or active case payload.
+    UnestablishedStorage,
+    /// A language rule checked on the lowered form was violated.
+    RuleViolation,
+    /// A call exceeded the enclosing machine's published service reach ceiling.
+    ExceededServiceReach,
+    /// A call exceeded the enclosing machine's published synchronous invocation ceiling.
+    ExceededSynchronousInvocation,
+    /// A call exceeded the enclosing machine's suspension ceiling.
+    ExceededSuspensionCeiling,
+    /// A call exceeded the enclosing machine's blocking ceiling.
+    ExceededBlockingCeiling,
+    /// A call exceeded the enclosing machine's termination ceiling.
+    ExceededTerminationCeiling,
+    /// A borrow or storage use conflicted with another live loan.
+    ConflictingLoan,
+    /// A mathematical law in a signature was not proved.
+    UnprovedLaw,
+    /// Proof search for a mathematical law exhausted its budget without a verdict.
+    IncompleteLawProof,
+    /// The lowered-form checker encountered a construct it does not support yet.
+    UnsupportedConstruct,
+    /// Proof search stopped at a coverage or step-budget limit without a verdict.
+    IncompleteProof,
+    /// An elaboration-level obligation was not proved.
+    UnprovedElaborationObligation,
+    /// The lowered-form checker hit an internal consistency defect and refused conservatively.
+    CheckerDefect,
+    /// Computing identity or execution records for Psi optimization publication failed.
+    OptimizationPublicationFailed,
+    /// A requested source Psi optimization pass has no implemented pass.
+    UnsupportedOptimizationPass,
+}
+
+impl CheckingRefusalKind {
+    /// Stable machine-readable identifier for this checking refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::CallableFormationNoEntry => "checking:callable_formation_no_entry",
+            Self::CallableFormationShapeMismatch => "checking:callable_formation_shape_mismatch",
+            Self::CallableFormationUnsuppliedEvidence => {
+                "checking:callable_formation_unsupplied_evidence"
+            }
+            Self::UnprovedDomainMembership => "checking:unproved_domain_membership",
+            Self::UnprovedIntegerWidthPositive => "checking:unproved_integer_width_positive",
+            Self::UnprovedOperationSafety => "checking:unproved_operation_safety",
+            Self::UnprovedTheoremRequirement => "checking:unproved_theorem_requirement",
+            Self::UnprovedCallRequirement => "checking:unproved_call_requirement",
+            Self::UnprovedGuarantee => "checking:unproved_guarantee",
+            Self::UnprovedDataDomain => "checking:unproved_data_domain",
+            Self::UnprovedArrivalInvariant => "checking:unproved_arrival_invariant",
+            Self::UnprovedCrashCoverage => "checking:unproved_crash_coverage",
+            Self::UnprovedTermination => "checking:unproved_termination",
+            Self::UnprovedConservedObligation => "checking:unproved_conserved_obligation",
+            Self::UnprovedRecordIndexCompatibility => {
+                "checking:unproved_record_index_compatibility"
+            }
+            Self::UnclosedInvariantWindow => "checking:unclosed_invariant_window",
+            Self::InvariantWindowOpening => "checking:invariant_window_opening",
+            Self::UnestablishedStorage => "checking:unestablished_storage",
+            Self::RuleViolation => "checking:rule_violation",
+            Self::ExceededServiceReach => "checking:exceeded_service_reach",
+            Self::ExceededSynchronousInvocation => "checking:exceeded_synchronous_invocation",
+            Self::ExceededSuspensionCeiling => "checking:exceeded_suspension_ceiling",
+            Self::ExceededBlockingCeiling => "checking:exceeded_blocking_ceiling",
+            Self::ExceededTerminationCeiling => "checking:exceeded_termination_ceiling",
+            Self::ConflictingLoan => "checking:conflicting_loan",
+            Self::UnprovedLaw => "checking:unproved_law",
+            Self::IncompleteLawProof => "checking:incomplete_law_proof",
+            Self::UnsupportedConstruct => "checking:unsupported_construct",
+            Self::IncompleteProof => "checking:incomplete_proof",
+            Self::UnprovedElaborationObligation => "checking:unproved_elaboration_obligation",
+            Self::CheckerDefect => "checking:checker_defect",
+            Self::OptimizationPublicationFailed => "checking:optimization_publication_failed",
+            Self::UnsupportedOptimizationPass => "checking:unsupported_optimization_pass",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +645,29 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "lowering:missing_boundary_crash_ceiling"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn checking_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("cannot prove requires contract");
+        let structured = Diagnostic::error("cannot prove requires contract")
+            .with_refusal_kind(CheckingRefusalKind::UnprovedCallRequirement);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Checking(
+                CheckingRefusalKind::UnprovedCallRequirement
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "checking:unproved_call_requirement"
         );
 
         let mut plain_text = String::new();

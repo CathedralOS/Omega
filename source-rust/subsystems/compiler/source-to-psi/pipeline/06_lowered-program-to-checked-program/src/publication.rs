@@ -10,7 +10,7 @@ pub use checked_program::CheckedPublication;
 use super::verdict::{CompilationRefusal, RouteVerdict, judge_compilation_with_policy};
 use checked_program::CheckedProgram;
 use checked_program_issuer::CHECKER;
-use diagnostics::Diagnostic;
+use diagnostics::{CheckingRefusalKind, Diagnostic};
 use std::sync::Arc;
 use terminal_check_tables::UnprovedCause;
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -42,7 +42,12 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let mut original_for_diagnostics = None;
     if let Some(candidate) = candidate {
         let input = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(error.to_string())
+                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+                ]
+            })?;
         original_for_diagnostics = Some(accepted.closure);
         drop(accepted.additional);
         let optimized = optimization::apply(candidate, &selections)?;
@@ -58,10 +63,20 @@ pub fn judge_publication<Input: CompilationForPublication>(
             },
         )?;
         let output = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(error.to_string())
+                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+                ]
+            })?;
         accepted.closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|error| vec![Diagnostic::error(error.to_string())])?,
+                .map_err(|error| {
+                    vec![
+                        Diagnostic::error(error.to_string())
+                            .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+                    ]
+                })?,
         );
     }
     let AcceptedCompilation {
@@ -170,7 +185,8 @@ fn accept_compilation(
                 let mut diagnostic = Diagnostic::error(format!(
                     "not supported yet: {}; the checker does not support this construct yet, so the program is refused, with no claim that it is wrong",
                     refused.detail
-                ));
+                ))
+                .with_refusal_kind(CheckingRefusalKind::UnsupportedConstruct);
                 diagnostic.source_span = refused.source_span;
                 diagnostics.push(diagnostic);
             }
@@ -181,11 +197,15 @@ fn accept_compilation(
                 },
             )) => {
                 let message = format!("{} ({})", refused.detail, cause.describe());
-                let mut diagnostic = Diagnostic::error(if cause.is_incomplete() {
-                    format!("not supported yet: {message}")
+                let (kind, message) = if cause.is_incomplete() {
+                    (
+                        CheckingRefusalKind::IncompleteProof,
+                        format!("not supported yet: {message}"),
+                    )
                 } else {
-                    message
-                });
+                    (CheckingRefusalKind::UnprovedElaborationObligation, message)
+                };
+                let mut diagnostic = Diagnostic::error(message).with_refusal_kind(kind);
                 diagnostic.source_span = refused.source_span;
                 diagnostics.push(goal_form_provision(
                     diagnostic,
@@ -286,6 +306,7 @@ fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
         "not supported yet: the checker could not judge this program ({detail}); this is a defect of the checker, and the program is refused rather than accepted without a verdict"
     ))
+    .with_refusal_kind(CheckingRefusalKind::CheckerDefect)
 }
 
 #[cfg(test)]
@@ -318,13 +339,18 @@ mod tests {
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("expected one proof limit")
         };
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                CheckingRefusalKind::IncompleteProof
+            ))
+        );
         assert!(diagnostic.message.starts_with("not supported yet:"));
         assert!(
             diagnostic
                 .message
                 .contains(UnprovedCause::NoRuleForGoalForm.describe())
         );
-        assert!(!diagnostic.message.contains("defect"));
         // Code 36 names the obligation the prover has no rule for.
         assert_eq!(
             diagnostic.exceeded_provision,
@@ -365,6 +391,12 @@ mod tests {
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("expected one refusal")
         };
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                CheckingRefusalKind::UnprovedElaborationObligation
+            ))
+        );
         assert_eq!(diagnostic.exceeded_provision, None);
         assert!(!diagnostic.message.contains("coverage_proof_goal_forms"));
     }
@@ -387,13 +419,18 @@ mod tests {
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("expected one checker defect")
         };
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::RefusalKind::Checking(
+                CheckingRefusalKind::CheckerDefect
+            ))
+        );
         assert_eq!(diagnostic.source_span, Some(span));
         assert!(
             diagnostic
                 .message
                 .contains("a structural result lost its declared domain")
         );
-        assert!(diagnostic.message.contains("defect of the checker"));
     }
 
     fn elaboration(
@@ -547,9 +584,12 @@ machine pause() suspends {}
             } else {
                 let diagnostics = accept_compilation(vec![Ok(verdict)]).unwrap_err();
                 assert!(
-                    diagnostics
-                        .iter()
-                        .any(|d| d.message.contains("exclusive reference")),
+                    diagnostics.iter().any(|d| {
+                        d.refusal_kind
+                            == Some(diagnostics::RefusalKind::Checking(
+                                CheckingRefusalKind::ConflictingLoan,
+                            ))
+                    }),
                     "{diagnostics:?}"
                 );
             }
@@ -565,9 +605,10 @@ machine pause() suspends {}
         ])
         .unwrap_err();
         assert!(diagnostics.iter().any(|entry| {
-            entry
-                .message
-                .contains("an incomplete verdict names no goal")
+            entry.refusal_kind
+                == Some(diagnostics::RefusalKind::Checking(
+                    CheckingRefusalKind::CheckerDefect,
+                ))
         }));
         assert!(accept_compilation(Vec::new()).is_err());
     }

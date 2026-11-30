@@ -3,7 +3,7 @@
 
 use crate::{Checked, program::Elaboration};
 pub use crate::{PreparedCompilation, TerminalCompilation};
-use diagnostics::Diagnostic;
+use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::CallableShapeMismatch;
 use symbols::SymbolHandle;
 
@@ -28,7 +28,14 @@ pub enum CallableFormationCause {
 
 impl CallableFormationFailure {
     pub fn reject_diagnostic(&self) -> Diagnostic {
-        let diagnostic = Diagnostic::error(&self.detail);
+        let refusal_kind = match self.cause {
+            CallableFormationCause::NoEntry => CheckingRefusalKind::CallableFormationNoEntry,
+            CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
+            CallableFormationCause::UnsuppliedEvidence { .. } => {
+                CheckingRefusalKind::CallableFormationUnsuppliedEvidence
+            }
+        };
+        let diagnostic = Diagnostic::error(&self.detail).with_refusal_kind(refusal_kind);
         self.source_span
             .map_or(diagnostic.clone(), |span| diagnostic.with_source_span(span))
     }

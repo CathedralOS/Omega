@@ -119,15 +119,21 @@ impl UnprovedLaw {
     /// An exhausted budget says nothing about the law, so its diagnostic
     /// states that the program is refused without a claim that it is wrong.
     pub fn reject_diagnostic(&self) -> diagnostics::Diagnostic {
-        let message = if self.cause.is_incomplete() {
-            format!(
-                "not supported yet: {}; the checker ran out of proof budget, so the program is refused, with no claim that it is wrong",
-                self.message()
+        let (kind, message) = if self.cause.is_incomplete() {
+            (
+                diagnostics::CheckingRefusalKind::IncompleteLawProof,
+                format!(
+                    "not supported yet: {}; the checker ran out of proof budget, so the program is refused, with no claim that it is wrong",
+                    self.message()
+                ),
             )
         } else {
-            self.message()
+            (
+                diagnostics::CheckingRefusalKind::UnprovedLaw,
+                self.message(),
+            )
         };
-        let diagnostic = diagnostics::Diagnostic::error(message);
+        let diagnostic = diagnostics::Diagnostic::error(message).with_refusal_kind(kind);
         match self.site {
             Some(span) => diagnostic.with_source_span(span),
             None => diagnostic,
