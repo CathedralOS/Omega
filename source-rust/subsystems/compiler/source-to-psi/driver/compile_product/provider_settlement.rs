@@ -7,7 +7,8 @@ use checked_program_to_psi::provider_supply::{
     PreparedTargetSupply, ReachedBoundaryRequirement, SupplySelection, TargetSupplyRequest,
 };
 use diagnostics::Diagnostic;
-use prepared_typed_trees_to_lowered_program::source_roster;
+use lowered_source_publication::source_roster;
+use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
 
 #[cfg(test)]
 mod tests;
@@ -43,7 +44,7 @@ pub(crate) fn selected_supplies(
 /// the target packages declare.
 pub(super) struct LoweredSupplySource<'a> {
     pub targets: &'a [super::source_targets::SourceTarget],
-    pub lowered: &'a source_roster::LoweredRosterClosure<'a>,
+    pub lowered: &'a LoweredRosterClosure<'a>,
     pub build: &'a [crate::compile_product::provider_declarations::ProviderSelection],
     pub native_bindings: &'a [provider_choice_inputs::NativeBuildSupply],
     pub defaults: &'a [crate::compile_product::provider_declarations::TargetProviderDefaults],

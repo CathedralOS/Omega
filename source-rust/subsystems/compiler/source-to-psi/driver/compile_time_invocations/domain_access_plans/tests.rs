@@ -1764,10 +1764,12 @@ fn with_selected_access_module(
     )
     .unwrap();
     let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-    let lowered = prepared_typed_trees_to_lowered_program::lower_for_publication(
-        prepared,
-        request,
-        terminal_codec::TerminalPublication::Invocation,
+    let lowered = prepared_typed_trees_to_lowered_program::lower(
+        prepared_typed_trees_to_lowered_program::CompilationLowering {
+            owner: prepared,
+            compilation: request,
+            publication: terminal_codec::TerminalPublication::Invocation,
+        },
     )
     .unwrap();
     let terminal_check_tables::TerminalCompilation::Prepared(compilation) = lowered.program()

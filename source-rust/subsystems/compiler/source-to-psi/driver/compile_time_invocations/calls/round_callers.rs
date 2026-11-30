@@ -15,7 +15,7 @@ use crate::driver::judge_lowered_source::SettledSource;
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_signature_shapes::CallableDeclaration;
 use crate::source_state::expression::{StaticMachineArgument, TableCallExpression};
-use prepared_typed_trees_to_lowered_program::PreparedTypedTrees;
+use prepared_source::PreparedTypedTrees;
 
 /// The declaration a planned call reaches.
 #[derive(Debug, Clone, PartialEq)]

@@ -631,8 +631,8 @@ struct ProductSourcePass<'a, 'f> {
 /// roster to lower from it.
 struct PreparedProduct {
     program: Arc<crate::source_state::FrozenTypedTrees>,
-    source: prepared_typed_trees_to_lowered_program::PreparedTypedTrees,
-    roster: prepared_typed_trees_to_lowered_program::source_roster::SourceCompilationRoster,
+    source: prepared_source::PreparedTypedTrees,
+    roster: lowered_source_publication::source_roster::SourceCompilationRoster,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
 }
 

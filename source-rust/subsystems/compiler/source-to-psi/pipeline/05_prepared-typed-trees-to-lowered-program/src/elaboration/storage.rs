@@ -1,0 +1,269 @@
+//! Ownership walks, store-disposition planning, sum disposal expansion, and
+//! final storage claim publication on a lowered Terminal Psi module.
+
+use crate::{
+    Elaboration, MachineNames, MachineSources, lower, publication, references, sum_disposal,
+};
+use arena::IdTable;
+use semantic_vocabulary::MachineId;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
+
+/// `further` receives every machine whose storage plan is refused as not
+/// supported after the first, which is the refusal returned; the plan of
+/// each later machine is still made, so one compilation names them all.
+pub(super) fn finish_storage(
+    diagnostic: MachineId,
+    elaboration: &mut Elaboration,
+    further: &mut Vec<Refusal>,
+    parallel: bool,
+) -> Checked<()> {
+    let mut unsupported: Vec<Refusal> = Vec::new();
+    let names = &elaboration.names;
+    let module = &mut elaboration.module;
+    let tables = &mut elaboration.tables;
+    let sources = &mut elaboration.sources;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        None,
+        Vec::new(),
+        parallel,
+    )?;
+    let (carried, dirty) = references::ends::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        further,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    let carried = references::default_obligations::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        Vec::new(),
+        parallel,
+    )?;
+    let sources = &*sources;
+    // Each machine's storage plan comes from its own ownership walk over the
+    // module; the walks run on the invocation's workers (`plan_then_apply`).
+    // Applying a plan changes only its machine's blocks, and a walk reads the
+    // blocks of no machine other than those in its descriptor graph
+    // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
+    // as reading every machine.
+    let (carried, dirty) = lower::machine_order::plan_then_apply_with_reusable(
+        module,
+        &elaboration.nominal_calls,
+        parallel,
+        carried,
+        &dirty,
+        |walks, machine| storage_plan(walks, machine, names, sources),
+        |plan| match plan {
+            Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
+            _ => None,
+        },
+        |machine, plan| match plan? {
+            Ok(plan) => install_storage_plan(machine, &plan),
+            // An unsupported walk is reported beside the first one and
+            // the next machine is planned; any other refusal ends the loop.
+            Err(refused) if refused.reason == RefusalReason::Unsupported => {
+                unsupported.push(refused);
+                Ok(false)
+            }
+            Err(refused) => Err(refused),
+        },
+    )?;
+    if !unsupported.is_empty() {
+        let first = unsupported.remove(0);
+        further.append(&mut unsupported);
+        return Err(first);
+    }
+    lower::publish_write_frames(
+        module,
+        tables,
+        &elaboration.static_reach_parameters,
+        &mut elaboration.generic_callable_declarations,
+    )?;
+    publication::claims::publish(
+        diagnostic,
+        module,
+        &elaboration.nominal_calls,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    // This is the emitted behavior before proving or publication. Keeping its
+    // inventory here lets product consumers retain the exact judged module.
+    module.execution.unoptimized_behavior = module
+        .machines
+        .iter()
+        .map(terminal_psi::UnoptimizedMachineBehavior::capture)
+        .collect();
+    Ok(())
+}
+
+/// The storage plan of `machine`: `Ok(Err(_))` when its ownership walk
+/// refuses, which `finish_storage` may report beside other refusals, and
+/// `Err(_)` when the stores it plans cannot be validated, which ends storage.
+fn storage_plan(
+    walks: &lower::machine_order::ModuleWalks<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    names: &IdTable<MachineId, MachineNames>,
+    sources: &IdTable<MachineId, MachineSources>,
+) -> Checked<Checked<terminal_semantics::plain_affine::Plan>> {
+    let module = walks.module();
+    let walks = walks.affine(machine.id);
+    let plan = walks.and_then(|walks| walks.plan()).map_err(|error| {
+        let refusal = lower::machine_order::WalkRefusal::new(&error);
+        let origin = refusal.origin(sources.get(machine.id));
+        let operation = match refusal.concerns {
+            Construct::Operation(at) => machine
+                .operations()
+                .find(|operation| operation.id == at)
+                .map(|operation| {
+                    terminal_semantics::OperationSemanticTag::for_operation(&operation.kind).name()
+                }),
+            Construct::Edge(_) => Some("control-flow edge"),
+            _ => None,
+        };
+        // A linear value lost on an edge with no written position (the
+        // end of a body) is reported where the value was made: the call
+        // whose result `_ =` drops, or the construction a local holds.
+        let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
+            let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error else {
+                return None;
+            };
+            let (producer, _) = machine
+                .structural_place(place)?
+                .kind
+                .as_operation_result()?;
+            sources.get(machine.id)?.operations.get(producer)?.span()
+        });
+        let detail = refusal.detail;
+        terminal_check_tables::Refusal {
+            reason: refusal.reason,
+            site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
+            source_span,
+            detail: {
+                let detail = match operation {
+                    Some(operation) => format!("while checking {operation}: {detail}"),
+                    None => detail.to_owned(),
+                };
+                match names.get(machine.id) {
+                    Some(name) => {
+                        format!("while checking storage in `{}`: {detail}", name.machine)
+                    }
+                    None => detail,
+                }
+            },
+            obligation: None,
+        }
+    });
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    terminal_semantics::validate_structural_store_values(
+        machine,
+        &module.types.structural_types,
+        &plan.stores,
+    )
+    .map_err(|error| match error {
+        terminal_semantics::StructuralStoreValueError::SourceDeclaration(place) => Refusal {
+            reason: RefusalReason::ForeignIdentity,
+            site: terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
+            source_span: None,
+            detail: format!("replacement input {place:?} has no unique source declaration"),
+            obligation: None,
+        },
+        terminal_semantics::StructuralStoreValueError::CannotDiscard {
+            operation,
+            multiplicity,
+        } => {
+            let linear = multiplicity == terminal_psi::StructuralMultiplicity::Linear;
+            Refusal {
+                reason: if linear { RefusalReason::Violation } else { RefusalReason::Unsupported },
+                site: terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Operation(operation)),
+                source_span: sources.get(machine.id)
+                    .and_then(|source| source.operations.get(operation))
+                    .and_then(|origin| origin.span()),
+                detail: if linear {
+                    "whole-value replacement cannot implicitly discard a linear value"
+                } else {
+                    "replacement input does not have the checked discardability required by this store"
+                }.into(),
+                obligation: None,
+            }
+        },
+    })?;
+    Ok(Ok(plan))
+}
+
+/// Install the store dispositions and cleanup `plan` reconstructed.
+/// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
+/// dispositions (`StoreStructuralField::disposition`) are never read by
+/// descriptor replay and cannot change another machine's plan.
+pub(crate) fn install_storage_plan(
+    machine: &mut terminal_psi::TerminalMachine,
+    plan: &terminal_semantics::plain_affine::Plan,
+) -> Checked<bool> {
+    let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
+    if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
+        return Ok(false);
+    }
+    // Receiving storage may be intact or exactly vacated by a preceding
+    // move. Install the mode reconstructed from the final ownership
+    // frontier; source syntax alone cannot distinguish them. The checker
+    // independently reconstructs these modes and the disposal schedule.
+    let update_stores = !plan.stores.is_empty();
+    let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
+    let mut rosters_changed = false;
+    for block in &mut machine.blocks {
+        if update_stores {
+            for operation in &mut block.operations {
+                if let terminal_psi::OperationKind::StoreStructuralField { disposition, .. } =
+                    &mut operation.kind
+                    && let Ok(position) = plan
+                        .stores
+                        .binary_search_by_key(&operation.id, |(operation, _)| *operation)
+                    && *disposition != plan.stores[position].1
+                {
+                    *disposition = plan.stores[position].1;
+                }
+            }
+        }
+        if update_rosters {
+            for (edge, actions) in block.terminator.cleanup_rosters_mut() {
+                if has_scheduled_roots && !actions.is_empty() {
+                    let before = actions.len();
+                    actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
+                    if actions.len() != before {
+                        rosters_changed = true;
+                    }
+                }
+                if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
+                    && !plan.cleanup[position].1.is_empty()
+                {
+                    actions.extend(plan.cleanup[position].1.iter().cloned());
+                    rosters_changed = true;
+                }
+            }
+        }
+    }
+    Ok(rosters_changed)
+}

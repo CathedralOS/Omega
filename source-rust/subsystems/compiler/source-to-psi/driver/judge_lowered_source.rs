@@ -9,13 +9,14 @@ use diagnostics::{Diagnostic, DiagnosticStage};
 use lowered_program_to_checked_program::{
     AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
 };
-use lowered_source_publication::Compilation as TerminalSourceCompilation;
-use optimization::PsiOptimizationSelections;
-use prepared_typed_trees_to_lowered_program::source_roster::{
-    LoweredRosterClosure, SourceCompilationRoster, lower_roster, lower_roster_closure,
+use lowered_source_publication::source_roster::SourceCompilationRoster;
+use lowered_source_publication::{
+    Compilation as TerminalSourceCompilation, LoweredSourcePublication,
 };
+use optimization::PsiOptimizationSelections;
+use prepared_source::PreparedTypedTrees;
 use prepared_typed_trees_to_lowered_program::{
-    LoweredSourcePublication, PreparedTypedTrees, lower_for_publication,
+    CompilationLowering, LoweredRosterClosure, RosterClosureLowering, RosterLowering, lower,
 };
 use typed_trees_to_prepared_typed_trees as preparation;
 
@@ -157,7 +158,11 @@ fn judge_selected_source(
 > {
     let lowered = timings
         .record_result(stages::LOWER, || {
-            lower_for_publication(source, compilation, publication)
+            lower(CompilationLowering {
+                owner: source,
+                compilation,
+                publication,
+            })
         })
         .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
     timings
@@ -204,7 +209,12 @@ impl SourcePublication {
         timings: &mut CompileTimings,
     ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
         timings
-            .record_result(stages::LOWER, || lower_roster(roster, source))
+            .record_result(stages::LOWER, || {
+                lower(RosterLowering {
+                    owner: source,
+                    roster,
+                })
+            })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 
@@ -216,7 +226,12 @@ impl SourcePublication {
         timings: &mut CompileTimings,
     ) -> Result<LoweredRosterClosure<'source>, Vec<Diagnostic>> {
         timings
-            .record_result(stages::LOWER, || lower_roster_closure(roster, source))
+            .record_result(stages::LOWER, || {
+                lower(RosterClosureLowering {
+                    owner: source,
+                    roster,
+                })
+            })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 

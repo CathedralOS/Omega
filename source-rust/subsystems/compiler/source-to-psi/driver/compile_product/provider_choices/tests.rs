@@ -10,7 +10,7 @@ use crate::compile_product::provider_declarations::{
 };
 use crate::publication::AcceptedTerminalSource;
 use crate::test_support::TerminalSourceCompilation;
-use prepared_typed_trees_to_lowered_program::provider_selections::ProviderUse;
+use lowered_source_publication::provider_selections::ProviderUse;
 use std::sync::Arc;
 
 const TARGET: &str = "linux_x86_64";
@@ -126,13 +126,13 @@ fn judge(fixture: &Fixture, choices: &PreparedProviderChoices) -> AcceptedTermin
             subjects: &[Some(package())],
             purpose: source_provenance::DependencyScope::Product,
             selected: &choices.declaration_roots,
-            calling: Some(crate::test_support::lowering::CallingPolicySelections {
+            calling: Some(lowered_source_publication::CallingPolicySelections {
                 source: fixture.source.trees(),
                 applications: &choices.calling_applications,
                 entries: &[],
             }),
             providers: Some(
-                crate::test_support::lowering::provider_selections::ProviderSelections {
+                lowered_source_publication::provider_selections::ProviderSelections {
                     source: fixture.source.trees(),
                     choices: &choices.selections,
                 },

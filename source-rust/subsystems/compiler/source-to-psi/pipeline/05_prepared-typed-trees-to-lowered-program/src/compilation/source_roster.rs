@@ -2,19 +2,18 @@
 //! prepares and judges this roster before a product can publish its code.
 
 use diagnostics::Diagnostic;
-
-pub use lowered_source_publication::source_roster::{
-    SourceCallingContext, SourceCallingInputs, SourceCompilationRoster, SourceNormalizationInputs,
-    SourceProgramEntryInput,
-};
+use lowered_source_publication::source_roster::SourceCompilationRoster;
+use lowered_source_publication::{Compilation, LoweredSourcePublication};
+use prepared_source::PreparedTypedTrees;
+use terminal_check_tables::program::Elaboration;
 
 /// Lower the exact roots and their normalizations over the frozen owner.
 /// The lowered program retains the roster so a later publication cannot
 /// substitute different roots.
-pub fn lower_roster(
+pub(super) fn lower_roster(
     roster: SourceCompilationRoster,
-    typed: crate::PreparedTypedTrees,
-) -> Result<crate::LoweredSourcePublication, Vec<Diagnostic>> {
+    typed: PreparedTypedTrees,
+) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
     Ok(lower_roster_closure(roster, &typed)?.complete())
 }
 
@@ -23,22 +22,22 @@ pub fn lower_roster(
 /// only the roster it keeps is completed into a lowered program, so the
 /// conformance witnesses of a discarded roster are never prepared.
 pub struct LoweredRosterClosure<'source> {
-    owner: &'source crate::PreparedTypedTrees,
+    owner: &'source PreparedTypedTrees,
     roster: SourceCompilationRoster,
     prepared: crate::compilation::PreparedClosure<'source>,
 }
 
 /// Lower the closure of the exact roots and their normalizations over the
 /// frozen owner (`LoweredRosterClosure`).
-pub fn lower_roster_closure(
+pub(super) fn lower_roster_closure(
     roster: SourceCompilationRoster,
-    typed: &crate::PreparedTypedTrees,
+    typed: &PreparedTypedTrees,
 ) -> Result<LoweredRosterClosure<'_>, Vec<Diagnostic>> {
     let prepared = {
         let calling = roster.normalization.calling.borrow(typed.trees());
         crate::compilation::prepare_closure(
             typed,
-            crate::Compilation {
+            Compilation {
                 declaration_metadata: &roster.declaration_metadata,
                 entries: roster.publication_entries(),
                 subjects: std::slice::from_ref(&roster.subject),
@@ -61,7 +60,7 @@ pub fn lower_roster_closure(
 
 impl<'source> LoweredRosterClosure<'source> {
     /// The frozen source the closure was lowered from.
-    pub fn source(&self) -> &'source crate::PreparedTypedTrees {
+    pub fn source(&self) -> &'source PreparedTypedTrees {
         self.owner
     }
 
@@ -71,7 +70,7 @@ impl<'source> LoweredRosterClosure<'source> {
 
     /// The lowered closure, when the bound shapes formed and reading it
     /// refused nothing.
-    pub fn closure(&self) -> Option<&crate::Elaboration> {
+    pub fn closure(&self) -> Option<&Elaboration> {
         self.prepared.closure()
     }
 
@@ -82,18 +81,18 @@ impl<'source> LoweredRosterClosure<'source> {
 
     /// Prepare everything the closure owes besides itself and bind the
     /// result to its source and roster. This is the lowered program
-    /// `lower_roster` produces for the same roster.
-    pub fn complete(self) -> crate::LoweredSourcePublication {
+    /// [`crate::RosterLowering`] produces for the same roster.
+    pub fn complete(self) -> LoweredSourcePublication {
         self.finish(false)
     }
 
     /// The Product driver can retry this roster with concrete mutable callees
     /// when the conservative requirement lacks facts the witness needs.
-    pub fn complete_with_mutable_stubs(self) -> crate::LoweredSourcePublication {
+    pub fn complete_with_mutable_stubs(self) -> LoweredSourcePublication {
         self.finish(true)
     }
 
-    fn finish(self, allow_mutable_stubs: bool) -> crate::LoweredSourcePublication {
+    fn finish(self, allow_mutable_stubs: bool) -> LoweredSourcePublication {
         let publication = terminal_codec::TerminalPublication::Portable;
         let purpose = if self.roster.inspection_root.is_some() {
             terminal_check_tables::RootPurpose::Inspection
