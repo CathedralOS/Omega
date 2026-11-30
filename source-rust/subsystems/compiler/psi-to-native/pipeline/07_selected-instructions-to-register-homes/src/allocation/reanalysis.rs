@@ -4,80 +4,9 @@ a selected program transformed by `MaterializedFixedViewCopies` so post-copy hom
 assignment and residual runtime-spill recovery operate on current checked facts.
 */
 
-pub(crate) mod compute {
-    use crate::allocation::{
-        ValidatedAllocationLegality, ValidatedLiveRanges, ValidatedLiveness,
-        analyze_allocation_legality, analyze_live_ranges, analyze_liveness,
-    };
-
-    use crate::allocation::StagedOptimizedFixedViewCopies;
-
-    use super::OptimizedSelectedReanalysisError;
-    use super::invariants::require_no_transitions;
-
-    pub(crate) fn compute_selected_reanalysis(
-        transformation: &StagedOptimizedFixedViewCopies,
-    ) -> Result<
-        (
-            ValidatedLiveness,
-            ValidatedLiveRanges,
-            ValidatedAllocationLegality,
-        ),
-        OptimizedSelectedReanalysisError,
-    > {
-        let copies = transformation.copies();
-        let liveness =
-            analyze_liveness(copies).map_err(OptimizedSelectedReanalysisError::Liveness)?;
-        let ranges = analyze_live_ranges(copies, &liveness)
-            .map_err(OptimizedSelectedReanalysisError::LiveRanges)?;
-        let environment = transformation.register_environment();
-        let availability = transformation.allocator_availability();
-        let legality = analyze_allocation_legality(
-            &ranges,
-            availability,
-            environment.identity(),
-            environment.physical(),
-            environment.constraints(),
-            environment.reservations(),
-            &environment.allocation_constraint_keys(),
-        )
-        .map_err(OptimizedSelectedReanalysisError::AllocationLegality)?;
-        require_no_transitions(&legality)?;
-        Ok((liveness, ranges, legality))
-    }
-}
-pub(crate) mod custody {
-    use crate::allocation::ValidatedAllocationLegality;
-
-    use crate::allocation::StagedOptimizedFixedViewCopyCustodyReceipt;
-
-    use super::StagedOptimizedSelectedReanalysisCustodyReceipt;
-
-    pub(crate) fn selected_reanalysis_custody_receipt(
-        source: StagedOptimizedFixedViewCopyCustodyReceipt,
-        legality: &ValidatedAllocationLegality,
-    ) -> StagedOptimizedSelectedReanalysisCustodyReceipt {
-        StagedOptimizedSelectedReanalysisCustodyReceipt {
-            source,
-            allocator_availability: legality.receipt().allocator_availability(),
-        }
-    }
-}
-pub(crate) mod invariants {
-    use crate::allocation::ValidatedAllocationLegality;
-
-    use super::OptimizedSelectedReanalysisError;
-
-    pub(crate) fn require_no_transitions(
-        legality: &ValidatedAllocationLegality,
-    ) -> Result<(), OptimizedSelectedReanalysisError> {
-        let count = legality.receipt().entry_transition_count();
-        if count != 0 {
-            return Err(OptimizedSelectedReanalysisError::RemainingTransitions { count });
-        }
-        Ok(())
-    }
-}
+pub(crate) mod compute;
+pub(crate) mod custody;
+pub(crate) mod invariants;
 
 use crate::allocation::StagedOptimizedFixedViewCopies;
 use crate::allocation::{
