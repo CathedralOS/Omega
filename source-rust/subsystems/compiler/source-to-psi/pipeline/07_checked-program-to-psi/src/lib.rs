@@ -16,13 +16,34 @@
 //! ```compile_fail,E0432
 //! use checked_program_to_psi::TerminalSourceCompilation;
 //! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::ClosedLogicalProviderReach;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::SourceNativeBinding;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::SourcePackageReviewRequirements;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use checked_program_to_psi::issue_target_provider_demand;
+//! ```
+//!
+//! Internal Stage 07 modules stay private:
+//! ```compile_fail,E0603
+//! use checked_program_to_psi::provider_supply;
+//! ```
 
 #![forbid(unsafe_code)]
 
 // Crate-wide aliases for sibling stages and the shared test fixtures.
 mod build;
 mod production;
-pub mod provider_supply;
+mod provider_supply;
 mod source;
 #[cfg(test)]
 use lowered_program_to_checked_program as checking;
@@ -177,3 +198,8 @@ pub use build_requests::{
     BuildCallSite, TerminalBuildRequestCall, TerminalBuildRequestOperation, TerminalBuildRequests,
 };
 pub use production::custody::{ProducedTerminalProgram, TerminalProductionCustody};
+pub use provider_supply::{
+    PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SourceProviderDemand,
+    SourceProviderFacts, SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
+    UnchosenSupply, choose_supply,
+};
