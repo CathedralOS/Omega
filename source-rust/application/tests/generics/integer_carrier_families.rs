@@ -1,0 +1,364 @@
+//! Integer carrier-family constraints: width-indexed domain families,
+//! carrier-generic domains, ordinary value calls over integer carrier queries,
+//! generic definitions checked once per admitted carrier family, and unbounded
+//! `i` / `u` carriers (`wiki/spec/language/numeric_values.md#integer-carrier-families`).
+
+use super::program;
+
+#[test]
+fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
+    program::assert_silent_return(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 3u64;
+
+machine keep(x: u13 in Tag) -> u13 in Tag crashes none { x }
+
+machine main() crashes Trap {
+    let v: u13 in Tag = 5u13 as +Tag;
+    let out: u13 in Tag = keep(v);
+    match (out as -Tag) == 5u13 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Narrower width `u2` fails `N > 3`.
+    let (out, report) = program::invoke(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 3u64;
+
+machine main() {
+    let v: u2 in Tag = 1u2 as +Tag;
+    let _: u2 = v as -Tag;
+}",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("2 > 3"), "{report}");
+
+    // Two uses of the same width-indexed domain family each owe the predicate at
+    // their own width: `u13` passes `N > 7` while `u7` fails `7 > 7`.
+    let (out, report) = program::invoke(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 7u64;
+
+machine wide(x: u13 in Tag) -> u13 in Tag crashes none { x }
+machine narrow(y: u7) -> u7 in Tag { y as +Tag }",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("7 > 7"), "{report}");
+
+    // Wrong integer signedness (`i13` on a `u<N>` domain) is rejected cleanly.
+    let (out, report) = program::invoke(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 3u64;
+
+machine bad(x: i13 in Tag) -> i13 in Tag { x }",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(
+        report.contains("does not qualify carrier `i13`"),
+        "{report}"
+    );
+}
+
+#[test]
+fn width_indexed_domain_keeps_explicit_index_separate_from_carrier_width() {
+    program::assert_silent_return(
+        r"
+domain<const N: u64, const Limit: u64> u<N>::Bound<Limit> requires N > Limit;
+
+machine keep(x: u13 in Bound<4u64>) -> u13 in Bound<4u64> crashes none { x }
+
+machine main() crashes Trap {
+    let v: u13 in Bound<4u64> = 5u13 as +Bound<4u64>;
+    let out: u13 in Bound<4u64> = keep(v);
+    match (out as -Bound<4u64>) == 5u13 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // `u13 in Bound<13>` must prove `13 > 13` and fail, showing `Limit` stays
+    // distinct from the carrier width `N`.
+    let (out, report) = program::invoke(
+        r"
+domain<const N: u64, const Limit: u64> u<N>::Bound<Limit> requires N > Limit;
+
+machine main() {
+    let v: u13 in Bound<13u64> = 5u13 as +Bound<13u64>;
+    let _: u13 = v as -Bound<13u64>;
+}",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("13 > 13"), "{report}");
+}
+
+#[test]
+fn width_indexed_domain_works_inside_width_generic_machines() {
+    program::assert_silent_return(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 3u64;
+
+machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 3u64 crashes none {
+    x as +Tag
+}
+
+machine keep<const W: u64>(x: u<W> in Tag) -> u<W> in Tag requires W > 0u64 crashes none {
+    x
+}
+
+machine main() crashes Trap {
+    let v: u13 in Tag = wrap::<13u64>(5u13);
+    let out: u13 in Tag = keep::<13u64>(v);
+    match (out as -Tag) == 5u13 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Without `W > 3u64`, establishing `Tag` inside `wrap<W>` must fail.
+    let (out, report) = program::invoke(
+        r"
+domain<const N: u64> u<N>::Tag requires N > 3u64;
+
+machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 0u64 {
+    x as +Tag
+}",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("W > 3"), "{report}");
+}
+
+#[test]
+fn carrier_generic_domain_admits_integers_and_checks_eligibility_before_value_predicate() {
+    program::assert_silent_return(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
+
+machine keep_u32(x: u32 in NonZero) -> u32 in NonZero crashes none { x }
+machine keep_i13(x: i13 in NonZero) -> i13 in NonZero crashes none { x }
+machine keep_u(x: u in NonZero) -> u in NonZero crashes none { x }
+machine keep_i(x: i in NonZero) -> i in NonZero crashes none { x }
+
+machine id<T>(x: T in NonZero) -> T in NonZero
+requires |integer|::is_integer::<T>() crashes none {
+    x
+}
+
+machine main() crashes Trap {
+    let a: u32 in NonZero = 5u32 as +NonZero;
+    let b: i13 in NonZero = (-3i13) as +NonZero;
+    let ra: u32 in NonZero = id::<u32>(keep_u32(a));
+    let rb: i13 in NonZero = id::<i13>(keep_i13(b));
+    match (ra as -NonZero) == 5u32 && (rb as -NonZero) == -3i13 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Value predicate still fails on an eligible carrier when `self == 0`.
+    let (out, report) = program::invoke(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
+
+machine main() {
+    let v: u32 in NonZero = 0u32 as +NonZero;
+    let _: u32 = v as -NonZero;
+}",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the value of this cast is in the domain it adds"),
+        "{report}"
+    );
+
+    // Ineligible carriers (`bool`, `f64`, signed for an unsigned-only domain)
+    // reject as invalid carrier applications, not as empty domains — regardless
+    // of conjunct order.
+    for (source, expected) in [
+        (
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
+machine bad(x: bool in NonZero) -> bool in NonZero { x }",
+            "an ineligible carrier application is rejected, not an empty domain",
+        ),
+        (
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain<T> T::NonZero requires self != 0 && |integer|::is_integer::<T>();
+machine bad(x: bool in NonZero) -> bool in NonZero { x }",
+            "an ineligible carrier application is rejected, not an empty domain",
+        ),
+        (
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
+machine bad(x: f64 in NonZero) -> f64 in NonZero { x }",
+            "an ineligible carrier application is rejected, not an empty domain",
+        ),
+        (
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain<T> T::UnsignedNonZero requires |integer|::is_unsigned_integer::<T>() && self != 0;
+machine bad(x: i32 in UnsignedNonZero) -> i32 in UnsignedNonZero { x }",
+            "an ineligible carrier application is rejected, not an empty domain",
+        ),
+        (
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
+machine bad<T>(x: T in NonZero) -> T { x as -NonZero }",
+            "does not establish admission requirement",
+        ),
+    ] {
+        let (out, report) = program::invoke(source, &["--check"]);
+        assert!(!out.status.success(), "{report}");
+        assert!(report.contains(expected), "{report}");
+    }
+}
+
+#[test]
+fn carrier_generic_domain_checks_definition_across_admitted_families() {
+    // `self >= 1` fits every unsigned integer carrier including `u1` ({0, 1}).
+    program::assert_silent_return(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+domain<T> T::AtLeastOne requires |integer|::is_unsigned_integer::<T>() && self >= 1;
+
+machine keep(x: u1 in AtLeastOne) -> u1 in AtLeastOne crashes none { x }
+
+machine main() crashes Trap {
+    let v: u1 in AtLeastOne = 1u1 as +AtLeastOne;
+    let out: u1 in AtLeastOne = keep(v);
+    match (out as -AtLeastOne) == 1u1 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // An empty domain over an admitted carrier family is still valid.
+    let (out, report) = program::invoke(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+domain<T> T::EmptyInt requires |integer|::is_integer::<T>() && self != self;
+
+machine keep(x: u32 in EmptyInt) -> u32 in EmptyInt crashes none { x }",
+        &["--check"],
+    );
+    assert!(out.status.success(), "{report}");
+
+    // `self >= 1` fails for `i1` ({-1, 0}), so a signed carrier-generic domain
+    // writing `1` must reject at its declaration even when only used at `i32`.
+    let (out, report) = program::invoke(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+domain<T> T::SignedOne requires |integer|::is_signed_integer::<T>() && self >= 1;
+
+machine keep(x: i32 in SignedOne) -> i32 in SignedOne { x }",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("not provably representable"), "{report}");
+
+    // A non-carrier-family predicate does not unlock arithmetic over `T`.
+    let (out, report) = program::invoke(
+        r"
+machine fake_int<T>() -> bool crashes none { true }
+domain<T> T::Bad requires fake_int::<T>() && self != 0;
+machine keep(x: u32 in Bad) -> u32 in Bad { x }",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+}
+
+#[test]
+fn ordinary_value_calls_and_generic_carrier_family_definitions() {
+    program::assert_silent_return(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+machine is_negative<T>(x: T) -> bool
+requires |integer|::is_signed_integer::<T>() crashes none {
+    x < 0
+}
+
+machine is_nonzero<T>(x: T) -> bool
+requires |integer|::is_integer::<T>() crashes none {
+    x != 0
+}
+
+machine main() crashes Trap {
+    let ok: bool =
+        |integer|::is_integer::<u8>()
+        && !|integer|::is_signed_integer::<u8>()
+        && |integer|::is_unsigned_integer::<u8>()
+        && |integer|::is_fixed_width_integer::<u8>()
+        && |integer|::is_integer::<i13>()
+        && |integer|::is_signed_integer::<i13>()
+        && !|integer|::is_unsigned_integer::<i13>()
+        && |integer|::is_fixed_width_integer::<i13>()
+        && |integer|::is_integer::<i>()
+        && |integer|::is_signed_integer::<i>()
+        && !|integer|::is_fixed_width_integer::<i>()
+        && |integer|::is_integer::<u>()
+        && |integer|::is_unsigned_integer::<u>()
+        && !|integer|::is_fixed_width_integer::<u>()
+        && !|integer|::is_integer::<bool>()
+        && !|integer|::is_integer::<f64>()
+        && is_negative::<i8>(-1i8)
+        && !is_negative::<i13>(0i13)
+        && is_nonzero::<u13>(5u13)
+        && !is_nonzero::<u8>(0u8);
+    match ok {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Unchecked arithmetic in a carrier-family generic definition must fail
+    // once at the definition (overflow and `1` not fitting `i1`).
+    let (out, report) = program::invoke(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+machine bad_add<T>(x: T) -> T requires |integer|::is_integer::<T>() {
+    x + 1
+}",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("may overflow"), "{report}");
+
+    // Unbounded `i` and `u` form in source and support comparisons and domains.
+    let (out, report) = program::invoke(
+        r"
+domain u::Pos requires self != 0;
+
+machine nonzero_u(x: u) -> bool crashes none { x != 0 }
+machine nonzero_i(x: i) -> bool crashes none { x != 0 }
+machine lt_i(x: i) -> bool crashes none { x < 0 }
+machine pos_u(x: u) -> u in Pos requires x != 0 crashes none { x as +Pos }",
+        &["--check"],
+    );
+    assert!(out.status.success(), "{report}");
+}

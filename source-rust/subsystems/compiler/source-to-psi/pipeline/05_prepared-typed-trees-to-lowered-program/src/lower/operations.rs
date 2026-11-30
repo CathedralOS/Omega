@@ -386,6 +386,7 @@ impl Lowering<'_> {
                     carrier,
                     qualification,
                     &[],
+                    &[],
                     None,
                     expression.source,
                 )?
@@ -888,6 +889,7 @@ impl Lowering<'_> {
                         .ok_or_else(|| self.internal("a cast has no result type"))?
                         .qualification(),
                     &[],
+                    &[],
                     None,
                     source,
                 )
@@ -899,6 +901,7 @@ impl Lowering<'_> {
             ExpressionKind::Establish {
                 operand,
                 clauses,
+                const_values,
                 stated,
             } => {
                 let scalar_type = self.result_type(operand)?;
@@ -911,6 +914,7 @@ impl Lowering<'_> {
                         .ok_or_else(|| self.internal("a cast has no result type"))?
                         .qualification(),
                     clauses,
+                    const_values,
                     Some(stated),
                     source,
                 )

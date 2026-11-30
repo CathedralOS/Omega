@@ -1380,20 +1380,194 @@ pub mod domain {
         })
     }
 
+    /// How a domain family's leading parameter is bound by its carrier type.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DomainCarrierBinding {
+        /// `domain<T, ...> T::D<...>` — leading `Type` parameter bound to the
+        /// unconstrained carrier.
+        GenericType,
+        /// `domain<const N: u64, ...> u<N>::D<...>` or `i<N>::D<...>` — leading
+        /// `const N: u64` parameter bound to the carrier's fixed integer width.
+        IntegerWidth(numerics::integer_carrier::IntegerSign),
+    }
+
+    pub fn carrier_binding(
+        program: &TypedTrees,
+        domain: &DomainDefinition,
+    ) -> Option<DomainCarrierBinding> {
+        let parameter = program.domain_type_parameters(domain).first()?;
+        if !domain.target_type.is_valid() || !program.contains_type_reference(domain.target_type) {
+            return None;
+        }
+        let target = program
+            .type_reference_table
+            .unconstrained_type_reference(domain.target_type);
+        match parameter.kind {
+            crate::source_state::data::TypeParameterKind::Type => {
+                let Named { symbol, .. } = program.type_reference_node(target) else {
+                    return None;
+                };
+                (symbol.is_valid() && *symbol == parameter.symbol)
+                    .then_some(DomainCarrierBinding::GenericType)
+            }
+            crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                let Named {
+                    symbol: width_type, ..
+                } = program.type_reference_node(type_reference)
+                else {
+                    return None;
+                };
+                if program.symbols.builtin_type_atom(*width_type)
+                    != Some(symbols::BuiltinTypeAtom::U64)
+                {
+                    return None;
+                }
+                let crate::source_state::types::TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } = program.type_reference_node(target)
+                else {
+                    return None;
+                };
+                if !lifetime_arguments.is_empty() {
+                    return None;
+                }
+                let sign = program.symbols.integer_family(*base_symbol)?;
+                let [width_arg] = program
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                else {
+                    return None;
+                };
+                let Named { symbol, .. } = program.type_reference_node(*width_arg) else {
+                    return None;
+                };
+                (symbol.is_valid() && *symbol == parameter.symbol)
+                    .then_some(DomainCarrierBinding::IntegerWidth(sign))
+            }
+            _ => None,
+        }
+    }
+
     pub fn has_generic_carrier(program: &TypedTrees, domain: &DomainDefinition) -> bool {
-        let Some(parameter) = program.domain_type_parameters(domain).first() else {
-            return false;
-        };
-        if !matches!(
-            parameter.kind,
-            crate::source_state::data::TypeParameterKind::Type
-        ) {
+        carrier_binding(program, domain) == Some(DomainCarrierBinding::GenericType)
+    }
+
+    pub fn has_carrier_parameter(program: &TypedTrees, domain: &DomainDefinition) -> bool {
+        carrier_binding(program, domain).is_some()
+    }
+
+    pub fn carrier_matches_integer_width(
+        program: &TypedTrees,
+        carrier: TypeReferenceHandle,
+        expected_sign: numerics::integer_carrier::IntegerSign,
+    ) -> bool {
+        if !carrier.is_valid() || !program.contains_type_reference(carrier) {
             return false;
         }
-        let Named { symbol, .. } = program.type_reference_node(domain.target_type) else {
-            return false;
+        let plain = program
+            .type_reference_table
+            .unconstrained_type_reference(carrier);
+        if let Some(laid) = program.layout_storage_arguments(plain) {
+            return carrier_matches_integer_width(program, laid.semantic_type, expected_sign);
+        }
+        match program.type_reference_node(plain) {
+            Named { symbol, .. } => matches!(
+                program.symbols.builtin_type_atom(*symbol),
+                Some(symbols::BuiltinTypeAtom::Integer(fixed)) if fixed.sign() == expected_sign
+            ),
+            crate::source_state::types::TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                lifetime_arguments.is_empty()
+                    && program.symbols.integer_family(*base_symbol) == Some(expected_sign)
+                    && program
+                        .type_reference_table
+                        .type_reference_handles(*arguments)
+                        .len()
+                        == 1
+            }
+            _ => false,
+        }
+    }
+
+    pub fn extract_carrier_argument(
+        program: &mut TypedTrees,
+        domain: &DomainDefinition,
+        carrier: TypeReferenceHandle,
+    ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
+        match carrier_binding(program, domain) {
+            None => Ok(None),
+            Some(DomainCarrierBinding::GenericType) => Ok(Some(
+                program
+                    .type_reference_table
+                    .unconstrained_type_reference(carrier),
+            )),
+            Some(DomainCarrierBinding::IntegerWidth(expected_sign)) => {
+                extract_integer_width_argument(program, carrier, expected_sign).map(Some)
+            }
+        }
+    }
+
+    fn extract_integer_width_argument(
+        program: &mut TypedTrees,
+        carrier: TypeReferenceHandle,
+        expected_sign: numerics::integer_carrier::IntegerSign,
+    ) -> Result<TypeReferenceHandle, Diagnostic> {
+        let plain = program
+            .type_reference_table
+            .unconstrained_type_reference(carrier);
+        if let Some(laid) = program.layout_storage_arguments(plain) {
+            return extract_integer_width_argument(program, laid.semantic_type, expected_sign);
+        }
+        let width_bits = match program.type_reference_node(plain) {
+            Named { symbol, .. } => match program.symbols.builtin_type_atom(*symbol) {
+                Some(symbols::BuiltinTypeAtom::Integer(fixed)) if fixed.sign() == expected_sign => {
+                    Some(fixed.width())
+                }
+                _ => None,
+            },
+            crate::source_state::types::TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } if lifetime_arguments.is_empty()
+                && program.symbols.integer_family(*base_symbol) == Some(expected_sign) =>
+            {
+                let [width_arg] = program
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                else {
+                    return Err(Diagnostic::error(
+                        "width-indexed integer carrier must carry one width argument",
+                    ));
+                };
+                return Ok(*width_arg);
+            }
+            _ => None,
         };
-        symbol.is_valid() && *symbol == parameter.symbol
+        let Some(bits) = width_bits else {
+            return Err(Diagnostic::error(
+                "domain carrier does not match its declared width-indexed integer family",
+            ));
+        };
+        let literal = crate::source_state::expression::ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_integer(bignum::BigInt::from(bits))
+                .with_landing(numeric_literals::IntegerLanding {
+                    landed_type: numeric_literals::LandedIntegerType::U64,
+                    domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                }),
+        );
+        let expression = program.expression_table.insert(literal);
+        Ok(program
+            .type_reference_table
+            .insert(crate::source_state::types::TypeReferenceNode::ConstExpression(expression)))
     }
 
     pub fn index_parameters<'program>(
@@ -1401,7 +1575,7 @@ pub mod domain {
         domain: &DomainDefinition,
     ) -> arena::RootRows<'program, crate::source_state::data::TypeParameter> {
         let parameters = program.domain_type_parameters(domain);
-        if has_generic_carrier(program, domain) {
+        if has_carrier_parameter(program, domain) {
             parameters.slice(1..parameters.len())
         } else {
             parameters
@@ -1462,8 +1636,21 @@ pub mod domain {
         if !carrier.is_valid() || !target.is_valid() {
             return false;
         }
-        if has_generic_carrier(program, domain) {
-            return true;
+        match carrier_binding(program, domain) {
+            Some(DomainCarrierBinding::GenericType) => return true,
+            Some(DomainCarrierBinding::IntegerWidth(expected_sign)) => {
+                if !carrier_matches_integer_width(program, carrier, expected_sign) {
+                    return false;
+                }
+                if program
+                    .type_reference_table
+                    .unconstrained_type_reference(target)
+                    == target
+                {
+                    return true;
+                }
+            }
+            None => {}
         }
         let substitutions = index_parameters(program, domain)
             .iter()

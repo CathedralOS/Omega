@@ -121,12 +121,20 @@ pub(crate) fn unavailable(
     }
 }
 
+/// What one parameter slot stands for in a static partition alternative.
+#[derive(Clone, Copy)]
+pub(crate) enum AlternativeArgument {
+    Rigid,
+    Closed(crate::source_state::types::TypeReferenceHandle),
+    CarrierFamily(carriers::CarrierFamily),
+}
+
 /// One member of a complete static type partition. An opaque remainder
 /// excludes exactly the closed types checked by the other members, so an
 /// open classifier's fallback is checked without inventing runtime RTTI.
 #[derive(Clone)]
 pub(crate) struct TypeAlternative {
-    pub arguments: Vec<Option<crate::source_state::types::TypeReferenceHandle>>,
+    pub arguments: Vec<AlternativeArgument>,
     pub remainder: Option<(usize, Vec<crate::source_state::types::TypeReferenceHandle>)>,
 }
 

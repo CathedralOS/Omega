@@ -389,7 +389,7 @@ impl<'t> Program<'t> {
                 continue;
             }
             let expression = self.fact(id, fact)?;
-            if !self.states_nothing(id, expression, false)? {
+            if !self.states_nothing(id, expression, true)? {
                 predicates.push(Predicate {
                     instance: domain,
                     domain: definition,
@@ -641,11 +641,20 @@ impl<'t> Program<'t> {
             .has_complete_predicate_theory();
         self.declared_domains[slot].predicate = match carrier {
             ValueType::Scalar(scalar, _) => {
-                let (clauses, _) = self.cast_predicates(id, qualification, scalar)?;
-                if clauses.is_empty() {
+                if self.declared_domains[slot].schema_scope.is_some()
+                    && self
+                        .typed
+                        .domain_application(instance.declaration, instance.identity)
+                        .is_some_and(|application| !application.is_closed)
+                {
                     None
                 } else {
-                    Some(crate::canonical::conjunction(clauses, id)?)
+                    let (clauses, _, _) = self.cast_predicates(id, qualification, scalar)?;
+                    if clauses.is_empty() {
+                        None
+                    } else {
+                        Some(crate::canonical::conjunction(clauses, id)?)
+                    }
                 }
             }
             ValueType::Record(record, _, regions) => {
@@ -675,14 +684,30 @@ impl<'t> Program<'t> {
         id: MachineId,
         added: Qualification,
         carrier: ScalarType,
-    ) -> Checked<(Vec<Proposition>, String)> {
+    ) -> Checked<(Vec<Proposition>, String, Vec<ValueId>)> {
         let Some(subject) = ValueId::new(1) else {
             return Err(refuse_at(id, Unserved::Contract("cast subject identity")));
         };
+        let mut bound = Vec::new();
+        let mut const_values = Vec::new();
+        for binding in &self.const_scope {
+            if binding.owner == id {
+                let placeholder = ValueId::new(bound.len() as u64 + 2)
+                    .ok_or_else(|| refuse_at(id, Unserved::Contract("cast const identity")))?;
+                bound.push((
+                    binding.symbol,
+                    ScalarTerm::Value {
+                        id: placeholder,
+                        scalar_type: binding.scalar_type,
+                    },
+                ));
+                const_values.push(binding.value);
+            }
+        }
         let scope = ClauseScope {
             slots: &[],
             values: &[],
-            bound: &[],
+            bound: &bound,
             owner: SymbolHandle::invalid(),
             result: ResultTerm::Absent("result in a domain predicate"),
             subject: None,
@@ -699,7 +724,7 @@ impl<'t> Program<'t> {
             .into_iter()
             .map(|(clause, _)| clause)
             .collect();
-        Ok((clauses, stated))
+        Ok((clauses, stated, const_values))
     }
 
     /// The predicates `value as +D` proves of an array, a record or a

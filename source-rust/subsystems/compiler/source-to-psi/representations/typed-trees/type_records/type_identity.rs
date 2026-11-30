@@ -10380,9 +10380,9 @@ impl TypedTrees {
         if parameters.len() != retained.len() {
             return Err("runtime membership lost its complete domain telescope");
         }
-        let retained = &retained[usize::from(crate::source_state::domain::has_generic_carrier(
-            self, family,
-        ))..];
+        let retained = &retained[usize::from(
+            crate::source_state::domain::has_carrier_parameter(self, family),
+        )..];
         if supplied.len() != retained.len() {
             return Err("runtime membership changes its domain index arguments");
         }

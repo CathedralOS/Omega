@@ -1056,8 +1056,24 @@ impl Program<'_> {
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| unavailable("invalid integer literal"))?;
-                        let term = ScalarTerm::integer_literal(integer, value)
-                            .map_err(|_| unavailable("integer literal outside its type"))?;
+                        let term = if matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        ) {
+                            let formed_type =
+                                semantic_vocabulary::IntegerType::new(integer.sign(), 64)
+                                    .map_err(|_| unavailable("integer literal carrier"))?;
+                            let formed = ScalarTerm::integer_literal(formed_type, value)
+                                .map_err(|_| unavailable("integer literal outside its type"))?;
+                            ScalarTerm::IntegerExactCast {
+                                source_type: formed_type,
+                                target_type: integer,
+                                operand: Box::new(formed),
+                            }
+                        } else {
+                            ScalarTerm::integer_literal(integer, value)
+                                .map_err(|_| unavailable("integer literal outside its type"))?
+                        };
                         (term, ValueType::plain(ScalarType::Integer(integer)))
                     }
                     ExpressionNode::Binary(_)

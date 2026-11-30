@@ -142,12 +142,18 @@ impl Program<'_> {
                     && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
                         integer.width()
                 {
-                    return self.width_parameter_reference(integer.sign(), parameter);
+                    return self
+                        .width_parameter_reference(integer.sign(), parameter)
+                        .or_else(|| self.scope_scalar_reference(scalar));
                 }
-                BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::new(
-                    integer.sign(),
-                    integer.bits()?.into(),
-                )?)
+                if integer.carrier() == semantic_vocabulary::IntegerCarrier::Unbounded {
+                    BuiltinTypeAtom::UnboundedInteger(integer.sign())
+                } else {
+                    BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::new(
+                        integer.sign(),
+                        integer.bits()?.into(),
+                    )?)
+                }
             }
             ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
                 BuiltinTypeAtom::F32
@@ -157,18 +163,48 @@ impl Program<'_> {
             }
             ScalarType::Callable(_) => return None,
         };
-        let symbol = self.typed.symbols.builtin_atom_symbol(atom)?;
+        let found = self
+            .typed
+            .symbols
+            .builtin_atom_symbol(atom)
+            .and_then(|symbol| {
+                self.typed
+                    .type_reference_table
+                    .find_arithmetic_result_type_reference(
+                        symbol,
+                        match qualification.policy {
+                            None => numerics::arithmetic::ArithmeticDomain::Exact,
+                            Some(Policy::Wrapping) => {
+                                numerics::arithmetic::ArithmeticDomain::Wrapping
+                            }
+                            Some(Policy::Saturating) => {
+                                numerics::arithmetic::ArithmeticDomain::Saturating
+                            }
+                            Some(Policy::Trapping) => {
+                                numerics::arithmetic::ArithmeticDomain::Trapping
+                            }
+                        },
+                    )
+            });
+        found.or_else(|| {
+            qualification
+                .policy
+                .is_none()
+                .then(|| self.scope_scalar_reference(scalar))
+                .flatten()
+        })
+    }
+
+    /// A carrier-family alternative binds a type parameter `T` to a symbolic
+    /// integer carrier (`i<N>`, `u<N>`, `i`, `u`) that may not appear literally
+    /// in the frozen source table; reuse `T`'s own source reference.
+    fn scope_scalar_reference(&self, scalar: ScalarType) -> Option<TypeReferenceHandle> {
+        let (binder, _) = self.scope.iter().find(|(_, bound)| {
+            matches!(*bound, ValueType::Scalar(bound, Qualification::NONE) if bound == scalar)
+        })?;
         self.typed
             .type_reference_table
-            .find_arithmetic_result_type_reference(
-                symbol,
-                match qualification.policy {
-                    None => numerics::arithmetic::ArithmeticDomain::Exact,
-                    Some(Policy::Wrapping) => numerics::arithmetic::ArithmeticDomain::Wrapping,
-                    Some(Policy::Saturating) => numerics::arithmetic::ArithmeticDomain::Saturating,
-                    Some(Policy::Trapping) => numerics::arithmetic::ArithmeticDomain::Trapping,
-                },
-            )
+            .find_named_type_reference(*binder)
     }
 
     /// A plain open integer is identified by its sign and the declaration of

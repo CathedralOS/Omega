@@ -240,6 +240,7 @@ impl Program<'_> {
                     scope: Vec::new(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    ..Default::default()
                 },
             })
         })?;
