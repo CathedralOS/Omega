@@ -50,6 +50,7 @@ pub struct TargetSupplyRealizationRequest<'a> {
 impl<'a> TargetSupplyRealizationRequest<'a> {
     /// Realize supply for an accepted artifact. The artifact's sealed identity
     /// names its module, so realization never re-hashes the program.
+    #[cfg(feature = "test-support")]
     pub fn from_execution_inputs(
         artifact: terminal_codec::TerminalArtifactView<'a>,
         logical: &'a terminal_semantics::logical_providers::ClosedLogicalProviders,
@@ -217,7 +218,7 @@ fn checked_plan(
         .map(|identity| identities.intern(identity))
         .unwrap_or_default();
     let plan = ProviderPlan {
-        name: crate::satisfies_plan_name(
+        name: terminal_semantics::logical_providers::satisfies_plan_name(
             &choice.target,
             schema.surface.identity_text(schema.surface.trait_name),
             provider,
@@ -256,7 +257,8 @@ fn direct_leaves(
 ) -> Result<Vec<direct_boundary_bindings::DirectBoundaryLeaf>, String> {
     let mut leaves = Vec::new();
     let mut declarations = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .filter_map(|boundary| {
             boundary.declaration.as_ref().map(|source| {
@@ -269,7 +271,8 @@ fn direct_leaves(
         .collect::<Vec<_>>();
     declarations.sort_by_key(|(key, _)| *key);
     let mut requirements = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .filter_map(|boundary| {
             boundary.declaration.as_ref().map(|source| {
@@ -371,7 +374,9 @@ fn direct_leaves(
                     machine: callable.to_owned(),
                 },
                 direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(
-                    provider_correspondence::external_providers::canonical_external_execution(row, target)?,
+                    provider_correspondence::external_providers::canonical_external_execution(
+                        row, target,
+                    )?,
                 ),
             ),
             semantic_vocabulary::ExternalBindingIdentity::Syscall { number } => {
@@ -460,7 +465,8 @@ fn direct_leaves(
         let (Some(receipt), None) = (receipts.next(), receipts.next()) else {
             return Err("plain native requirement has no unique evaluated Build supply".into());
         };
-        let signature = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(module, id)?;
+        let signature =
+            direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(module, id)?;
         let declared_requirement = text(module, signature.requirement_identity)?;
         let mut methods = schema.surface.methods.iter().filter(|method| {
             schema.surface.identity_text(method.requirement_identity) == declared_requirement
@@ -533,6 +539,7 @@ impl TargetSupplyCoverage {
     }
 }
 
+#[cfg(feature = "test-support")]
 pub fn realize_target_supply(
     request: TargetSupplyRealizationRequest<'_>,
 ) -> Result<RealizedTargetSupply, TargetSupplyRealizationError> {
@@ -610,8 +617,8 @@ pub(crate) fn assess_target_supply(
         &inputs.evaluated_binding_identities,
         reached,
     )?;
-    let primitive_schemas = crate::compiler_primitive_schemas(module)?;
-    let primitive_leaves = crate::direct_compiler_primitive_leaves(
+    let primitive_schemas = direct_boundary_bindings::compiler_primitive_schemas(module)?;
+    let primitive_leaves = crate::provider_rows::direct_compiler_primitive_leaves(
         module,
         &primitive_schemas,
         target,

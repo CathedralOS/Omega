@@ -17,7 +17,7 @@ pub struct SelectedExecution {
 pub struct SelectedProviderResult {
     original: terminal_psi::TerminalPsiIdentity,
     target_profile: Option<target::TargetProfile>,
-    folded: Option<Arc<crate::FoldedTargetProgram>>,
+    folded: Option<Arc<crate::folded_entry::FoldedTargetProgram>>,
     realization: Arc<SelectedProviderRealization>,
     package_review: Option<Arc<crate::package_review::PackageTargetReview>>,
     entry: Result<crate::program_entry::PublishedEntryNomination, Vec<Diagnostic>>,
@@ -34,10 +34,6 @@ impl std::ops::Deref for SelectedExecution {
 impl SelectedExecution {
     pub const fn result(&self) -> &SelectedProviderResult {
         &self.result
-    }
-
-    pub fn into_result(self) -> SelectedProviderResult {
-        self.result
     }
 
     /// Retains the provider realization already formed for this exact target.
@@ -93,7 +89,7 @@ impl SelectedExecution {
 
     /// Target commitments depend on the admitted native calling contracts. Only
     /// the closed portable reach may request them, and the source artifact is immutable.
-    pub fn bind_folded_entry(
+    pub(crate) fn bind_folded_entry(
         &mut self,
         original: &terminal_codec::CanonicalTerminalArtifact,
         accepted_evidence: Option<&terminal_codec::EvidenceSeals>,
@@ -119,23 +115,6 @@ impl SelectedExecution {
             self.folded_reach = None;
         }
         Ok(())
-    }
-
-    pub fn with_folded_program(
-        &self,
-        artifact: terminal_codec::TerminalArtifactView<'_>,
-    ) -> Result<Self, String> {
-        Ok(Self {
-            result: SelectedProviderResult {
-                realization: Arc::new(RealizedTargetSupply::replay_folded_program(
-                    &self.realization,
-                    artifact,
-                )?),
-                folded: None,
-                ..self.result.clone()
-            },
-            folded_reach: None,
-        })
     }
 
     /// Rejoin the actual selected declarations to this canonical artifact.
@@ -182,7 +161,7 @@ impl SelectedProviderResult {
         self.original
     }
 
-    pub fn entry_nomination(
+    pub(crate) fn entry_nomination(
         &self,
     ) -> Result<&crate::program_entry::PublishedEntryNomination, Vec<Diagnostic>> {
         self.entry.as_ref().map_err(Clone::clone)
@@ -215,12 +194,12 @@ impl SelectedProviderResult {
         self.realization.shared_plans()
     }
 
-    pub fn folded_program(&self) -> Option<&crate::FoldedTargetProgram> {
+    pub(crate) fn folded_program(&self) -> Option<&crate::folded_entry::FoldedTargetProgram> {
         self.folded.as_deref()
     }
 
     /// Return the exact executable code selected for a published source artifact.
-    pub fn effective_artifact<'a>(
+    pub(crate) fn effective_artifact<'a>(
         &'a self,
         original: &'a Arc<terminal_codec::CanonicalTerminalArtifact>,
     ) -> Result<&'a Arc<terminal_codec::CanonicalTerminalArtifact>, String> {

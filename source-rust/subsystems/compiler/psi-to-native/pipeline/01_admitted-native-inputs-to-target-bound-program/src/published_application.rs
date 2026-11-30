@@ -5,7 +5,8 @@ use target_bound_proposal::{
     NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
 };
 mod program_entry;
-use crate::{PublishedSelection, SelectedExecution, select_published_providers};
+use crate::provider_selection::select_published_providers;
+use crate::{PublishedSelection, SelectedExecution};
 use diagnostics::Diagnostic;
 use program_entry::PublishedNativeEntry;
 use provider_admission::TerminalAuthorityPermissionPolicy;
@@ -340,12 +341,7 @@ pub struct NativeApplicationSettings<'a> {
 }
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.
-///
-/// Only stage 00 imports the admission issuer:
-/// ```compile_fail,E0432
-/// use admitted_native_inputs_issuer::ADMITTER;
-/// ```
-pub fn bind_published_application<Publisher>(
+pub(crate) fn bind_published_application<Publisher>(
     admitted: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
     components: std::collections::BTreeMap<

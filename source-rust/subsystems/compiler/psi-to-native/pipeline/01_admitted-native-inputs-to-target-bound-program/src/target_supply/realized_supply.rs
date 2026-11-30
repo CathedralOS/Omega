@@ -499,49 +499,18 @@ impl RealizedTargetSupply {
         Ok(self)
     }
 
-    pub fn with_folded_program(
-        &self,
-        artifact: terminal_codec::TerminalArtifactView<'_>,
-    ) -> Result<Self, String> {
-        Self::replay_folded_program(&self.0, artifact).map(Self)
-    }
-
-    /// Bind the same plans to a derived program whose only change is the exact
-    /// folded dependency closure these plans establish. Different code or an
-    /// incomplete/foreign closure cannot reuse this realization.
-    pub(crate) fn replay_folded_program(
-        realization: &SelectedProviderRealization,
-        artifact: terminal_codec::TerminalArtifactView<'_>,
-    ) -> Result<SelectedProviderRealization, String> {
-        let target = realization
-            .target()
-            .ok_or("folded constants require an explicit target")?;
-        let mut original = artifact.module().clone();
-        let folded = std::mem::take(&mut original.scalars.folded_constants);
-        realization.require_program(
-            terminal_codec::terminal_psi_identity(&original).map_err(|error| error.to_string())?,
-        )?;
-        let root = original.program_entry_contract(target)?.entry;
-        let expected = crate::folded_entry::folded_constant_dependencies(
-            &original,
-            target,
-            realization.plans().plans(),
-            &[root],
-        )?;
-        if folded != expected || folded.dependencies.is_empty() {
-            return Err(
-                "folded constant closure differs from this exact provider realization".into(),
-            );
-        }
-        realization.rebind_components(artifact)
-    }
-
     pub(crate) fn close_folded_entry(
         realization: &SelectedProviderRealization,
         original: &terminal_codec::CanonicalTerminalArtifact,
         evidence: Option<&terminal_codec::EvidenceSeals>,
         reach: &crate::folded_entry::FoldedEntryReach,
-    ) -> Result<Option<(SelectedProviderRealization, crate::FoldedTargetProgram)>, String> {
+    ) -> Result<
+        Option<(
+            SelectedProviderRealization,
+            crate::folded_entry::FoldedTargetProgram,
+        )>,
+        String,
+    > {
         realization.require_program(original.view().identity())?;
         let target = realization
             .target()
@@ -550,7 +519,7 @@ impl RealizedTargetSupply {
         if closure.dependencies.is_empty() {
             return Ok(None);
         }
-        let folded = crate::FoldedTargetProgram::close(original, evidence, closure)?;
+        let folded = crate::folded_entry::FoldedTargetProgram::close(original, evidence, closure)?;
         let derived = realization.rebind_components(folded.artifact().view())?;
         Ok(Some((derived, folded)))
     }

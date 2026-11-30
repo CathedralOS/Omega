@@ -17,22 +17,15 @@ pub(crate) use selected_policies::SelectedPolicies;
 mod terminal_signature;
 mod values;
 
-pub use boundary_signatures::{
-    BoundaryNativeParameterOrigin, BoundaryNativeParameterShape, BoundaryValueClass,
-    BoundaryValueField, BoundaryValueShape,
-};
 pub use build_time_decoding::decode_boundary_plan_result;
 pub use calling_program::CallingProgram;
-pub use opaque_representations::{
-    BoundaryOpaqueRepresentationMovementRole, BoundaryOpaqueRepresentationPathElement,
-};
 pub use policy_signature::CallingPolicySignature;
 pub use policy_signature::{encode_calling_policy_signature, validate_calling_policy_result};
 pub use scalar_completion::{CallingScalarScope, complete_calling_scalar_inputs};
 pub(crate) use selected_application::{
     NativeCallingResults, component_calling_application, native_calling_results,
 };
-pub use terminal_signature::{CanonicalCallingSignature, CanonicalOpaqueUse};
+pub use terminal_signature::CanonicalCallingSignature;
 
 use build_model::accounting::EvaluationInvocationAccount;
 use terminal_codec::CanonicalTerminalArtifact;

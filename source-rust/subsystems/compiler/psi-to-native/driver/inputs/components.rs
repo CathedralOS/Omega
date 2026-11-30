@@ -121,7 +121,10 @@ fn verify_publication(
     )?;
     let admitted = native_inputs::admit(component.authorization.into(), issued)
         .map_err(|why| refuse(why.to_string()))?;
-    let selection = provider_realization::select_published_providers(admitted, descriptions)?;
+    let selection = provider_realization::bind(provider_realization::PublishedProviderSelection {
+        demand: admitted,
+        components: descriptions,
+    })?;
     let description = native_artifact::describe_portable_component(&artifact, selection.plans())
         .map_err(|why| refuse(why.to_string()))?;
     // Verify the supplier under its own authenticated subject. The receiving program must

@@ -19,8 +19,8 @@ use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
 use provider_admission::ExecutionEngine;
-use provider_realization::native_execution::PreparedNativeExecution;
 use published_object_verification::NativeStageReplay;
+use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{
     RetainedTerminalArtifact, TerminalNativeRealizationProposal,
     ValidatedNativeProgramEntrySettlement,

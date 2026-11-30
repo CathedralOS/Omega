@@ -207,7 +207,7 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
 
 #[test]
 fn selected_entry_requires_its_checked_declaration() {
-    use provider_realization::program_entry::SelectedCompilerProgramEntry;
+    use provider_realization::test_support::SelectedCompilerProgramEntry;
 
     let artifact = CanonicalTerminalArtifact::from_bytes(SAVED).unwrap();
     let profile = TargetProfile::LinuxX64;

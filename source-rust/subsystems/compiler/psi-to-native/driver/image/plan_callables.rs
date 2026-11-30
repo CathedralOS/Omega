@@ -4,8 +4,8 @@ use artifact_lowering::admit_prepared_native_realization;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
-use provider_realization::native_execution::PreparedNativeExecution;
 use std::sync::Arc;
+use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 
 pub struct NativeProgramPlanningRequest<'request, 'contract> {
@@ -349,12 +349,13 @@ fn plan_callback_target(
         },
         ..*request.admission
     };
-    let callable = provider_realization::native_execution::prepare_callable(
-        request.proposal,
-        request.execution,
-        artifact,
-        admission.entry,
-    )?;
+    let callable =
+        provider_realization::bind(provider_realization::CallableExecutionPreparation {
+            proposal: request.proposal,
+            execution: request.execution,
+            artifact,
+            entry: admission.entry,
+        })?;
     let (input, boundary_coverage) = artifact_lowering::lower_native_callable(
         callable,
         request

@@ -343,7 +343,7 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
 
 #[test]
 fn private_entry_requires_the_target_of_its_parent() {
-    use provider_realization::native_execution::{prepare_callable, prepare_program};
+    use provider_realization::{CallableExecutionPreparation, ProgramExecutionPreparation, bind};
     let project = platform_custody::temporary_directory::TemporaryDirectory::create(
         "native-entry-target",
         false,
@@ -383,7 +383,11 @@ machine build(builder: @mutable BuildPlan) {
         x64.artifact().view().identity(),
         arm64.artifact().view().identity()
     );
-    let parent = prepare_program(x64.native_realization_proposal(), x64.authorization()).unwrap();
+    let parent = bind(ProgramExecutionPreparation {
+        proposal: x64.native_realization_proposal(),
+        authorization: x64.authorization(),
+    })
+    .unwrap();
     // The same machines can be published with different evidence. Only the original
     // publication is authorized for this proposal and its private entries.
     let module = x64.artifact().semantic_module();
@@ -426,22 +430,22 @@ machine build(builder: @mutable BuildPlan) {
             .unwrap_err(),
         "physical adapter belongs to another canonical artifact",
     );
-    let errors = prepare_program(
-        x64.native_realization_proposal(),
-        &republished.clone().into(),
-    )
+    let errors = bind(ProgramExecutionPreparation {
+        proposal: x64.native_realization_proposal(),
+        authorization: &republished.clone().into(),
+    })
     .err()
     .expect("the proposal must use its original publication");
     assert_eq!(
         errors[0].message,
         "native proposal belongs to another canonical artifact"
     );
-    let errors = prepare_callable(
-        x64.native_realization_proposal(),
-        &parent,
-        republished.artifact(),
-        x64.native_realization_proposal().root_callable(),
-    )
+    let errors = bind(CallableExecutionPreparation {
+        proposal: x64.native_realization_proposal(),
+        execution: &parent,
+        artifact: republished.artifact(),
+        entry: x64.native_realization_proposal().root_callable(),
+    })
     .err()
     .expect("the private entry must use the publication authorized by its parent");
     assert_eq!(
@@ -451,12 +455,12 @@ machine build(builder: @mutable BuildPlan) {
             .unwrap_err()
             .to_string()
     );
-    let errors = prepare_callable(
-        arm64.native_realization_proposal(),
-        &parent,
-        x64.artifact(),
-        x64.native_realization_proposal().root_callable(),
-    )
+    let errors = bind(CallableExecutionPreparation {
+        proposal: arm64.native_realization_proposal(),
+        execution: &parent,
+        artifact: x64.artifact(),
+        entry: x64.native_realization_proposal().root_callable(),
+    })
     .err()
     .expect("the x64 parent cannot supply layouts for an Arm64 entry");
     assert_eq!(
@@ -699,9 +703,11 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
     let reopened = CanonicalTerminalArtifact::from_bytes(&original.artifact().to_bytes()).unwrap();
     let view = reopened.view();
     let proposal = original.native_realization_proposal();
-    let execution =
-        provider_realization::native_execution::prepare_program(proposal, original.authorization())
-            .unwrap();
+    let execution = provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+        proposal,
+        authorization: original.authorization(),
+    })
+    .unwrap();
     let root_reach = execution.scope().reach();
     assert!(!root_reach.scalar_application_demand().is_empty());
     // The empty transition arm reads none of the size-dependent constants in main.
@@ -720,12 +726,12 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
                 })
         })
         .expect("the native program reaches its empty done arm");
-    let callable = provider_realization::native_execution::prepare_callable(
+    let callable = provider_realization::bind(provider_realization::CallableExecutionPreparation {
         proposal,
-        &execution,
-        original.artifact(),
-        terminal_psi::TargetMachineCallable::Machine(done.id),
-    )
+        execution: &execution,
+        artifact: original.artifact(),
+        entry: terminal_psi::TargetMachineCallable::Machine(done.id),
+    })
     .unwrap();
     let (_, _, _, _, scope, _) = callable.into_parts();
     assert!(std::ptr::eq(scope.reach().layouts(), root_reach.layouts()));
@@ -784,9 +790,12 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
         .into_retained_terminal_artifact()
         .unwrap();
     let mismatched =
-        provider_realization::native_execution::prepare_program(proposal, other.authorization())
-            .err()
-            .expect("the original proposal cannot prepare a different folded program");
+        provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+            proposal,
+            authorization: other.authorization(),
+        })
+        .err()
+        .expect("the original proposal cannot prepare a different folded program");
     assert_eq!(mismatched.len(), 1);
     assert_eq!(
         mismatched[0].message,
@@ -855,7 +864,7 @@ fn root_and_private_callable_enforce_the_selected_process_exit() {
         RetainedNativeProviderInputs, admit_prepared_native_realization, lower_native_callable,
         test_support::{lower_native_execution, prepare_native_providers},
     };
-    use provider_realization::native_execution::{prepare_callable, prepare_program};
+    use provider_realization::{CallableExecutionPreparation, ProgramExecutionPreparation, bind};
 
     let workspace =
         platform_custody::temporary_directory::TemporaryDirectory::create("exit-scope", false)
@@ -903,16 +912,18 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
     let retained = publish("1i32");
     let artifact = retained.artifact();
     let proposal = retained.native_realization_proposal();
-    let execution = prepare_program(proposal, retained.authorization()).unwrap();
+    let execution = bind(ProgramExecutionPreparation {
+        proposal,
+        authorization: retained.authorization(),
+    })
+    .unwrap();
     let module = artifact.semantic_module();
     let selected = execution
         .compiler_builtins()
         .iter()
         .find(|row| {
             row.identity()
-                == Some(
-                    provider_realization::CompilerIntrinsicExecutionIdentity::HostedExitProcessI32,
-                )
+                == Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::HostedExitProcessI32)
         })
         .expect("the process exit requirement retains its selected builtin");
     let boundary = selected.boundary();
@@ -974,7 +985,11 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
     let base = providers.admission_request(&settlements, &policy, &None, None, &[]);
     let second = publish("2i32");
     let second_proposal = second.native_realization_proposal();
-    let second_execution = prepare_program(second_proposal, second.authorization()).unwrap();
+    let second_execution = bind(ProgramExecutionPreparation {
+        proposal: second_proposal,
+        authorization: second.authorization(),
+    })
+    .unwrap();
     assert_ne!(selected.artifact(), second.artifact().view().identity());
     assert!(selected.belongs_to(second_execution.selection()));
     assert!(
@@ -1016,7 +1031,13 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
             }
             let coverage;
             let input = if let Some(entry) = entry {
-                let callable = prepare_callable(proposal, &execution, artifact, entry).unwrap();
+                let callable = bind(CallableExecutionPreparation {
+                    proposal,
+                    execution: &execution,
+                    artifact,
+                    entry,
+                })
+                .unwrap();
                 let (input, callable_coverage) = lower_native_callable(callable, None).unwrap();
                 coverage = callable_coverage;
                 request.entry = entry;
