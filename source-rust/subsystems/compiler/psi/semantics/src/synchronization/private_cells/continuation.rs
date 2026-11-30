@@ -56,7 +56,8 @@ pub(super) fn unproved(
                         machine: machine_id,
                         operation: site,
                         cause: ProgressFailure::UnprovedContinuation,
-                    });
+                    },
+                );
             }
             enter(id);
             None

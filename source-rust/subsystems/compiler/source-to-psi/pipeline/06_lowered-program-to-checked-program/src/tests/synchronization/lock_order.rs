@@ -599,3 +599,155 @@ machine build_entry() {
         "unmodeled atomic spin loop must fail closed: {verdict:?}"
     );
 }
+
+#[test]
+fn concurrent_prepared_activations_enforce_protocol_composition_for_completion_promises() {
+    let template = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+
+data Signal { ready: AtomicU32; }
+data Pair { a: Signal; b: Signal; }
+data PairRef<'s> { pair: @'s Pair; }
+
+machine await_signal(sig: @Signal) {
+    transition sig.ready.load(Receive) == 0u32 {
+        true -> await_signal(sig),
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine publish_signal(sig: @Signal) {
+    sig.ready.store(1, Publish);
+}
+
+machine fail() -> u8 crashes Abort { crash Abort; }
+
+machine wait_b_then_pub_a<'s>(input: PairRef<'s>) -> u8 {
+    await_signal(@input.pair.b);
+    publish_signal(@input.pair.a);
+    1
+}
+
+machine pub_a_then_wait_b<'s>(input: PairRef<'s>) -> u8 {
+    publish_signal(@input.pair.a);
+    await_signal(@input.pair.b);
+    1
+}
+
+machine wait_a_then_pub_b<'s>(input: PairRef<'s>) -> u8 {
+    await_signal(@input.pair.a);
+    publish_signal(@input.pair.b);
+    2
+}
+
+machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
+blocks crashes Abort crashes Trap {
+    let input_a: PairRef<'s> = PairRef { pair: pair };
+    let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, FIRST_WORKER, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, FIRST_WORKER>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let input_b: PairRef<'s> = PairRef { pair: pair };
+    let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, wait_a_then_pub_b, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match block |activation|::step_fixed::<PairRef<'s>, u8, wait_a_then_pub_b>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    a_res +% b_res
+}
+
+machine build_entry() blocks crashes Abort crashes Trap {
+    let mutable pair: Pair;
+    pair.a.ready.store(0, Publish);
+    pair.b.ready.store(INITIAL_B, Publish);
+    let mutable stack_a: [u8; 65536];
+    let mutable stack_b: [u8; 65536];
+    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+}
+"#;
+
+    macro_rules! core {
+        ($file:literal) => {
+            (
+                $file,
+                "",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    let core = [
+        core!("access/access.omg"),
+        core!("activation.omg"),
+        core!("algebra.omg"),
+        core!("assembly.omg"),
+        core!("content.omg"),
+        core!("conversion.omg"),
+        core!("device.omg"),
+        core!("extent.omg"),
+        core!("foundation.omg"),
+        core!("layout.omg"),
+        core!("nat.omg"),
+        core!("option.omg"),
+        core!("reflect/reflect.omg"),
+        core!("run.omg"),
+        core!("task.omg"),
+    ];
+
+    // 1. Mutual circular completion promises (W1 waits b then publishes a; W2 waits a then publishes b; both 0) -> REJECTED.
+    let mutual = template
+        .replace("INITIAL_B", "0")
+        .replace("FIRST_WORKER", "wait_b_then_pub_a");
+    let verdict = judge_build_published(
+        &mutual,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "mutually dependent completion promises across prepared activations must reject with unproved progress: {verdict:?}"
+    );
+
+    // 2. Cyclic request/reply (W1 publishes a then waits b; W2 waits a then publishes b; both 0) -> ACCEPTED.
+    let request_reply = template
+        .replace("INITIAL_B", "0")
+        .replace("FIRST_WORKER", "pub_a_then_wait_b");
+    let verdict = judge_build_published(
+        &request_reply,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "cyclic request/reply protocol across prepared activations must pass: {verdict:?}"
+    );
+
+    // 3. Pre-initialized signal (b initialized to 1 before preparing W1 and W2) -> ACCEPTED.
+    let pre_init = template
+        .replace("INITIAL_B", "1")
+        .replace("FIRST_WORKER", "wait_b_then_pub_a");
+    let verdict = judge_build_published(
+        &pre_init,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "pre-initialized signal enabling W1 must pass: {verdict:?}"
+    );
+}

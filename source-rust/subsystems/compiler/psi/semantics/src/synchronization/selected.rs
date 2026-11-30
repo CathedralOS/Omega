@@ -12,7 +12,10 @@ pub enum SelectedCall {
     /// Source judgment precedes target-specific provider installation.
     PendingProvider,
     ImportedWait(SpinWait),
-    ImportedEffects(std::sync::Arc<super::NormalEffects>),
+    ImportedEffects(
+        std::sync::Arc<super::NormalEffects>,
+        Option<std::sync::Arc<super::LockOrderSummary>>,
+    ),
     ImportedLockOrder(std::sync::Arc<super::LockOrderSummary>),
     /// The supplier has an input obligation that has no checked caller-side projection.
     UnresolvedImport,
@@ -21,7 +24,10 @@ pub enum SelectedCall {
 impl SelectedCall {
     pub(super) fn owes_import_progress(&self) -> bool {
         match self {
-            Self::ImportedEffects(effects) => effects.requires_progress(),
+            Self::ImportedEffects(effects, lock_order) => {
+                effects.requires_progress()
+                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior())
+            }
             Self::ImportedLockOrder(summary) => summary.has_lock_behavior(),
             Self::ImportedWait(_) | Self::UnresolvedImport => true,
             Self::Local(_) | Self::PendingProvider => false,
@@ -89,7 +95,7 @@ impl Summaries {
                 Some(SelectedCall::Local(id)) => current = id,
                 Some(SelectedCall::ImportedWait(wait)) => break Some(wait),
                 Some(
-                    SelectedCall::ImportedEffects(_)
+                    SelectedCall::ImportedEffects(_, _)
                     | SelectedCall::ImportedLockOrder(_)
                     | SelectedCall::UnresolvedImport
                     | SelectedCall::PendingProvider,
