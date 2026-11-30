@@ -1,0 +1,747 @@
+use super::super::Error;
+use crate::preparation::LegalizationError;
+use legalized_operations::LegalizedScalarInstructionKind;
+use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
+
+/// A tag test reads its source, path, tag geometry and selector
+/// operands from the retained target row.
+pub(crate) fn project_structural_case_membership(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StructuralCaseMembership {
+        psi_operation,
+        result,
+        source,
+        path,
+        case,
+        case_tag,
+        tag_byte_offset,
+        indices,
+        pointer_slots,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    if result.scalar_type != ScalarType::Boolean
+        || pointer_slots.iter().any(|slot| {
+            slot.scalar_descriptor
+                || slot.index_start > slot.index_end
+                || usize::try_from(slot.index_end)
+                    .ok()
+                    .is_none_or(|end| end > indices.len())
+        })
+    {
+        return Err(Error::custody());
+    }
+    Ok(LegalizedScalarInstructionKind::StructuralCaseMembership {
+        source: *source,
+        path: path.clone(),
+        case: *case,
+        case_tag: *case_tag,
+        tag_byte_offset: *tag_byte_offset,
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+        pointer_slots: pointer_slots.clone(),
+    })
+}
+
+/// Every leaf copy (a moved field, a whole value, a transformed
+/// value or an empty-run boundary release) keeps its result home,
+/// source path, offset and selector operands on the target row.
+pub(crate) fn project_structural_leaf_copy(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StructuralLeafCopy {
+        psi_operation,
+        result_home,
+        source,
+        path,
+        byte_offset,
+        indices,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    let Some((operation, result)) = result_home.operation_result() else {
+        return Err(Error::custody());
+    };
+    if operation != *psi_operation {
+        return Err(Error::custody());
+    }
+    Ok(LegalizedScalarInstructionKind::StructuralLeafCopy {
+        result: result.clone(),
+        source: *source,
+        path: path.clone(),
+        byte_offset: *byte_offset,
+        shape: result_home.layout.shape(),
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+    })
+}
+
+/// A field store keeps its window, offset, value type and selector
+/// operands on the target row; its shape comes from the shared
+/// type catalog, not from the value's earlier definition.
+pub(crate) fn project_structural_field_store(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    types: &crate::preparation::native_geometry::NativeGeometry<'_>,
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StoreStructuralField {
+        psi_operation,
+        destination,
+        path,
+        field,
+        value,
+        value_type,
+        byte_offset,
+        indices,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    Ok(LegalizedScalarInstructionKind::StoreStructuralField {
+        destination: destination.clone(),
+        path: path.clone(),
+        field: *field,
+        value: *value,
+        byte_offset: *byte_offset,
+        shape: crate::preparation::structural_inputs::shape(*value_type, types)
+            .ok_or(Error::custody())?,
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+    })
+}
+
+/// Length observations use the source, offset and selectors retained
+/// by target lowering.
+pub(crate) fn project_sequence_length(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    operation: semantic_vocabulary::OperationId,
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    use target_operations::{TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation};
+
+    if let TargetUnitOperation::StructuralByteSequenceFieldLength {
+        psi_operation,
+        source,
+        field,
+        indices,
+        ..
+    } = targeted
+    {
+        if *psi_operation != operation {
+            return Err(Error::custody());
+        }
+        return Ok(
+            LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                source: source.clone(),
+                field: *field,
+                indices: crate::preparation::legalization::runtime_indices::retained_operands(
+                    facts, machine, operation, indices,
+                )?,
+            },
+        );
+    }
+    let TargetUnitOperation::ScalarDefinition {
+        result_home,
+        expression:
+            TargetScalarExpression::Integer {
+                scalar_type,
+                expression,
+            },
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    if result_home.defining_operation != operation
+        || result_home.scalar_type != ScalarType::Integer(*scalar_type)
+        || scalar_type.sign() != IntegerSign::Unsigned
+        || scalar_type.bits() != Some(64)
+    {
+        return Err(Error::custody());
+    }
+
+    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| {
+        crate::preparation::legalization::runtime_indices::retained_operands(
+            facts, machine, operation, indices,
+        )
+    };
+    Ok(match expression {
+        TargetIntegerExpression::Immediate {
+            source_value,
+            value: IntegerValue::Unsigned(value),
+        } if *source_value == result_home.source_value && u64::try_from(*value).is_ok() => {
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(*value))
+        }
+        TargetIntegerExpression::ByteSequenceLength {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            length_byte_offset,
+        } if *psi_operation == operation
+            && *source_value == result_home.source_value
+            && matches!(*length_byte_offset, 0 | 8) =>
+        {
+            LegalizedScalarInstructionKind::ByteSequenceLength {
+                source: source.clone(),
+                indices: retained_indices(indices)?,
+                length_byte_offset: *length_byte_offset,
+            }
+        }
+        TargetIntegerExpression::ElementViewLength {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            length_byte_offset,
+        } if *psi_operation == operation
+            && *source_value == result_home.source_value
+            && matches!(*length_byte_offset, 0 | 8) =>
+        {
+            LegalizedScalarInstructionKind::ElementViewLength {
+                source: source.clone(),
+                indices: retained_indices(indices)?,
+                length_byte_offset: *length_byte_offset,
+            }
+        }
+        _ => return Err(Error::custody()),
+    })
+}
+
+pub(crate) fn project_primitive_scalar_read(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::PrimitiveScalarRead {
+        storage_scalar,
+        psi_operation,
+        source,
+        path,
+        indices,
+        ..
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    // The producer retained the selector's scalar source, stride,
+    // extent and proof key.
+    Ok(LegalizedScalarInstructionKind::PrimitiveScalarRead {
+        storage_scalar: *storage_scalar,
+        source: *source,
+        path: path.clone(),
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+    })
+}
+
+pub(crate) fn project_write_only_primitive_store(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::WriteOnlyPrimitiveStore {
+        psi_operation,
+        destination,
+        path,
+        source,
+        byte_offset,
+        byte_size,
+        indices,
+        ..
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    Ok(LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
+        destination: destination.clone(),
+        path: path.clone(),
+        value: abstract_operations::AbstractResult {
+            value: source.source_value(),
+            scalar_type: source.scalar_type(),
+        },
+        byte_offset: *byte_offset,
+        byte_size: u8::try_from(*byte_size).map_err(|cause| Error::custody_with_cause(cause))?,
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+    })
+}
+
+pub(crate) fn project_structural_scalar_field_store(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StructuralScalarFieldStore {
+        psi_operation,
+        destination,
+        path,
+        field,
+        storage_scalar,
+        field_byte_offset,
+        field_byte_size,
+        source,
+        indices,
+        ..
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    Ok(LegalizedScalarInstructionKind::StructuralScalarFieldStore {
+        destination: destination.clone(),
+        path: path.clone(),
+        field: *field,
+        storage_scalar: *storage_scalar,
+        value: abstract_operations::AbstractResult {
+            value: source.source_value(),
+            scalar_type: source.scalar_type(),
+        },
+        byte_offset: *field_byte_offset,
+        byte_size: *field_byte_size,
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+    })
+}
+
+pub(crate) fn project_subslice(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    use target_operations::{TargetByteView, TargetElementView, TargetUnitOperation};
+    let (result, psi_operation, place, source, indices, start, end, length, obligation) =
+        match targeted {
+            TargetUnitOperation::ByteSequenceSubslice {
+                result,
+                view:
+                    TargetByteView::Subslice {
+                        psi_operation,
+                        place,
+                        source,
+                        indices,
+                        start,
+                        end,
+                        length,
+                        obligation,
+                    },
+            }
+            | TargetUnitOperation::ElementViewSubslice {
+                result,
+                view:
+                    TargetElementView::Subslice {
+                        psi_operation,
+                        place,
+                        source,
+                        indices,
+                        start,
+                        end,
+                        length,
+                        obligation,
+                    },
+            } => (
+                result,
+                *psi_operation,
+                *place,
+                source,
+                indices,
+                start.operand_value().ok_or(Error::custody())?,
+                end.operand_value().ok_or(Error::custody())?,
+                *length,
+                *obligation,
+            ),
+            _ => return Err(Error::custody()),
+        };
+    if place != result.place {
+        return Err(Error::custody());
+    }
+    let indices = crate::preparation::legalization::runtime_indices::retained_operands(
+        facts,
+        machine,
+        psi_operation,
+        indices,
+    )?;
+    let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
+        facts,
+        machine,
+        psi_operation,
+        obligation,
+    )?;
+    let kind = if matches!(targeted, TargetUnitOperation::ElementViewSubslice { .. }) {
+        LegalizedScalarInstructionKind::ElementViewSubslice {
+            result: result.clone(),
+            source: source.clone(),
+            indices,
+            start,
+            end,
+            length,
+            obligation,
+            accepted_fact,
+        }
+    } else {
+        LegalizedScalarInstructionKind::ByteSequenceSubslice {
+            result: result.clone(),
+            source: source.clone(),
+            indices,
+            start,
+            end,
+            length,
+            obligation,
+            accepted_fact,
+        }
+    };
+    Ok(kind)
+}
+
+pub(crate) fn project_established_view(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    use target_operations::{TargetElementView, TargetElementViewRegion, TargetUnitOperation};
+    let TargetUnitOperation::EstablishElementView {
+        result,
+        view:
+            TargetElementView::Established {
+                psi_operation,
+                place,
+                structural_type,
+                source_argument,
+                element,
+                indices,
+                region,
+                ..
+            },
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    if *place != result.place || *structural_type != result.structural_type {
+        return Err(Error::custody());
+    }
+    // The source argument and endpoint identities belong to this
+    // view, alongside its physical backing recipe. Never recover
+    // them from the body that happened to produce the view.
+    let region = match region {
+        TargetElementViewRegion::WholeCollection => {
+            terminal_psi::ElementViewRegion::WholeCollection
+        }
+        TargetElementViewRegion::WholeRepresentation {
+            source_length,
+            obligation,
+        } => terminal_psi::ElementViewRegion::WholeRepresentation {
+            source_length: *source_length,
+            obligation: *obligation,
+        },
+        TargetElementViewRegion::RepresentationBytes {
+            start,
+            end,
+            obligation,
+        } => terminal_psi::ElementViewRegion::RepresentationBytes {
+            start: start.operand_value().ok_or(Error::custody())?,
+            end: end.operand_value().ok_or(Error::custody())?,
+            obligation: *obligation,
+        },
+    };
+    let accepted_fact = match region {
+        terminal_psi::ElementViewRegion::WholeCollection => None,
+        terminal_psi::ElementViewRegion::WholeRepresentation { obligation, .. }
+        | terminal_psi::ElementViewRegion::RepresentationBytes { obligation, .. } => Some(
+            crate::preparation::legalization::obligations::retained_fact(
+                facts,
+                machine,
+                *psi_operation,
+                obligation,
+            )?,
+        ),
+    };
+    Ok(LegalizedScalarInstructionKind::EstablishElementView {
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts,
+            machine,
+            *psi_operation,
+            indices,
+        )?,
+        result: result.clone(),
+        destination: *place,
+        source: source_argument.clone(),
+        element: *element,
+        region,
+        accepted_fact,
+    })
+}
+
+/// The target row owns the replacement and each selector used to
+/// reach its destination.
+pub(crate) fn project_byte_view_store(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StructuralByteViewFieldStore {
+        psi_operation,
+        destination,
+        field,
+        source,
+        indices,
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    Ok(
+        LegalizedScalarInstructionKind::StructuralByteViewFieldStore {
+            destination: destination.clone(),
+            field: *field,
+            source: *source,
+            indices: crate::preparation::legalization::runtime_indices::retained_operands(
+                facts,
+                machine,
+                *psi_operation,
+                indices,
+            )?,
+        },
+    )
+}
+
+pub(crate) fn project_structural_byte_sequence_field_read(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let target_operations::TargetUnitOperation::StructuralByteSequenceFieldRead {
+        psi_operation,
+        source,
+        field,
+        indices,
+        index,
+        length,
+        obligation,
+        ..
+    } = targeted
+    else {
+        return Err(Error::custody());
+    };
+    Ok(
+        LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
+            source: source.clone(),
+            field: *field,
+            indices: crate::preparation::legalization::runtime_indices::retained_operands(
+                facts,
+                machine,
+                *psi_operation,
+                indices,
+            )?,
+            index: index.source_value(),
+            length: *length,
+            obligation: *obligation,
+            accepted_fact: crate::preparation::legalization::obligations::retained_fact(
+                facts,
+                machine,
+                *psi_operation,
+                *obligation,
+            )?,
+        },
+    )
+}
+
+/// Checked byte reads and writes carry their scalar operands and
+/// bounds keys in target lowering.
+pub(crate) fn project_byte_access(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    operation: semantic_vocabulary::OperationId,
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    use target_operations::{TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation};
+
+    let accepted = |obligation| {
+        crate::preparation::legalization::obligations::retained_fact(
+            facts, machine, operation, obligation,
+        )
+    };
+    match targeted {
+        TargetUnitOperation::ScalarDefinition {
+            result_home,
+            expression:
+                TargetScalarExpression::Integer {
+                    scalar_type,
+                    expression:
+                        TargetIntegerExpression::ByteSequenceRead {
+                            psi_operation,
+                            source_value,
+                            source,
+                            index,
+                            length,
+                            obligation,
+                            ..
+                        },
+                },
+        } if *psi_operation == operation
+            && result_home.defining_operation == operation
+            && result_home.source_value == *source_value
+            && result_home.scalar_type == ScalarType::Integer(*scalar_type)
+            && scalar_type.sign() == IntegerSign::Unsigned
+            && scalar_type.bits() == Some(8) =>
+        {
+            Ok(LegalizedScalarInstructionKind::ByteSequenceRead {
+                source: *source,
+                index: index.operand_value().ok_or(Error::custody())?,
+                length: *length,
+                obligation: *obligation,
+                accepted_fact: accepted(*obligation)?,
+            })
+        }
+        TargetUnitOperation::ByteSequenceWrite {
+            psi_operation,
+            destination,
+            index,
+            value,
+            length,
+            obligation,
+            ..
+        } if *psi_operation == operation => Ok(LegalizedScalarInstructionKind::ByteSequenceWrite {
+            destination: *destination,
+            index: index.source_value(),
+            value: value.source_value(),
+            length: *length,
+            obligation: *obligation,
+            accepted_fact: accepted(*obligation)?,
+        }),
+        _ => Err(Error::custody()),
+    }
+}
+
+pub(crate) fn project_element_view_read(
+    machine: semantic_vocabulary::MachineId,
+    facts: &[optimization_unit::AcceptedObligationFact],
+    operation: semantic_vocabulary::OperationId,
+    targeted: &target_operations::TargetUnitOperation,
+) -> Result<Option<LegalizedScalarInstructionKind>, LegalizationError> {
+    use target_operations::{
+        TargetBooleanExpression, TargetIntegerExpression, TargetScalarExpression,
+        TargetUnitOperation,
+    };
+    use terminal_psi::StructuralPathSegment;
+
+    let TargetUnitOperation::ScalarDefinition {
+        result_home,
+        expression,
+    } = targeted
+    else {
+        return Ok(None);
+    };
+    let (owner, result, source, indices, index, length, obligation, path) = match expression {
+        TargetScalarExpression::Integer {
+            expression:
+                TargetIntegerExpression::ElementViewRead {
+                    psi_operation,
+                    source_value,
+                    source,
+                    indices,
+                    index,
+                    length,
+                    obligation,
+                    path,
+                    ..
+                },
+            ..
+        }
+        | TargetScalarExpression::Boolean(TargetBooleanExpression::ElementViewRead {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            index,
+            length,
+            obligation,
+            path,
+            ..
+        })
+        | TargetScalarExpression::IeeeFloatElementViewRead {
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            index,
+            length,
+            obligation,
+            path,
+            ..
+        } => (
+            psi_operation,
+            source_value,
+            source,
+            indices,
+            index,
+            length,
+            obligation,
+            path,
+        ),
+        _ => return Ok(None),
+    };
+    // A checked by-value read may choose a runtime element of the
+    // slice, but the scalar leaf inside that element is static.
+    if *owner != operation
+        || result_home.defining_operation != operation
+        || result_home.source_value != *result
+        || result_home.scalar_type != expression.scalar_type()
+        || !path.iter().all(|segment| {
+            matches!(
+                segment,
+                StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+            )
+        })
+    {
+        return Err(Error::custody());
+    }
+    Ok(Some(LegalizedScalarInstructionKind::ElementViewRead {
+        source: source.clone(),
+        index: index.operand_value().ok_or(Error::custody())?,
+        length: *length,
+        obligation: *obligation,
+        accepted_fact: crate::preparation::legalization::obligations::retained_fact(
+            facts,
+            machine,
+            operation,
+            *obligation,
+        )?,
+        path: path.clone(),
+        indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            facts, machine, operation, indices,
+        )?,
+    }))
+}
+
+#[cfg(test)]
+mod retained_tests;
