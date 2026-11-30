@@ -1,0 +1,210 @@
+use super::*;
+
+/// The mathematical integer `magnitude`, negated when `negative`; zero has
+/// no sign (`IntegerMathLiteral::new` refuses a negative zero).
+pub(super) fn mathematical_literal(negative: bool, magnitude: u64) -> Option<IntegerMathLiteral> {
+    IntegerMathLiteral::new(negative && magnitude != 0, u128::from(magnitude)).ok()
+}
+
+impl Program<'_> {
+    /// The machine a direct call with value arguments only names, when it has
+    /// a result and is over data that contains itself. A call names the
+    /// machine's entry state.
+    pub(super) fn mathematical_function(
+        &self,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Option<SymbolHandle> {
+        let typed = self.typed;
+        let target = call.target_symbol;
+        if call.receiver.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || !typed.symbols.symbols().nodes().is_valid(target)
+        {
+            return None;
+        }
+        let machine = match typed.symbols.get(target).kind {
+            SymbolKind::Machine => target,
+            SymbolKind::State => typed.symbols.get(target).parent,
+            _ => return None,
+        };
+        typed
+            .machine_by_symbol(machine)
+            .filter(|declared| {
+                // Machine arguments are for a machine generic over machines.
+                (call.machine_arguments.is_empty() != self.mathematical_template(declared)
+                    || self.open_type_template(declared))
+                    && self.proof_machine(declared)
+                    && typed
+                        .machine_states(declared)
+                        .first()
+                        .is_some_and(|entry| entry.return_type.is_valid())
+            })
+            .map(|declared| declared.symbol)
+    }
+
+    /// The selected check form supplies the domains and result of a clause
+    /// call. Its source declaration can have several applications in this
+    /// signature, including ones at different open type parameters.
+    pub(super) fn open_mathematical_callee(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<Option<MachineId>> {
+        if !self
+            .typed
+            .machine_by_symbol(target)
+            .is_some_and(|machine| self.open_type_template(machine))
+        {
+            return Ok(None);
+        }
+        let invocation = self.static_invocation(
+            crate::source_state::references::StaticArgumentCall::Expression(expression, call),
+        );
+        if invocation.unsupported
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("mathematical application has another dispatch or effect"),
+            ));
+        }
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        self.visible_to(id, target)?;
+        let caller = self.machine_symbol(id)?;
+        let actual = self.application_arguments(
+            id,
+            caller,
+            target,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        self.application(
+            id,
+            target,
+            crate::read::machine::ApplicationTypes::Machine(actual.types, actual.type_sources),
+        )
+        .map(Some)
+    }
+
+    pub(super) fn mathematical_call_result(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<ValueType> {
+        if let Some(selected) = self.open_mathematical_callee(id, expression, call, target)? {
+            self.machine_signature(selected)?.result.ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("mathematical function call has no result"),
+                )
+            })
+        } else {
+            let (_, entry) = self.declaration(id, target)?;
+            self.value_type(id, entry.return_type)
+        }
+    }
+
+    /// Read `expression` as a term of the sort `usage` asks for, with its
+    /// names denoting what `scope` gives them.
+    /// The type of a clause value whose field is read, when the clause
+    /// says it: a formal, a for-every binder, or a call of a mathematical
+    /// function.
+    pub(super) fn clause_receiver_type(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        receiver: ExpressionHandle,
+    ) -> Checked<Option<ValueType>> {
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        Ok(match table.expression(receiver) {
+            ExpressionNode::Name(path)
+                if !path.static_application.is_valid()
+                    && !path.reserved_result_of.is_valid()
+                    && table.name_path_members(path.members).len() == 1 =>
+            {
+                if let Some(actual) = self.proposition_argument(path.symbol) {
+                    return self.clause_receiver_type(id, scope, actual);
+                }
+                match self.universal_binder(path.symbol) {
+                    Some((_, value_type)) => Some(value_type),
+                    None => scope
+                        .slots
+                        .iter()
+                        .find(|slot| slot.symbol == path.symbol)
+                        .map(|slot| slot.value_type),
+                }
+            }
+            ExpressionNode::Call(call) if self.mathematical => {
+                match self.mathematical_function(call) {
+                    Some(target) => {
+                        Some(self.mathematical_call_result(id, receiver, call, target)?)
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    pub(super) fn check_executable_domain_tests(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        for test in table.executable_domain_tests(expression) {
+            let definition = if test.application.is_valid() {
+                Some(self.domain_theory(
+                    id,
+                    crate::body::DomainInstance {
+                        declaration: test.domain,
+                        identity: test.application,
+                    },
+                )?)
+            } else {
+                typed
+                    .domain_definition(test.domain)
+                    .filter(|domain| domain.alias.is_some() && domain.type_parameters.is_empty())
+            };
+            let Some(definition) = definition else {
+                continue;
+            };
+            let carrier = self.value_type(id, definition.target_type)?;
+            let actual = if let Some((_, _, actual)) = self.projected(id, scope, test.subject)? {
+                actual
+            } else {
+                self.clause_term(id, scope, test.subject, ClauseUse::Scalar(carrier.scalar()))?
+                    .scalar(id)?
+                    .1
+            };
+            let at = SourceOrigin::of(table.source_span(test.subject));
+            self.checked_membership_carrier(id, definition, carrier, Some(actual), at)?;
+            if test.application.is_valid() {
+                self.form_domain(
+                    id,
+                    crate::body::DomainInstance {
+                        declaration: test.domain,
+                        identity: test.application,
+                    },
+                    actual,
+                    at,
+                    crate::read::types::DomainUse::test(definition.requires_result_membership()),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
