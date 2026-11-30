@@ -769,6 +769,7 @@ dependencies = [
  "machine-code",
  "optimization-selections",
  "post-allocation-machine",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -776,6 +777,7 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-vocabulary",
+ "worker-budget",
 ]
 
 [[package]]

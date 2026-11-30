@@ -5,20 +5,43 @@ use selected_instructions::{SelectedInstructionKind as Kind, SelectedTerminator 
 pub fn prepare_layout_requirements(
     program: &PostAllocationMachineProgram,
 ) -> EncodedLayoutRequirements {
-    EncodedLayoutRequirements {
-        machine: std::sync::Arc::clone(&program.machine),
-        target: program.target,
-        functions: program
+    let parallel = worker_budget::current_workers() > 1 && program.functions.len() >= 2;
+    let functions = if parallel {
+        use rayon::prelude::*;
+        let items: Vec<_> = program.functions.iter().collect();
+        items
+            .into_par_iter()
+            .map(prepare_function_control)
+            .collect()
+    } else {
+        program
             .functions
             .iter()
             .map(prepare_function_control)
-            .collect(),
-        alternatives: program
-            .machine
-            .functions
-            .iter()
-            .map(prepare_function_alternatives)
-            .collect(),
+            .collect()
+    };
+    let alternatives =
+        if worker_budget::current_workers() > 1 && program.machine.functions.len() >= 2 {
+            use rayon::prelude::*;
+            program
+                .machine
+                .functions
+                .par_iter()
+                .map(prepare_function_alternatives)
+                .collect()
+        } else {
+            program
+                .machine
+                .functions
+                .iter()
+                .map(prepare_function_alternatives)
+                .collect()
+        };
+    EncodedLayoutRequirements {
+        machine: std::sync::Arc::clone(&program.machine),
+        target: program.target,
+        functions,
+        alternatives,
     }
 }
 pub fn prepare_function_control(

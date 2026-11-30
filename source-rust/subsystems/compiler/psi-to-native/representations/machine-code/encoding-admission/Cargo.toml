@@ -22,6 +22,8 @@ register-model = { path = "../../../targets/register-model" }
 selected-instructions = { path = "../../selected-instructions" }
 target = { path = "../../../targets/target" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+rayon = "1"
+worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 post-allocation-machine = { path = "../../post-allocation-machine", features = ["test-support"] }
