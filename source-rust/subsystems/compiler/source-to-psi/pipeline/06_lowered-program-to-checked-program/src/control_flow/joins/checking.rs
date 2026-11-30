@@ -168,7 +168,7 @@ pub(crate) fn check<'a>(
         let mut will_weaken: Vec<BlockId> = Vec::new();
         let try_parallel = worker_budget::current_workers() > 1
             && activity.has_constant_search_budget()
-            && machine.plan.obligations.len() >= 16;
+            && machine.plan.obligations.len() >= 4;
         let mut parallel_groups: Vec<(
             BlockId,
             bool,
@@ -248,7 +248,7 @@ pub(crate) fn check<'a>(
                     }
                 }
             }
-            if parallel_count < 16 || parallel_groups.len() < 2 {
+            if parallel_count < 4 {
                 // Below parallel threshold: hand all collected items to sequential path.
                 for (_, _, items) in parallel_groups.drain(..) {
                     for (slot, index, obligation, edge, point, prop) in items {
@@ -273,6 +273,7 @@ pub(crate) fn check<'a>(
         }
         if !parallel_groups.is_empty() {
             use rayon::prelude::*;
+            use std::sync::atomic::{AtomicBool, Ordering};
             let record_counterexamples = counterexamples.is_some();
             let want_diagnose = decided.is_some();
             let context = machine.context;
@@ -281,66 +282,117 @@ pub(crate) fn check<'a>(
             let unreached = machine.unreached;
             let verified_arrivals = &machine.plan.verified_arrivals;
             let tables_ref: &MachineTables = tables;
-            let mut group_results: Vec<_> = parallel_groups
+            let group_count = parallel_groups.len();
+            let group_failed: Vec<AtomicBool> =
+                (0..group_count).map(|_| AtomicBool::new(false)).collect();
+            let mut flat_items = Vec::with_capacity(parallel_count);
+            for (group_idx, (target, can_weaken, items)) in parallel_groups.into_iter().enumerate()
+            {
+                for (slot, index, obligation, edge, point, prop) in items {
+                    flat_items.push((
+                        group_idx, target, can_weaken, slot, index, obligation, edge, point, prop,
+                    ));
+                }
+            }
+            let group_failed_ref = &group_failed;
+            let mut item_results: Vec<_> = flat_items
                 .into_par_iter()
                 .with_max_len(1)
                 .map_init(
                     || crate::KnowledgeIndex::new(graph, tables_ref),
-                    |knowledge, (target, can_weaken, items)| {
+                    |knowledge,
+                     (
+                        group_idx,
+                        target,
+                        can_weaken,
+                        slot,
+                        index,
+                        obligation,
+                        edge,
+                        point,
+                        prop,
+                    )| {
+                        if can_weaken && group_failed_ref[group_idx].load(Ordering::Relaxed) {
+                            return None;
+                        }
                         let mut local_activity = activity.continuation();
                         let mut local_ce = Vec::new();
-                        let mut verdicts = Vec::with_capacity(items.len());
-                        for (slot, index, obligation, edge, point, prop) in items {
-                            let verdict = match knowledge {
-                                Ok(knowledge) => crate::decide_indexed_with_arrivals(
-                                    context,
-                                    graph,
-                                    tables_ref,
-                                    knowledge,
-                                    id,
-                                    obligation,
-                                    point,
-                                    prop,
-                                    unreached,
-                                    verified_arrivals,
-                                    slot,
-                                    &mut local_activity,
-                                    record_counterexamples.then_some(&mut local_ce),
-                                    want_diagnose && !can_weaken,
-                                )
-                                .map(Discharged::Certificate),
-                                Err(refused) => Err(refused.clone()),
-                            };
-                            let err = verdict.is_err();
-                            verdicts.push((slot, index, obligation, edge, verdict));
-                            if err && can_weaken {
-                                break;
-                            }
+                        let verdict = match knowledge {
+                            Ok(knowledge) => crate::decide_indexed_with_arrivals(
+                                context,
+                                graph,
+                                tables_ref,
+                                knowledge,
+                                id,
+                                obligation,
+                                point,
+                                prop,
+                                unreached,
+                                verified_arrivals,
+                                slot,
+                                &mut local_activity,
+                                record_counterexamples.then_some(&mut local_ce),
+                                want_diagnose && !can_weaken,
+                            )
+                            .map(Discharged::Certificate),
+                            Err(refused) => Err(refused.clone()),
+                        };
+                        if verdict.is_err() && can_weaken {
+                            group_failed_ref[group_idx].store(true, Ordering::Relaxed);
                         }
-                        (target, verdicts, local_activity, local_ce)
+                        Some((
+                            group_idx,
+                            target,
+                            can_weaken,
+                            slot,
+                            index,
+                            obligation,
+                            edge,
+                            verdict,
+                            local_activity,
+                            local_ce,
+                        ))
                     },
                 )
                 .collect();
-            for (_, _, local_activity, _) in &mut group_results {
-                activity.record_continuation_work(local_activity);
+            for item in item_results.iter_mut().flatten() {
+                activity.record_continuation_work(&mut item.8);
             }
-            for (target, verdicts, local_activity, local_ce) in group_results {
+            let mut group_seen_err = vec![false; group_count];
+            for item in item_results.into_iter().flatten() {
+                let (
+                    group_idx,
+                    target,
+                    can_weaken,
+                    slot,
+                    index,
+                    obligation,
+                    _edge,
+                    verdict,
+                    local_activity,
+                    local_ce,
+                ) = item;
                 activity.finish_continuation(local_activity);
+                if can_weaken && group_seen_err[group_idx] {
+                    continue;
+                }
                 if let Some(ce_out) = counterexamples.as_deref_mut() {
                     ce_out.extend(local_ce);
                 }
-                for (slot, index, obligation, _edge, verdict) in verdicts {
-                    let refuse = |detail: &str| {
-                        refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine.id,
-                            Construct::Obligation(obligation),
-                            detail,
-                        )
-                    };
-                    slot_proved[slot] = verdict.is_ok();
-                    if verdict.is_err()
-                        && let Some(row) = predicate_row(tables, target)
+                let refuse = |detail: &str| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Obligation(obligation),
+                        detail,
+                    )
+                };
+                slot_proved[slot] = verdict.is_ok();
+                if verdict.is_err() {
+                    if can_weaken {
+                        group_seen_err[group_idx] = true;
+                    }
+                    if let Some(row) = predicate_row(tables, target)
                         && !failed.contains(&(target, row))
                     {
                         let required = declared
@@ -357,13 +409,13 @@ pub(crate) fn check<'a>(
                         }
                         failed.push((target, row));
                     }
-                    if let Some(verdicts_out) = decided.as_deref_mut() {
-                        *verdicts_out.get_mut(index).ok_or_else(|| {
-                            refuse("the obligation is past the end of the verdicts")
-                        })? = Some(verdict);
-                    } else {
-                        save_verdict(slot, index, verdict, &mut saved_verdicts);
-                    }
+                }
+                if let Some(verdicts_out) = decided.as_deref_mut() {
+                    *verdicts_out.get_mut(index).ok_or_else(|| {
+                        refuse("the obligation is past the end of the verdicts")
+                    })? = Some(verdict);
+                } else {
+                    save_verdict(slot, index, verdict, &mut saved_verdicts);
                 }
             }
         }

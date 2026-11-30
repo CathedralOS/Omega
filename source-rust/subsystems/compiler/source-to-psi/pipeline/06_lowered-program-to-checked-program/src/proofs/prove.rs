@@ -509,6 +509,10 @@ pub(crate) struct Prover<'a> {
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    /// Full contradiction search result (`Falsehood` proof or none) for this
+    /// `Prover`'s fixed facts when `local_only == false` and the search did not
+    /// exhaust its step budget.
+    contradiction_result: Option<Option<Box<ProofNode>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1121,6 +1125,7 @@ impl<'a> Prover<'a> {
             bounds,
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
+            contradiction_result: None,
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
