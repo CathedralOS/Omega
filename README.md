@@ -25,6 +25,7 @@ design is ahead of its implementation; native support is not finished.
 [Language guide](wiki/language_guide/language_guide.md) ·
 [Specification](wiki/README.md#current-specification-subjects) ·
 [Examples](samples) ·
+[Compiler status](https://cathedralos.github.io/Omega/status/) ·
 [Measurements](wiki/drafts/measurements/README.md) ·
 [VS Code extension](tools/vscode-omega/README.md) ·
 [Contributing](#development)

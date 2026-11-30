@@ -1,0 +1,926 @@
+//! Pack unfiltered `sample-gate` JSON reports into the public `/status/` snapshot (`status.json`).
+//!
+//! Keeps raw multi-megabyte run logs out of git while giving the public status page
+//! exact per-target, per-category, and failure-cluster counts with zero cherry-picking.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::samples::summary::diagnostic;
+use crate::{execution, repo_root};
+
+const SCHEMA_VERSION: u32 = 1;
+
+/// The five hosted targets Omega must ship on (`rust_compiler_completion.md`).
+const HOSTED_TARGETS: &[&str] = &[
+    "linux_x86_64",
+    "linux_arm64",
+    "macos_arm64",
+    "windows_x86_64",
+    "windows_arm64",
+];
+
+/// End-to-end flagship programs surfaced explicitly on `/status/`.
+const FLAGSHIP_PROGRAMS: &[(&str, &str, &str)] = &[
+    (
+        "window_demo",
+        "samples/gui/window_demo",
+        "Native GUI window blitting 60 frames",
+    ),
+    (
+        "Hollow",
+        "samples/gui/dungeon_crawler",
+        "Interactive dungeon-crawler engine",
+    ),
+    (
+        "windowed_calculator",
+        "samples/gui/windowed_calculator",
+        "Desktop GUI calculator",
+    ),
+    (
+        "image_viewer",
+        "samples/gui/image_viewer",
+        "Native image viewer",
+    ),
+    (
+        "uefi_hello",
+        "samples/uefi/uefi_hello",
+        "Freestanding UEFI entry",
+    ),
+    (
+        "squalr",
+        "samples/apps/squalr",
+        "Multi-module application sample",
+    ),
+];
+
+#[derive(Debug, Deserialize)]
+struct SampleGateReport {
+    commit: String,
+    #[serde(default)]
+    dirty_inputs_sha256: Option<String>,
+    target: String,
+    #[serde(default)]
+    check_only: bool,
+    #[serde(default)]
+    mode: Option<String>,
+    samples: Vec<SampleRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SampleRow {
+    sample: String,
+    result: String,
+    #[serde(default)]
+    detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+struct OutcomeCounts {
+    total: usize,
+    pass: usize,
+    rejected: usize,
+    checked: usize,
+    no_oracle: usize,
+    not_host_runnable: usize,
+    fail: usize,
+}
+
+impl OutcomeCounts {
+    fn record(&mut self, result: &str) {
+        self.total += 1;
+        match result {
+            "pass" => self.pass += 1,
+            "rejected" => self.rejected += 1,
+            "checked" => self.checked += 1,
+            "no-oracle" => self.no_oracle += 1,
+            "not-host-runnable" => self.not_host_runnable += 1,
+            _ => self.fail += 1,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct HostStatus {
+    target: String,
+    status: String,
+    mode: Option<String>,
+    dirty: bool,
+    report_sha256: Option<String>,
+    counts: OutcomeCounts,
+}
+
+#[derive(Debug, Serialize)]
+struct CategoryRow {
+    category: String,
+    group: String,
+    counts: OutcomeCounts,
+}
+
+#[derive(Debug, Serialize)]
+struct HostCategories {
+    target: String,
+    categories: Vec<CategoryRow>,
+}
+
+#[derive(Debug, Serialize)]
+struct FailureCluster {
+    target: String,
+    count: usize,
+    diagnostic: String,
+    example: String,
+}
+
+#[derive(Debug, Serialize)]
+struct FlagshipRow {
+    name: String,
+    path: String,
+    description: String,
+    results: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+struct GateRow {
+    id: String,
+    label: String,
+    subtitle: String,
+    targets: BTreeMap<String, String>,
+    note: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RepoInventory {
+    total_samples: usize,
+    groups: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct FeatureRow {
+    area: String,
+    name: String,
+    status: String,
+    spec: String,
+    #[serde(default)]
+    task: Option<String>,
+    summary: String,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusSnapshot {
+    schema_version: u32,
+    commit: String,
+    profile: String,
+    release_url: Option<String>,
+    inventory: RepoInventory,
+    features: Vec<FeatureRow>,
+    hosts: Vec<HostStatus>,
+    gates: Vec<GateRow>,
+    categories_by_host: Vec<HostCategories>,
+    failure_clusters: Vec<FailureCluster>,
+    flagship_programs: Vec<FlagshipRow>,
+    benchmarks: Option<serde_json::Value>,
+}
+
+struct Options {
+    out: PathBuf,
+    sample_gates: Vec<PathBuf>,
+    profile: String,
+    commit: Option<String>,
+    release_url: Option<String>,
+    allow_dirty: bool,
+    repo_checks_passed: bool,
+}
+
+fn usage() -> &'static str {
+    "\
+usage: cargo xtask status-pack --out <status.json> [options]
+
+options:
+  --out <path>                 Output path for the packed status.json (required)
+  --sample-gate <path>         Unfiltered sample-gate JSON report (repeatable, one per host target)
+  --profile <release|dev>      Compiler build profile used for the run (default: dev)
+  --commit <sha>               Explicit commit SHA (only needed when no --sample-gate is supplied)
+  --release-url <url>          Pinned GitHub Release URL holding the raw evidence bundle
+  --allow-dirty                Allow reports with dirty_inputs_sha256 (still recorded as dirty: true)
+  --repo-checks-passed         Mark RC-REPOSITORY pass when fmt, clippy, check, and boundary passed"
+}
+
+fn parse_args(args: &[String]) -> Result<Options, String> {
+    let mut out = None;
+    let mut sample_gates = Vec::new();
+    let mut profile = "dev".to_owned();
+    let mut commit = None;
+    let mut release_url = None;
+    let mut allow_dirty = false;
+    let mut repo_checks_passed = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => return Err(usage().to_owned()),
+            "--out" => {
+                i += 1;
+                out = Some(PathBuf::from(args.get(i).ok_or("--out requires a path")?));
+            }
+            "--sample-gate" => {
+                i += 1;
+                sample_gates.push(PathBuf::from(
+                    args.get(i).ok_or("--sample-gate requires a path")?,
+                ));
+            }
+            "--profile" => {
+                i += 1;
+                let value = args.get(i).ok_or("--profile requires `release` or `dev`")?;
+                if !matches!(value.as_str(), "release" | "dev") {
+                    return Err(format!(
+                        "--profile must be `release` or `dev`, got `{value}`"
+                    ));
+                }
+                profile = value.clone();
+            }
+            "--commit" => {
+                i += 1;
+                commit = Some(
+                    args.get(i)
+                        .ok_or("--commit requires a revision SHA")?
+                        .clone(),
+                );
+            }
+            "--release-url" => {
+                i += 1;
+                release_url = Some(args.get(i).ok_or("--release-url requires a URL")?.clone());
+            }
+            "--allow-dirty" => allow_dirty = true,
+            "--repo-checks-passed" => repo_checks_passed = true,
+            other => return Err(format!("unknown option `{other}`\n\n{}", usage())),
+        }
+        i += 1;
+    }
+
+    let out = out.ok_or_else(|| format!("--out is required\n\n{}", usage()))?;
+    Ok(Options {
+        out,
+        sample_gates,
+        profile,
+        commit,
+        release_url,
+        allow_dirty,
+        repo_checks_passed,
+    })
+}
+
+fn sample_category(rel_path: &str) -> (String, String) {
+    let trimmed = rel_path.strip_prefix("samples/").unwrap_or(rel_path);
+    let mut parts = trimmed.split('/');
+    let group = parts.next().unwrap_or("other").to_owned();
+    let sub = parts.next().unwrap_or(&group);
+    (group.clone(), format!("{group}/{sub}"))
+}
+
+fn scan_repo_inventory(samples_root: &Path) -> RepoInventory {
+    let mut total_samples = 0usize;
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
+    let mut stack = vec![samples_root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut has_manifest = false;
+        let mut subdirs = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && entry.file_name() == "sample.json" {
+                has_manifest = true;
+            } else if path.is_dir() {
+                subdirs.push(path);
+            }
+        }
+        if has_manifest {
+            total_samples += 1;
+            let rel = dir
+                .strip_prefix(samples_root)
+                .ok()
+                .and_then(|p| p.components().next())
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_else(|| "other".to_owned());
+            *groups.entry(rel).or_insert(0) += 1;
+        }
+        stack.extend(subdirs);
+    }
+    RepoInventory {
+        total_samples,
+        groups,
+    }
+}
+
+fn git_head(root: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git rev-parse HEAD failed: {e}"))?;
+    if !output.status.success() {
+        return Err("git rev-parse HEAD returned non-zero status".to_owned());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn load_and_validate_features(root: &Path) -> Result<Vec<FeatureRow>, String> {
+    let features_path = root.join("wiki/status/features.json");
+    let raw = fs::read_to_string(&features_path)
+        .map_err(|e| format!("{}: {e}", features_path.display()))?;
+    let features: Vec<FeatureRow> = serde_json::from_str(&raw)
+        .map_err(|e| format!("{}: invalid JSON: {e}", features_path.display()))?;
+    let tasks_md =
+        fs::read_to_string(root.join("TASKS.md")).map_err(|e| format!("TASKS.md: {e}"))?;
+    validate_features(&features, root, &tasks_md)?;
+    Ok(features)
+}
+
+fn validate_features(features: &[FeatureRow], root: &Path, tasks_md: &str) -> Result<(), String> {
+    for row in features {
+        if !matches!(
+            row.status.as_str(),
+            "implemented" | "in_progress" | "planned"
+        ) {
+            return Err(format!(
+                "feature `{}` has invalid status `{}` (expected implemented, in_progress, or planned)",
+                row.name, row.status
+            ));
+        }
+        if !root.join(&row.spec).is_file() {
+            return Err(format!(
+                "feature `{}` points to missing spec `{}`",
+                row.name, row.spec
+            ));
+        }
+        if let Some(ref task_id) = row.task {
+            let needle = format!("**{task_id}.**");
+            if !tasks_md.contains(&needle) {
+                return Err(format!(
+                    "feature `{}` references `{task_id}`, which is no longer in TASKS.md — update wiki/status/features.json",
+                    row.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pack_reports(
+    reports: Vec<(SampleGateReport, String)>,
+    inventory: RepoInventory,
+    features: Vec<FeatureRow>,
+    profile: String,
+    explicit_commit: Option<String>,
+    release_url: Option<String>,
+    allow_dirty: bool,
+    repo_checks_passed: bool,
+) -> Result<StatusSnapshot, String> {
+    let mut commit = explicit_commit;
+    let mut seen_targets = BTreeSet::new();
+    let mut host_map: BTreeMap<String, HostStatus> = BTreeMap::new();
+    let mut categories_by_host = Vec::new();
+    let mut failure_clusters = Vec::new();
+    let mut flagship_results: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut full_gate_targets = BTreeSet::new();
+
+    for (report, digest) in reports {
+        if let Some(ref existing) = commit {
+            if existing != &report.commit {
+                return Err(format!(
+                    "mismatched commits across reports: expected `{existing}`, got `{}` for `{}`",
+                    report.commit, report.target
+                ));
+            }
+        } else {
+            commit = Some(report.commit.clone());
+        }
+
+        if !seen_targets.insert(report.target.clone()) {
+            return Err(format!(
+                "duplicate sample-gate report for target `{}`",
+                report.target
+            ));
+        }
+
+        let dirty = report
+            .dirty_inputs_sha256
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
+        if dirty && !allow_dirty {
+            return Err(format!(
+                "report for `{}` was recorded on a dirty worktree (pass --allow-dirty to include it explicitly)",
+                report.target
+            ));
+        }
+
+        let mode = report.mode.clone().unwrap_or_else(|| {
+            if report.check_only {
+                "check-only".to_owned()
+            } else {
+                "full".to_owned()
+            }
+        });
+        let is_full = !report.check_only && mode == "full";
+        if is_full {
+            full_gate_targets.insert(report.target.clone());
+        }
+
+        let mut counts = OutcomeCounts::default();
+        let mut cat_map: BTreeMap<String, (String, OutcomeCounts)> = BTreeMap::new();
+        let mut diag_groups: BTreeMap<String, (usize, String)> = BTreeMap::new();
+
+        for row in &report.samples {
+            counts.record(&row.result);
+            let (group, category) = sample_category(&row.sample);
+            let entry = cat_map
+                .entry(category)
+                .or_insert_with(|| (group, OutcomeCounts::default()));
+            entry.1.record(&row.result);
+
+            if row.result == "fail" {
+                let key = diagnostic(&row.detail);
+                let grp = diag_groups
+                    .entry(key)
+                    .or_insert_with(|| (0usize, row.sample.clone()));
+                grp.0 += 1;
+            }
+
+            for &(_, prefix, _) in FLAGSHIP_PROGRAMS {
+                if row.sample == prefix || row.sample.starts_with(&format!("{prefix}/")) {
+                    let per_target = flagship_results.entry(prefix.to_owned()).or_default();
+                    let current = per_target.get(&report.target).map(String::as_str);
+                    // Preserve any failure over a pass if a flagship has multiple sub-samples.
+                    let next = match (current, row.result.as_str()) {
+                        (Some("fail"), _) => "fail",
+                        (_, other) => other,
+                    };
+                    per_target.insert(report.target.clone(), next.to_owned());
+                }
+            }
+        }
+
+        let status = if counts.fail == 0 && is_full && !dirty {
+            "pass"
+        } else {
+            "partial"
+        };
+
+        host_map.insert(
+            report.target.clone(),
+            HostStatus {
+                target: report.target.clone(),
+                status: status.to_owned(),
+                mode: Some(mode),
+                dirty,
+                report_sha256: Some(digest),
+                counts,
+            },
+        );
+
+        let categories = cat_map
+            .into_iter()
+            .map(|(category, (group, counts))| CategoryRow {
+                category,
+                group,
+                counts,
+            })
+            .collect();
+        categories_by_host.push(HostCategories {
+            target: report.target.clone(),
+            categories,
+        });
+
+        let mut clusters: Vec<_> = diag_groups.into_iter().collect();
+        clusters.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+        for (diag, (count, example)) in clusters.into_iter().take(20) {
+            failure_clusters.push(FailureCluster {
+                target: report.target.clone(),
+                count,
+                diagnostic: diag,
+                example,
+            });
+        }
+    }
+
+    let commit = commit.ok_or("could not determine commit SHA")?;
+
+    let mut hosts = Vec::new();
+    for &target in HOSTED_TARGETS {
+        if let Some(existing) = host_map.remove(target) {
+            hosts.push(existing);
+        } else {
+            hosts.push(HostStatus {
+                target: target.to_owned(),
+                status: "not_run".to_owned(),
+                mode: None,
+                dirty: false,
+                report_sha256: None,
+                counts: OutcomeCounts::default(),
+            });
+        }
+    }
+    // Keep any extra non-standard target reports if supplied.
+    hosts.extend(host_map.into_values());
+
+    let host_lookup: BTreeMap<&str, &HostStatus> =
+        hosts.iter().map(|h| (h.target.as_str(), h)).collect();
+
+    let gate_targets = |predicate: &dyn Fn(&HostStatus) -> &'static str| {
+        HOSTED_TARGETS
+            .iter()
+            .map(|&t| {
+                let st = host_lookup
+                    .get(t)
+                    .map(|h| predicate(h))
+                    .unwrap_or("not_run");
+                (t.to_owned(), st.to_owned())
+            })
+            .collect::<BTreeMap<String, String>>()
+    };
+
+    let gates = vec![
+        GateRow {
+            id: "RC-REPOSITORY".to_owned(),
+            label: "Codebase health".to_owned(),
+            subtitle: "Formatting, lints, workspace build, and stage boundaries".to_owned(),
+            targets: HOSTED_TARGETS
+                .iter()
+                .map(|&t| {
+                    (
+                        t.to_owned(),
+                        if repo_checks_passed { "pass" } else { "not_run" }.to_owned(),
+                    )
+                })
+                .collect(),
+            note: "Formatting, clippy, workspace build, and architectural boundary checks."
+                .to_owned(),
+        },
+        GateRow {
+            id: "RC-SOURCE-SEMANTICS".to_owned(),
+            label: "Language & proofs".to_owned(),
+            subtitle: "Types, ownership, borrows, proofs, and termination".to_owned(),
+            targets: gate_targets(&|h| {
+                if h.status == "not_run" {
+                    "not_run"
+                } else if h.counts.fail == 0 && h.counts.pass > 0 && h.counts.rejected > 0 {
+                    "partial"
+                } else {
+                    "open"
+                }
+            }),
+            note: "Requires both sample-gate and full workspace nextest integration suites."
+                .to_owned(),
+        },
+        GateRow {
+            id: "RC-BUILD-AND-PACKAGES".to_owned(),
+            label: "Build & packages".to_owned(),
+            subtitle: "build.omg, dependencies, lockfiles, and permission reviews".to_owned(),
+            targets: gate_targets(&|h| {
+                if h.status == "not_run" {
+                    "not_run"
+                } else {
+                    "partial"
+                }
+            }),
+            note: "Requires build-declarations and source-acquisition nextest + doctest runs."
+                .to_owned(),
+        },
+        GateRow {
+            id: "RC-NATIVE-MATRIX".to_owned(),
+            label: "Native executables".to_owned(),
+            subtitle: "Real binaries on each OS matching the Psi interpreter".to_owned(),
+            targets: gate_targets(&|h| {
+                if h.status == "not_run" {
+                    "not_run"
+                } else if full_gate_targets.contains(&h.target)
+                    && h.counts.fail == 0
+                    && h.counts.pass > 0
+                    && !h.dirty
+                {
+                    "pass"
+                } else {
+                    "open"
+                }
+            }),
+            note: "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
+                .to_owned(),
+        },
+        GateRow {
+            id: "RC-DIAGNOSTICS".to_owned(),
+            label: "Error messages".to_owned(),
+            subtitle: "Invalid programs fail with the right compile-time error".to_owned(),
+            targets: gate_targets(&|h| {
+                if h.status == "not_run" {
+                    "not_run"
+                } else if h.counts.fail == 0 && h.counts.rejected > 0 && !h.dirty {
+                    "pass"
+                } else {
+                    "open"
+                }
+            }),
+            note: "Intended-invalid samples must fail at their expected compile-time error."
+                .to_owned(),
+        },
+        GateRow {
+            id: "RC-REPRESENTATIVE-PROGRAMS".to_owned(),
+            label: "Full sample suite".to_owned(),
+            subtitle: "Unfiltered samples/ programs match expected outputs".to_owned(),
+            targets: gate_targets(&|h| {
+                if h.status == "not_run" {
+                    "not_run"
+                } else if full_gate_targets.contains(&h.target)
+                    && h.counts.fail == 0
+                    && h.counts.pass > 0
+                    && !h.dirty
+                {
+                    "pass"
+                } else {
+                    "open"
+                }
+            }),
+            note: "Unfiltered sample-gate on each required host with result categories inspected."
+                .to_owned(),
+        },
+    ];
+
+    let flagship_programs = FLAGSHIP_PROGRAMS
+        .iter()
+        .map(|&(name, path, desc)| {
+            let mut results = BTreeMap::new();
+            let observed = flagship_results.get(path);
+            for &target in HOSTED_TARGETS {
+                let state = observed
+                    .and_then(|m| m.get(target))
+                    .cloned()
+                    .unwrap_or_else(|| "not_run".to_owned());
+                results.insert(target.to_owned(), state);
+            }
+            FlagshipRow {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                description: desc.to_owned(),
+                results,
+            }
+        })
+        .collect();
+
+    Ok(StatusSnapshot {
+        schema_version: SCHEMA_VERSION,
+        commit,
+        profile,
+        release_url,
+        inventory,
+        features,
+        hosts,
+        gates,
+        categories_by_host,
+        failure_clusters,
+        flagship_programs,
+        benchmarks: None,
+    })
+}
+
+pub fn run(args: &[String]) -> Result<(), u8> {
+    let opts = parse_args(args).map_err(|msg| {
+        eprintln!("status-pack: {msg}");
+        2
+    })?;
+    let root = repo_root()?;
+    let inventory = scan_repo_inventory(&root.join("samples"));
+    let features = load_and_validate_features(&root).map_err(|e| {
+        eprintln!("status-pack: {e}");
+        1
+    })?;
+
+    let mut reports = Vec::new();
+    for path in &opts.sample_gates {
+        let bytes = fs::read(path).map_err(|e| {
+            eprintln!("status-pack: {}: {e}", path.display());
+            1
+        })?;
+        let report: SampleGateReport = serde_json::from_slice(&bytes).map_err(|e| {
+            eprintln!(
+                "status-pack: {}: invalid sample-gate JSON: {e}",
+                path.display()
+            );
+            1
+        })?;
+        let digest = execution::digest(path).map_err(|e| {
+            eprintln!("status-pack: {e}");
+            1
+        })?;
+        reports.push((report, digest));
+    }
+
+    let commit = match opts.commit {
+        Some(c) => Some(c),
+        None if reports.is_empty() => Some(git_head(&root).map_err(|e| {
+            eprintln!("status-pack: {e}");
+            1
+        })?),
+        None => None,
+    };
+
+    let snapshot = pack_reports(
+        reports,
+        inventory,
+        features,
+        opts.profile,
+        commit,
+        opts.release_url,
+        opts.allow_dirty,
+        opts.repo_checks_passed,
+    )
+    .map_err(|e| {
+        eprintln!("status-pack: {e}");
+        1
+    })?;
+
+    if let Some(parent) = opts.out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| {
+            eprintln!("status-pack: {}: {e}", parent.display());
+            1
+        })?;
+    }
+    let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
+        eprintln!("status-pack: serialize failed: {e}");
+        1
+    })?;
+    fs::write(&opts.out, format!("{json}\n")).map_err(|e| {
+        eprintln!("status-pack: {}: {e}", opts.out.display());
+        1
+    })?;
+    println!(
+        "status-pack: wrote {} ({} hosts reported, {} samples in repo)",
+        opts.out.display(),
+        opts.sample_gates.len(),
+        snapshot.inventory.total_samples
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_report(commit: &str, target: &str, dirty: Option<&str>) -> SampleGateReport {
+        SampleGateReport {
+            commit: commit.to_owned(),
+            dirty_inputs_sha256: dirty.map(str::to_owned),
+            target: target.to_owned(),
+            check_only: false,
+            mode: Some("full".to_owned()),
+            samples: vec![
+                SampleRow {
+                    sample: "samples/cli/arithmetic/wrapping_square_sum".to_owned(),
+                    result: "pass".to_owned(),
+                    detail: "(exit 0)".to_owned(),
+                },
+                SampleRow {
+                    sample: "samples/cli/facts/length/invalid_local".to_owned(),
+                    result: "fail".to_owned(),
+                    detail: "error: cannot prove operation safety for `window`".to_owned(),
+                },
+                SampleRow {
+                    sample: "samples/cli/facts/length/local".to_owned(),
+                    result: "rejected".to_owned(),
+                    detail: String::new(),
+                },
+                SampleRow {
+                    sample: "samples/gui/window_demo".to_owned(),
+                    result: "not-host-runnable".to_owned(),
+                    detail: "requires desktop display".to_owned(),
+                },
+            ],
+        }
+    }
+
+    fn empty_inventory() -> RepoInventory {
+        RepoInventory {
+            total_samples: 4,
+            groups: BTreeMap::from([("cli".to_owned(), 3), ("gui".to_owned(), 1)]),
+        }
+    }
+
+    #[test]
+    fn refuses_mismatched_commits() {
+        let a = (sample_report("aaa", "linux_x86_64", None), "h1".to_owned());
+        let b = (
+            sample_report("bbb", "windows_x86_64", None),
+            "h2".to_owned(),
+        );
+        let err = pack_reports(
+            vec![a, b],
+            empty_inventory(),
+            Vec::new(),
+            "release".to_owned(),
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(err.contains("mismatched commits"));
+    }
+
+    #[test]
+    fn refuses_dirty_report_without_flag_and_marks_dirty_with_flag() {
+        let r = (
+            sample_report("aaa", "linux_x86_64", Some("deadbeef")),
+            "h1".to_owned(),
+        );
+        let err = pack_reports(
+            vec![r],
+            empty_inventory(),
+            Vec::new(),
+            "release".to_owned(),
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(err.contains("dirty worktree"));
+
+        let r2 = (
+            sample_report("aaa", "linux_x86_64", Some("deadbeef")),
+            "h1".to_owned(),
+        );
+        let snap = pack_reports(
+            vec![r2],
+            empty_inventory(),
+            Vec::new(),
+            "release".to_owned(),
+            None,
+            None,
+            true,
+            false,
+        )
+        .unwrap();
+        let linux = snap
+            .hosts
+            .iter()
+            .find(|h| h.target == "linux_x86_64")
+            .unwrap();
+        assert!(linux.dirty);
+        assert_eq!(linux.status, "partial");
+    }
+
+    #[test]
+    fn separates_outcomes_clusters_failures_and_marks_unrun_targets() {
+        let r = (
+            sample_report("abc123", "windows_x86_64", None),
+            "sha1".to_owned(),
+        );
+        let snap = pack_reports(
+            vec![r],
+            empty_inventory(),
+            Vec::new(),
+            "release".to_owned(),
+            None,
+            Some("https://example.com/release".to_owned()),
+            false,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(snap.hosts.len(), 5);
+        let win = snap
+            .hosts
+            .iter()
+            .find(|h| h.target == "windows_x86_64")
+            .unwrap();
+        assert_eq!(win.counts.pass, 1);
+        assert_eq!(win.counts.rejected, 1);
+        assert_eq!(win.counts.not_host_runnable, 1);
+        assert_eq!(win.counts.fail, 1);
+        assert_eq!(win.status, "partial");
+
+        let arm = snap
+            .hosts
+            .iter()
+            .find(|h| h.target == "windows_arm64")
+            .unwrap();
+        assert_eq!(arm.status, "not_run");
+
+        assert_eq!(snap.failure_clusters.len(), 1);
+        assert_eq!(
+            snap.failure_clusters[0].diagnostic,
+            "cannot prove operation safety for <name>"
+        );
+
+        let demo = snap
+            .flagship_programs
+            .iter()
+            .find(|f| f.name == "window_demo")
+            .unwrap();
+        assert_eq!(demo.results["windows_x86_64"], "not-host-runnable");
+        assert_eq!(demo.results["linux_x86_64"], "not_run");
+    }
+}

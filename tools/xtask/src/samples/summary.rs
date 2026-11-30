@@ -20,7 +20,7 @@ struct Row {
     detail: String,
 }
 
-fn diagnostic(detail: &str) -> String {
+pub(crate) fn diagnostic(detail: &str) -> String {
     let first = detail
         .lines()
         .find_map(|line| {

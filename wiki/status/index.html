@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Omega — Compiler Status</title>
+  <meta name="description" content="Unfiltered compiler status for Omega across all five hosted targets, six release gates, and repository sample suites." />
+  <link rel="stylesheet" href="status.css" />
+</head>
+<body>
+  <div class="page">
+    <nav class="topbar" aria-label="Site navigation">
+      <div class="brand-group">
+        <a class="brand" href="../">OMEGA</a>
+        <span class="sep">/</span>
+        <span class="section-crumb">COMPILER STATUS</span>
+      </div>
+      <div class="nav-links">
+        <a href="../">← Learn Omega</a>
+        <a href="https://github.com/CathedralOS/Omega" target="_blank" rel="noopener">GitHub ↗</a>
+        <a href="https://github.com/CathedralOS/Omega/blob/main/wiki/drafts/reference/rust_compiler_completion.md" target="_blank" rel="noopener">Release Criteria ↗</a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow" id="metaLine">Loading snapshot…</p>
+          <h1>Compiler Status</h1>
+          <p class="lede">
+            Unfiltered results from the Rust reference compiler across all five hosted targets and six release gates.
+            Check-only runs, expected rejections, and unrun platforms are reported separately—never folded into an averaged pass percentage.
+          </p>
+        </div>
+        <div class="repro-box">
+          <button id="copyReproBtn" class="repro-btn" type="button">
+            <span class="prompt">$</span>
+            <span>mbx xtask sample-gate --out build/gate.json</span>
+            <span id="copyReproLabel" class="copy-tag">Copy</span>
+          </button>
+          <p class="repro-hint" id="evidenceLink">Raw evidence bundle: pending first release snapshot</p>
+        </div>
+      </div>
+
+      <div class="kpi-strip" id="kpiStrip"></div>
+    </header>
+
+    <main class="content">
+      <section class="block" id="features">
+        <div class="block-head">
+          <div>
+            <p class="kicker">01 · Language &amp; Compiler Feature Map</p>
+            <h2>What’s Implemented vs. In Progress</h2>
+            <p class="subcopy">Every feature links to its specification in <code>wiki/spec/</code> and, when still in progress, its live tracking item in <code>TASKS.md</code>.</p>
+          </div>
+          <div class="legend" aria-label="Feature status legend">
+            <span><i class="dot pass"></i>Implemented</span>
+            <span><i class="dot partial"></i>In progress</span>
+            <span><i class="dot not-run"></i>Planned</span>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="host-tabs" id="areaFilters" role="tablist" aria-label="Feature area"></div>
+          <div class="host-tabs" id="statusFilters" role="tablist" aria-label="Feature status"></div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th>Area</th>
+                <th>Status</th>
+                <th>Current state</th>
+                <th>References</th>
+              </tr>
+            </thead>
+            <tbody id="featuresBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="block" id="gates">
+        <div class="block-head">
+          <div>
+            <p class="kicker">02 · Release Gates</p>
+            <h2>Six Gates × Five Hosted Targets</h2>
+          </div>
+          <div class="legend" aria-label="Status legend">
+            <span><i class="dot pass"></i>Pass</span>
+            <span><i class="dot partial"></i>Partial</span>
+            <span><i class="dot open"></i>Open</span>
+            <span><i class="dot not-run"></i>Not run</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Release gate</th>
+                <th class="mono">linux_x86_64</th>
+                <th class="mono">linux_arm64</th>
+                <th class="mono">macos_arm64</th>
+                <th class="mono">windows_x86_64</th>
+                <th class="mono">windows_arm64</th>
+              </tr>
+            </thead>
+            <tbody id="gatesBody"></tbody>
+          </table>
+          <div class="detail-bar" id="gateDetail">Select any cell to inspect its gate requirement and host status.</div>
+        </div>
+      </section>
+
+      <section class="block" id="suite">
+        <div class="block-head">
+          <div>
+            <p class="kicker">03 · Unfiltered Sample Suite</p>
+            <h2>Every Sample Category, Separated by Outcome</h2>
+          </div>
+          <div class="host-tabs" id="hostTabs" role="tablist" aria-label="Host reports"></div>
+        </div>
+
+        <div id="suiteContainer"></div>
+
+        <div class="failures-wrap" id="failuresWrap" hidden>
+          <h3>Open Failure Clusters</h3>
+          <p class="subcopy">Grouped by normalized first compiler diagnostic via <code>mbx xtask sample-gate</code>.</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="num">Count</th>
+                  <th>Target</th>
+                  <th>First diagnostic</th>
+                  <th>Example sample</th>
+                </tr>
+              </thead>
+              <tbody id="failuresBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="programs">
+        <div class="block-head">
+          <div>
+            <p class="kicker">04 · End-to-End Software</p>
+            <h2>Real Programs in the Repository</h2>
+          </div>
+          <p class="subcopy">Tracked directly from sample-gate outcomes—never hand-edited.</p>
+        </div>
+        <div class="program-grid" id="programsGrid"></div>
+      </section>
+
+      <section class="block split" id="benchmarks">
+        <div class="panel">
+          <p class="kicker">05 · Native Performance</p>
+          <h2>Benchmarks</h2>
+          <div id="benchmarksBody"></div>
+        </div>
+
+        <div class="panel">
+          <p class="kicker">06 · Verify Locally</p>
+          <h2>Reproduce This Page</h2>
+          <p class="subcopy">
+            Every figure above is generated by Rust tooling in <code>tools/xtask</code>. Run the unfiltered gate on your host and pack a fresh snapshot:
+          </p>
+          <pre class="cmd-block"><code>mbx xtask sample-gate --out build/sample-gate.json
+mbx xtask status-pack --sample-gate build/sample-gate.json \
+  --profile release --out wiki/status/status.json</code></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>Omega Compiler Status · Schema v<span id="schemaVer">1</span></span>
+      <span>Built from unfiltered repository checks · Zero external CDNs</span>
+    </footer>
+  </div>
+
+  <script src="status.js"></script>
+</body>
+</html>

@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "wiki/learn/**"
+      - "wiki/status/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -29,13 +30,17 @@ jobs:
         with:
           sparse-checkout: |
             wiki/learn
+            wiki/status
       - id: pages
         uses: actions/configure-pages@v5
       - name: Stage Pages site
         run: |
-          mkdir -p _site
+          mkdir -p _site _site/status
           for item in index.html styles.css book.js fonts assets; do
             cp -r "wiki/learn/$item" "_site/$item"
+          done
+          for item in index.html status.css status.js status.json; do
+            cp "wiki/status/$item" "_site/status/$item"
           done
       - uses: actions/upload-pages-artifact@v3
         with:
