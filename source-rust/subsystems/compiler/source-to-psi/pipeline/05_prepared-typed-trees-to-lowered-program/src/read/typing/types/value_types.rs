@@ -1,0 +1,625 @@
+//! Resolving typed-tree value shapes, scalar carriers, storage types, and qualifications.
+
+use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
+use symbols::BuiltinTypeAtom;
+use terminal_check_tables::{Checked, Construct};
+
+use super::{DomainSpelling, atom_type, scalar_atom};
+use crate::Unserved;
+use crate::body::{Policy, Qualification, ValueType};
+use crate::read::Program;
+use crate::read::refuse_at;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+
+impl Program<'_> {
+    /// A caller-owned rigid binder already has its exact bound storage.
+    /// Resolving its source identity does not put that lexical binder into
+    /// the callee's value scope. Constructors and locally bound heads can be
+    /// read normally; foreign rigid heads retain that existing storage.
+    pub(super) fn source_head_is_readable(
+        &self,
+        reference: TypeReferenceHandle,
+        scope: &[(symbols::SymbolHandle, ValueType)],
+    ) -> bool {
+        match self.typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => {
+                self.typed.symbols.symbols().nodes().is_valid(*symbol)
+                    && (scope.iter().any(|(binder, _)| binder == symbol)
+                        || self.typed.symbols.builtin_type_atom(*symbol).is_some()
+                        || self.typed.symbols.integer_family(*symbol).is_some()
+                        || self.data_declaration(*symbol).is_some())
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the existing value-type reader will declare a value identity.
+    /// This preflight does not allocate records, regions or qualifications.
+    /// The caller supplies its declaration's type scope in source-symbol order.
+    pub(in crate::read) fn declared_value_shape(
+        &self,
+        id: MachineId,
+        mut handle: TypeReferenceHandle,
+        scope: &[(symbols::SymbolHandle, ValueType)],
+    ) -> Checked<bool> {
+        let unserved = || refuse_at(id, Unserved::Type("unresolved formal shape"));
+        let mut source_scope = self.source_scope.clone();
+        for _ in 0..=self.typed.type_reference_table.type_reference_count() {
+            if !handle.is_valid() {
+                return Err(unserved());
+            }
+            let supplied = source_scope
+                .supplied_type_reference(self.typed, handle)
+                .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+            if self.source_head_is_readable(supplied.reference, scope) {
+                handle = supplied.reference;
+                source_scope = supplied.scope;
+            }
+            match self.typed.type_reference_table.type_reference(handle) {
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if !symbol.is_valid() {
+                        return Err(unserved());
+                    }
+                    let key = (symbol.arena_index(), symbol.generation());
+                    if let Ok(position) = scope.binary_search_by_key(&key, |(symbol, _)| {
+                        (symbol.arena_index(), symbol.generation())
+                    }) {
+                        let value = scope[position].1;
+                        return Ok(value.declared().is_some()
+                            && (self.reading_schema || !matches!(value, ValueType::Rigid(_))));
+                    }
+                    if self.typed.symbols.builtin_type_atom(*symbol).is_some() {
+                        return Ok(true);
+                    }
+                    return self
+                        .data_declaration(*symbol)
+                        .map(|_| false)
+                        .ok_or_else(unserved);
+                }
+                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                TypeReferenceNode::Generic { base_symbol, .. } => {
+                    if self.typed.symbols.integer_family(*base_symbol).is_some() {
+                        return Ok(true);
+                    }
+                    if self.typed.closed_data_definition(handle).is_some()
+                        || self.data_declaration(*base_symbol).is_some()
+                    {
+                        return Ok(false);
+                    }
+                    return Err(unserved());
+                }
+                TypeReferenceNode::Callable { contract } => {
+                    if !self.typed.runtime_callable_contracts.is_valid(*contract) {
+                        return Err(unserved());
+                    }
+                    return Ok(true);
+                }
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. } => return Ok(false),
+                TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {
+                    return Err(unserved());
+                }
+            }
+        }
+        Err(unserved())
+    }
+
+    pub(in crate::read) fn scalar_type(
+        &self,
+        id: MachineId,
+        handle: TypeReferenceHandle,
+    ) -> Checked<ScalarType> {
+        let typed = self.typed;
+        if !handle.is_valid() {
+            return Err(refuse_at(id, Unserved::Type("missing type")));
+        }
+        let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
+        match typed.type_reference_table.type_reference(handle) {
+            TypeReferenceNode::Named { symbol, .. } => {
+                if !symbol.is_valid() {
+                    return Err(refuse_at(id, Unserved::Spelling("type without a symbol")));
+                }
+                match typed.symbols.builtin_type_atom(*symbol) {
+                    Some(BuiltinTypeAtom::Address)
+                        if self.type_purpose
+                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
+                    {
+                        Ok(ScalarType::Integer(
+                            IntegerType::supported_address_representation(),
+                        ))
+                    }
+                    Some(BuiltinTypeAtom::F32)
+                        if self.type_purpose
+                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
+                    {
+                        Ok(ScalarType::IeeeFloat(
+                            semantic_vocabulary::IeeeFloatFormat::Binary32,
+                        ))
+                    }
+                    Some(BuiltinTypeAtom::F64)
+                        if self.type_purpose
+                            == crate::read::storage_metadata::TypePurpose::StorageDescription =>
+                    {
+                        Ok(ScalarType::IeeeFloat(
+                            semantic_vocabulary::IeeeFloatFormat::Binary64,
+                        ))
+                    }
+                    Some(atom) => atom_type(atom, id),
+                    None => unserved("nominal type"),
+                }
+            }
+            TypeReferenceNode::Reference { .. } => unserved("reference"),
+            TypeReferenceNode::Constrained { .. } => unserved("constrained"),
+            TypeReferenceNode::FixedArray { .. } => unserved("fixed array"),
+            TypeReferenceNode::Slice { .. } => unserved("slice"),
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                let Some(sign) = typed.symbols.integer_family(*base_symbol) else {
+                    return unserved("generic application");
+                };
+                if !lifetime_arguments.is_empty() {
+                    return unserved("integer width with lifetime arguments");
+                }
+                let [argument] = typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                else {
+                    return unserved("integer width argument count");
+                };
+                let TypeReferenceNode::Named { symbol, .. } =
+                    typed.type_reference_table.type_reference(*argument)
+                else {
+                    return unserved("integer width without an owned const binder");
+                };
+                let key = (symbol.arena_index(), symbol.generation());
+                let Ok(position) = self.const_scope.binary_search_by_key(&key, |binding| {
+                    (binding.symbol.arena_index(), binding.symbol.generation())
+                }) else {
+                    return unserved("integer width without an owned const u64 binder");
+                };
+                if self.const_scope[position].scalar_type
+                    != ScalarType::Integer(IntegerType::width_binder())
+                {
+                    return unserved("integer width without an owned const u64 binder");
+                }
+                Ok(ScalarType::Integer(IntegerType::parameterized(
+                    match sign {
+                        numerics::integer_carrier::IntegerSign::Signed => IntegerSign::Signed,
+                        numerics::integer_carrier::IntegerSign::Unsigned => IntegerSign::Unsigned,
+                    },
+                    semantic_vocabulary::WidthParameter {
+                        owner: self.const_scope[position].owner,
+                        value: self.const_scope[position].value,
+                    },
+                )))
+            }
+            TypeReferenceNode::ConstExpression(_) => unserved("const expression"),
+            TypeReferenceNode::Callable { contract } => self
+                .callables
+                .source_contract(*contract)
+                .map_err(|reason| terminal_check_tables::Refusal {
+                    source_span: None,
+                    reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+                    site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
+                    detail: reason.to_owned(),
+                    obligation: None,
+                })?
+                .map(ScalarType::Callable)
+                .ok_or_else(|| refuse_at(id, Unserved::Type("unprepared runtime callable"))),
+            TypeReferenceNode::Unit => unserved("unit as a value"),
+        }
+    }
+
+    /// Scalar lenders and byte elements keep the registered carrier's exact
+    /// storage identity. Their callers cannot substitute a destination type.
+    pub(in crate::read) fn plain_scalar_storage(
+        &mut self,
+        id: MachineId,
+        scalar: ScalarType,
+    ) -> Checked<semantic_vocabulary::StructuralTypeId> {
+        let reference = self.plain_scalar_reference(id, scalar)?;
+        self.storage_type(id, reference, ValueType::plain(scalar))
+    }
+
+    pub(in crate::read) fn plain_scalar_reference(
+        &self,
+        id: MachineId,
+        scalar: ScalarType,
+    ) -> Checked<TypeReferenceHandle> {
+        let atom = scalar_atom(scalar, id)?;
+        let symbol = self
+            .typed
+            .symbols
+            .builtin_atom_symbol(atom)
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Type("scalar lender has no registered builtin"),
+                )
+            })?;
+        self.typed
+            .type_reference_table
+            .find_arithmetic_result_type_reference(
+                symbol,
+                numerics::arithmetic::ArithmeticDomain::Exact,
+            )
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Type("scalar lender has no registered type occurrence"),
+                )
+            })
+    }
+
+    /// A formal's, local's, result's or field's type: a record when the
+    /// type is a `Named` data declaration, else whatever the scalar route
+    /// says, including its refusals.
+    /// Describe the actual carrier without interpreting or establishing its
+    /// declared domains. Full qualification remains in the ABI/source contract.
+    pub(in crate::read) fn storage_carrier(
+        &self,
+        id: MachineId,
+        mut handle: TypeReferenceHandle,
+    ) -> Checked<TypeReferenceHandle> {
+        if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value {
+            return Ok(handle);
+        }
+        let mut visiting = Vec::new();
+        loop {
+            if !self
+                .typed
+                .type_reference_table
+                .contains_type_reference(handle)
+                || visiting.contains(&handle)
+            {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Type("invalid constrained storage carrier"),
+                ));
+            }
+            visiting.push(handle);
+            match self.typed.type_reference_table.type_reference(handle) {
+                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                _ => return Ok(handle),
+            }
+        }
+    }
+
+    pub(in crate::read) fn value_type(
+        &mut self,
+        id: MachineId,
+        handle: TypeReferenceHandle,
+    ) -> Checked<ValueType> {
+        if self.mathematical
+            && let Some((declaration, domain)) =
+                crate::read::mathematics::field_domain(self.typed, handle)
+        {
+            if let Some((_, record)) = self
+                .mathematical_fields
+                .iter()
+                .find(|(known, _)| known == &domain)
+            {
+                return Ok(ValueType::record(*record));
+            }
+            // These domains participate only in the mathematical signature.
+            // Their source type must never supply a runtime layout.
+            let record = self.push_record_row(
+                crate::body::RecordType {
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: self.typed.package_qualified_type_identity_text(handle),
+                    shape: crate::StorageShape::Opaque,
+                    requires: Vec::new(),
+                    authored_layout: false,
+                    erased: Vec::new(),
+                },
+                crate::read::places::RecordSource {
+                    constant_input_owner: None,
+                    declaration,
+                    application: None,
+                    cleanup: None,
+                    region_owner: symbols::SymbolHandle::invalid(),
+                    fields: Vec::new(),
+                    cases: Vec::new(),
+                    erased: Vec::new(),
+                },
+            );
+            self.mathematical_fields.push((domain, record));
+            return Ok(ValueType::record(record));
+        }
+        if let Some(witness) = self.package_witness_type(id, handle)? {
+            return Ok(witness);
+        }
+        // A machine premise or an applied data invariant can supply a type
+        // parameter. The data binder need not appear in the machine's value
+        // scope. Read its argument in the frame where that argument was written.
+        if let Some(TypeReferenceNode::Named { symbol, .. }) = self
+            .typed
+            .contains_type_reference(handle)
+            .then(|| self.typed.type_reference_table.type_reference(handle))
+            && self.typed.symbols.symbols().nodes().is_valid(*symbol)
+            && self.typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter
+            && self
+                .scope
+                .iter()
+                .find(|(binder, _)| binder == symbol)
+                .is_none_or(|(_, bound)| matches!(bound, ValueType::Rigid(_)))
+        {
+            let supplied = self
+                .source_scope
+                .supplied_type_reference(self.typed, handle)
+                .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+            let readable = self.source_head_is_readable(supplied.reference, &self.scope);
+            if supplied.reference != handle && readable {
+                let outer = std::mem::replace(&mut self.source_scope, supplied.scope);
+                let result = self.value_type(id, supplied.reference);
+                self.source_scope = outer;
+                return result;
+            }
+        }
+        // A type parameter in scope is what the scope says it stands for,
+        // found by the binder's symbol.
+        if handle.is_valid()
+            && let TypeReferenceNode::Named { symbol, .. } =
+                self.typed.type_reference_table.type_reference(handle)
+            && symbol.is_valid()
+            && let Some((_, bound)) = self.scope.iter().find(|(binder, _)| binder == symbol)
+        {
+            return match *bound {
+                ValueType::Rigid(rigid) if !self.reading_schema => {
+                    self.parameter_storage(id, rigid, handle)
+                }
+                value => Ok(value),
+            };
+        }
+        // Data indexed by values is one type of the mathematical signature
+        // at every application (`families`).
+        if self.mathematical
+            && handle.is_valid()
+            && let TypeReferenceNode::Generic { base_symbol, .. } =
+                self.typed.type_reference_table.type_reference(handle)
+            && base_symbol.is_valid()
+            && let Some(data) = self.typed.unique_data_definition_by_symbol(*base_symbol)
+            && self.is_family(data)
+        {
+            return self.family_record(id, data);
+        }
+        if let Some(atomic) = self.atomic_type(id, handle)? {
+            return Ok(atomic);
+        }
+        if handle.is_valid()
+            && let TypeReferenceNode::Callable { contract } =
+                self.typed.type_reference_table.type_reference(handle)
+        {
+            return self.callable_type(id, *contract).map(ValueType::plain);
+        }
+        if handle.is_valid()
+            && let Some(view) = self.view_type(id, handle)?
+        {
+            return Ok(view);
+        }
+        if handle.is_valid()
+            && let Some(reference) = self.reference_type(id, handle)?
+        {
+            return Ok(reference);
+        }
+        if handle.is_valid()
+            && let TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } = self.typed.type_reference_table.type_reference(handle)
+        {
+            return self.array_type(id, handle, *element_type, length);
+        }
+        if handle.is_valid()
+            && let TypeReferenceNode::Named { symbol, .. } =
+                self.typed.type_reference_table.type_reference(handle)
+            && symbol.is_valid()
+            && self.typed.symbols.builtin_type_atom(*symbol).is_none()
+            && self.data_declaration(*symbol).is_some()
+        {
+            return self.record_at(id, handle);
+        }
+        if handle.is_valid()
+            && let TypeReferenceNode::Generic {
+                arguments,
+                lifetime_arguments,
+                ..
+            } = self.typed.type_reference_table.type_reference(handle)
+            && !arguments.is_empty()
+            && lifetime_arguments.is_empty()
+            && (self.typed.data_application_definition(handle).is_some()
+                || self.typed.closed_data_definition(handle).is_some()
+                || self.typed.layout_storage_arguments(handle).is_some())
+        {
+            return self.record_at(id, handle);
+        }
+        if handle.is_valid()
+            && let TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } = self.typed.type_reference_table.type_reference(handle)
+        {
+            return self.qualified_type(id, *base_type, *constraints);
+        }
+        // An explicit lifetime belongs to this occurrence, even if other
+        // arguments select a shared record layout. Check those lifetimes
+        // against the template before using the applied record's storage.
+        if handle.is_valid()
+            && let TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } = self.typed.type_reference_table.type_reference(handle)
+            && base_symbol.is_valid()
+            && self.typed.symbols.builtin_type_atom(*base_symbol).is_none()
+            && let Some(data) = self.data_declaration(*base_symbol)
+            && ((arguments.is_empty() && data.type_parameters.is_empty())
+                || (!lifetime_arguments.is_empty()
+                    && !arguments.is_empty()
+                    && (self.typed.data_application_definition(handle).is_some()
+                        || self.typed.closed_data_definition(handle).is_some())))
+        {
+            use crate::read::places::RetainedLifetime;
+            use crate::source_state::type_identity::{
+                lifetime_parameter_identity, lifetime_parameter_name,
+            };
+            let typed = self.typed;
+            let table = &typed.type_reference_table;
+            let retained: Vec<RetainedLifetime<'_>> = table
+                .operand_lifetimes(handle)
+                .iter()
+                .map(|region| {
+                    if region.declaration.is_valid() {
+                        RetainedLifetime::Resolved(
+                            lifetime_parameter_name(typed, *region).map(|name| name.as_str()),
+                        )
+                    } else {
+                        RetainedLifetime::Open
+                    }
+                })
+                .collect();
+            let owner = match table.operand_lifetime_owner(handle) {
+                retained if retained.is_valid() => retained,
+                _ => self.lifetime_owner,
+            };
+            crate::read::places::lifetime_application(
+                id,
+                data.lifetime_parameters.len(),
+                lifetime_arguments,
+                &retained,
+                |tag| owner.is_valid() && lifetime_parameter_identity(typed, owner, tag).is_some(),
+            )?;
+            // The occurrence is kept as the record's source application,
+            // as a bare `Inner` is: the product's correspondence needs one
+            // for every nominal record, however its type was written.
+            return self.record_at(id, handle);
+        }
+        self.scalar_type(id, handle).map(ValueType::plain)
+    }
+
+    /// `T in D & E`: the carrier `T` and the domains its type carries, read
+    /// from each constraint node's kind and symbol and never from a spelling.
+    /// An arithmetic policy and a declared domain are members of the one
+    /// qualification (`body::Qualification`), on a scalar or a data carrier.
+    ///
+    /// numeric_values.md, "Overflow policies": "A type may carry any number
+    /// of value qualifications but at most one arithmetic policy", and a
+    /// policy qualifies an integer.
+    ///
+    /// Refused by name: `Trapping`, whose every operation is its own `Trap`
+    /// site; a compiler-owned domain; and the declared domains whose meaning
+    /// needs more than their own declaration (`declared_domain`).
+    pub(super) fn qualified_type(
+        &mut self,
+        id: MachineId,
+        base_type: TypeReferenceHandle,
+        constraints: arena::HandleSpan<crate::source_state::types::TypeConstraintNode>,
+    ) -> Checked<ValueType> {
+        let carrier = self.value_type(id, base_type)?;
+        let qualification =
+            self.type_qualification(id, carrier, constraints, DomainSpelling::CompleteType)?;
+        let result = carrier
+            .qualified(qualification)
+            .ok_or_else(|| refuse_at(id, Unserved::Type("domain on a type parameter")))?;
+        for domain in qualification.domains.members() {
+            if !carrier.qualification().domains.contains(domain) {
+                let at = self.written_domain(constraints, domain);
+                self.declared_domain(id, domain, result, at)?;
+            }
+        }
+        if let Some(view) =
+            self.try_placed_access_view(id, carrier, qualification, carrier.regions())?
+        {
+            return Ok(view);
+        }
+        Ok(result)
+    }
+
+    /// Read the qualification once for both type formation and casts. Type
+    /// formation admits new domains; a clause cast can only retain domains
+    /// already checked on its operand.
+    pub(super) fn type_qualification(
+        &self,
+        id: MachineId,
+        carrier: ValueType,
+        constraints: arena::HandleSpan<crate::source_state::types::TypeConstraintNode>,
+        spelling: DomainSpelling,
+    ) -> Checked<Qualification> {
+        use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
+        use numerics::arithmetic::ArithmeticDomain;
+        let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
+        let mut qualification = carrier.qualification();
+        let mut written = qualification.domains;
+        let typed = self.typed;
+        for constraint in typed.type_reference_table.constraints(constraints) {
+            match constraint {
+                TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact) => {}
+                TypeConstraintNode::ArithmeticDomain(policy) => {
+                    if qualification.policy.is_some() {
+                        return unserved("constrained by more than one arithmetic policy");
+                    }
+                    if !matches!(carrier, ValueType::Scalar(ScalarType::Integer(_), _)) {
+                        return unserved("arithmetic policy on a type that is not an integer");
+                    }
+                    qualification.policy = Policy::of_domain(*policy);
+                }
+                TypeConstraintNode::Domain(domain)
+                    if domain.subject == DomainConstraintSubject::Declared =>
+                {
+                    self.named_domain(id, domain)?;
+                    let instance = self.supplied_domain_instance(
+                        id,
+                        crate::body::DomainInstance {
+                            declaration: domain.symbol,
+                            identity: domain.semantic_id,
+                        },
+                    )?;
+                    written = written.with(instance).ok_or_else(|| {
+                        refuse_at(id, Unserved::Type("constrained by one domain twice or by more than four declared domains"),
+                        )
+                    })?;
+                    qualification.domains = match spelling {
+                        DomainSpelling::CompleteType => {
+                            self.with_refinement(id, qualification.domains, instance)?
+                        }
+                        DomainSpelling::CastCoordinate => written,
+                    };
+                }
+                TypeConstraintNode::Domain(_) => {
+                    return unserved("constrained by a compiler-owned domain");
+                }
+                TypeConstraintNode::Named(_) => {
+                    return unserved("constrained by a name no declaration answers");
+                }
+            }
+        }
+        Ok(qualification)
+    }
+
+    /// A state's result: the invalid handle and `Unit` are both a Unit
+    /// machine, because that is how the typed trees record "no result".
+    pub(in crate::read) fn result_type(
+        &mut self,
+        id: MachineId,
+        handle: TypeReferenceHandle,
+    ) -> Checked<Option<ValueType>> {
+        if !handle.is_valid() {
+            return Ok(None);
+        }
+        // Every other node kind goes through `scalar_type`'s exhaustive match.
+        if matches!(
+            self.typed.type_reference_table.type_reference(handle),
+            TypeReferenceNode::Unit
+        ) {
+            return Ok(None);
+        }
+        self.value_type(id, handle).map(Some)
+    }
+}
