@@ -219,6 +219,14 @@ fn validate_bounds(
 pub fn validate_callable_operational_refinements(
     module: &TerminalModule,
 ) -> Result<(), &'static str> {
+    validate_callable_envelope_catalog(module)?;
+    check_callable_descriptor_refinements(module).map_err(|(_, _, reason)| reason)
+}
+
+/// Validate the structural integrity of every published callable envelope and
+/// descriptor link in `module`, without judging whether each selected machine
+/// fits its destination contract's operational ceilings.
+pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(), &'static str> {
     let mut services = module
         .interfaces
         .services
@@ -367,7 +375,7 @@ pub fn validate_callable_operational_refinements(
         let machine = module
             .machine(descriptor.machine)
             .ok_or("selected callable machine is absent")?;
-        let selected = module
+        let _ = module
             .execution
             .callables
             .machine_envelope(descriptor.machine)
@@ -375,7 +383,45 @@ pub fn validate_callable_operational_refinements(
         if required.parameter_order != machine.parameter_order {
             return Err("selected callable operational formals have another order");
         }
-        callable_envelope_refines(&required.envelope, selected)?;
+    }
+    Ok(())
+}
+
+/// Check that every constructed callable descriptor's selected machine fits its
+/// destination callable contract's operational ceilings (service reach,
+/// synchronous `invokes` entries, suspension, blocking and termination).
+pub fn check_callable_descriptor_refinements(
+    module: &TerminalModule,
+) -> Result<
+    (),
+    (
+        semantic_vocabulary::MachineDescriptorId,
+        semantic_vocabulary::MachineId,
+        &'static str,
+    ),
+> {
+    for descriptor in &module.execution.callables.descriptors {
+        let required = module
+            .execution
+            .callables
+            .contract(descriptor.contract)
+            .ok_or((
+                descriptor.id,
+                descriptor.machine,
+                "selected machine has no callable operational contract",
+            ))?;
+        let selected = module
+            .execution
+            .callables
+            .machine_envelope(descriptor.machine)
+            .ok_or((
+                descriptor.id,
+                descriptor.machine,
+                "selected callable machine has no published operational envelope",
+            ))?;
+        if let Err(reason) = callable_envelope_refines(&required.envelope, selected) {
+            return Err((descriptor.id, descriptor.machine, reason));
+        }
     }
     Ok(())
 }

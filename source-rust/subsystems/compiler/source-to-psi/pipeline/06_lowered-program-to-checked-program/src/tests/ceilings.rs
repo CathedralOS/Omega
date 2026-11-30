@@ -1093,3 +1093,289 @@ fn selecting_another_machine_preserves_a_stored_callback() {
         "{accepted:?}"
     );
 }
+
+fn judged_result(text: &str) -> Result<RouteVerdict, crate::CompilationRefusal> {
+    let typed = typed(text);
+    let entry = entry(&typed);
+    let frozen = crate::prepare_fixture(typed);
+    let mut verdicts = crate::judge_compilation(
+        crate::lowering::prepare_compilation(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower to checker input")
+        .program,
+    );
+    assert_eq!(verdicts.len(), 1);
+    verdicts.remove(0)
+}
+
+fn callable_ceiling_conflict(text: &str) -> String {
+    match judged_result(text) {
+        Err(crate::CompilationRefusal::Elaboration(refusal)) => {
+            assert_eq!(
+                refusal.reason,
+                RefusalReason::Conflict,
+                "expected callable contract Conflict refusal, got {refusal:?}"
+            );
+            refusal.detail
+        }
+        other => panic!("expected callable contract Conflict refusal, got {other:?}"),
+    }
+}
+
+/// Acceptance case 1 (`invokes_entry_ceiling.md`): a callable making ordinary
+/// downstream `ProgramToProvider` service calls and entering no callback fits
+/// a callable contract that omits `invokes`. Its negative twin, where the
+/// downstream service declares `invokes Handler`, is rejected.
+#[test]
+fn callable_calling_ordinary_service_without_callbacks_fits_empty_invokes_contract() {
+    let source = r#"
+boundary trait Output {}
+boundary trait Console {
+    machine write_line(value: u32) reaches Output crashes none;
+}
+data Runner = machine(value: u32) reaches Output crashes none;
+machine log_value(value: u32) reaches Output crashes none {
+    Console::write_line(value);
+}
+machine entry() reaches Output crashes none {
+    let runner: Runner = log_value;
+    runner(7u32);
+}
+"#;
+    accepted(source);
+
+    let with_callback_entry = r#"
+boundary trait Output {}
+boundary trait Handler {}
+boundary trait Console {
+    machine write_line(value: u32) reaches Output crashes none invokes Handler;
+}
+data Runner = machine(value: u32) reaches Output crashes none;
+machine log_value(value: u32) reaches Output crashes none invokes Handler {
+    Console::write_line(value);
+}
+machine entry() reaches Output crashes none invokes Handler {
+    let runner: Runner = log_value;
+    runner(7u32);
+}
+"#;
+    let detail = callable_ceiling_conflict(with_callback_entry);
+    assert!(
+        detail.contains("selected machine exceeds the callable invocation ceiling"),
+        "{detail}"
+    );
+}
+
+/// Acceptance case 2 (`invokes_entry_ceiling.md`): a callable that calls a
+/// supplied callback (direct parameter or stored callback field) does not fit
+/// an otherwise identical callable contract that omits `invokes`, while
+/// storing without calling or declaring `invokes` on the contract is accepted.
+#[test]
+fn callable_calling_supplied_callback_is_rejected_against_empty_invokes_contract() {
+    let direct_rejected = r#"
+data Callback = machine() -> u32 reaches none crashes none;
+data Runner = machine(cb: Callback) -> u32 reaches none crashes none;
+machine invoke_cb(cb: Callback) -> u32 reaches none crashes none {
+    cb()
+}
+machine leaf() -> u32 reaches none crashes none { 1u32 }
+machine entry() -> u32 reaches none crashes none {
+    let cb: Callback = leaf;
+    let runner: Runner = invoke_cb;
+    runner(cb)
+}
+"#;
+    let detail = callable_ceiling_conflict(direct_rejected);
+    assert!(
+        detail.contains("selected machine exceeds the callable invocation ceiling"),
+        "{detail}"
+    );
+
+    let direct_accepted = direct_rejected.replace(
+        "data Runner = machine(cb: Callback) -> u32 reaches none crashes none;",
+        "data Runner = machine(cb: Callback) -> u32 reaches none crashes none invokes cb;",
+    );
+    accepted(&direct_accepted);
+
+    let non_calling_accepted = r#"
+data Callback = machine() -> u32 reaches none crashes none;
+data Runner = machine(cb: Callback) -> u32 reaches none crashes none;
+machine ignore_cb(cb: Callback) -> u32 reaches none crashes none { 42u32 }
+machine leaf() -> u32 reaches none crashes none { 1u32 }
+machine entry() -> u32 reaches none crashes none {
+    let cb: Callback = leaf;
+    let runner: Runner = ignore_cb;
+    runner(cb)
+}
+"#;
+    accepted(non_calling_accepted);
+
+    let stored_rejected = r#"
+data Callback = machine() -> u32 reaches none crashes none;
+data Holder { cb: Callback; }
+data HolderRunner = machine(holder: @Holder) -> u32 reaches none crashes none;
+machine call_stored(holder: @Holder) -> u32 reaches none crashes none {
+    (holder.cb)()
+}
+machine leaf() -> u32 reaches none crashes none { 2u32 }
+machine entry() -> u32 reaches none crashes none {
+    let holder: Holder = Holder { cb: leaf };
+    let runner: HolderRunner = call_stored;
+    runner(@holder)
+}
+"#;
+    let stored_detail = callable_ceiling_conflict(stored_rejected);
+    assert!(
+        stored_detail.contains("selected machine exceeds the callable invocation ceiling"),
+        "{stored_detail}"
+    );
+}
+
+/// Acceptance case 3 (`invokes_entry_ceiling.md`): a downstream service that
+/// enters a previously registered handler requires the outer operation to cover
+/// that entry, both on explicit outer ceilings and through callable contracts.
+#[test]
+fn downstream_service_entering_registered_handler_requires_outer_coverage() {
+    let closed_contract_rejected = r#"
+boundary trait RegisteredHandler {}
+boundary trait EventBus {
+    machine pump() reaches none crashes none invokes RegisteredHandler;
+}
+data Pumper = machine() reaches none crashes none;
+machine relay() reaches none crashes none {
+    EventBus::pump();
+}
+machine entry() reaches none crashes none {
+    let pumper: Pumper = relay;
+    pumper();
+}
+"#;
+    let detail = callable_ceiling_conflict(closed_contract_rejected);
+    assert!(
+        detail.contains("selected machine exceeds the callable invocation ceiling"),
+        "{detail}"
+    );
+
+    let wrong_outer = r#"
+boundary trait RegisteredHandler {}
+boundary trait OtherHandler {}
+boundary trait EventBus {
+    machine pump() reaches none crashes none invokes RegisteredHandler;
+}
+machine relay() reaches none crashes none invokes OtherHandler {
+    EventBus::pump();
+}
+machine entry() reaches none crashes none {
+    relay();
+}
+"#;
+    let wrong_reasons = exceeded(wrong_outer);
+    assert!(
+        wrong_reasons
+            .iter()
+            .any(|reason| reason.contains("RegisteredHandler")),
+        "{wrong_reasons:?}"
+    );
+
+    let covered = r#"
+boundary trait RegisteredHandler {}
+boundary trait EventBus {
+    machine pump() reaches none crashes none invokes RegisteredHandler;
+}
+data Pumper = machine() reaches none crashes none invokes RegisteredHandler;
+machine relay() reaches none crashes none invokes RegisteredHandler {
+    EventBus::pump();
+}
+machine entry() reaches none crashes none invokes RegisteredHandler {
+    let pumper: Pumper = relay;
+    pumper();
+}
+"#;
+    accepted(covered);
+}
+
+/// Acceptance case 4 (`invokes_entry_ceiling.md`): an application-authored
+/// provider of an ordinary `ProgramToProvider` slot that calls another
+/// `ProgramToProvider` slot and enters no callback adds no `invokes` demand.
+#[test]
+fn application_authored_provider_calling_ordinary_slot_adds_no_invokes_demand() {
+    let source = r#"
+boundary trait Output {}
+boundary trait HostConsole {
+    machine emit(value: u32) reaches Output crashes none;
+}
+boundary trait Logger {
+    machine log(value: u32) -> u32 reaches Output crashes none;
+}
+AppLogger satisfies Logger {
+    machine log(value: u32) -> u32 reaches Output crashes none {
+        HostConsole::emit(value);
+        value
+    }
+}
+data Step = machine(value: u32) -> u32 reaches Output crashes none;
+machine run_step(value: u32) -> u32 reaches Output crashes none {
+    Logger::log(value)
+}
+machine entry() -> u32 reaches Output crashes none {
+    let step: Step = run_step;
+    step(5u32)
+}
+"#;
+    let trees = super::build_purpose::frontier_of(source, "machine build_entry() { }");
+    let entry_symbol = super::build_purpose::symbol(&trees, "entry");
+    let frozen = crate::prepare_fixture(trees);
+    let inner = frozen.trees();
+    let slot = inner
+        .trait_machine_signatures
+        .iter()
+        .find(|(_, sig)| sig.name.as_str() == "log")
+        .unwrap()
+        .1
+        .symbol;
+    let provider = inner
+        .conformances()
+        .iter()
+        .find(|conformance| inner.symbols.name(conformance.symbol) == "AppLogger")
+        .unwrap()
+        .symbol;
+    let compilation = crate::lowering::prepare_compilation(
+        &frozen,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry_symbol],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[crate::lowering::Supply { slot, provider }],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("provider calling another ordinary slot lowers cleanly");
+    let verdicts = crate::judge_compilation(compilation.program);
+    assert!(!verdicts.is_empty());
+    for verdict in verdicts {
+        let verdict = verdict.expect("provider conformance and caller check without fault");
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "provider entering no callback adds no invokes demand: {verdict:?}"
+        );
+    }
+}

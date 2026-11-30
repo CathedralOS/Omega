@@ -8,8 +8,10 @@ admission enforce the same complete source-to-instance association.
 mod synchronous_invocations;
 
 use build_providers::plans::ProviderPlan;
+pub use synchronous_invocations::SynchronousEntryIdentity;
 use synchronous_invocations::{
-    SynchronousBoundaryTarget, validate_selected_synchronous_invocation_cycles,
+    ProviderRowInvocationFacts, SynchronousBoundaryTarget,
+    validate_selected_synchronous_composition,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +60,8 @@ pub fn selected_checked_adapter_header<'module>(
     }
     let target = selected_plan_target(plan)?;
     let mut matches = module
-        .scalars.scalar_applications
+        .scalars
+        .scalar_applications
         .proof_scope
         .callable_headers
         .iter()
@@ -228,11 +231,8 @@ fn admit_checked_roster(
     }
     let dependencies =
         matching_folded_constant_dependencies(artifact, target, selected.plans().iter())?;
-    let installation = psi_provider_selections::admit_provider_installation(
-        artifact,
-        supplied,
-    )
-    .map_err(|error| format!("catalog admission rejected: {error:?}"))?;
+    let installation = psi_provider_selections::admit_provider_installation(artifact, supplied)
+        .map_err(|error| format!("catalog admission rejected: {error:?}"))?;
     validate_synchronous_calls(artifact, selected)?;
     if artifact.module().scalars.folded_constants.target.is_some() {
         installation.admit_folded_constant_closure(artifact, target, &dependencies)
@@ -241,13 +241,147 @@ fn admit_checked_roster(
     }
 }
 
-fn validate_synchronous_calls(
-    artifact: terminal_codec::TerminalArtifactView<'_>,
+/// Derived realization inventory for a checked provider body.
+///
+/// This is realization evidence kept outside portable requirement interfaces:
+/// composition follows `provider_slots` (`ProgramToProvider` calls) to check
+/// complete-graph acyclicity and propagates `synchronous_entries` to check
+/// reachable `invokes` entry ceilings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRealizationInventory {
+    pub provider_slots: Vec<String>,
+    pub synchronous_entries: Vec<SynchronousEntryIdentity>,
+}
+
+/// An independently compiled provider module supplying one selected plan.
+pub struct IndependentProviderModule<'a> {
+    pub plan_digest: build_providers::plans::ProviderPlanDigest,
+    pub module: &'a terminal_psi::TerminalModule,
+    pub candidates: Vec<(String, semantic_vocabulary::MachineId)>,
+    pub outgoing_requirements: Vec<String>,
+}
+
+/// Derive a checked provider candidate's realization inventory from its
+/// synchronous call closure: every reached `ProgramToProvider` slot and every
+/// published synchronous entry reachable within the module.
+pub fn derive_provider_realization_inventory(
+    module: &terminal_psi::TerminalModule,
+    calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
+    candidate: semantic_vocabulary::MachineId,
+) -> Result<ProviderRealizationInventory, String> {
+    let reached = calls.from_root(candidate)?;
+    let mut provider_slots = Vec::new();
+    let mut synchronous_entries = Vec::new();
+    for machine in &reached.machines {
+        for &service in &machine.contract.published_synchronous_entries {
+            synchronous_entries.push(service_entry_identity(module, service)?);
+        }
+    }
+    for boundary in reached.boundaries {
+        let declaration = module
+            .boundary_machine(boundary)
+            .ok_or_else(|| "invoked boundary has no canonical declaration".to_owned())?;
+        let requirement = module
+            .identities
+            .text(declaration.identity)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "invoked boundary has no canonical identity".to_owned())?;
+        provider_slots.push(requirement.to_owned());
+        for &service in &declaration.published_synchronous_entries {
+            synchronous_entries.push(service_entry_identity(module, service)?);
+        }
+    }
+    provider_slots.sort();
+    provider_slots.dedup();
+    synchronous_entries.sort();
+    synchronous_entries.dedup();
+    Ok(ProviderRealizationInventory {
+        provider_slots,
+        synchronous_entries,
+    })
+}
+
+fn service_entry_identity(
+    module: &terminal_psi::TerminalModule,
+    service: semantic_vocabulary::ServiceId,
+) -> Result<SynchronousEntryIdentity, String> {
+    let declaration = module
+        .service(service)
+        .ok_or_else(|| "published synchronous entry references an unknown service".to_owned())?;
+    let application = module
+        .identities
+        .text(declaration.identity)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "published synchronous entry has no canonical identity".to_owned())?;
+    let mut matched_declaration = None;
+    let mut matched_package = None;
+    for schema in &module.interfaces.service_schemas {
+        if let Some(receiver) = schema
+            .surface
+            .receiver_applications
+            .iter()
+            .find(|receiver| schema.surface.identity_text(receiver.application) == application)
+        {
+            if receiver.argument_identities.is_empty()
+                && receiver.lifetime_argument_identities.is_empty()
+            {
+                let trait_name = schema.surface.identity_text(receiver.trait_name);
+                if !trait_name.is_empty() && trait_name != application {
+                    matched_declaration = Some(trait_name.to_owned());
+                }
+            }
+            matched_package = receiver.trait_package_identity;
+            break;
+        }
+        if module.identities.text(schema.application) == Some(application) {
+            let unparameterized =
+                schema
+                    .surface
+                    .receiver_applications
+                    .first()
+                    .is_none_or(|receiver| {
+                        receiver.argument_identities.is_empty()
+                            && receiver.lifetime_argument_identities.is_empty()
+                    });
+            if unparameterized {
+                let trait_name = schema.surface.identity_text(schema.surface.trait_name);
+                if !trait_name.is_empty() && trait_name != application {
+                    matched_declaration = Some(trait_name.to_owned());
+                }
+            }
+            matched_package = schema.surface.trait_package_identity;
+            break;
+        }
+    }
+    Ok(SynchronousEntryIdentity {
+        application: application.to_owned(),
+        declaration: matched_declaration,
+        package: matched_package,
+    })
+}
+
+/// Validate complete-graph acyclicity and reachable `invokes` entry-ceiling
+/// coverage across every selected provider (both fused and independently
+/// compiled component providers).
+pub fn validate_provider_composition(
+    module: &terminal_psi::TerminalModule,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
+    independent: &[IndependentProviderModule<'_>],
 ) -> Result<(), String> {
-    let module = artifact.module();
-    let candidates = selected_checked_candidates(selected.plans(), module)?;
+    let independent_digests: Vec<_> = independent.iter().map(|entry| entry.plan_digest).collect();
+    let fused_plans = selected
+        .plans()
+        .iter()
+        .filter(|plan| !independent_digests.contains(&plan.identity_digest()));
+    let candidates = selected_checked_candidates_for(fused_plans, module)?;
     let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?;
+    let mut independent_graphs = Vec::with_capacity(independent.len());
+    for entry in independent {
+        independent_graphs.push(
+            terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module, None)?,
+        );
+    }
+
     // Index each selected slot by its candidates' requirement text once, so a
     // reached boundary looks up its slots instead of rescanning every candidate.
     let mut requirement_slots = candidates
@@ -259,17 +393,98 @@ fn validate_synchronous_calls(
             })
         })
         .collect::<Vec<_>>();
+    for entry in independent {
+        if let Some(plan) = selected
+            .plans()
+            .iter()
+            .find(|plan| plan.identity_digest() == entry.plan_digest)
+        {
+            for (requirement, _) in &entry.candidates {
+                requirement_slots.push((requirement.as_str(), plan));
+            }
+        }
+    }
     requirement_slots.sort_by_key(|(requirement, _)| *requirement);
     requirement_slots.dedup_by(|left, right| left.0 == right.0 && std::ptr::eq(left.1, right.1));
-    validate_selected_synchronous_invocation_cycles(selected.plans(), |plan, row| {
+
+    let resolve_slot = |requirement: &str| -> Result<Option<SynchronousBoundaryTarget>, String> {
+        let first = requirement_slots.partition_point(|(text, _)| *text < requirement);
+        let mut slots = requirement_slots[first..]
+            .iter()
+            .take_while(|(text, _)| *text == requirement)
+            .map(|(_, plan)| *plan)
+            .collect::<Vec<_>>();
+        if let Some((plan, _)) = selected.selected_requirement_row(requirement) {
+            slots.push(plan);
+        }
+        slots.sort_by_key(|plan| *plan as *const ProviderPlan);
+        slots.dedup_by(|left, right| std::ptr::eq(*left, *right));
+        match slots.as_slice() {
+            [] => Ok(None),
+            [slot] => Ok(Some(slot_target(slot, requirement))),
+            _ => Err(format!(
+                "invoked requirement `{requirement}` has competing selected slots"
+            )),
+        }
+    };
+
+    validate_selected_synchronous_composition(selected.plans(), |plan, row| {
         let failure = |reason: String| {
             diagnostics::Diagnostic::error(format!(
                 "selected provider `{}` synchronous invocation admission failed: {reason}",
                 plan.name,
             ))
         };
-        // The cycle check hands back references into `selected.plans()`, the
-        // same rows the candidates borrow, after rejecting repeated plans.
+        let mut targets = Vec::new();
+        let mut direct_entries = Vec::new();
+        if let Some(position) = independent
+            .iter()
+            .position(|entry| entry.plan_digest == plan.identity_digest())
+        {
+            let entry = &independent[position];
+            let graph = &independent_graphs[position];
+            let req = plan.identities.text(row.requirement_identity);
+            let declared_req = plan.identities.text(row.declared_requirement_identity);
+            let matched: Vec<_> = entry
+                .candidates
+                .iter()
+                .filter(|(candidate_req, _)| {
+                    candidate_req == req || candidate_req == declared_req
+                })
+                .map(|(_, machine)| *machine)
+                .collect();
+            if matched.is_empty() {
+                return Err(failure(
+                    "independent checked row lost its canonical candidate association".into(),
+                ));
+            }
+            for machine in matched {
+                let inventory =
+                    derive_provider_realization_inventory(entry.module, graph, machine)
+                        .map_err(&failure)?;
+                for slot in &inventory.provider_slots {
+                    if !entry.outgoing_requirements.iter().any(|known| known == slot) {
+                        return Err(failure(format!(
+                            "independent provider realization inventory names requirement `{slot}` absent from the component's outgoing requirements"
+                        )));
+                    }
+                    if let Some(target) = resolve_slot(slot).map_err(&failure)? {
+                        targets.push(target);
+                    }
+                }
+                for invoked_entry in inventory.synchronous_entries {
+                    targets.push(invoked_entry.as_boundary_target());
+                    direct_entries.push(invoked_entry);
+                }
+            }
+            return Ok(ProviderRowInvocationFacts {
+                targets,
+                direct_entries,
+            });
+        }
+
+        // The composition check hands back references into `selected.plans()`,
+        // the same rows the candidates borrow, after rejecting repeated plans.
         let matched = candidates
             .iter()
             .find(|candidate| {
@@ -278,39 +493,24 @@ fn validate_synchronous_calls(
             .ok_or_else(|| {
                 failure("checked row lost its canonical selection association".into())
             })?;
-        let mut targets = Vec::new();
         for candidate in &matched.candidates {
-            let reached = calls.from_root(candidate.candidate).map_err(&failure)?;
-            for boundary in reached.boundaries {
-                let declaration = module.boundary_machine(boundary).ok_or_else(|| {
-                    failure("invoked boundary has no canonical declaration".into())
-                })?;
-                let requirement = module
-                    .identities
-                    .text(declaration.identity)
-                    .ok_or_else(|| failure("invoked boundary has no canonical identity".into()))?;
-                let first = requirement_slots.partition_point(|(text, _)| *text < requirement);
-                let mut slots = requirement_slots[first..]
-                    .iter()
-                    .take_while(|(text, _)| *text == requirement)
-                    .map(|(_, plan)| *plan)
-                    .collect::<Vec<_>>();
-                if let Some((plan, _)) = selected.selected_requirement_row(requirement) {
-                    slots.push(plan);
-                }
-                slots.dedup();
-                match slots.as_slice() {
-                    [] => {}
-                    [slot] => targets.push(slot_target(slot)),
-                    _ => {
-                        return Err(failure(format!(
-                            "invoked requirement `{requirement}` has competing selected slots"
-                        )));
-                    }
+            let inventory =
+                derive_provider_realization_inventory(module, &calls, candidate.candidate)
+                    .map_err(&failure)?;
+            for slot in &inventory.provider_slots {
+                if let Some(target) = resolve_slot(slot).map_err(&failure)? {
+                    targets.push(target);
                 }
             }
+            for invoked_entry in inventory.synchronous_entries {
+                targets.push(invoked_entry.as_boundary_target());
+                direct_entries.push(invoked_entry);
+            }
         }
-        Ok(targets)
+        Ok(ProviderRowInvocationFacts {
+            targets,
+            direct_entries,
+        })
     })
     .map_err(|diagnostics| {
         diagnostics
@@ -321,9 +521,20 @@ fn validate_synchronous_calls(
     })
 }
 
-fn slot_target(plan: &build_providers::plans::ProviderPlan) -> SynchronousBoundaryTarget {
+fn validate_synchronous_calls(
+    artifact: terminal_codec::TerminalArtifactView<'_>,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+) -> Result<(), String> {
+    validate_provider_composition(artifact.module(), selected, &[])
+}
+
+fn slot_target(
+    plan: &build_providers::plans::ProviderPlan,
+    requirement: &str,
+) -> SynchronousBoundaryTarget {
     SynchronousBoundaryTarget::Selected {
         plan: plan.identity_digest(),
+        requirement: Some(requirement.to_owned()),
         label: plan.name.clone(),
     }
 }
@@ -419,14 +630,18 @@ pub fn validate_selected_service_schemas(
 ) -> Result<(), String> {
     for selected in plans {
         let plan = selected;
-        let mut choices = module.interfaces.provider_selections.iter().filter(|choice| {
-            choice.target == plan.target
-                && module.identities.text(choice.provider_declaration)
-                    == selected.provider_declaration.as_deref()
-                && module.identities.text(choice.provider_identity)
-                    == Some(plan.provider_type.as_str())
-                && choice.provider_package == plan.provider_type_package_identity
-        });
+        let mut choices = module
+            .interfaces
+            .provider_selections
+            .iter()
+            .filter(|choice| {
+                choice.target == plan.target
+                    && module.identities.text(choice.provider_declaration)
+                        == selected.provider_declaration.as_deref()
+                    && module.identities.text(choice.provider_identity)
+                        == Some(plan.provider_type.as_str())
+                    && choice.provider_package == plan.provider_type_package_identity
+            });
         let mut matched = None;
         for choice in &mut choices {
             let application = choice
@@ -557,6 +772,13 @@ impl SelectedCheckedCandidate<'_, '_> {
 
 fn selected_checked_candidates<'plan, 'terminal>(
     plans: &'plan [ProviderPlan],
+    module: &'terminal terminal_psi::TerminalModule,
+) -> Result<Vec<SelectedCheckedCandidate<'plan, 'terminal>>, String> {
+    selected_checked_candidates_for(plans.iter(), module)
+}
+
+fn selected_checked_candidates_for<'plan, 'terminal>(
+    plans: impl IntoIterator<Item = &'plan ProviderPlan>,
     module: &'terminal terminal_psi::TerminalModule,
 ) -> Result<Vec<SelectedCheckedCandidate<'plan, 'terminal>>, String> {
     let mut selections = Vec::new();
@@ -738,7 +960,8 @@ mod tests {
         .enumerate()
         {
             module
-                .interfaces.provider_candidates
+                .interfaces
+                .provider_candidates
                 .push(ProviderCandidateConformance {
                     boundary: semantic_vocabulary::BoundaryMachineId::new((ordinal % 2 + 1) as u64)
                         .unwrap(),
@@ -765,9 +988,8 @@ mod tests {
     fn invocation_fixture() -> (ProviderPlan, TerminalModule) {
         let (selected, mut module) = fixture();
         let candidates = module.interfaces.provider_candidates[..2].to_vec();
-        module
-            .interfaces.provider_instance_requirements
-            .push(terminal_psi::ProviderInstanceRequirements {
+        module.interfaces.provider_instance_requirements.push(
+            terminal_psi::ProviderInstanceRequirements {
                 template: candidates[0].source_requirement_identity,
                 package: None,
                 selecting_declaration: Some(candidates[0].provider_declaration.clone()),
@@ -782,7 +1004,8 @@ mod tests {
                         receiving_region_arguments: candidate.receiving_region_arguments.clone(),
                     })
                     .collect(),
-            });
+            },
+        );
         let scope = &mut module.scalars.scalar_applications.proof_scope;
         for (index, candidate) in candidates.iter().enumerate() {
             let declaration = terminal_psi::ProofDeclarationId(index as u32 + 1);
@@ -846,17 +1069,20 @@ mod tests {
     #[test]
     fn selected_provider_roster_does_not_treat_a_missing_target_as_a_wildcard() {
         let (mut declaration, mut module) = invocation_fixture();
-        module.interfaces.provider_candidates.sort_by_key(|candidate| {
-            (
-                candidate.boundary,
-                module.identities.text(candidate.provider_identity),
-                module
-                    .identities
-                    .text(candidate.provider_declaration.identity()),
-                module.identities.text(candidate.candidate_identity),
-                candidate.candidate,
-            )
-        });
+        module
+            .interfaces
+            .provider_candidates
+            .sort_by_key(|candidate| {
+                (
+                    candidate.boundary,
+                    module.identities.text(candidate.provider_identity),
+                    module
+                        .identities
+                        .text(candidate.provider_declaration.identity()),
+                    module.identities.text(candidate.candidate_identity),
+                    candidate.candidate,
+                )
+            });
         let optimization =
             terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
         let artifact =
@@ -914,7 +1140,8 @@ mod tests {
             let mut selected = selected.clone();
             let mut changed = module.clone();
             let header = changed
-                .scalars.scalar_applications
+                .scalars
+                .scalar_applications
                 .proof_scope
                 .callable_headers
                 .iter()
@@ -928,7 +1155,8 @@ mod tests {
                 }
                 "package" => {
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get_mut(header)
@@ -936,7 +1164,8 @@ mod tests {
                 }
                 "target" => {
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get_mut(header)
@@ -944,7 +1173,8 @@ mod tests {
                 }
                 "callable" => {
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get_mut(header)
@@ -952,7 +1182,8 @@ mod tests {
                 }
                 "product" => {
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get_mut(header)
@@ -960,14 +1191,19 @@ mod tests {
                 }
                 "body" => {
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get_mut(header)
                         .supplies_checked_body = false
                 }
                 "header" => {
-                    changed.scalars.scalar_applications.proof_scope.callable_headers = Default::default()
+                    changed
+                        .scalars
+                        .scalar_applications
+                        .proof_scope
+                        .callable_headers = Default::default()
                 }
                 "association" => {
                     changed.scalars.scalar_applications.proof_scope.callables = Default::default()
@@ -982,13 +1218,15 @@ mod tests {
                 }
                 _ => {
                     let duplicate = changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .get(header)
                         .clone();
                     changed
-                        .scalars.scalar_applications
+                        .scalars
+                        .scalar_applications
                         .proof_scope
                         .callable_headers
                         .insert(duplicate);
@@ -1153,11 +1391,18 @@ mod tests {
                 "owner" => changed.interfaces.provider_candidates.retain(|row| {
                     module.identities.text(row.provider_declaration.identity()) != Some("FirstMap")
                 }),
-                "requirement" => changed.interfaces.provider_candidates.iter_mut().for_each(|row| {
-                    row.source_requirement_identity = TerminalIdentityIndex::ABSENT
-                }),
+                "requirement" => {
+                    changed
+                        .interfaces
+                        .provider_candidates
+                        .iter_mut()
+                        .for_each(|row| {
+                            row.source_requirement_identity = TerminalIdentityIndex::ABSENT
+                        })
+                }
                 "body" => changed
-                    .interfaces.provider_candidates
+                    .interfaces
+                    .provider_candidates
                     .iter_mut()
                     .for_each(|row| row.source_candidate_identity = TerminalIdentityIndex::ABSENT),
                 "receiver" => {
@@ -1176,7 +1421,8 @@ mod tests {
                     }
                 }
                 _ => changed
-                    .interfaces.provider_candidates
+                    .interfaces
+                    .provider_candidates
                     .push(changed.interfaces.provider_candidates[0].clone()),
             }
             let error = checked_candidate_roster(std::slice::from_ref(&declaration), &changed)
@@ -1246,5 +1492,621 @@ mod tests {
             candidate.receiving_application = substituted_child;
         }
         assert!(checked_candidate_roster(std::slice::from_ref(&selected), &module).is_err());
+    }
+
+    fn unit_boundary(
+        id: u64,
+        identity: TerminalIdentityIndex,
+        owner: TerminalIdentityIndex,
+        published_synchronous_entries: Vec<semantic_vocabulary::ServiceId>,
+    ) -> terminal_psi::BoundaryMachineDeclaration {
+        terminal_psi::BoundaryMachineDeclaration {
+            id: semantic_vocabulary::BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: terminal_psi::BoundaryDeclarationRole::Callable,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+            completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            service_reach_is_installation_bound: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(owner),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: terminal_psi::BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: Some(Vec::new()),
+            requires: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries,
+        }
+    }
+
+    fn unit_machine(
+        id: u64,
+        calls: &[u64],
+        published_synchronous_entries: Vec<semantic_vocabulary::ServiceId>,
+    ) -> terminal_psi::TerminalMachine {
+        let entry = semantic_vocabulary::BlockId::new(1).unwrap();
+        let operations = calls
+            .iter()
+            .enumerate()
+            .map(|(index, boundary)| {
+                terminal_psi::Operation::unsuspended(
+                    semantic_vocabulary::OperationId::new((index + 1) as u64).unwrap(),
+                    terminal_psi::OperationResult::Unit,
+                    terminal_psi::OperationKind::BoundaryCall {
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(*boundary).unwrap(),
+                        arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        completion_receipts: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let mut block = terminal_psi::Block::plain(
+            entry,
+            Vec::new(),
+            terminal_psi::Terminator::ReturnUnit {
+                edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations = operations;
+        terminal_psi::TerminalMachine {
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            id: semantic_vocabulary::MachineId::new(id).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![block],
+            contract: terminal_psi::MachineContract {
+                published_synchronous_entries,
+                ..terminal_psi::MachineContract::empty(
+                    semantic_vocabulary::ContractId::new(1).unwrap(),
+                )
+            },
+        }
+    }
+
+    fn checked_plan(
+        trait_name: &str,
+        provider_type: &str,
+        owner: &str,
+        methods: &[(
+            &str,
+            &str,
+            Vec<service_surface::ServiceSynchronousInvocation>,
+        )],
+    ) -> ProviderPlan {
+        let mut identities = ProviderIdentityTable::default();
+        let mut schema_identities = ProviderIdentityTable::default();
+        let schema_trait = schema_identities.intern(trait_name);
+        let mut requirement_identities = Vec::new();
+        let mut surface_methods = Vec::new();
+        let mut rows = Vec::new();
+        for (method_name, machine_name, invokes) in methods {
+            let req_text = format!("{trait_name}::{method_name}");
+            let schema_req = schema_identities.intern(&req_text);
+            requirement_identities.push(schema_req);
+            surface_methods.push(ServiceMethod {
+                name: (*method_name).into(),
+                requirement_owner: trait_name.into(),
+                requirement_identity: schema_req,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                synchronous_invocations: invokes.clone(),
+                ..ServiceMethod::default()
+            });
+            let plan_req = identities.intern(&req_text);
+            let plan_machine = identities.intern(machine_name);
+            rows.push(ProviderPlanRow {
+                method: (*method_name).into(),
+                requirement_identity: plan_req,
+                declared_requirement_identity: plan_req,
+                calling_signature: None,
+                requirement_lifetime_partition: Vec::new(),
+                admitted_same_stack_bytes: 0,
+                binding: ProviderBinding::CheckedAdapter {
+                    machine_identity: plan_machine,
+                    machine_package_identity: None,
+                },
+            });
+        }
+        ProviderPlan {
+            provider_declaration: Some(owner.into()),
+            row_numeric_realizations: vec![None; rows.len()],
+            name: format!("{provider_type} for {trait_name}"),
+            provider_type: provider_type.into(),
+            target: "linux_x86_64".into(),
+            identities,
+            schema: ServiceSchema::from_declaration(std::sync::Arc::new(
+                build_providers::plans::ServiceSurface {
+                    trait_name: schema_trait,
+                    receiver_applications: vec![
+                        build_providers::plans::ServiceReceiverApplication {
+                            application: schema_trait,
+                            trait_name: schema_trait,
+                            trait_package_identity: None,
+                            argument_identities: Vec::new(),
+                            lifetime_argument_identities: Vec::new(),
+                            requirement_identities,
+                        },
+                    ],
+                    identities: schema_identities,
+                    methods: surface_methods,
+                    ..build_providers::plans::ServiceSurface::default()
+                },
+            )),
+            rows,
+            ..ProviderPlan::default()
+        }
+    }
+
+    fn add_candidate(
+        module: &mut TerminalModule,
+        identities: &mut TerminalIdentityTableBuilder,
+        boundary: u64,
+        candidate: u64,
+        requirement: &str,
+        provider_type: &str,
+        owner: &str,
+        machine: &str,
+    ) {
+        let req = identities.intern(requirement);
+        let mach = identities.intern(machine);
+        module
+            .interfaces
+            .provider_candidates
+            .push(ProviderCandidateConformance {
+                boundary: semantic_vocabulary::BoundaryMachineId::new(boundary).unwrap(),
+                requirement_identity: req,
+                source_requirement_identity: req,
+                declaration_application: TerminalIdentityIndex::ABSENT,
+                receiving_application: TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: identities.intern(provider_type),
+                provider_declaration: NominalDeclarationIdentity::new(identities.intern(owner)),
+                candidate_identity: mach,
+                source_candidate_identity: mach,
+                source_candidate_package_identity: None,
+                candidate: semantic_vocabulary::MachineId::new(candidate).unwrap(),
+                signature: terminal_psi::ProviderSignature::empty(),
+                refinement: terminal_psi::ProviderRefinement::empty(),
+            });
+    }
+
+    /// Acceptance case 5 (`invokes_entry_ceiling.md`): replacing a provider
+    /// with one whose realization inventory closes a cycle rejects at
+    /// composition with no portable contract edited (neither ServiceA nor
+    /// ServiceB declares `invokes`).
+    #[test]
+    fn provider_replacement_closing_realization_inventory_cycle_is_rejected() {
+        let plan_a = checked_plan(
+            "ServiceA",
+            "ProviderA",
+            "MapA",
+            &[("run", "ProviderA::run", vec![])],
+        );
+        let plan_leaf_b = checked_plan(
+            "ServiceB",
+            "LeafB",
+            "MapLeafB",
+            &[("step", "LeafB::step", vec![])],
+        );
+        let plan_cyclic_b = checked_plan(
+            "ServiceB",
+            "CyclicB",
+            "MapCyclicB",
+            &[("step", "CyclicB::step", vec![])],
+        );
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let mut module = TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+        let req_a = identities.intern("ServiceA::run");
+        let owner_a = identities.intern("ServiceA");
+        let req_b = identities.intern("ServiceB::step");
+        let owner_b = identities.intern("ServiceB");
+        module
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(1, req_a, owner_a, vec![]));
+        module
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(2, req_b, owner_b, vec![]));
+        // Machine 1 = ProviderA::run (calls ServiceB::step = boundary 2)
+        // Machine 2 = LeafB::step (empty realization inventory)
+        // Machine 3 = CyclicB::step (calls ServiceA::run = boundary 1)
+        module.machines.push(unit_machine(1, &[2], vec![]));
+        module.machines.push(unit_machine(2, &[], vec![]));
+        module.machines.push(unit_machine(3, &[1], vec![]));
+        add_candidate(
+            &mut module,
+            &mut identities,
+            1,
+            1,
+            "ServiceA::run",
+            "ProviderA",
+            "MapA",
+            "ProviderA::run",
+        );
+        add_candidate(
+            &mut module,
+            &mut identities,
+            2,
+            2,
+            "ServiceB::step",
+            "LeafB",
+            "MapLeafB",
+            "LeafB::step",
+        );
+        add_candidate(
+            &mut module,
+            &mut identities,
+            2,
+            3,
+            "ServiceB::step",
+            "CyclicB",
+            "MapCyclicB",
+            "CyclicB::step",
+        );
+        module.identities = identities.build();
+
+        let acyclic =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a.clone(),
+                plan_leaf_b,
+            ])
+            .unwrap();
+        assert_eq!(
+            validate_provider_composition(&module, &acyclic, &[]),
+            Ok(())
+        );
+
+        // Replace LeafB with CyclicB without editing any portable contract.
+        let cyclic =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a,
+                plan_cyclic_b,
+            ])
+            .unwrap();
+        let error = validate_provider_composition(&module, &cyclic, &[])
+            .expect_err("closing a cycle via realization inventory must reject at composition");
+        assert!(
+            error.contains("selected providers realize a cyclic synchronous `invokes` graph"),
+            "{error}"
+        );
+    }
+
+    /// Acceptance case 5 across independently compiled provider components:
+    /// replacing an independent supplier with one whose inventory closes a
+    /// cycle rejects, and an inventory edge omitted from outgoing requirements
+    /// is refused.
+    #[test]
+    fn independent_provider_replacement_checks_inventory_cycles_and_outgoing_requirements() {
+        let plan_a = checked_plan(
+            "ServiceA",
+            "ProviderA",
+            "MapA",
+            &[("run", "ProviderA::run", vec![])],
+        );
+        let plan_leaf_b = checked_plan(
+            "ServiceB",
+            "LeafB",
+            "MapLeafB",
+            &[("step", "LeafB::step", vec![])],
+        );
+        let plan_cyclic_b = checked_plan(
+            "ServiceB",
+            "CyclicB",
+            "MapCyclicB",
+            &[("step", "CyclicB::step", vec![])],
+        );
+
+        let receiver = TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+
+        let mut id_a = TerminalIdentityTableBuilder::default();
+        let mut mod_a = TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+        let b_req = id_a.intern("ServiceB::step");
+        let b_owner = id_a.intern("ServiceB");
+        mod_a
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(1, b_req, b_owner, vec![]));
+        mod_a.machines.push(unit_machine(1, &[1], vec![]));
+        mod_a.identities = id_a.build();
+
+        let mut mod_leaf_b =
+            TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+        mod_leaf_b.machines.push(unit_machine(1, &[], vec![]));
+
+        let mut id_cyc = TerminalIdentityTableBuilder::default();
+        let mut mod_cyclic_b =
+            TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+        let a_req = id_cyc.intern("ServiceA::run");
+        let a_owner = id_cyc.intern("ServiceA");
+        mod_cyclic_b
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(1, a_req, a_owner, vec![]));
+        mod_cyclic_b.machines.push(unit_machine(1, &[1], vec![]));
+        mod_cyclic_b.identities = id_cyc.build();
+
+        let ind_a = IndependentProviderModule {
+            plan_digest: plan_a.identity_digest(),
+            module: &mod_a,
+            candidates: vec![(
+                "ServiceA::run".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec!["ServiceB::step".into()],
+        };
+        let ind_leaf_b = IndependentProviderModule {
+            plan_digest: plan_leaf_b.identity_digest(),
+            module: &mod_leaf_b,
+            candidates: vec![(
+                "ServiceB::step".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec![],
+        };
+        let acyclic =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a.clone(),
+                plan_leaf_b,
+            ])
+            .unwrap();
+        assert_eq!(
+            validate_provider_composition(&receiver, &acyclic, &[ind_a, ind_leaf_b]),
+            Ok(())
+        );
+
+        // Missing outgoing requirement on independent supplier must refuse.
+        let ind_a_missing = IndependentProviderModule {
+            plan_digest: plan_a.identity_digest(),
+            module: &mod_a,
+            candidates: vec![(
+                "ServiceA::run".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec![],
+        };
+        let ind_leaf_b_again = IndependentProviderModule {
+            plan_digest: acyclic.plans()[1].identity_digest(),
+            module: &mod_leaf_b,
+            candidates: vec![(
+                "ServiceB::step".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec![],
+        };
+        let missing_error =
+            validate_provider_composition(&receiver, &acyclic, &[ind_a_missing, ind_leaf_b_again])
+                .expect_err("undeclared outgoing provider slot must refuse");
+        assert!(
+            missing_error.contains("absent from the component's outgoing requirements"),
+            "{missing_error}"
+        );
+
+        // Swap LeafB for CyclicB: cycle rejects without changing portable contracts.
+        let ind_a_for_cycle = IndependentProviderModule {
+            plan_digest: plan_a.identity_digest(),
+            module: &mod_a,
+            candidates: vec![(
+                "ServiceA::run".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec!["ServiceB::step".into()],
+        };
+        let ind_cyclic_b = IndependentProviderModule {
+            plan_digest: plan_cyclic_b.identity_digest(),
+            module: &mod_cyclic_b,
+            candidates: vec![(
+                "ServiceB::step".into(),
+                semantic_vocabulary::MachineId::new(1).unwrap(),
+            )],
+            outgoing_requirements: vec!["ServiceA::run".into()],
+        };
+        let cyclic =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a,
+                plan_cyclic_b,
+            ])
+            .unwrap();
+        let cycle_error =
+            validate_provider_composition(&receiver, &cyclic, &[ind_a_for_cycle, ind_cyclic_b])
+                .expect_err("independent replacement closing a cycle must reject");
+        assert!(
+            cycle_error.contains("selected providers realize a cyclic synchronous `invokes` graph"),
+            "{cycle_error}"
+        );
+    }
+
+    /// Composition check 2: reachable synchronous entries must fit the calling
+    /// requirement's `invokes` ceiling, sibling methods stay isolated, and a
+    /// direct native leaf whose entry points back to a selected provider closes
+    /// a cycle.
+    #[test]
+    fn composition_enforces_reachable_entry_ceilings_method_isolation_and_native_leaf_cycles() {
+        let handler_entry =
+            service_surface::ServiceSynchronousInvocation::Service("Handler".into());
+        let plan_a_empty = checked_plan(
+            "ServiceA",
+            "ProviderA",
+            "MapA",
+            &[("run", "ProviderA::run", vec![])],
+        );
+        let plan_a_covers = checked_plan(
+            "ServiceA",
+            "ProviderA",
+            "MapA",
+            &[("run", "ProviderA::run", vec![handler_entry.clone()])],
+        );
+        let plan_bus = checked_plan(
+            "Bus",
+            "BusProvider",
+            "MapBus",
+            &[
+                ("dispatch", "BusProvider::dispatch", vec![handler_entry]),
+                ("register", "BusProvider::register", vec![]),
+            ],
+        );
+
+        let handler_id = semantic_vocabulary::ServiceId::new(1).unwrap();
+        let service_a_id = semantic_vocabulary::ServiceId::new(2).unwrap();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let mut module = TerminalModule::for_entry(semantic_vocabulary::MachineId::new(1).unwrap());
+        let handler_ident = identities.intern("Handler");
+        let service_a_ident = identities.intern("ServiceA");
+        module
+            .interfaces
+            .services
+            .push(terminal_psi::ServiceDeclaration {
+                id: handler_id,
+                identity: handler_ident,
+                parents: Vec::new(),
+            });
+        module
+            .interfaces
+            .services
+            .push(terminal_psi::ServiceDeclaration {
+                id: service_a_id,
+                identity: service_a_ident,
+                parents: Vec::new(),
+            });
+        let req_a = identities.intern("ServiceA::run");
+        let req_reg = identities.intern("Bus::register");
+        let req_disp = identities.intern("Bus::dispatch");
+        let bus_owner = identities.intern("Bus");
+        let native_req = identities.intern("NativeBridge::callback");
+        let native_owner = identities.intern("NativeBridge");
+
+        module
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(1, req_a, service_a_ident, vec![]));
+        module
+            .interfaces
+            .boundary_machines
+            .push(unit_boundary(2, req_reg, bus_owner, vec![]));
+        module.interfaces.boundary_machines.push(unit_boundary(
+            3,
+            req_disp,
+            bus_owner,
+            vec![handler_id],
+        ));
+        module.interfaces.boundary_machines.push(unit_boundary(
+            4,
+            native_req,
+            native_owner,
+            vec![service_a_id],
+        ));
+
+        // Machine 1 = ProviderA::run calls Bus::register (boundary 2) — sibling isolation!
+        // Machine 2 = BusProvider::register (no entries)
+        // Machine 3 = BusProvider::dispatch (published_synchronous_entries = [Handler])
+        module.machines.push(unit_machine(1, &[2], vec![]));
+        module.machines.push(unit_machine(2, &[], vec![]));
+        module.machines.push(unit_machine(3, &[], vec![handler_id]));
+        add_candidate(
+            &mut module,
+            &mut identities,
+            1,
+            1,
+            "ServiceA::run",
+            "ProviderA",
+            "MapA",
+            "ProviderA::run",
+        );
+        add_candidate(
+            &mut module,
+            &mut identities,
+            2,
+            2,
+            "Bus::register",
+            "BusProvider",
+            "MapBus",
+            "BusProvider::register",
+        );
+        add_candidate(
+            &mut module,
+            &mut identities,
+            3,
+            3,
+            "Bus::dispatch",
+            "BusProvider",
+            "MapBus",
+            "BusProvider::dispatch",
+        );
+        module.identities = identities.build();
+
+        let isolated =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a_empty.clone(),
+                plan_bus.clone(),
+            ])
+            .unwrap();
+        assert_eq!(
+            validate_provider_composition(&module, &isolated, &[]),
+            Ok(())
+        );
+
+        // Now ProviderA::run calls Bus::dispatch (boundary 3), reaching Handler.
+        let mut reaches_handler = module.clone();
+        reaches_handler.machines[0] = unit_machine(1, &[3], vec![]);
+        let excess = validate_provider_composition(&reaches_handler, &isolated, &[])
+            .expect_err("reaching Handler from a requirement omitting invokes must reject");
+        assert!(
+            excess.contains("reaches synchronous entry `Handler`, which exceeds the requirement's `invokes` ceiling"),
+            "{excess}"
+        );
+
+        // Covering Handler on ServiceA::run accepts.
+        let covered =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a_covers,
+                plan_bus,
+            ])
+            .unwrap();
+        assert_eq!(
+            validate_provider_composition(&reaches_handler, &covered, &[]),
+            Ok(())
+        );
+
+        // Calling a direct native leaf whose entry re-enters ServiceA closes a cycle.
+        let mut native_cycle = module;
+        native_cycle.machines[0] = unit_machine(1, &[4], vec![]);
+        let single_a =
+            build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
+                plan_a_empty,
+            ])
+            .unwrap();
+        let cycle_error = validate_provider_composition(&native_cycle, &single_a, &[])
+            .expect_err("direct native leaf re-entering ServiceA must reject as cyclic");
+        assert!(
+            cycle_error.contains("selected providers realize a cyclic synchronous `invokes` graph"),
+            "{cycle_error}"
+        );
     }
 }
