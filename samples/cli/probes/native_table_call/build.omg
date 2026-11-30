@@ -1,5 +1,48 @@
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
+use {omega}/language/core/external_binding.omg as native;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+
+machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "native_table_call" };
+    Build::bind_native::<|app|::ModuleSymbols::module>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetModuleHandleA",
+            },
+        },
+    );
+    Build::bind_native::<|app|::ModuleSymbols::symbol>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetProcAddress",
+            },
+        },
+    );
+    let counter_query: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Counter::query::table),
+        field: |reflection|::field(|app|::CounterTable::query),
+    };
+    Build::bind_native::<|app|::Counter::query>(builder, windows_x86_64, counter_query);
+    let counter_function: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::CounterFunction::query::table),
+        field: |reflection|::field(|app|::CounterFunctions::query),
+    };
+    Build::bind_native::<|app|::CounterFunction::query>(builder, windows_x86_64, counter_function);
+    let process_current: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::ProcessIdentity::current::table),
+        field: |reflection|::field(|app|::ProcessFunctions::current),
+    };
+    Build::bind_native::<|app|::ProcessIdentity::current>(builder, windows_x86_64, process_current);
+    let arithmetic_muldiv: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflection|::parameter(|app|::Arithmetic::multiply_divide::table),
+        field: |reflection|::field(|app|::ArithmeticFunctions::multiply_divide),
+    };
+    Build::bind_native::<|app|::Arithmetic::multiply_divide>(builder, windows_x86_64, arithmetic_muldiv);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }

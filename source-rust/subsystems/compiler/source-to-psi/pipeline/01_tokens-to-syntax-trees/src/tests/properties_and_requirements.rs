@@ -29,9 +29,7 @@ fn retired_capability_entry_names_the_boundary_provider_migration() {
             .contains("legacy `capability { entry ... }` host scaffold")
             && error.message.contains("is retired")
             && error.message.contains("`boundary trait`")
-            && error
-                .message
-                .contains("satisfies Trait::requirement via Binding::..."),
+            && error.message.contains("Build::bind_native"),
         "got: {}",
         error.message
     );
@@ -109,9 +107,7 @@ fn retired_trailing_boundary_contracts_name_current_boundary_surfaces() {
             ) && error.message.contains("leading `boundary trait`")
                 && error.message.contains("`boundary machine`")
                 && error.message.contains("`boundary operator`")
-                && error
-                    .message
-                    .contains("`satisfies Trait::requirement via Binding::...`"),
+                && error.message.contains("Build::bind_native"),
             "got for {retired:?}: {}",
             error.message
         );
@@ -715,10 +711,6 @@ fn rejects_malformed_operator_tokens_on_machine_declarations() {
         ),
         (
             "machine + add(left: i32, right: i32) -> i32 satisfies Math::add { left }",
-            "cannot declare an operator token",
-        ),
-        (
-            "machine + add(left: i32, right: i32) -> i32 satisfies Math::add via ForeignBinding::CompilerIntrinsic;",
             "cannot declare an operator token",
         ),
         (

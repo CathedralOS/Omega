@@ -60,9 +60,10 @@ pub(crate) fn parse_machine<'tokens, 'source>(
         ));
     }
     if next.at_contextual("via") {
-        return Err(next.error_here(
-            "`via <Binding>` cannot supply a machine by itself; name the requirement first as \
-             `satisfies Trait::machine via Binding::Case(...)`",
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`",
+            next.current_source_span(),
         ));
     }
     let (clauses, next) = parse_machine_clauses(
@@ -124,29 +125,15 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     };
     let state = syntax_trees.items.insert_state(&entry);
     let state = syntax_trees.items.append_state_handle(state);
-    if clauses.admitted_same_stack_bytes != 0 {
+    if clauses.admitted_same_stack_bytes != 0 && !bodyless {
         let span = clauses
             .same_stack_clause_span
             .expect("a positive stack demand records its clause span");
-        if !bodyless {
-            return Err(crate::errors::parse_error::ParseError::with_kind(
-                diagnostics::ParseRefusalKind::InvalidClause,
-                "`stack N bytes` admits demand only on a bodyless external realization",
-                span,
-            ));
-        }
-        let has_external_binding = syntax_trees
-            .items
-            .satisfies_clauses(satisfies)
-            .iter()
-            .any(|clause| clause.via.is_some() || clause.via_expression.is_valid());
-        if !has_external_binding {
-            return Err(crate::errors::parse_error::ParseError::with_kind(
-                diagnostics::ParseRefusalKind::InvalidClause,
-                "`stack N bytes` requires a `satisfies ... via ...` binding",
-                span,
-            ));
-        }
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "`stack N bytes` admits demand only on a bodyless boundary requirement",
+            span,
+        ));
     }
     Ok((
         Machine {

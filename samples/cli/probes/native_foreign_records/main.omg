@@ -1,39 +1,20 @@
 // Expected exit: 0
-use {omega}/language/core/external_binding.omg;
 
 // Windows returns a 32-bit comparison code in RAX. Wrapping those bits in an
 // ordinary record exercises aggregate ABI capture, not scalar normalization.
-data Comparison { code: i32; }
-data Functions { compare: address; }
+public data Comparison { code: i32; }
+public data Functions { compare: address; }
 
-boundary trait Symbols {
+public boundary trait Symbols {
     machine module(name: @[u8; 13]) -> address reaches none crashes none;
     machine symbol(module: address, name: @[u8; 21]) -> address reaches none crashes none;
 }
-boundary trait Imports {
+public boundary trait Imports {
     machine compare(left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none crashes none;
 }
-boundary trait Tables {
+public boundary trait Tables {
     machine compare(table: @Functions, left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none crashes none;
 }
-
-windows_x86_64 machine module_binding() -> |external_binding|::ForeignBinding<12, 16, 0> {
-    |external_binding|::ForeignBinding::DllImport { import: |external_binding|::DllImport::PeByName { library: "kernel32.dll", export: "GetModuleHandleA" } }
-}
-windows_x86_64 machine symbol_binding() -> |external_binding|::ForeignBinding<12, 14, 0> {
-    |external_binding|::ForeignBinding::DllImport { import: |external_binding|::DllImport::PeByName { library: "kernel32.dll", export: "GetProcAddress" } }
-}
-windows_x86_64 machine compare_binding() -> |external_binding|::ForeignBinding<12, 20, 0> {
-    |external_binding|::ForeignBinding::DllImport { import: |external_binding|::DllImport::PeByName { library: "kernel32.dll", export: "CompareStringOrdinal" } }
-}
-windows_x86_64 machine module(name: @[u8; 13]) -> address
-satisfies Symbols::module via module_binding();
-windows_x86_64 machine symbol(module: address, name: @[u8; 21]) -> address
-satisfies Symbols::symbol via symbol_binding();
-windows_x86_64 machine compare_import(left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison
-satisfies Imports::compare via compare_binding();
-windows_x86_64 machine Functions::compare(table: @Functions, left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison
-satisfies Tables::compare via |external_binding|::ForeignBinding::TableFunction(compare);
 
 machine compare_folded(table: @Functions, left: @[u16; 5], right: @[u16; 5]) -> Comparison
 reaches Tables
@@ -42,7 +23,7 @@ invokes Tables
     Tables::compare(table, left, 5, right, 5, 1)
 }
 
-machine main()
+public machine main()
 reaches Symbols + Imports + Tables
 invokes Symbols
 invokes Imports
