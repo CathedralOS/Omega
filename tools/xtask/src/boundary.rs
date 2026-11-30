@@ -1051,6 +1051,11 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         "place_function_text",
         2,
     ),
+    (
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects/src/lib.rs",
+        "publish",
+        1,
+    ),
 ];
 
 /// The parameters of `pub fn <name>` in `text`, split at top-level commas,

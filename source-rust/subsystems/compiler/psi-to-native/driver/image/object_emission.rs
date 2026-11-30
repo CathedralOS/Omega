@@ -247,10 +247,8 @@ pub(crate) fn emit_realization_object(
     )?;
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
-    let hosted_entry =
-        hosted_entry.map(object_file::program_entry_object::build_hosted_program_object);
-    let physical_entry =
-        physical_entry.map(object_file::program_entry_object::build_physical_program_object);
+    let hosted_entry = hosted_entry.map(object_file::publish);
+    let physical_entry = physical_entry.map(object_file::publish);
     let objects = observation.timings.measure(
         artifacts::compile_timings::StageMeta::new("Native 14", "PlacedFunctions", "BodyObjects"),
         || {

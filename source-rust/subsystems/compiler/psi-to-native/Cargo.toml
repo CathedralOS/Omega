@@ -86,6 +86,7 @@ isa-x86_64 = { path = "targets/isa-x86_64" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }
 native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding", features = ["test-support"] }
+object-file = { path = "pipeline/14_placed-functions-to-objects", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 optimization-unit = { path = "representations/abstract-operations/optimization-unit" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }

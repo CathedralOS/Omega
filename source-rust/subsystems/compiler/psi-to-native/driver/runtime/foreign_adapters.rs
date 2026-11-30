@@ -36,7 +36,7 @@ pub(crate) fn place(adapter: EncodedForeignAdapter) -> Result<ResolvedForeignAda
 }
 
 pub(crate) fn construct(adapter: ResolvedForeignAdapter) -> Result<ObjectForeignAdapter, String> {
-    object_file::build_foreign_adapter_object(adapter)
+    object_file::publish(adapter)
 }
 
 /// Exercise the runtime adapter compiler with the explicit ABI inputs supplied
