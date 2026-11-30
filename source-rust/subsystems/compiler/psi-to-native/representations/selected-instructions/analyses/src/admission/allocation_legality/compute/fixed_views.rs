@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use register_model::RegisterViewId;
+use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::SelectedBlockId;
 
 use crate::AllocationLegalityError;
@@ -8,6 +8,29 @@ use register_homes::EntryFixedViewTransition;
 use selected_instructions::{
     EarlyClobberConstraint, LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange,
 };
+
+/// When the fixed-activation owner register (`r12` on x86-64, `x19` on AArch64)
+/// is withheld from unconstrained allocation, the worker's `ActivationOwner`
+/// enters in that register and passes it to suspension crossings without copies.
+/// Keep it pinned to that exact view across its entire live range.
+pub(super) fn pinned_execution_owner(
+    register: &VirtualLiveRange,
+    available: &[RegisterViewId],
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Option<RegisterViewId> {
+    let owner = selected_instructions::calls::private_inputs::execution_owner(physical)?.id;
+    if available.binary_search(&owner).is_ok() || register.fixed_constraints.is_empty() {
+        return None;
+    }
+    let has_entry = register.fixed_constraints.iter().any(|constraint| {
+        constraint.site == VirtualFixedConstraintSite::Entry && constraint.view == owner
+    });
+    let all_owner = register
+        .fixed_constraints
+        .iter()
+        .all(|constraint| constraint.view == owner);
+    (has_entry && all_owner).then_some(owner)
+}
 
 pub(super) fn for_early_clobber(
     function_index: usize,

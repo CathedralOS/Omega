@@ -218,11 +218,11 @@
   {
     "area": "Memory & Layouts",
     "name": "Owned activations & suspension",
-    "rust_status": "planned",
+    "rust_status": "in_progress",
     "omega_status": "planned",
     "spec": "wiki/spec/resources/suspension.md",
     "task": "OWNED-ACTIVATIONS",
-    "summary": "Activation execution custody with typed replies, suspension leases, and pause-protocol progress contracts."
+    "summary": "Fixed-stack caller-owned activations, typed reply slots, and core rendezvous generators run on Psi and all five hosted native targets; suspension leases, pause-protocol progress contracts, Split storage plans, and TaskRuntime rebuild remain."
   },
   {
     "area": "Build & Packages",

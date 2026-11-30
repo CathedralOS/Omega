@@ -15,8 +15,9 @@ pub fn compute(
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
     views: &mut CandidateViews<'_>,
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
+    let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
     let mut boundaries = Vec::new();
-    if !register.fixed_constraints.is_empty() {
+    if pinned_owner.is_none() && !register.fixed_constraints.is_empty() {
         for constraint in &register.fixed_constraints {
             let point = match constraint.site {
                 VirtualFixedConstraintSite::Entry => entry_point.map(|(_, point)| point),
@@ -69,7 +70,9 @@ pub fn compute(
             if fixed == Some(end) {
                 fixed_index += 1;
             }
-            let fixed = if register.fixed_constraints.is_empty() {
+            let fixed = if pinned_owner.is_some() {
+                pinned_owner
+            } else if register.fixed_constraints.is_empty() {
                 None
             } else {
                 fixed_views::at_live_point(
