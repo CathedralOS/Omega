@@ -233,8 +233,8 @@ fn describe_calls<'module>(
         id,
         &mut tables,
         inhabitation,
-        // Inference adds entry requirements between machines, so a summary
-        // replayed for one machine may not describe the module the next sees.
+        // Minted claim rows are verified during final discharge, not while
+        // describing outgoing call arrivals.
         crate::minted::ClaimRows::Deferred,
         |prepared, tables| {
             describe_arrivals(

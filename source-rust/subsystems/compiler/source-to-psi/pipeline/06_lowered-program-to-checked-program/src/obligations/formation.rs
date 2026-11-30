@@ -343,6 +343,16 @@ impl ReplayScope<'_> {
         self.callers.get(machine).map_or(&[], Vec::as_slice)
     }
 
+    fn machine_slot(&self, id: MachineId) -> Option<usize> {
+        let machines = &self.elaboration.module.machines;
+        if let Ok(slot) = usize::try_from(id.get() - 1)
+            && machines.get(slot).is_some_and(|machine| machine.id == id)
+        {
+            return Some(slot);
+        }
+        machines.iter().position(|machine| machine.id == id)
+    }
+
     fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
         if let Some(structures) = &mut self.structures
             && let Some(Ok(row)) = structures.get_mut(id)
@@ -350,7 +360,7 @@ impl ReplayScope<'_> {
             row.inputs.take();
             row.structure.join_plan.discard_checked();
         }
-        if let Ok(slot) = usize::try_from(id.get() - 1) {
+        if let Some(slot) = self.machine_slot(id) {
             self.invalidated_analyses.push(slot);
         }
     }
@@ -367,9 +377,14 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
-                if let Ok(slot) = usize::try_from(id.get() - 1) {
-                    self.invalidated_analyses.push(slot);
-                }
+            }
+        }
+        let ids: Vec<MachineId> = std::iter::once(machine)
+            .chain(self.callers.get(machine).into_iter().flatten().copied())
+            .collect();
+        for id in ids {
+            if let Some(slot) = self.machine_slot(id) {
+                self.invalidated_analyses.push(slot);
             }
         }
     }
@@ -381,9 +396,18 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
-                if let Ok(slot) = usize::try_from(id.get() - 1) {
-                    self.invalidated_analyses.push(slot);
-                }
+            }
+        }
+        let ids: Vec<MachineId> = self
+            .callers
+            .get(machine)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        for id in ids {
+            if let Some(slot) = self.machine_slot(id) {
+                self.invalidated_analyses.push(slot);
             }
         }
     }

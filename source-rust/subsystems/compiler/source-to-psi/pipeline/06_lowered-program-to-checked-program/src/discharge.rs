@@ -427,6 +427,21 @@ pub(crate) struct PreparedDischarge<'l> {
     inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
 }
 
+impl PreparedDischarge<'_> {
+    /// Rebind the analyses carried through inference to the settled module,
+    /// invalidating only slots whose contracts or citations changed after the
+    /// last inference wave.
+    pub(crate) fn take_analyses<'m>(
+        &mut self,
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+    ) -> InferenceAnalyses<'m> {
+        let reusable = self.reusable_analyses.take();
+        let invalidated = std::mem::take(&mut self.invalidated_analyses);
+        ReplayScope::build_analyses(module, nominal_calls, reusable, &invalidated)
+    }
+}
+
 pub(crate) fn prepare_discharge<'l>(
     elaboration: &mut Elaboration,
     laws: &'l [laws::LawJudgment],
@@ -722,22 +737,20 @@ pub(crate) fn discharge_inner(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
-    let reusable = prepared.reusable_analyses.take();
-    let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
-    let analyses =
-        ReplayScope::build_analyses(module, &elaboration.nominal_calls, reusable, &invalidated)
-            .map_err(|error| {
-                refusal(
-                    RefusalReason::Unsupported,
-                    error.machine(),
-                    error
-                        .operation(module)
-                        .map(Construct::Operation)
-                        .unwrap_or(Construct::Machine),
-                    &error.in_module(module),
-                )
-            })?;
+    let analyses = prepared
+        .take_analyses(module, &elaboration.nominal_calls)
+        .map_err(|error| {
+            refusal(
+                RefusalReason::Unsupported,
+                error.machine(),
+                error
+                    .operation(module)
+                    .map(Construct::Operation)
+                    .unwrap_or(Construct::Machine),
+                &error.in_module(module),
+            )
+        })?;
     let discharged = finish_discharge(
         ElaborationView {
             module: &elaboration.module,
@@ -847,4 +860,114 @@ pub(crate) fn terminal_machine(
                 "machine is not at its position in the module",
             )
         })
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+
+    fn elaborate_program(source: &str) -> Elaboration {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
+        let file = sources
+            .add_checked_instance(
+                "reuse_tests/main.omg".into(),
+                source,
+                "reuse_tests".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(file, &tokens).unwrap();
+        let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .unwrap();
+        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
+        let entry = typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::prepare_fixture(typed);
+        crate::lowering::elaborate(
+            prepared.trees(),
+            crate::lowering::Compilation {
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[Some(package)],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                calling: None,
+                providers: None,
+                supplies: &[],
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn inference_passes_preserve_reusable_analyses_through_crash_narrowing_into_verdict() {
+        let source = r"
+            public data Pair { first: u8; second: u8; }
+            machine read_pair(p: @Pair) -> u8 crashes none { p.first }
+            machine bump(x: u8) -> u8 crashes none { x + 1u8 }
+            machine fail() -> u8 { crash Trap; }
+            machine guarded(p: @Pair, x: u8) -> u8 {
+                transition x == 0u8 {
+                    true -> fail(),
+                    false -> proceed(p, x)
+                }
+                machine proceed(p: @Pair, x: u8) -> u8 crashes none {
+                    let value: u8 = read_pair(p);
+                    let next: u8 = bump(x);
+                    transition next > 1u8 {
+                        true -> (value),
+                        false -> (0u8)
+                    }
+                }
+            }
+            public machine entry(p: @Pair, x: u8) -> u8
+            requires x >= 1u8 && x <= 10u8
+            crashes none
+            {
+                guarded(p, x)
+            }
+        ";
+        let mut for_prepare = elaborate_program(source);
+        let mut activity = ProofSearchActivity::default();
+        let mut prepared = prepare_discharge(&mut for_prepare, &[], None, &mut activity).unwrap();
+        assert!(
+            prepared.reusable_analyses.is_some(),
+            "result, input, and crash inference must carry reusable analyses into discharge"
+        );
+        let analyses = prepared
+            .take_analyses(&for_prepare.module, &for_prepare.nominal_calls)
+            .unwrap();
+        assert!(prepared.reusable_analyses.is_none());
+        drop(analyses);
+
+        let verdict = crate::judge(Ok(elaborate_program(source))).unwrap();
+        assert!(
+            matches!(verdict, crate::RouteVerdict::Accepted(_)),
+            "expected positive twin acceptance, got {verdict:?}"
+        );
+
+        let negative = source.replace("requires x >= 1u8 && x <= 10u8", "requires x <= 10u8");
+        let rejected = crate::judge(Ok(elaborate_program(&negative))).unwrap();
+        assert!(
+            !matches!(rejected, crate::RouteVerdict::Accepted(_)),
+            "expected negative twin rejection when x == 0 can trigger Trap"
+        );
+    }
 }
