@@ -2,7 +2,7 @@
 // remainder fields over the shared two-word C record admission. Selection uses
 // normalized target, library, and symbol identity rather than guest names.
 
-use super::super::TerminalRuntimeError;
+use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
@@ -14,16 +14,17 @@ use terminal_interpreter::{
 };
 use terminal_psi::BoundaryMachineDeclaration;
 
-pub(super) type IntegerDivisionImport = super::scalar_record::ScalarRecordAdmission<2>;
+pub(in crate::execution::host_imports) type IntegerDivisionImport =
+    super::super::scalar_record::ScalarRecordAdmission<2>;
 
 impl IntegerDivisionImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         application: Option<&BoundaryCallingApplication>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        if !super::matches_platform_c_symbol(
+        if !super::super::matches_platform_c_symbol(
             binding,
             b"lldiv",
             &[b"/usr/lib/libSystem.B.dylib".as_slice()],
@@ -34,7 +35,7 @@ impl IntegerDivisionImport {
         let integer = IntegerType::new(IntegerSign::Signed, 64)
             .map_err(|_| TerminalRuntimeError::InvalidProvision("lldiv requires i64"))?;
         let scalar = ScalarType::Integer(integer);
-        let admitted = super::scalar_record::admit_c_word_record(
+        let admitted = super::super::scalar_record::admit_c_word_record(
             program,
             declaration,
             binding,
@@ -56,8 +57,9 @@ impl TerminalEffectHandler for IntegerDivisionImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::refusal("lldiv operands or result differ from the admitted signature");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid =
+            super::super::refusal("lldiv operands or result differ from the admitted signature");
+        let call = super::super::call_operands(effect, invalid)?;
         let integer = IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
         let [
             TerminalScalarValue::Integer {

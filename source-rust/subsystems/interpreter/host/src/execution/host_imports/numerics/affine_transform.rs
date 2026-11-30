@@ -2,7 +2,7 @@
 // as a shared six-double C word-record admission returning a materialized
 // `TerminalAggregateValue`.
 
-use super::super::TerminalRuntimeError;
+use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue, ScalarType};
 use target::{ForeignLocatorCandidate, TargetProfile};
@@ -14,10 +14,11 @@ use terminal_interpreter::{
 };
 use terminal_psi::BoundaryMachineDeclaration;
 
-pub(super) type AffineTransformImport = super::scalar_record::ScalarRecordAdmission<6>;
+pub(in crate::execution::host_imports) type AffineTransformImport =
+    super::super::scalar_record::ScalarRecordAdmission<6>;
 
 impl AffineTransformImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -47,7 +48,7 @@ impl AffineTransformImport {
             return Ok(None);
         }
         let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-        let admitted = super::scalar_record::admit_c_word_record(
+        let admitted = super::super::scalar_record::admit_c_word_record(
             program,
             declaration,
             binding,
@@ -70,9 +71,10 @@ impl TerminalEffectHandler for AffineTransformImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid =
-            super::refusal("affine construction differs from its admitted six-double contract");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid = super::super::refusal(
+            "affine construction differs from its admitted six-double contract",
+        );
+        let call = super::super::call_operands(effect, invalid)?;
         if call.arguments.len() != 6
             || !call.structural_arguments.is_empty()
             || *call.result != self.signature.result

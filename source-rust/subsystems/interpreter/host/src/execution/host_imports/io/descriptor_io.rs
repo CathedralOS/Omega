@@ -39,9 +39,9 @@ use terminal_psi::{
     StructuralAccess, StructuralMultiplicity, StructuralTypeShape,
 };
 
-use super::TerminalRuntimeError;
-use super::borrowed_storage::{self, CapturedStorage, StorageTransfer};
-use super::buffered_output::BufferedStreams;
+use super::super::TerminalRuntimeError;
+use super::super::borrowed_storage::{self, CapturedStorage, StorageTransfer};
+use super::super::buffered_output::BufferedStreams;
 
 fn input_error_status(
     abi: DescriptorAbi,
@@ -85,22 +85,22 @@ struct DescriptorContract {
     result_type: IntegerType,
 }
 
-pub(super) struct DescriptorIoImport<'input> {
+pub(in crate::execution::host_imports) struct DescriptorIoImport<'input> {
     contract: DescriptorContract,
     input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
     output: BufferedStreams,
-    linux_filesystem: Option<super::filesystem::LinuxFilesystemWrite>,
+    linux_filesystem: Option<super::super::filesystem::LinuxFilesystemWrite>,
 }
 
 impl<'input> DescriptorIoImport<'input> {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
         input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
         output: BufferedStreams,
-        filesystem: &super::filesystem::FilesystemContext,
+        filesystem: &super::super::filesystem::FilesystemContext,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let mut adapter = Self::for_filesystem(
             program,
@@ -120,7 +120,7 @@ impl<'input> DescriptorIoImport<'input> {
                 DescriptorOperation::Write | DescriptorOperation::Read
             )
         {
-            adapter.linux_filesystem = super::filesystem::LinuxFilesystemWrite::admit(
+            adapter.linux_filesystem = super::super::filesystem::LinuxFilesystemWrite::admit(
                 filesystem,
                 program,
                 declaration,
@@ -130,7 +130,7 @@ impl<'input> DescriptorIoImport<'input> {
         Ok(adapter)
     }
 
-    pub(super) fn for_filesystem(
+    pub(in crate::execution::host_imports) fn for_filesystem(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -171,7 +171,7 @@ impl<'input> DescriptorIoImport<'input> {
         }))
     }
 
-    pub(super) fn validate_native_transfer(
+    pub(in crate::execution::host_imports) fn validate_native_transfer(
         &self,
         arguments: &[TerminalScalarValue],
         buffers: &[TerminalBoundaryStorageBuffer],
@@ -235,7 +235,7 @@ fn admit_contract(
     let Some((abi, operation)) = select_binding(binding)? else {
         return Ok(None);
     };
-    let invalid = super::unprovisioned(
+    let invalid = super::super::unprovisioned(
         "foreign descriptor adapter differs from its exact admitted declaration/ABI",
     );
     let descriptor_type = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
@@ -334,7 +334,7 @@ fn admit_contract(
     {
         return Err(invalid());
     }
-    super::admit_exact_foreign_call(&signature, declaration, binding, &native_signature)?;
+    super::super::admit_exact_foreign_call(&signature, declaration, binding, &native_signature)?;
 
     Ok(Some(DescriptorContract {
         signature,
@@ -375,7 +375,7 @@ impl TerminalImportAdapter for DescriptorIoImport<'_> {
     fn serves_contained_execution(&self) -> bool {
         self.linux_filesystem
             .as_ref()
-            .is_none_or(super::filesystem::LinuxFilesystemWrite::confined)
+            .is_none_or(super::super::filesystem::LinuxFilesystemWrite::confined)
             && self.output.limits.is_some()
     }
 }
@@ -403,7 +403,7 @@ impl TerminalEffectHandler for DescriptorIoImport<'_> {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let call = super::call_operands(effect, invalid_operands)?;
+        let call = super::super::call_operands(effect, invalid_operands)?;
         let Some(TerminalScalarValue::Integer {
             scalar_type,
             value: IntegerValue::Signed(descriptor),

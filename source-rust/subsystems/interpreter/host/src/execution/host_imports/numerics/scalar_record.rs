@@ -2,7 +2,7 @@
 // their semantic codecs, ordered native formals, 8-byte field geometry, and
 // evaluated calling applications before offering register or indirect results.
 
-use super::super::TerminalRuntimeError;
+use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueClass, BoundaryValueGraph, CallSignature,
 };
@@ -14,13 +14,13 @@ use terminal_psi::{
     StructuralMultiplicity, StructuralRecordStorage, StructuralTypeShape,
 };
 
-pub(super) struct ScalarRecordAdmission<const FIELD_COUNT: usize> {
+pub(in crate::execution::host_imports) struct ScalarRecordAdmission<const FIELD_COUNT: usize> {
     pub signature: TerminalImportSignature,
     pub structural_type: StructuralTypeId,
     pub fields: [StructuralFieldId; FIELD_COUNT],
 }
 
-pub(super) fn admit_c_word_record<const FIELD_COUNT: usize>(
+pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT: usize>(
     program: &TerminalProgram,
     declaration: &BoundaryMachineDeclaration,
     binding: &NormalizedForeignCallBinding,
@@ -219,7 +219,7 @@ pub(super) fn admit_c_word_record<const FIELD_COUNT: usize>(
             )
         })?),
     };
-    super::admit_exact_foreign_call(&signature, declaration, binding, &native)?;
+    super::super::admit_exact_foreign_call(&signature, declaration, binding, &native)?;
     Ok(ScalarRecordAdmission {
         structural_type: result.structural_type,
         fields: std::array::from_fn(|field_index| fields[field_index].id),

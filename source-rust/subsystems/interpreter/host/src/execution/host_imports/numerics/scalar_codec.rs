@@ -17,18 +17,22 @@ fn invalid_operands() -> TerminalEffectRejection {
 // The interpreter carries a host-returned `address` only as an opaque value at a
 // native import's bare scalar argument or result; the codecs below never
 // admit it, so it cannot reach interpreter storage or a record layout.
-pub(super) fn is_host_address_carrier(scalar: ScalarType) -> bool {
+pub(in crate::execution::host_imports) fn is_host_address_carrier(scalar: ScalarType) -> bool {
     matches!(scalar, ScalarType::Integer(integer) if integer.is_address() && integer.bits() == Some(64))
 }
 
-pub(super) fn boundary_scalar_extent(scalar: ScalarType) -> Result<usize, TerminalEffectRejection> {
+pub(in crate::execution::host_imports) fn boundary_scalar_extent(
+    scalar: ScalarType,
+) -> Result<usize, TerminalEffectRejection> {
     if is_host_address_carrier(scalar) {
         return Ok(8);
     }
     scalar_extent(scalar)
 }
 
-pub(super) fn scalar_extent(scalar: ScalarType) -> Result<usize, TerminalEffectRejection> {
+pub(in crate::execution::host_imports) fn scalar_extent(
+    scalar: ScalarType,
+) -> Result<usize, TerminalEffectRejection> {
     closed_scalar_extent(ClosedScalarType::try_from(scalar).map_err(|_| invalid_operands())?)
 }
 
@@ -49,7 +53,7 @@ fn closed_scalar_extent(scalar: ClosedScalarType) -> Result<usize, TerminalEffec
     }
 }
 
-pub(super) fn encode(
+pub(in crate::execution::host_imports) fn encode(
     value: TerminalScalarValue,
     storage: ScalarType,
 ) -> Result<[u8; 16], TerminalEffectRejection> {
@@ -90,7 +94,7 @@ pub(super) fn encode(
     Ok(bytes)
 }
 
-pub(super) fn decode(
+pub(in crate::execution::host_imports) fn decode(
     bytes: &[u8],
     storage: ScalarType,
     logical: ScalarType,

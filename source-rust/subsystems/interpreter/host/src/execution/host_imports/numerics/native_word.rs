@@ -6,13 +6,13 @@ use calling_conventions::{BoundarySignatureGeometry, BoundaryValueClass};
 use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
 use terminal_psi::StructuralFieldType;
 
-pub(super) struct NativeWordEnvelope {
-    pub(super) byte_size: u16,
-    pub(super) alignment: u16,
-    pub(super) contains_record: bool,
+pub(in crate::execution::host_imports) struct NativeWordEnvelope {
+    pub(in crate::execution::host_imports) byte_size: u16,
+    pub(in crate::execution::host_imports) alignment: u16,
+    pub(in crate::execution::host_imports) contains_record: bool,
 }
 
-pub(super) fn native_word_envelope(
+pub(in crate::execution::host_imports) fn native_word_envelope(
     signature: &BoundarySignatureGeometry,
     mut root: u16,
 ) -> Result<NativeWordEnvelope, &'static str> {
@@ -59,11 +59,11 @@ pub(super) fn native_word_envelope(
     Err("native word envelope graph is cyclic")
 }
 
-pub(super) fn scalar_payload_path(
+pub(in crate::execution::host_imports) fn scalar_payload_path(
     program: &terminal_interpreter::TerminalProgram,
     root: semantic_vocabulary::StructuralTypeId,
     scalar: semantic_vocabulary::ScalarType,
-) -> Result<Vec<Path>, super::TerminalRuntimeError> {
+) -> Result<Vec<Path>, super::super::TerminalRuntimeError> {
     let mut path = Vec::new();
     scalar_payload(program, root, scalar, &mut Vec::new(), &mut path)?;
     Ok(path)
@@ -75,8 +75,8 @@ fn scalar_payload(
     scalar: semantic_vocabulary::ScalarType,
     visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
     path: &mut Vec<Path>,
-) -> Result<(), super::TerminalRuntimeError> {
-    let invalid = super::TerminalRuntimeError::InvalidProvision;
+) -> Result<(), super::super::TerminalRuntimeError> {
+    let invalid = super::super::TerminalRuntimeError::InvalidProvision;
     if visiting.contains(&root) {
         return Err(invalid("native word payload contains a recursive value"));
     }

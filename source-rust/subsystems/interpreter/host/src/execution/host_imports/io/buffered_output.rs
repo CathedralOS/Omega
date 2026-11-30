@@ -10,12 +10,12 @@ use terminal_interpreter::{
     TerminalImportSignature, TerminalScalarValue,
 };
 
-use super::{OutputKind, TerminalRuntimeError};
+use super::super::{OutputKind, TerminalRuntimeError};
 
 #[derive(Clone)]
 pub(crate) struct BufferedStreams {
     bytes: Arc<Mutex<StreamBytes>>,
-    pub(super) limits: Option<crate::TerminalOutputLimits>,
+    pub(in crate::execution::host_imports) limits: Option<crate::TerminalOutputLimits>,
 }
 
 #[derive(Default)]
@@ -25,7 +25,9 @@ struct StreamBytes {
 }
 
 impl BufferedStreams {
-    pub(super) fn new(limits: Option<crate::TerminalOutputLimits>) -> Self {
+    pub(in crate::execution::host_imports) fn new(
+        limits: Option<crate::TerminalOutputLimits>,
+    ) -> Self {
         Self {
             bytes: Arc::default(),
             limits,
@@ -33,7 +35,7 @@ impl BufferedStreams {
     }
 
     /// Check all bytes of one write before either stream can change.
-    pub(super) fn append(
+    pub(in crate::execution::host_imports) fn append(
         &self,
         descriptor: i128,
         parts: &[&[u8]],
@@ -92,14 +94,18 @@ impl BufferedStreams {
         Ok(())
     }
 
-    pub(super) fn snapshot(&self) -> Result<(Vec<u8>, Vec<u8>), TerminalRuntimeError> {
+    pub(in crate::execution::host_imports) fn snapshot(
+        &self,
+    ) -> Result<(Vec<u8>, Vec<u8>), TerminalRuntimeError> {
         let bytes = self.bytes.lock().map_err(|_| {
             TerminalRuntimeError::InvalidProvision("output snapshot lock is poisoned")
         })?;
         Ok((bytes.stdout.clone(), bytes.stderr.clone()))
     }
 
-    pub(super) fn take(&self) -> Result<(Vec<u8>, Vec<u8>), TerminalRuntimeError> {
+    pub(in crate::execution::host_imports) fn take(
+        &self,
+    ) -> Result<(Vec<u8>, Vec<u8>), TerminalRuntimeError> {
         let bytes = std::mem::take(&mut *self.bytes.lock().map_err(|_| {
             TerminalRuntimeError::InvalidProvision("output snapshot lock is poisoned")
         })?);
@@ -107,14 +113,14 @@ impl BufferedStreams {
     }
 }
 
-pub(super) struct BufferedOutput {
+pub(in crate::execution::host_imports) struct BufferedOutput {
     signature: TerminalImportSignature,
     kind: OutputKind,
     output: BufferedStreams,
 }
 
 impl BufferedOutput {
-    pub(super) fn new(
+    pub(in crate::execution::host_imports) fn new(
         signature: TerminalImportSignature,
         kind: OutputKind,
         output: BufferedStreams,
@@ -133,7 +139,7 @@ import_signature_via_clone!(BufferedOutput, contained: |adapter| adapter.output.
 
 impl TerminalEffectHandler for BufferedOutput {
     fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
-        let call = super::call_operands(effect, || {
+        let call = super::super::call_operands(effect, || {
             TerminalEffectRejection::new("buffered output received a non-boundary operation")
         })?;
         if call.arguments.len() != self.signature.scalar_parameters.len()

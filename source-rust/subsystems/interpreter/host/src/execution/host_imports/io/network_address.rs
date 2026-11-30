@@ -29,7 +29,7 @@ use terminal_psi::{
     StructuralMultiplicity,
 };
 
-use super::TerminalRuntimeError;
+use super::super::TerminalRuntimeError;
 
 #[derive(Clone, Copy)]
 enum AddressOperation {
@@ -50,7 +50,7 @@ struct AddressContract {
 }
 
 #[derive(Default)]
-pub(super) struct AddressValues {
+pub(in crate::execution::host_imports) struct AddressValues {
     values: Vec<Option<OwnedAddress>>,
 }
 
@@ -61,7 +61,7 @@ impl AddressValues {
         application: [u8; 32],
         multiplicity: StructuralMultiplicity,
     ) -> Result<HostInternetAddress, TerminalEffectRejection> {
-        let invalid = super::refusal(
+        let invalid = super::super::refusal(
             "inet owned occurrence differs from the admitted application or multiplicity",
         );
         let slot = self.values.get_mut(ordinal).ok_or_else(invalid)?;
@@ -78,7 +78,7 @@ impl AddressValues {
     }
 }
 
-pub(super) struct NetworkAddressImport {
+pub(in crate::execution::host_imports) struct NetworkAddressImport {
     signature: TerminalImportSignature,
     operation: AddressOperation,
     contract: AddressContract,
@@ -86,7 +86,7 @@ pub(super) struct NetworkAddressImport {
 }
 
 impl NetworkAddressImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         application: Option<&BoundaryCallingApplication>,
@@ -113,7 +113,7 @@ fn select(
         (b"inet_makeaddr".as_slice(), AddressOperation::Make),
         (b"inet_lnaof".as_slice(), AddressOperation::Host),
     ] {
-        if super::matches_platform_c_symbol(
+        if super::super::matches_platform_c_symbol(
             binding,
             symbol,
             &[b"/usr/lib/libSystem.B.dylib".as_slice()],
@@ -217,8 +217,8 @@ fn validate(
             (parameter.structural_type, *root, parameter.multiplicity)
         }
     };
-    let envelope =
-        super::native_word::native_word_envelope(&application.signature, root).map_err(invalid)?;
+    let envelope = super::super::native_word::native_word_envelope(&application.signature, root)
+        .map_err(invalid)?;
     if envelope.byte_size != 4 || envelope.alignment != 4 || !envelope.contains_record {
         return Err(invalid(
             "inet carrier must be a four-byte aligned C record ending in u32",
@@ -257,7 +257,7 @@ fn validate(
                 invalid("inet native shape cannot be classified under the selected calling policy")
             })?,
     };
-    super::admit_exact_foreign_call(signature, declaration, binding, &native_signature)?;
+    super::super::admit_exact_foreign_call(signature, declaration, binding, &native_signature)?;
     Ok(AddressContract {
         structural_type,
         application: application.opaque_applications[0].selected_application_commitment,
@@ -283,9 +283,10 @@ impl TerminalEffectHandler for NetworkAddressImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid =
-            super::refusal("inet operands or owned occurrence differ from the admitted contract");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid = super::super::refusal(
+            "inet operands or owned occurrence differ from the admitted contract",
+        );
+        let call = super::super::call_operands(effect, invalid)?;
         let word = IntegerType::new(IntegerSign::Unsigned, 32).map_err(|_| invalid())?;
         let mut values = self.values.lock().map_err(|_| {
             TerminalEffectRejection::new("inet owned occurrence store was poisoned")

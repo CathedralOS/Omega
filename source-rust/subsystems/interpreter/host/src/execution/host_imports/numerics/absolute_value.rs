@@ -20,17 +20,17 @@ use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
 };
 
-use super::TerminalRuntimeError;
-use super::native_word::native_word_envelope;
+use super::super::TerminalRuntimeError;
+use super::super::native_word::native_word_envelope;
 
-pub(super) struct AbsoluteValueImport {
+pub(in crate::execution::host_imports) struct AbsoluteValueImport {
     signature: TerminalImportSignature,
     word: IntegerType,
     payload: Option<Vec<CanonicalStructuralPathSegment>>,
 }
 
 impl AbsoluteValueImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -72,7 +72,7 @@ impl AbsoluteValueImport {
                     "abs cannot receive borrowed or multiple argument lanes",
                 ));
             }
-            Some(super::native_word::scalar_payload_path(
+            Some(super::super::native_word::scalar_payload_path(
                 program,
                 parameter.structural_type,
                 scalar,
@@ -116,7 +116,7 @@ impl AbsoluteValueImport {
         .map_err(|diagnostic| {
             TerminalRuntimeError::missing("runtime-host-foreign-call-abi", diagnostic)
         })?;
-        super::admit_exact_foreign_call(
+        super::super::admit_exact_foreign_call(
             &signature,
             declaration,
             binding,
@@ -157,8 +157,9 @@ impl TerminalEffectHandler for AbsoluteValueImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::refusal("abs operands differ from the admitted integer-word contract");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid =
+            super::super::refusal("abs operands differ from the admitted integer-word contract");
+        let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());
         }

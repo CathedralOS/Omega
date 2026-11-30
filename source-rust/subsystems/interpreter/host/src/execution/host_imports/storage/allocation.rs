@@ -23,9 +23,9 @@ guest admitted without producer trust.
 
 mod admission;
 mod backing;
-pub(super) use backing::AllocationStorage;
+pub(in crate::execution::host_imports) use backing::AllocationStorage;
 
-use super::TerminalRuntimeError;
+use super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 use std::sync::{Arc, Mutex};
@@ -53,7 +53,7 @@ struct Allocation {
 }
 
 #[derive(Default)]
-pub(super) struct AllocationValues {
+pub(in crate::execution::host_imports) struct AllocationValues {
     allocations: Vec<Allocation>,
     next_address: u64,
     host_addresses: Vec<u64>,
@@ -61,7 +61,7 @@ pub(super) struct AllocationValues {
 }
 
 impl AllocationValues {
-    pub(super) fn charge_to(
+    pub(in crate::execution::host_imports) fn charge_to(
         &mut self,
         account: build_model::accounting::EvaluationInvocationAccount,
     ) {
@@ -141,7 +141,7 @@ impl AllocationValues {
     }
 
     // Null names no storage, so it carries no provenance either way.
-    pub(super) fn admit_host_address(
+    pub(in crate::execution::host_imports) fn admit_host_address(
         &mut self,
         address: u64,
     ) -> Result<(), TerminalEffectRejection> {
@@ -160,7 +160,7 @@ impl AllocationValues {
         Ok(())
     }
 
-    pub(super) fn is_host_address(&self, address: u64) -> bool {
+    pub(in crate::execution::host_imports) fn is_host_address(&self, address: u64) -> bool {
         address == 0 || self.host_addresses.contains(&address)
     }
 
@@ -187,7 +187,7 @@ impl AllocationValues {
     }
 }
 
-pub(super) struct AllocationImport {
+pub(in crate::execution::host_imports) struct AllocationImport {
     signature: TerminalImportSignature,
     operation: AllocationOperation,
     location: admission::AddressLocation,
@@ -195,7 +195,7 @@ pub(super) struct AllocationImport {
 }
 
 impl AllocationImport {
-    pub(super) fn admit(
+    pub(in crate::execution::host_imports) fn admit(
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
@@ -276,8 +276,9 @@ impl TerminalEffectHandler for AllocationImport {
         byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::refusal("allocation operands differ from the admitted signature");
-        let call = super::call_operands(effect, invalid)?;
+        let invalid =
+            super::super::refusal("allocation operands differ from the admitted signature");
+        let call = super::super::call_operands(effect, invalid)?;
         if *call.result != self.signature.result || !byte_buffers.is_empty() {
             return Err(invalid());
         }
@@ -462,7 +463,7 @@ impl TerminalEffectHandler for AllocationImport {
     }
 }
 
-pub(super) fn emulates_allocation(
+pub(in crate::execution::host_imports) fn emulates_allocation(
     binding: &NormalizedForeignCallBinding,
 ) -> Result<bool, TerminalRuntimeError> {
     Ok(matches!(
