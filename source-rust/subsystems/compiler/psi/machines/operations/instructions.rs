@@ -1,5 +1,5 @@
 use crate::*;
-use semantic_vocabulary::{MachineId};
+use semantic_vocabulary::MachineId;
 
 impl Psi {
     pub fn blocks(&self) -> impl Iterator<Item = &Block> + '_ {
@@ -32,7 +32,8 @@ impl Psi {
         &self,
         id: MachineId,
     ) -> Option<&crate::UnoptimizedMachineBehavior> {
-        self.execution.unoptimized_behavior
+        self.execution
+            .unoptimized_behavior
             .iter()
             .find(|body| body.machine == id)
     }

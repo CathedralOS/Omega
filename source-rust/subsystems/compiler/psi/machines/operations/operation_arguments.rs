@@ -1,4 +1,4 @@
-use super::{ElementViewRegion, OperationKind};
+use super::super::{ElementViewRegion, OperationKind};
 use crate::{ClaimTransfer, StructuralArgument};
 use semantic_vocabulary::{MachineId, ValueId};
 
@@ -43,7 +43,8 @@ impl OperationKind {
             Self::EstablishNativeCodeLayout { .. }
             | Self::ReleaseActivationClaim { .. }
             | Self::MergeActivationClaim { .. }
-            | Self::PackedIntegerUnary { .. } | Self::PackedIntegerBinary { .. } => {}
+            | Self::PackedIntegerUnary { .. }
+            | Self::PackedIntegerBinary { .. } => {}
             Self::EstablishActivationClaim { committed, .. }
             | Self::SplitActivationClaim {
                 committed_at: committed,

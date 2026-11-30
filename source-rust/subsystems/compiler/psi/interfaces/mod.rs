@@ -3,31 +3,31 @@ Target-neutral boundary declarations, external provider contracts, runtime calla
 dispatch families, effect ceilings, and suspension/carry obligations in `TerminalModule`.
 */
 
-pub mod callback_application;
-pub mod callback_declarations;
-pub mod calling_policies;
-pub mod installed_interrupt;
-mod queries;
-pub mod service_schemas;
-
-mod application_demands;
-pub use application_demands::TerminalBoundaryApplicationDemands;
-
-pub(crate) mod applications;
 mod boundary_machines;
-pub(crate) mod conformances;
+mod callbacks;
 mod declarations;
+mod provider_contracts;
+mod queries;
+mod service_contracts;
+
+pub(crate) use callbacks::result_regions;
+pub use callbacks::{
+    callback_application, callback_declarations, calling_policies, installed_interrupt,
+};
+pub(crate) use provider_contracts::{
+    application_demands, applications, conformances, external_providers, numeric_intrinsics,
+    providers,
+};
+pub use service_contracts::service_schemas;
+pub(crate) use service_contracts::{reach_applications, services};
+
+pub use application_demands::TerminalBoundaryApplicationDemands;
 pub use declarations::ProgramInterfaces;
-pub(crate) mod external_providers;
 pub use external_providers::{
     ExternalProviderConformance, ExternalProviderOwner, ExternalRequirementSchema,
 };
-pub(crate) mod non_observation;
-pub(crate) mod numeric_intrinsics;
 pub use numeric_intrinsics::validate_numeric_intrinsic_signature;
-pub(crate) mod providers;
-pub(crate) mod reach_applications;
-pub(crate) mod services;
+pub use result_regions::ReferenceResultShape;
 
 pub use applications::{
     BoundaryApplication, BoundaryApplicationArgument, BoundaryApplicationCandidate,
@@ -60,6 +60,3 @@ pub use reach_applications::{
     closed_reach_template_commitment,
 };
 pub use services::{InstallationReachDependency, ServiceDeclaration, TerminalRootServiceReach};
-
-pub(crate) mod result_regions;
-pub use result_regions::ReferenceResultShape;

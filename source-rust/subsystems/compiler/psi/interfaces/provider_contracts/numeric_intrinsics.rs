@@ -14,16 +14,17 @@ pub fn validate_numeric_intrinsic_signature(
         || boundary.attachment.is_some()
         || !boundary.structural_parameters.is_empty()
         || boundary.scalar_parameters.len() != signature.operand_count
-        || boundary
-            .scalar_parameters
-            .iter()
-            .any(|parameter| Some(*parameter) != semantic_vocabulary::ScalarType::from_numeric_type(signature.operand))
+        || boundary.scalar_parameters.iter().any(|parameter| {
+            Some(*parameter)
+                != semantic_vocabulary::ScalarType::from_numeric_type(signature.operand)
+        })
     {
         return Err("numeric intrinsic has a mismatched boundary parameter signature");
     }
     let result_matches = match (&boundary.result, signature.result) {
         (crate::BoundaryMachineResult::Scalar(result), NumericResult::Primitive(primitive)) => {
-            Some(result.scalar_type) == semantic_vocabulary::ScalarType::from_numeric_type(primitive)
+            Some(result.scalar_type)
+                == semantic_vocabulary::ScalarType::from_numeric_type(primitive)
         }
         (crate::BoundaryMachineResult::Scalar(result), NumericResult::Boolean) => {
             result.scalar_type == semantic_vocabulary::ScalarType::Boolean

@@ -542,7 +542,7 @@ mod tests {
         source_provenance::toolchain_owned_identity_digest(
             namespace,
             vec![file.to_owned()],
-            include_bytes!("../../../../../source/library/core/filesystem_authority.omg"),
+            include_bytes!("../../../../../../source/library/core/filesystem_authority.omg"),
         )
         .unwrap()
     }

@@ -181,9 +181,12 @@ impl crate::TerminalModule {
         if !machines.is_sorted() {
             return Err("boundary demand machine roster is not ordered");
         }
-        if self.interfaces.boundary_application_demands.windows(2).any(|rows| {
-            rows[0].terminal_operation().get() >= rows[1].terminal_operation().get()
-        }) {
+        if self
+            .interfaces
+            .boundary_application_demands
+            .windows(2)
+            .any(|rows| rows[0].terminal_operation().get() >= rows[1].terminal_operation().get())
+        {
             return Err("Terminal boundary demand catalog is not strictly ordered");
         }
         let catalog = &self.interfaces.boundary_application_demands;
@@ -195,11 +198,9 @@ impl crate::TerminalModule {
         let mut owners = vec![None; catalog.len()];
         for machine in &self.machines {
             for operation in machine.operations() {
-                if let Ok(position) = catalog
-                    .binary_search_by_key(&operation.id.get(), |demand| {
-                        demand.terminal_operation().get()
-                    })
-                    && owners[position].replace(machine.id).is_some()
+                if let Ok(position) = catalog.binary_search_by_key(&operation.id.get(), |demand| {
+                    demand.terminal_operation().get()
+                }) && owners[position].replace(machine.id).is_some()
                 {
                     return Err("Terminal boundary demand has no unique operation owner");
                 }
