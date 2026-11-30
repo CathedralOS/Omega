@@ -1,0 +1,495 @@
+use super::*;
+
+impl<'t> Program<'t> {
+    /// The one requirement that owns this body. A reference row owns no
+    /// body and supplies no context here. Both source spellings therefore
+    /// share the same advertised entry and the same root-only body check.
+    pub(in crate::read) fn conformer_requirement(
+        &self,
+        id: MachineId,
+        machine: &'t Machine,
+    ) -> Checked<Option<(SymbolHandle, &'t StateSignature)>> {
+        let typed = self.typed;
+        // A mathematical declaration has no executable entry for a requirement
+        // to replace. The signature reads the requirement at the trait's
+        // actual arguments and states its law beside the machine's own
+        // (`signature::satisfaction`).
+        if self.mathematical {
+            return Ok(None);
+        }
+        // Name the conformer: the refusal is raised before its signature is read.
+        let unserved = |what| {
+            self.read_failure_at(
+                refuse_at(id, Unserved::Machine(what)),
+                machine.symbol,
+                "the requirement it satisfies",
+            )
+        };
+        let context = match self.declared_requirement_origin(id, machine)? {
+            Some(context) => context,
+            None => {
+                let authored = typed.lifetime_declaration_owner(machine.symbol);
+                if authored.is_valid() && authored != machine.symbol {
+                    typed
+                        .validate_executable_template_symbol(authored)
+                        .map_err(unserved)?;
+                }
+                let Some((_, row)) = typed.owned_conformance_realization(authored) else {
+                    return Ok(None);
+                };
+                // The typed capture, when present, fixes the owning map's
+                // exact application. The template's generic check instead
+                // retains its own lexical telescope as a rigid scope.
+                let scope = typed
+                    .machine_conformance_requirement_scope(
+                        machine.symbol,
+                        row.declaring_trait,
+                        row.requirement,
+                    )
+                    .map_err(unserved)?
+                    .ok_or_else(|| unserved("conformer lost its exact owning application"))?;
+                let public_method =
+                    self.provider_method_requirement(id, machine.symbol, row.requirement)?;
+                if public_method.is_some_and(|method| {
+                    !typed.requirement_application_matches_contract_scope(method.symbol, &scope)
+                }) {
+                    return Err(unserved(
+                        "the selected method belongs to another trait application",
+                    ));
+                }
+                let requirement = public_method
+                    .or_else(|| typed.applied_callable_signature(&scope, row.requirement))
+                    .or_else(|| {
+                        (scope.substitutions.is_empty()
+                            && scope.declaration.lifetime_parameters.is_empty())
+                        .then(|| {
+                            typed.trait_machine_signature_by_symbol(
+                                scope.declaration,
+                                row.requirement,
+                            )
+                        })
+                        .flatten()
+                    })
+                    .ok_or_else(|| unserved("conformer lost its prepared owning requirement"))?;
+                let Some([entry]) = typed.machine_states(machine).as_array() else {
+                    return Err(unserved("conformer without one owned entry state"));
+                };
+                if !typed.instantiated_machine_state_matches(
+                    machine.symbol,
+                    authored,
+                    row.realization_state,
+                    entry.symbol,
+                ) {
+                    return Err(unserved("conformer disagrees with its exact owning row"));
+                }
+                (row.declaring_trait, requirement)
+            }
+        };
+        let (owner, requirement) = context;
+        let definition = self
+            .typed
+            .trait_definition_by_symbol(owner)
+            .ok_or_else(|| unserved("conformer lost its originating trait declaration"))?;
+        self.requirement_termination(id, requirement)?;
+        // A parent edge leaves the requirement's own contract as declared;
+        // its application is judged with the trait (`served_trait_header`).
+        if !definition.conformance_bounds.is_empty()
+            || crate::read::subjects::served_trait_header(typed, definition).is_err()
+        {
+            return Err(unserved(
+                "declared requirement needs its complete trait application",
+            ));
+        }
+        if machine.is_public && !definition.is_public {
+            return Err(unserved("conformer is more visible than its requirement"));
+        }
+        Ok(Some(context))
+    }
+
+    pub(super) fn declared_requirement_origin(
+        &self,
+        id: MachineId,
+        machine: &'t Machine,
+    ) -> Checked<Option<(SymbolHandle, &'t StateSignature)>> {
+        if machine.satisfies.is_empty() {
+            return Ok(None);
+        }
+        // Name the conformer: the refusal is raised before its signature is read.
+        let unserved = |what| {
+            self.read_failure_at(
+                refuse_at(id, Unserved::Machine(what)),
+                machine.symbol,
+                "the requirement it satisfies",
+            )
+        };
+        let Some([edge]) = self.typed.machine_trait_conformances(machine).as_array() else {
+            return Err(unserved(
+                "conformer without exactly one declared requirement",
+            ));
+        };
+        if edge.external_binding.is_some()
+            || edge.external_binding_source_span.is_some()
+            || edge.via_expression.is_valid()
+            || edge.alias.is_some()
+        {
+            return Err(unserved(
+                "declared requirement with external supply or an alias",
+            ));
+        }
+        let typed = self.typed;
+        let Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
+            definition,
+            requirement,
+        }) = crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
+        else {
+            return Err(unserved(
+                "declared edge without one exact trait requirement",
+            ));
+        };
+        if edge.requirement_symbol != requirement.symbol || edge.symbol != definition.symbol {
+            return Err(unserved(
+                "declared requirement identity differs from its resolved edge",
+            ));
+        }
+        if let Some((_, row)) = self.typed.owned_conformance_realization(machine.symbol)
+            && (row.declaring_trait != definition.symbol || row.requirement != requirement.symbol)
+        {
+            return Err(unserved(
+                "inline and declared edges name different requirements",
+            ));
+        }
+        let scope =
+            crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
+                typed, machine, edge,
+            )
+            .ok_or_else(|| unserved("declared edge lost its trait application"))?;
+        let header = if scope.keeps_declared_signatures(typed) {
+            requirement
+        } else {
+            typed
+                .closed_requirement_in_scope(&scope, requirement.symbol)
+                .ok_or_else(|| {
+                    unserved("declared edge lost its prepared requirement application")
+                })?
+        };
+        Ok(Some((definition.symbol, header)))
+    }
+
+    pub(super) fn same_conformer_shape(
+        &mut self,
+        id: MachineId,
+        body: &Signature,
+        required: &Signature,
+        machine: SymbolHandle,
+    ) -> Checked<()> {
+        // Distinct declarations own distinct lifetime binders. Compare the
+        // supplied signature after instantiating it in the requirement's
+        // regions, for both inherited clauses and the advertised entry.
+        if !self.same_signature(id, required, body, machine)? || body.erased != required.erased {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("member signature differs from its requirement's"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// An owning body inherits missing logical clauses and progress from
+    /// its requirement. A selection row supplies no body context
+    /// (conformances.md, "Binding a machine to a requirement"). Logical
+    /// clauses retain formal positions; progress is owed by the actual body.
+    /// Written clauses still owe refinement, and omitted operational
+    /// ceilings retain their separate inference rules.
+    pub(super) fn inherit_requirement_contract(
+        &mut self,
+        id: MachineId,
+        machine: &'t Machine,
+        signature: &mut Signature,
+        names: &mut MachineNames,
+    ) -> Checked<()> {
+        let Some((_, requirement)) = self.conformer_requirement(id, machine)? else {
+            return Ok(());
+        };
+        if matches!(signature.termination, Termination::Silent) {
+            signature.termination = self.requirement_termination(id, requirement)?;
+        }
+        let clauses = span(
+            |span| self.typed.signature_contracts.span(span),
+            machine.contracts,
+            id,
+            "contract span",
+        )?;
+        let authored = |kind| {
+            clauses
+                .iter()
+                .any(|clause| clause.kind == kind && clause.keyword_source_span.is_some())
+        };
+        let requires = !authored(SignatureContractKind::Requires);
+        let ensures = !authored(SignatureContractKind::Ensures);
+        if !requires && !ensures {
+            return Ok(());
+        }
+        let (inherited, inherited_names) = if self.rigid && self.is_generic_template(machine) {
+            // The requirement is applied by this machine's implementation and
+            // names its binders; its view is read for this machine.
+            let owner = self
+                .unapplied_map_body(machine.symbol)
+                .then_some(machine.symbol)
+                .or(self.signature_view_owner);
+            let outer = std::mem::replace(&mut self.signature_view_owner, owner);
+            let read = self.with_method_parameters(id, machine, requirement, |program| {
+                program.applied_requirement_signature(id, requirement, RequirementValues::Rigid)
+            });
+            self.signature_view_owner = outer;
+            read?
+        } else {
+            let arguments = self.conformer_value_arguments(id, machine, requirement)?;
+            self.requirement_signature(id, requirement, &arguments)?
+        };
+        self.same_conformer_shape(id, signature, &inherited, machine.symbol)?;
+        if requires {
+            // Implicit formal-domain obligations remain alongside inherited
+            // inputs. Canonicalization may merge an obligation both declare.
+            signature
+                .membership_requires
+                .extend(inherited.membership_requires);
+            let mut clauses = std::mem::take(&mut signature.requires);
+            clauses.extend(inherited.requires);
+            let mut texts = std::mem::take(&mut names.requires);
+            texts.extend(inherited_names.requires);
+            signature.requires = canonical::clauses(clauses.clone(), Repeated::Merge, id)?;
+            names.requires = signature
+                .requires
+                .iter()
+                .map(|clause| {
+                    let position = clauses.iter().position(|candidate| candidate == clause);
+                    position
+                        .and_then(|position| texts.get(position).cloned())
+                        .unwrap_or_default()
+                })
+                .collect();
+        }
+        if ensures {
+            signature
+                .membership_ensures
+                .extend(inherited.membership_ensures);
+            signature.content_ensures.extend(inherited.content_ensures);
+            for (position, clause) in inherited.ensures.into_iter().enumerate() {
+                if !signature.ensures.contains(&clause) {
+                    signature.ensures.push(clause);
+                    names.ensures.push(
+                        inherited_names
+                            .ensures
+                            .get(position)
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reuse the generated member's exact invocation bindings when advertising
+    /// its public requirement. The two declarations have distinct binder IDs;
+    /// their ordered, carrier-checked telescope supplies the correspondence.
+    pub(super) fn conformer_value_arguments(
+        &self,
+        id: MachineId,
+        machine: &Machine,
+        requirement: &StateSignature,
+    ) -> Checked<Vec<semantic_vocabulary::ScalarTerm>> {
+        let required = self.requirement_binders(id, requirement)?;
+        if required.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let application = self
+            .typed
+            .machine_instantiation(machine.symbol)
+            .map_err(unserved)?
+            .ok_or_else(|| unserved("member lost its exact value application"))?;
+        let template = self.required_machine(id, application.template(), "member template")?;
+        let parameters = self.typed.machine_callable_parameters(template);
+        let binders = self.value_binder_correspondence(id, &required, (&parameters).into())?;
+        let binding = application.binding_application();
+        if !self
+            .typed
+            .expression_table
+            .static_machine_application_is_valid(binding)
+            || self
+                .typed
+                .expression_table
+                .static_machine_application(binding)
+                .binding_declaration
+                != template.symbol
+        {
+            return Err(unserved(
+                "member application belongs to another declaration",
+            ));
+        }
+        self.bound_scalar_values(id, &binders, binding)
+    }
+
+    pub(in crate::read) fn value_binder_correspondence(
+        &self,
+        id: MachineId,
+        required: &[(SymbolHandle, semantic_vocabulary::ScalarType)],
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> Checked<Vec<(SymbolHandle, semantic_vocabulary::ScalarType)>> {
+        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        if parameters.len() != required.len() {
+            return Err(unserved(
+                "member and requirement have different value telescopes",
+            ));
+        }
+        let mut binders = Vec::with_capacity(required.len());
+        for (parameter, &(_, expected)) in parameters.iter().zip(required) {
+            let (crate::source_state::data::TypeParameterKind::Const { type_reference }
+            | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
+                parameter.kind
+            else {
+                return Err(unserved(
+                    "member invocation parameter is not a static value",
+                ));
+            };
+            if self.scalar_type(id, type_reference)? != expected {
+                return Err(unserved("member value parameter has another carrier"));
+            }
+            binders.push((parameter.symbol, expected));
+        }
+        Ok(binders)
+    }
+
+    /// A generic provider checks its public method at every argument of the
+    /// enclosing implementation. Those values are inputs to both sides of
+    /// the refinement check, before the method's own static parameters.
+    pub(super) fn requirement_parameters(
+        &self,
+        id: MachineId,
+        requirement: &StateSignature,
+    ) -> Checked<Vec<&'t crate::source_state::data::TypeParameter>> {
+        use crate::source_state::data::TypeParameterKind;
+        let typed = self.typed;
+        let own = typed
+            .data_type_parameters
+            .span_or_empty(requirement.type_parameters);
+        if own.is_empty() != requirement.type_parameters.is_empty() {
+            return Err(refuse_at(id, Unserved::Machine("type parameter span")));
+        }
+        let mut parameters = Vec::new();
+        if self.rigid
+            && let Some((owner, row)) = self
+                .signature_view_owner
+                .and_then(|member| typed.owned_conformance_realization(member))
+            && row.requirement == requirement.symbol
+        {
+            parameters.extend(
+                typed
+                    .conformance_type_parameters(owner)
+                    .into_iter()
+                    .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Const { .. })),
+            );
+        }
+        parameters.extend(own);
+        Ok(parameters)
+    }
+
+    /// The value parameters of a trait requirement, in declaration order,
+    /// each with its carrier. The type scope holds the type parameters.
+    pub(super) fn requirement_value_sources(
+        &self,
+        id: MachineId,
+        requirement: &StateSignature,
+    ) -> Checked<Vec<(SymbolHandle, TypeReferenceHandle)>> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
+        let parameters = self.requirement_parameters(id, requirement)?;
+        let mut binders = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            if parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                && self
+                    .scope
+                    .iter()
+                    .any(|(binder, _)| *binder == parameter.symbol)
+            {
+                continue;
+            }
+            if let crate::source_state::data::TypeParameterKind::Machine { contract } =
+                &parameter.kind
+                && ((self.rigid
+                    && self.requirement_headers.iter().any(|(origin, _)| {
+                        *origin == RequirementHeaderOrigin::CallableParameter(parameter.symbol)
+                    }))
+                    || (self.reading_schema
+                        && self
+                            .typed
+                            .machine_parameter_contract_view(contract)
+                            .is_some()))
+            {
+                continue;
+            }
+            if parameter.bounds != crate::source_state::data::DataProperties::default() {
+                return unserved("requirement value parameter eligibility");
+            }
+            let (crate::source_state::data::TypeParameterKind::Const { type_reference }
+            | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
+                parameter.kind
+            else {
+                return Err(refuse_parameters(
+                    id,
+                    "requirement parameter that is not a value",
+                    requirement.name.as_str(),
+                ));
+            };
+            if !self
+                .typed
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(parameter.symbol)
+            {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Spelling("value parameter without a symbol"),
+                ));
+            }
+            binders.push((parameter.symbol, type_reference));
+        }
+        Ok(binders)
+    }
+
+    pub(super) fn rigid_requirement_binders(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+    ) -> Checked<Vec<ValueBinder>> {
+        self.requirement_value_sources(id, requirement)?
+            .into_iter()
+            .map(|(symbol, source)| self.static_value_binder(id, symbol, source))
+            .collect()
+    }
+
+    pub(in crate::read) fn requirement_binders(
+        &self,
+        id: MachineId,
+        requirement: &StateSignature,
+    ) -> Checked<Vec<(SymbolHandle, semantic_vocabulary::ScalarType)>> {
+        self.requirement_value_sources(id, requirement)?
+            .into_iter()
+            .map(|(symbol, source)| {
+                let scalar = self.scalar_type(id, source)?;
+                if !matches!(
+                    scalar,
+                    semantic_vocabulary::ScalarType::Integer(_)
+                        | semantic_vocabulary::ScalarType::Boolean
+                ) {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Parameter("value parameter that is not an integer or a Boolean"),
+                    ));
+                }
+                Ok((symbol, scalar))
+            })
+            .collect()
+    }
+}
