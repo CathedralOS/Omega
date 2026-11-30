@@ -339,6 +339,15 @@ pub fn check_interrupt_preemption(
             }
         }
     }
+    if !handlers.is_empty()
+        && let Some((machine, operation)) = work.unknown_while_holding
+    {
+        return Some(PrivateWaitFailure {
+            machine,
+            operation,
+            cause: ProgressFailure::Unproved,
+        });
+    }
     find_cycle(&combined)
 }
 
@@ -472,22 +481,40 @@ pub fn check_lock_order(
         if handler_ids.is_empty() {
             continue;
         }
-        let handler_summaries: Vec<LockOrderSummary> = handler_ids
-            .iter()
-            .filter_map(|&id| {
-                analyzer
-                    .summarize_machine(id, MaskState::Masked)
-                    .map(|b| b.summary)
-            })
-            .collect();
+        let mut handler_summaries: Vec<LockOrderSummary> = Vec::with_capacity(handler_ids.len());
+        let mut any_unsummarized_handler = false;
+        for &id in &handler_ids {
+            if let Some(body) = analyzer.summarize_machine(id, MaskState::Masked) {
+                handler_summaries.push(body.summary);
+            } else {
+                any_unsummarized_handler = true;
+            }
+        }
         let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
         for arg in &installer_decl.method_arguments {
             if let Some(work_id) = find_machine_by_reach_arg(module, arg)
                 && !handler_ids.contains(&work_id)
                 && let Some(work) = analyzer.summarize_machine(work_id, MaskState::Masked)
-                && let Some(failure) = check_interrupt_preemption(&work.summary, &handler_refs)
             {
-                return Some(failure);
+                if let Some(failure) = check_interrupt_preemption(&work.summary, &handler_refs) {
+                    return Some(failure);
+                }
+                if any_unsummarized_handler
+                    && let Some((_, machine, operation)) = work.summary.held_while_unmasked.first()
+                {
+                    return Some(PrivateWaitFailure {
+                        machine: *machine,
+                        operation: *operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                if let Some((machine, operation)) = work.summary.unknown_while_holding {
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
             }
         }
     }
@@ -2366,5 +2393,15 @@ mod tests {
         let cycle = check_interrupt_preemption(&cross_work, &[&handler_b])
             .expect("expected cross-context lock-order cycle");
         assert_eq!(cycle.cause, ProgressFailure::LockOrderCycle);
+
+        // Unknown/opaque call while holding a lock fails closed when handlers are installed.
+        let unknown_work = LockOrderSummary {
+            acquires: vec![lock_a],
+            unknown_while_holding: Some((m1, o1)),
+            ..LockOrderSummary::default()
+        };
+        let unproved = check_interrupt_preemption(&unknown_work, &[&handler_b])
+            .expect("expected unproved progress on unknown call while holding lock");
+        assert_eq!(unproved.cause, ProgressFailure::Unproved);
     }
 }
