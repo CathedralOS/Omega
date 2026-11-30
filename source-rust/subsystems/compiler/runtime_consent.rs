@@ -185,39 +185,43 @@ pub(super) fn compare(
         proposal.package_terminal_authority_permission_identities(),
     )
     .map_err(error)?;
-    let source = declarations.checked_source();
-    let nominal = |symbol| {
-        reviewed_nominal_identity(
-            source,
-            symbol,
-            source_admission::source_identity::toolchain_source_identity_digest,
-        )
+    let nominal = |identity: &source_compiler::representations::RuntimeNominalIdentity| {
+        let owner = match identity.owner {
+            source_compiler::representations::RuntimeNominalOwner::Package(package) => {
+                PackageReviewNominalOwner::Package(package)
+            }
+            source_compiler::representations::RuntimeNominalOwner::ToolchainSource(digest) => {
+                PackageReviewNominalOwner::ToolchainSource(PackageReviewToolchainSourceIdentity {
+                    digest,
+                })
+            }
+        };
+        PackageReviewNominalIdentity {
+            owner,
+            path: identity.path.clone(),
+        }
     };
     for binding in bindings
         .iter()
         .filter(|binding| !binding.terminal_authority_permissions().is_empty())
     {
-        let service = reviewed_service_declaration(source, binding)?;
-        let service_identity = nominal(service.symbol)?;
-        let signatures = source.trait_machine_signatures(service);
+        let service = declarations.service_declaration(
+            binding.declaration_path(),
+            binding.package(),
+            binding.role() == AcceptedSemanticBindingRole::ProcessExitExitProcessI32,
+        )?;
+        let service_identity = nominal(service.identity()?);
         for grant in binding.terminal_authority_permissions() {
             let callable = realized
                 .supplied_requirement(binding, grant)
                 .map_err(error)?;
-            let mut methods = signatures.iter().filter(|method| {
-                source.trait_requirement_callable_identity_text(service, method) == callable
-            });
-            let (Some(method), None) = (methods.next(), methods.next()) else {
-                return Err(vec![Diagnostic::error(format!(
-                    "no unique checked method `{callable}` on `{}`",
-                    binding.declaration_path()
-                ))]);
-            };
+            let requirement =
+                nominal(service.requirement_identity(callable, binding.declaration_path())?);
             rows.push(
                 review_evidence::permission_acceptance::RuntimeServicePermission {
                     service: service_identity.clone().into(),
                     permission: PackagePolicyTerminalPermission {
-                        requirement: nominal(method.symbol)?,
+                        requirement,
                         permitted: grant.permitted().clone(),
                     },
                 },
