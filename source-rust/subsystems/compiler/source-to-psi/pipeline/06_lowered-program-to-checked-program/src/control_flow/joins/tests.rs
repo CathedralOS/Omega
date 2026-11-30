@@ -1,0 +1,276 @@
+use super::scope::{joined_predicate, rename};
+use super::*;
+use semantic_vocabulary::{ScalarTerm, ScalarType};
+
+#[test]
+fn join_factors_nested_conjuncts_and_keeps_alternatives_intact() {
+    use Proposition::{Conjunction as And, Disjunction as Or, Implication};
+    let atom = |n| Proposition::Atom(semantic_vocabulary::PropositionId::new(n).unwrap());
+    let either = Or(vec![atom(1), atom(2)]);
+    let implies = Implication {
+        premise: Box::new(atom(3)),
+        conclusion: Box::new(atom(4)),
+    };
+    let common = vec![either.clone(), implies.clone()];
+    let prefix = connective(common.clone(), true);
+    let left = And(vec![either.clone(), And(vec![implies.clone(), atom(5)])]);
+    let right = And(vec![implies, either, atom(6)]);
+    let mut expected = common;
+    expected.push(Or(vec![atom(5), atom(6)]));
+    assert_eq!(
+        joined_predicate(vec![left.clone(), right.clone()]),
+        connective(expected, true)
+    );
+    assert_eq!(joined_predicate(vec![left, right, prefix.clone()]), prefix);
+    let disjoint = vec![Or(vec![atom(1), atom(2)]), And(vec![atom(1), atom(3)])];
+    assert_eq!(
+        joined_predicate(disjoint.clone()),
+        connective(disjoint, false)
+    );
+}
+
+#[test]
+fn retained_connectives_store_their_distinct_operands() {
+    let first = Proposition::Equal(ScalarTerm::Boolean(false), ScalarTerm::Boolean(true));
+    let second = Proposition::Equal(ScalarTerm::Boolean(true), ScalarTerm::Boolean(false));
+    for conjunction in [true, false] {
+        let unit = if conjunction {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        };
+        let candidates = [second.clone(), unit, first.clone(), second.clone()];
+        let parts = candidates.iter().cycle().take(4096).cloned().collect();
+        let result = connective(parts, conjunction);
+        let retained = match (conjunction, result) {
+            (true, Proposition::Conjunction(parts)) | (false, Proposition::Disjunction(parts)) => {
+                parts
+            }
+            _ => panic!("two distinct operands must retain their connective"),
+        };
+        assert_eq!(retained, [first.clone(), second.clone()]);
+        assert!(retained.capacity() <= 2 * retained.len());
+    }
+}
+
+#[test]
+fn structural_only_join_snapshots_keep_every_distinct_arrival() {
+    fn judged(text: &str) -> Vec<crate::RouteVerdict> {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "package/main.omg".into(),
+                text.to_owned(),
+                "package".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
+        let typed =
+            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower to checker input");
+        let verdicts = crate::judge_compilation(prepared.program);
+        assert!(!verdicts.is_empty(), "the real source must be checked");
+        verdicts.into_iter().map(Result::unwrap).collect()
+    }
+    let source = r#"
+            data Cell [copy] requires value <= 2u8 { value: u8; }
+            public machine main(flag: bool) -> u8
+            ensures result == 1u8 || result == 2u8 {
+                let cell: Cell = match flag {
+                    true -> Cell { value: 1u8 },
+                    false -> Cell { value: 2u8 }
+                };
+                cell.value
+            }
+        "#;
+    let positive = judged(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let changed = source.replace("result == 1u8 || result == 2u8", "result == 1u8");
+    assert_ne!(source, changed);
+    let negative = judged(&changed);
+    let mut guarantee_refused = false;
+    for verdict in negative {
+        match verdict {
+            crate::RouteVerdict::Accepted(_) => {}
+            crate::RouteVerdict::Rejected {
+                formations,
+                violations,
+                unproved,
+                unestablished,
+                conflicts,
+                exceeded,
+            } => {
+                assert!(
+                    formations.is_empty()
+                        && violations.is_empty()
+                        && unestablished.is_empty()
+                        && conflicts.is_empty()
+                        && exceeded.is_empty(),
+                    "the twin must fail only its actual result guarantee"
+                );
+                assert!(!unproved.is_empty());
+                assert!(
+                    unproved.iter().all(|failure| matches!(
+                        failure.kind,
+                        ObligationKind::NormalGuarantee { .. }
+                            | ObligationKind::PublishedGuarantee { .. }
+                    )),
+                    "an unrelated proof refusal is not the intended twin: {unproved:?}"
+                );
+                guarantee_refused = true;
+            }
+            other => panic!("an unserved or malformed program is not the twin: {other:?}"),
+        }
+    }
+    assert!(guarantee_refused, "both real arrivals must remain possible");
+}
+
+#[test]
+fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
+    fn judged(text: &str) -> Vec<crate::RouteVerdict> {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "package/main.omg".into(),
+                text.to_owned(),
+                "package".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
+        let typed =
+            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower to checker input");
+        crate::judge_compilation(prepared.program)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect()
+    }
+    let source = r#"
+            data Carrier [copy] { total: u64; tag: u64; }
+            public machine reading(x: u64) -> u64 ensures result >= 1000u64 {
+                match x >= 1000u64 { true -> x, false -> 1000u64 }
+            }
+            public machine main(flag: bool, x: u64) -> u64 {
+                let carrier: Carrier = match flag {
+                    true -> Carrier { total: reading(x), tag: 17u64 },
+                    false -> Carrier { total: reading(x), tag: 29u64 }
+                };
+                carrier.total - 1000u64
+            }
+        "#;
+    let positive = judged(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let weak = source.replace(
+            "ensures result >= 1000u64 {\n                match x >= 1000u64 { true -> x, false -> 1000u64 }",
+            "ensures result >= 999u64 {\n                match x >= 999u64 { true -> x, false -> 999u64 }",
+        );
+    let negative = judged(&weak);
+    assert!(
+            negative
+                .iter()
+                .any(|verdict| matches!(verdict, crate::RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty())),
+            "weak postcondition must not prove subtraction without underflow: {negative:?}"
+        );
+}
+
+#[test]
+fn renaming_preserves_local_storage_subjects_and_swaps_values_simultaneously() {
+    let from = ValueId::new(1).unwrap();
+    let to = ValueId::new(2).unwrap();
+    let root = semantic_vocabulary::PlaceId::new(7).unwrap();
+    let integer =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap();
+    let extent = ScalarTerm::ViewExtent {
+        root,
+        path: Vec::new(),
+        scalar_type: integer,
+    };
+    let membership = Proposition::StructuralCaseMembership {
+        subject: semantic_vocabulary::StructuralCaseSubject::new(root, Vec::new()),
+        case: semantic_vocabulary::StructuralCaseId::new(3).unwrap(),
+    };
+    let predicate = Proposition::Conjunction(vec![
+        Proposition::LessThan(
+            ScalarTerm::value(from, ScalarType::Integer(integer)),
+            extent.clone(),
+        ),
+        Proposition::Equal(
+            ScalarTerm::value(to, ScalarType::Integer(integer)),
+            ScalarTerm::value(from, ScalarType::Integer(integer)),
+        ),
+        membership.clone(),
+    ]);
+    let renamed = rename(&predicate, &[(from, to), (to, from)]);
+    assert_eq!(
+        renamed,
+        Proposition::Conjunction(vec![
+            Proposition::LessThan(ScalarTerm::value(to, ScalarType::Integer(integer)), extent),
+            Proposition::Equal(
+                ScalarTerm::value(from, ScalarType::Integer(integer)),
+                ScalarTerm::value(to, ScalarType::Integer(integer))
+            ),
+            membership,
+        ])
+    );
+}

@@ -1,7 +1,6 @@
 //! A concrete counterexample can stop an unsuccessful proof search. It
 //! supplies no evidence for a contract or for an unreachable-arm warning.
 
-#[path = "counterexample/ranges.rs"]
 mod ranges;
 
 use super::*;
