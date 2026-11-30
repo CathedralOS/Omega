@@ -18,6 +18,7 @@ pub use resolved_layout::ResolvedFunctionLayout;
 pub(super) fn settle<Contracts>(
     mut program: machine_code::ResolvedMachineProgram,
     contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
+    fixed_activations: std::sync::Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
 ) -> Result<ResolvedFunctionLayout<Contracts>, ResolvedLayoutOptimizationError> {
     let selections = program
         .context
@@ -67,6 +68,7 @@ pub(super) fn settle<Contracts>(
         resolved_layout_issuer::RESOLVER,
         layout,
         contracts,
+        fixed_activations,
     ))
 }
 

@@ -50,7 +50,7 @@ pub fn place_function_text<Contracts>(
     fragments_entered: &std::sync::atomic::AtomicU64,
 ) -> Result<FunctionPlacement<Contracts>, FunctionTextLayoutError> {
     use FunctionTextLayoutError::*;
-    let (layout, contracts) = layout.into_placement().ok_or(Placement(
+    let (layout, contracts, fixed_activations) = layout.into_placement().ok_or(Placement(
         RelocationFreeTextSectionPlacementError::ArtifactMismatch,
     ))?;
     let exits = function_realization::checked_exits(&layout).map_err(Realization)?;
@@ -83,6 +83,7 @@ pub fn place_function_text<Contracts>(
         Arc::clone(&body),
         Arc::new(section),
         native_layouts,
+        fixed_activations,
         selections,
     );
     let frame_application = unframed.map(|unframed| {

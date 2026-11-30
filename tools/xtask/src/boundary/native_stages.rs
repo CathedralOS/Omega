@@ -154,6 +154,15 @@ pub(super) fn rules() -> Vec<Rule> {
         }],
     });
     rules.push(Rule {
+        owners: vec![stages[3]],
+        forbidden: vec![stages[2]],
+        forbidden_packages: vec![],
+        reason: "target lowering consumes the verified-optimization-input representation, not abstract lowering",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
         owners: vec![stages[4]],
         forbidden: vec![stages[3]],
         forbidden_packages: vec![],
@@ -236,6 +245,15 @@ pub(super) fn rules() -> Vec<Rule> {
             owner: stages[7],
             dependency: MACHINE_BODY_ISSUER,
         }],
+    });
+    rules.push(Rule {
+        owners: vec![stages[9]],
+        forbidden: vec![stages[8]],
+        forbidden_packages: vec![],
+        reason: "selected-form encoding consumes the issued bound-framed-machine representation, not frame or entry planning",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
     });
     rules.push(Rule {
         owners: vec![stages[10]],
@@ -549,6 +567,63 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn target_lowering_reads_verified_optimization_input_without_stage_02() {
+        let input = native!("/representations/abstract-operations/verified-optimization-input");
+        for (dependency, kind, permitted) in [
+            (input, None, true),
+            (NATIVE_STAGES[2], None, false),
+            (NATIVE_STAGES[2], Some("build"), false),
+            (NATIVE_STAGES[2], Some("dev"), true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    NATIVE_STAGES[3],
+                    &[("dependency", dependency, kind)],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{} -> {dependency} ({kind:?}): {violations:?}",
+                NATIVE_STAGES[3]
+            );
+        }
+    }
+
+    #[test]
+    fn encoding_reads_bound_framed_machine_without_stage_09() {
+        let bound = native!("/representations/bound-framed-machine");
+        let entry_planning =
+            native!("/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning");
+        for (dependency, kind, permitted) in [
+            (bound, None, true),
+            (NATIVE_STAGES[8], None, false),
+            (entry_planning, None, false),
+            (entry_planning, Some("build"), false),
+            (entry_planning, Some("dev"), true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg(
+                    "reader",
+                    NATIVE_STAGES[9],
+                    &[("dependency", dependency, kind)],
+                )],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{} -> {dependency} ({kind:?}): {violations:?}",
+                NATIVE_STAGES[9]
             );
         }
     }

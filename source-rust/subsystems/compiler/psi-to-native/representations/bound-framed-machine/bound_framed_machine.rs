@@ -8,11 +8,13 @@ use installation_binding_issuer::BindingIssuer;
 use machine_code::layout::BoundEncodingRequirements;
 use physical_recipes::frame_protocol::PlannedFunctionBody;
 
-/// The checked frame, its selected entry recipes and the obligations encoding must discharge.
-/// The publication stays opaque while the encoder checks the resulting bytes against the subject.
+/// The checked frame, its selected entry recipes, bound fixed-activation plans,
+/// and the obligations encoding must discharge. The publication stays opaque while
+/// the encoder checks the resulting bytes against the subject.
 pub struct BoundFunctionBody<FrameOrigin, ImportOrigin, Installations, Publication> {
     program: PlannedFunctionBody<FrameOrigin, ImportOrigin>,
     installations: std::sync::Arc<Installations>,
+    fixed_activations: Vec<entries::BoundFixedActivationCall<ImportOrigin>>,
     requirements: BoundEncodingRequirements<Publication>,
 }
 
@@ -23,11 +25,13 @@ impl<FrameOrigin, ImportOrigin, Installations, Publication>
         _issuer: BindingIssuer,
         program: PlannedFunctionBody<FrameOrigin, ImportOrigin>,
         installations: std::sync::Arc<Installations>,
+        fixed_activations: Vec<entries::BoundFixedActivationCall<ImportOrigin>>,
         requirements: BoundEncodingRequirements<Publication>,
     ) -> Self {
         Self {
             program,
             installations,
+            fixed_activations,
             requirements,
         }
     }
@@ -44,8 +48,9 @@ impl<FrameOrigin, ImportOrigin, Installations, Publication>
         self,
     ) -> (
         PlannedFunctionBody<FrameOrigin, ImportOrigin>,
+        Vec<entries::BoundFixedActivationCall<ImportOrigin>>,
         BoundEncodingRequirements<Publication>,
     ) {
-        (self.program, self.requirements)
+        (self.program, self.fixed_activations, self.requirements)
     }
 }

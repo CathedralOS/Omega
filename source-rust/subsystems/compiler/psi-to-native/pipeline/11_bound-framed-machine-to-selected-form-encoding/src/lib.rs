@@ -31,9 +31,16 @@ pub use encoded_body::EncodedFunctionBody;
 /// ```compile_fail,E0308
 /// fn forge<F, I, A, P>(
 ///     plan: physical_recipes::frame_protocol::PlannedFunctionBody<F, I>,
-///     installations: std::sync::Arc<A>, requirements: machine_code::layout::BoundEncodingRequirements<P>,
+///     installations: std::sync::Arc<A>,
+///     requirements: machine_code::layout::BoundEncodingRequirements<P>,
 /// ) {
-///     let _ = bound_framed_machine::BoundFunctionBody::from_binding((), plan, installations, requirements);
+///     let _ = bound_framed_machine::BoundFunctionBody::from_binding(
+///         (),
+///         plan,
+///         installations,
+///         Vec::new(),
+///         requirements,
+///     );
 /// }
 /// ```
 /// An independent flag cannot change which originals this body retains.
@@ -48,7 +55,7 @@ pub use encoded_body::EncodedFunctionBody;
 /// cannot ask for an earlier target plan.
 /// ```compile_fail,E0616
 /// fn target_graph<F, I, A, P>(body: bound_framed_machine::BoundFunctionBody<F, I, A, P>) {
-///     let (_, binding) = body.into_encoding_parts();
+///     let (_, _, binding) = body.into_encoding_parts();
 ///     let _ = binding.publication.original_for_audit();
 /// }
 /// ```
@@ -63,7 +70,18 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
     EncodedFunctionBody<machine_code::layout::EncodedBodyPublication<Publication>>,
     FunctionBodyEncodingError,
 > {
-    let (program, requirements) = body.into_encoding_parts();
+    let (program, fixed_activation_plans, requirements) = body.into_encoding_parts();
+    let fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]> =
+        fixed_activation_plans
+            .iter()
+            .map(fixed_activation::encode_call)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| {
+                FunctionBodyEncodingError::FixedActivation(
+                    "could not encode the checked fixed activation routine",
+                )
+            })?
+            .into();
     let original = requirements.capture_original(&program.frame.instructions);
     let audit = original.is_some();
     let input = frame_protocol::encode_function_frame(program, audit)?;
@@ -75,6 +93,7 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
         encoded_body_issuer::ENCODER,
         current,
         contracts,
+        fixed_activations,
     ))
 }
 

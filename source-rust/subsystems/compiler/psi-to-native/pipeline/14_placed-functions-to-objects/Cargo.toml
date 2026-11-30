@@ -8,7 +8,6 @@ version.workspace = true
 name = "object_file"
 
 [dependencies]
-encoded-body = { path = "../../representations/machine-code/encoded" }
 resolved-layout = { path = "../../representations/machine-code/resolved" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }

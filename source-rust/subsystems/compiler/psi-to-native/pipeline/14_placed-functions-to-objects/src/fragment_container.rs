@@ -34,14 +34,6 @@ use std::sync::Arc;
 pub fn publish_function_object(
     placement: FunctionPlacement<BodyPublication>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
-    publish_function_object_with_activations(placement, Vec::new())
-}
-
-/// Publish the local routines issued for this body's fixed activation calls.
-pub fn publish_function_object_with_activations(
-    placement: FunctionPlacement<BodyPublication>,
-    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
-) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
     let (source, frame_application) = placement.into_parts();
     let bindings = &source.placed_body().bindings;
     if bindings.imports.target != source.text_section().target
@@ -71,7 +63,7 @@ pub fn publish_function_object_with_activations(
         source.shared_text_section(),
         source.shared_native_code_layouts(),
         Arc::clone(source.placed_body()),
-        fixed_activations.into(),
+        source.shared_fixed_activations(),
     );
     let sections = Arc::new(
         crate::body_object::assemble(&publication)

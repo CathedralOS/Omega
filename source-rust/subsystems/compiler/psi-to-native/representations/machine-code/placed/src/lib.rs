@@ -67,10 +67,12 @@ pub struct PlacedFunctionText<Contracts> {
     body: Arc<PlacedBodyEvidence>,
     text_section: Arc<RelocationFreeTextSectionPlacement>,
     native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
+    fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
     selections: OptimizationSelectionIdentity,
 }
 
 impl<Contracts> PlacedFunctionText<Contracts> {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_placement(
         _issuer: PlacementIssuer,
         contracts: Arc<Contracts>,
@@ -78,6 +80,7 @@ impl<Contracts> PlacedFunctionText<Contracts> {
         body: Arc<PlacedBodyEvidence>,
         text_section: Arc<RelocationFreeTextSectionPlacement>,
         native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
+        fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
         selections: OptimizationSelectionIdentity,
     ) -> Self {
         Self {
@@ -86,6 +89,7 @@ impl<Contracts> PlacedFunctionText<Contracts> {
             body,
             text_section,
             native_layouts,
+            fixed_activations,
             selections,
         }
     }
@@ -123,6 +127,16 @@ impl<Contracts> PlacedFunctionText<Contracts> {
         &self,
     ) -> Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError> {
         self.native_layouts.clone()
+    }
+
+    pub fn fixed_activations(&self) -> &[encoded_body::entries::IssuedFixedActivationCall] {
+        &self.fixed_activations
+    }
+
+    pub fn shared_fixed_activations(
+        &self,
+    ) -> Arc<[encoded_body::entries::IssuedFixedActivationCall]> {
+        Arc::clone(&self.fixed_activations)
     }
 
     pub const fn selections(&self) -> OptimizationSelectionIdentity {
