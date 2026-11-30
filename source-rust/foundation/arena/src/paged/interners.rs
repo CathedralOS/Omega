@@ -1,0 +1,493 @@
+//! Owned value and text interners backed by paged arenas.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[derive(record_storage::Record)]
+pub struct OwnedInterner<T> {
+    table: Mutex<T>,
+}
+
+impl<T: Default> Default for OwnedInterner<T> {
+    fn default() -> Self {
+        Self {
+            table: Mutex::new(T::default()),
+        }
+    }
+}
+
+impl<T: Clone> Clone for OwnedInterner<T> {
+    fn clone(&self) -> Self {
+        Self {
+            table: Mutex::new(
+                self.table
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone(),
+            ),
+        }
+    }
+}
+
+impl<T: PartialEq> PartialEq for OwnedInterner<T> {
+    fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        // Concurrent comparisons in opposite directions acquire both tables
+        // in the same order. Neither table can change during the comparison.
+        let (first, second) = if std::ptr::from_ref(self).addr() < std::ptr::from_ref(other).addr()
+        {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        first.with(|left| second.with(|right| left == right))
+    }
+}
+
+impl<T: Eq> Eq for OwnedInterner<T> {}
+
+impl<T> std::fmt::Debug for OwnedInterner<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("OwnedInterner")
+    }
+}
+
+impl<T> OwnedInterner<T> {
+    pub fn with<R>(&self, run: impl FnOnce(&T) -> R) -> R {
+        let table = self.table.lock().unwrap_or_else(|error| error.into_inner());
+        run(&table)
+    }
+
+    pub fn with_mut<R>(&self, run: impl FnOnce(&mut T) -> R) -> R {
+        let mut table = self.table.lock().unwrap_or_else(|error| error.into_inner());
+        run(&mut table)
+    }
+}
+
+pub struct OwnedTextInterner {
+    pub(super) prefixes: Vec<TextPrefix>,
+    prefix_len: usize,
+    pub(super) local: Arc<TextInternerStorage>,
+}
+
+#[derive(Clone)]
+pub(super) struct TextPrefix {
+    start: usize,
+    end: usize,
+    pub(super) storage: Arc<TextInternerStorage>,
+}
+
+pub(super) struct TextInternerStorage {
+    texts: [OnceLock<Box<[OnceLock<Box<str>>]>>; TEXT_PAGES],
+    pub(super) indexes: [OnceLock<TextIndex>; INDEX_GENERATIONS],
+    generation: AtomicUsize,
+    minted: Mutex<usize>,
+}
+
+pub(super) const FIRST_TEXT_PAGE: usize = 256;
+const TEXT_PAGES: usize = 25;
+pub(super) const FIRST_INDEX_WORDS: usize = 1024;
+const INDEX_GENERATIONS: usize = 24;
+
+pub(super) struct TextIndex {
+    pub(super) words: Box<[AtomicU64]>,
+}
+
+enum Probe {
+    Found(usize),
+    Vacant(usize),
+}
+
+impl Default for OwnedTextInterner {
+    fn default() -> Self {
+        Self {
+            prefixes: Vec::new(),
+            prefix_len: 0,
+            local: Arc::new(TextInternerStorage::default()),
+        }
+    }
+}
+
+impl Default for TextInternerStorage {
+    fn default() -> Self {
+        Self {
+            texts: [const { OnceLock::new() }; TEXT_PAGES],
+            indexes: [const { OnceLock::new() }; INDEX_GENERATIONS],
+            generation: AtomicUsize::new(0),
+            minted: Mutex::new(0),
+        }
+    }
+}
+
+impl OwnedTextInterner {
+    // A fork captures each prefix's visible length. The producer may append to
+    // its storage later, but those slots never enter the fork's numbering.
+    // New texts use a private storage, not a copy of the retained prefix.
+    pub fn intern(&self, text: &str) -> usize {
+        if let Some(slot) = self.prefix_slot(text) {
+            return slot;
+        }
+        self.prefix_len + self.local.intern(text, u32::MAX as usize - self.prefix_len)
+    }
+
+    pub fn text(&self, slot: usize) -> Option<&str> {
+        if slot >= u32::MAX as usize {
+            return None;
+        }
+        if slot >= self.prefix_len {
+            return self.local.text(slot - self.prefix_len);
+        }
+        let position = self.prefixes.partition_point(|prefix| prefix.end <= slot);
+        let prefix = self.prefixes.get(position)?;
+        prefix.storage.text(slot - prefix.start)
+    }
+
+    fn prefix_slot(&self, text: &str) -> Option<usize> {
+        self.prefixes.iter().find_map(|prefix| {
+            let slot = prefix.storage.slot(text)?;
+            (slot < prefix.end - prefix.start).then_some(prefix.start + slot)
+        })
+    }
+
+    pub fn slot(&self, text: &str) -> Option<usize> {
+        self.prefix_slot(text)
+            .or_else(|| self.local.slot(text).map(|slot| self.prefix_len + slot))
+    }
+
+    pub fn len(&self) -> usize {
+        self.prefix_len + self.local.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn texts_in_order(&self) -> Vec<&str> {
+        let length = self.len();
+        (0..length)
+            .map(|slot| self.text(slot).expect("a minted slot publishes its text"))
+            .collect()
+    }
+}
+
+impl TextInternerStorage {
+    pub(super) fn intern(&self, text: &str, capacity: usize) -> usize {
+        let tag = text_tag(text);
+        if let Probe::Found(slot) = self.current_index().probe(tag, text, self) {
+            return slot;
+        }
+        let mut minted = self
+            .minted
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let generation = self.generation.load(Ordering::Acquire);
+        let index = self.index(generation);
+        let vacant = match index.probe(tag, text, self) {
+            Probe::Found(slot) => return slot,
+            Probe::Vacant(position) => position,
+        };
+        let slot = *minted;
+        assert!(slot < capacity, "text interner slot space exhausted");
+        *minted += 1;
+        let (page, offset) = text_position(slot);
+        let published = self.texts[page].get_or_init(|| {
+            (0..FIRST_TEXT_PAGE << page)
+                .map(|_| OnceLock::new())
+                .collect()
+        })[offset]
+            .set(text.into());
+        debug_assert!(published.is_ok(), "a text slot is minted once");
+        let word = index_word(tag, slot);
+        if *minted * 2 > index.words.len() {
+            let grown = TextIndex::with_words(index.words.len() * 2);
+            for word in index.words.iter() {
+                let word = word.load(Ordering::Relaxed);
+                if word != 0 {
+                    grown.insert(word);
+                }
+            }
+            grown.insert(word);
+            assert!(
+                self.indexes[generation + 1].set(grown).is_ok(),
+                "only minting grows the index"
+            );
+            self.generation.store(generation + 1, Ordering::Release);
+        } else {
+            index.words[vacant].store(word, Ordering::Release);
+        }
+        slot
+    }
+
+    pub fn text(&self, slot: usize) -> Option<&str> {
+        let (page, offset) = text_position(slot);
+        self.texts
+            .get(page)?
+            .get()?
+            .get(offset)?
+            .get()
+            .map(AsRef::as_ref)
+    }
+
+    pub fn slot(&self, text: &str) -> Option<usize> {
+        let tag = text_tag(text);
+        loop {
+            let generation = self.generation.load(Ordering::Acquire);
+            if let Probe::Found(slot) = self.index(generation).probe(tag, text, self) {
+                return Some(slot);
+            }
+            if self.generation.load(Ordering::Acquire) == generation {
+                return None;
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        *self
+            .minted
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(super) fn current_index(&self) -> &TextIndex {
+        self.index(self.generation.load(Ordering::Acquire))
+    }
+
+    fn index(&self, generation: usize) -> &TextIndex {
+        if generation == 0 {
+            self.indexes[0].get_or_init(|| TextIndex::with_words(FIRST_INDEX_WORDS))
+        } else {
+            self.indexes[generation]
+                .get()
+                .expect("the current index generation is published before it is named")
+        }
+    }
+}
+
+impl TextIndex {
+    fn with_words(count: usize) -> Self {
+        Self {
+            words: (0..count).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    fn probe(&self, tag: u32, text: &str, interner: &TextInternerStorage) -> Probe {
+        let mask = self.words.len() - 1;
+        let mut position = index_start(tag, mask);
+        loop {
+            let word = self.words[position].load(Ordering::Acquire);
+            if word == 0 {
+                return Probe::Vacant(position);
+            }
+            let slot = (word as u32 - 1) as usize;
+            if (word >> 32) as u32 == tag && interner.text(slot) == Some(text) {
+                return Probe::Found(slot);
+            }
+            position = (position + 1) & mask;
+        }
+    }
+
+    fn insert(&self, word: u64) {
+        let mask = self.words.len() - 1;
+        let mut position = index_start((word >> 32) as u32, mask);
+        while self.words[position].load(Ordering::Relaxed) != 0 {
+            position = (position + 1) & mask;
+        }
+        self.words[position].store(word, Ordering::Relaxed);
+    }
+}
+
+fn index_word(tag: u32, slot: usize) -> u64 {
+    (u64::from(tag) << 32) | (slot as u64 + 1)
+}
+
+fn index_start(tag: u32, mask: usize) -> usize {
+    (u64::from(tag).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask
+}
+
+fn text_position(slot: usize) -> (usize, usize) {
+    let biased = slot + FIRST_TEXT_PAGE;
+    let page = (biased.ilog2() - FIRST_TEXT_PAGE.ilog2()) as usize;
+    (page, biased - (FIRST_TEXT_PAGE << page))
+}
+
+fn text_tag(text: &str) -> u32 {
+    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+    let bytes = text.as_bytes();
+    let mut hash = bytes.len() as u64;
+    let (words, remainder) = bytes.as_chunks::<8>();
+    for word in words {
+        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(SEED);
+    }
+    let mut tail = [0u8; 8];
+    tail[..remainder.len()].copy_from_slice(remainder);
+    hash = (hash.rotate_left(5) ^ u64::from_le_bytes(tail)).wrapping_mul(SEED);
+    ((hash >> 32) ^ hash) as u32
+}
+
+impl Clone for OwnedTextInterner {
+    fn clone(&self) -> Self {
+        let local_len = self.local.len();
+        let mut prefixes = Vec::with_capacity(self.prefixes.len() + usize::from(local_len != 0));
+        prefixes.extend(self.prefixes.iter().cloned());
+        let prefix_len = self.prefix_len + local_len;
+        if local_len != 0 {
+            prefixes.push(TextPrefix {
+                start: self.prefix_len,
+                end: prefix_len,
+                storage: Arc::clone(&self.local),
+            });
+        }
+        Self {
+            prefixes,
+            prefix_len,
+            local: Arc::new(TextInternerStorage::default()),
+        }
+    }
+}
+
+impl PartialEq for OwnedTextInterner {
+    fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        let length = self.len();
+        length == other.len() && (0..length).all(|slot| self.text(slot) == other.text(slot))
+    }
+}
+
+impl Eq for OwnedTextInterner {}
+
+impl std::fmt::Debug for OwnedTextInterner {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("OwnedTextInterner")
+    }
+}
+
+fn write_texts(
+    output: &mut record_storage::RecordWriter,
+    texts: &[&str],
+) -> Result<(), record_storage::RecordError> {
+    output.record(|output| {
+        output.sequence(texts.len())?;
+        for text in texts {
+            output.sequence(text.len())?;
+            output.extend(text.as_bytes())?;
+        }
+        Ok(())
+    })
+}
+
+impl OwnedTextInterner {
+    /*
+        Each minted slot's place when the texts are sorted. Slots minted by
+        parallel passes race for their numbers; these places depend only on
+        the texts.
+    */
+    pub fn sorted_numbering(&self) -> Vec<u32> {
+        let texts = self.texts_in_order();
+        let mut order: Vec<usize> = (0..texts.len()).collect();
+        order.sort_unstable_by(|left, right| texts[*left].cmp(texts[*right]));
+        let mut numbers = vec![0; texts.len()];
+        for (place, slot) in order.into_iter().enumerate() {
+            numbers[slot] = place as u32;
+        }
+        numbers
+    }
+
+    /*
+        Writes the texts as the ordinary record does, each at `numbers[slot]`.
+        A reader rebuilds the interner in that order, so reading back gives
+        every text the number written for it. `numbers` must be a numbering
+        of exactly these slots, such as `sorted_numbering`.
+    */
+    pub fn write_renumbered(
+        &self,
+        output: &mut record_storage::RecordWriter,
+        numbers: &[u32],
+    ) -> Result<(), record_storage::RecordError> {
+        let texts = self.texts_in_order();
+        if numbers.len() != texts.len() {
+            return Err(output.error("a renumbering of another set of texts"));
+        }
+        let mut placed: Vec<Option<&str>> = vec![None; texts.len()];
+        for (slot, text) in texts.into_iter().enumerate() {
+            let Some(place) = placed.get_mut(numbers[slot] as usize) else {
+                return Err(output.error("a renumbering past its texts"));
+            };
+            if place.replace(text).is_some() {
+                return Err(output.error("a renumbering gives two texts one number"));
+            }
+        }
+        let placed: Vec<&str> = placed.into_iter().map(Option::unwrap_or_default).collect();
+        write_texts(output, &placed)
+    }
+}
+
+impl record_storage::Record for OwnedTextInterner {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        write_texts(output, &self.texts_in_order())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let count = input.sequence::<()>()?;
+            if count > u32::MAX as usize {
+                return Err(input.error("text interner slot space exhausted"));
+            }
+            // Decode directly from the input bytes. Charge the retained core,
+            // geometric text pages and every retained index generation before
+            // allocating them; each spelling is charged by its byte sequence.
+            let mut allocation =
+                record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
+                    TextInternerStorage,
+                >())
+                .ok_or_else(|| input.error("text storage allocation overflow"))?;
+            if count != 0 {
+                let (last_page, _) = text_position(count - 1);
+                for page in 0..=last_page {
+                    allocation = allocation
+                        .checked_add(
+                            (FIRST_TEXT_PAGE << page)
+                                .checked_mul(std::mem::size_of::<OnceLock<Box<str>>>())
+                                .ok_or_else(|| input.error("text page allocation overflow"))?,
+                        )
+                        .ok_or_else(|| input.error("text storage allocation overflow"))?;
+                }
+                let mut words = FIRST_INDEX_WORDS;
+                loop {
+                    allocation = allocation
+                        .checked_add(
+                            words
+                                .checked_mul(std::mem::size_of::<AtomicU64>())
+                                .ok_or_else(|| input.error("text index allocation overflow"))?,
+                        )
+                        .ok_or_else(|| input.error("text storage allocation overflow"))?;
+                    if count <= words / 2 {
+                        break;
+                    }
+                    words = words
+                        .checked_mul(2)
+                        .ok_or_else(|| input.error("text index allocation overflow"))?;
+                }
+            }
+            input.allocate(allocation)?;
+            let interner = Self::default();
+            for slot in 0..count {
+                let length = input.sequence::<u8>()?;
+                let text = std::str::from_utf8(input.take(length)?)
+                    .map_err(|_| input.error("invalid UTF-8"))?;
+                if interner.intern(text) != slot {
+                    return Err(input.error("duplicate interned text"));
+                }
+            }
+            Ok(interner)
+        })
+    }
+}

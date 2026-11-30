@@ -1,0 +1,594 @@
+use std::sync::Arc;
+
+use super::{FIRST_INDEX_WORDS, FIRST_TEXT_PAGE, OwnedInterner, OwnedTextInterner, PagedArenaSet};
+use crate::Handle;
+
+#[test]
+fn checkpoint_shares_payloads_and_detaches_only_edited_pages() {
+    let mut parent = PagedArenaSet::<String>::new();
+    let first = parent.insert_many(["original".to_owned(), "neighbor".to_owned()]);
+    parent.begin_page(2);
+    let second = parent.append("second page".to_owned());
+    parent.share_pages();
+    let mut child = parent.clone();
+    assert_eq!(parent, child);
+    assert!(std::ptr::eq(
+        parent.get(first.start()),
+        child.get(first.start())
+    ));
+    assert!(std::ptr::eq(parent.get(second), child.get(second)));
+    child.begin_page(3);
+    let extension = child.append("child only".to_owned());
+    assert!(std::ptr::eq(
+        parent.get(first.start()),
+        child.get(first.start())
+    ));
+    child.span_mut(first).unwrap()[0].push_str(" changed");
+    assert_eq!(parent.get(first.start()), "original");
+    assert_eq!(child.get(first.start()), "original changed");
+    assert!(std::ptr::eq(parent.get(second), child.get(second)));
+    assert!(!parent.is_valid(extension));
+    assert!(child.free(second));
+    assert_eq!(parent.get(second), "second page");
+    drop(parent);
+    assert_eq!(child.get(extension), "child only");
+}
+
+#[test]
+fn workers_hand_back_only_pages_from_their_split_generation() {
+    let mut baseline = PagedArenaSet::<String>::new();
+    let prefix = baseline.append("prefix".to_owned());
+    baseline.begin_page(5);
+    let earlier = baseline.append("earlier page".to_owned());
+    baseline.share_pages();
+    let split = baseline.latest_generation() + 1;
+    assert_eq!(split, 6);
+    let restored = baseline.current_generation();
+
+    let mut outputs = Vec::new();
+    let mut minted = Vec::new();
+    for worker in 0..2u32 {
+        let mut fork = baseline.clone();
+        fork.begin_page(split + worker);
+        let handle = fork.append(format!("worker {worker}"));
+        assert_eq!(fork.get(prefix), "prefix");
+        assert_eq!(fork.get(earlier), "earlier page");
+        let pages = fork.take_pages_from(split, restored);
+        assert_eq!(fork, baseline);
+        minted.push(handle);
+        outputs.push(pages);
+    }
+    let mut owner = baseline.clone();
+    for pages in outputs {
+        owner.adopt_additional_pages(pages);
+    }
+    assert_eq!(owner.get(prefix), "prefix");
+    assert_eq!(owner.get(earlier), "earlier page");
+    assert_eq!(owner.get(minted[0]), "worker 0");
+    assert_eq!(owner.get(minted[1]), "worker 1");
+    assert_eq!(
+        owner
+            .iter()
+            .map(|(_, row)| row.as_str())
+            .collect::<Vec<_>>(),
+        ["prefix", "earlier page", "worker 0", "worker 1"]
+    );
+    assert_eq!(owner.len(), 4);
+}
+
+#[test]
+fn late_page_directory_spans_only_additional_pages() {
+    let mut set = PagedArenaSet::<String>::new();
+    set.begin_page(90_000);
+    let late = set.append("late".to_owned());
+    assert_eq!(set.page_positions.len(), 1);
+    set.begin_page(90_002);
+    let later = set.append("later".to_owned());
+    assert_eq!(set.page_positions.len(), 3);
+    set.begin_page(80_000);
+    let earlier = set.append("earlier".to_owned());
+    assert_eq!(set.page_positions.len(), 10_003);
+    assert_eq!(set.get(late), "late");
+    assert_eq!(set.get(later), "later");
+    assert_eq!(set.get(earlier), "earlier");
+    assert!(!set.is_valid(Handle::<String>::from_parts(1, 90_001)));
+    let taken = set.take_additional_pages();
+    assert!(set.page_positions.is_empty());
+    set.begin_page(95_000);
+    let next = set.append("next".to_owned());
+    assert_eq!(set.page_positions.len(), 1);
+    assert_eq!(set.get(next), "next");
+    set.adopt_additional_pages(taken);
+    assert_eq!(set.get(late), "late");
+    assert_eq!(set.get(earlier), "earlier");
+    assert_eq!(set.get(next), "next");
+}
+
+#[test]
+fn high_generation_page_has_no_empty_prefix() {
+    let mut page = PagedArenaSet::<String>::with_generation(100_000);
+    let value = page.append("value".to_owned());
+
+    assert!(page.additional_pages.is_empty());
+    assert_eq!(page.first_generation, 100_000);
+    assert_eq!(page.get(value), "value");
+}
+
+#[test]
+fn adopts_dense_pages_without_remapping_handles() {
+    let mut first = PagedArenaSet::<String>::with_generation(1);
+    let alpha = first.append("alpha".to_owned());
+    let mut second = PagedArenaSet::<String>::with_generation(2);
+    let beta = second.append("beta".to_owned());
+    first.adopt(second);
+
+    assert_eq!(first.get(alpha), "alpha");
+    assert_eq!(first.get(beta), "beta");
+    assert_eq!(first.len(), 2);
+    assert_eq!(first.page_count(), 2);
+}
+
+#[test]
+fn relocating_a_span_moves_only_that_small_roster_to_the_extension_page() {
+    let mut first = PagedArenaSet::<String>::with_generation(1);
+    let mut names = first.insert_many(["alpha".to_owned(), "beta".to_owned()]);
+    first.begin_page(2);
+    first.append_to_span(&mut names, "gamma".to_owned());
+
+    assert_eq!(names.start().generation(), 2);
+    assert_eq!(first.span_or_empty(names), ["alpha", "beta", "gamma"]);
+}
+
+#[test]
+fn span_since_names_rows_appended_after_a_frontier_on_any_page() {
+    let mut set = PagedArenaSet::<String>::new();
+    set.append("before".to_owned());
+    let same_page = set.frontier();
+    set.append("first".to_owned());
+    set.append("second".to_owned());
+    assert_eq!(
+        set.span_or_empty(set.span_since(same_page)),
+        ["first", "second"]
+    );
+    assert!(set.span_since(set.frontier()).is_empty());
+
+    let earlier_page = set.frontier();
+    set.begin_page(2);
+    set.append("later".to_owned());
+    assert_eq!(set.span_or_empty(set.span_since(earlier_page)), ["later"]);
+}
+
+#[test]
+fn revision_grows_with_every_mutation_and_page() {
+    let mut set = PagedArenaSet::<String>::new();
+    let empty = set.revision();
+    let handle = set.append("value".to_owned());
+    let appended = set.revision();
+    set.get_mut(handle).push('!');
+    let rewritten = set.revision();
+    set.begin_page(2);
+    let paged = set.revision();
+    assert!(empty < appended && appended < rewritten && rewritten < paged);
+}
+
+#[test]
+fn revision_distinguishes_page_contents_from_selected_generation() {
+    let mut original = PagedArenaSet::<u64>::new();
+    original.append(10);
+    let original_revision = original.revision();
+    let mut replacement = PagedArenaSet::<u64>::new();
+    replacement.append(20);
+    let replacement_revision = replacement.revision();
+
+    // Selecting a later, still empty page must not disguise different contents
+    // as the epoch of replacement storage retained by the same parent index.
+    let generation = u32::try_from(replacement_revision - original_revision + 1)
+        .expect("this test's two queries fit one generation gap");
+    original.begin_page(generation);
+    let index = crate::OwnedIndex::<Vec<u64>>::default();
+    let query = |rows: &PagedArenaSet<u64>| {
+        index.with(
+            rows.revision(),
+            || rows.iter().map(|(_, value)| *value).collect(),
+            Clone::clone,
+        )
+    };
+    assert_eq!(query(&replacement), [20]);
+    assert_eq!(query(&original), [10]);
+}
+
+#[test]
+fn revision_tracks_paged_mutation_and_transfer_routes() {
+    let mut rows = PagedArenaSet::<u64>::new();
+    let first = rows.insert_many([10, 20]);
+    let mut previous = rows.revision();
+    rows.share_pages();
+    let mut copy = rows.clone();
+    assert_eq!(rows.revision(), previous);
+    assert_eq!(copy.revision(), previous);
+    let mut changed = |rows: &PagedArenaSet<u64>| {
+        let current = rows.revision();
+        assert_ne!(current, previous);
+        assert_eq!(rows.revision(), current);
+        previous = current;
+    };
+    *rows.get_mut(first.start()) += 1;
+    changed(&rows);
+    rows.span_mut(first).expect("first span")[1] += 1;
+    changed(&rows);
+    rows.for_each_mut(|_, value| *value += 1);
+    changed(&rows);
+    let frontier = rows.frontier();
+    rows.append(30);
+    changed(&rows);
+    rows.rewind_appended(frontier);
+    changed(&rows);
+    rows.begin_page(2);
+    changed(&rows);
+    let second = rows.append(40);
+    changed(&rows);
+    rows.span_mut_or_empty(crate::HandleSpan::from_parts(second, 1))[0] += 1;
+    changed(&rows);
+    assert!(rows.free(second));
+    changed(&rows);
+    let taken = rows.take_additional_pages();
+    changed(&rows);
+    rows.adopt_additional_pages(taken);
+    changed(&rows);
+    let taken = rows.take_pages_from(2, 1);
+    changed(&rows);
+    rows.adopt_additional_pages(taken);
+    changed(&rows);
+    copy.clone_from(&rows);
+    assert_eq!(copy.revision(), rows.revision());
+    assert_eq!(copy, rows);
+    rows.reset_retain_capacity();
+    changed(&rows);
+    let mut supplied = PagedArenaSet::with_generation(3);
+    supplied.append(50);
+    rows.adopt(supplied);
+    changed(&rows);
+    let mut moved = PagedArenaSet::new();
+    moved.append(60);
+    let before_relocation = moved.revision();
+    moved
+        .relocate_single_page(4, |_| {})
+        .expect("fresh single page");
+    assert_ne!(moved.revision(), before_relocation);
+}
+
+#[test]
+fn relocating_a_stale_tail_span_counts_every_copied_row() {
+    let mut set = PagedArenaSet::<String>::new();
+    let mut stale = set.insert_many(["alpha".to_owned(), "beta".to_owned()]);
+    set.append("tail".to_owned());
+    set.append_to_span(&mut stale, "gamma".to_owned());
+    assert_eq!(set.span_or_empty(stale), ["alpha", "beta", "gamma"]);
+    assert_eq!(set.len(), set.iter().count());
+}
+
+#[test]
+fn reset_returns_to_an_empty_first_page() {
+    let mut set = PagedArenaSet::<String>::new();
+    set.append("alpha".to_owned());
+    set.begin_page(2);
+    set.append("beta".to_owned());
+    set.reset_retain_capacity();
+    assert!(set.is_empty());
+    assert_eq!(set.page_count(), 1);
+    let handle = set.append("gamma".to_owned());
+    assert_eq!((handle.generation(), handle.arena_index()), (1, 1));
+}
+
+#[test]
+fn additional_pages_store_high_generations_without_empty_prefix() {
+    let mut worker = PagedArenaSet::<u32>::new();
+    worker.begin_page(4_000);
+    let high_handle = worker.append(4_000);
+    let taken = worker.take_additional_pages();
+    assert_eq!(taken.additional_pages.len(), 1);
+    assert_eq!(*taken.get(high_handle), 4_000);
+
+    let mut merged = PagedArenaSet::<u32>::new();
+    let mut handles = Vec::new();
+    for generation in (2..=25).rev() {
+        let mut single = PagedArenaSet::<u32>::new();
+        single.begin_page(generation);
+        handles.push((generation, single.append(generation * 10)));
+        merged.adopt_additional_pages(single.take_additional_pages());
+    }
+    merged.adopt_additional_pages(taken);
+    assert_eq!(merged.additional_pages.len(), 25);
+    assert_eq!(merged.page_count(), 4_000);
+    assert_eq!(*merged.get(high_handle), 4_000);
+    for (generation, handle) in handles {
+        assert_eq!(handle.generation(), generation);
+        assert_eq!(*merged.get(handle), generation * 10);
+    }
+    assert!(!merged.is_valid(Handle::from_parts(1, 26)));
+    assert!(!merged.is_valid(Handle::from_parts(1, 3_999)));
+    assert!(!merged.is_valid(Handle::from_parts(1, 4_001)));
+}
+
+#[test]
+fn retained_sparse_pages_preserve_holes_and_a_lazy_append_frontier() {
+    let mut original = PagedArenaSet::<String>::with_generation(7);
+    let first = original.append("first".into());
+    original.begin_page(4_000);
+    let retired = original.append("retired".into());
+    let high = original.append("high".into());
+    assert!(original.free(retired));
+    original.share_pages();
+    original.begin_page(12);
+    let limits = record_storage::RecordLimits::default();
+    let bytes = record_storage::encode(&original, limits).unwrap();
+    let mut restored: PagedArenaSet<String> = record_storage::decode(&bytes, limits).unwrap();
+
+    assert_eq!(restored, original);
+    assert!(!restored.is_valid(retired));
+    assert_eq!(restored.get(first), "first");
+    assert_eq!(restored.get(high), "high");
+    let appended = restored.append("later".into());
+    assert_eq!((appended.generation(), appended.arena_index()), (12, 1));
+    assert_eq!(restored.get(appended), "later");
+    assert_eq!(restored.len(), 3);
+    assert_eq!(original.len(), 2);
+    assert_eq!(restored.get(high), "high");
+}
+
+#[test]
+fn retained_pages_refuse_inconsistent_generation_and_live_row_metadata() {
+    let mut original = PagedArenaSet::<u32>::with_generation(7);
+    original.append(10);
+    original.begin_page(12);
+    original.append(20);
+    original.begin_page(4_000);
+    original.append(30);
+    let limits = record_storage::RecordLimits::default();
+    let mut malformed = Vec::new();
+    let mut duplicate = original.clone();
+    duplicate.additional_pages[1].0 = 12;
+    malformed.push(duplicate);
+    let mut unordered = original.clone();
+    unordered.additional_pages.swap(0, 1);
+    malformed.push(unordered);
+    let mut mismatched_page = original.clone();
+    mismatched_page.additional_pages[1].0 = 4_001;
+    malformed.push(mismatched_page);
+    let mut wrong_count = original.clone();
+    wrong_count.active_count += 1;
+    malformed.push(wrong_count);
+    let mut invalid_frontier = original;
+    invalid_frontier.current_generation = 0;
+    malformed.push(invalid_frontier);
+    for value in malformed {
+        let bytes = record_storage::encode(&value, limits).unwrap();
+        assert!(record_storage::decode::<PagedArenaSet<u32>>(&bytes, limits).is_err());
+    }
+}
+
+#[test]
+#[should_panic(expected = "arena get received an unresolved handle")]
+fn paged_set_get_refuses_a_handle_from_an_unknown_page() {
+    let mut set = PagedArenaSet::<u32>::new();
+    let value = set.insert(1);
+    let _ = set.get(Handle::from_parts(
+        value.arena_index(),
+        value.generation() + 7,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "arena get_mut received an unresolved handle")]
+fn paged_set_get_mut_refuses_handle_zero() {
+    let mut set = PagedArenaSet::<u32>::new();
+    set.insert(1);
+    *set.get_mut(Handle::invalid()) = 5;
+}
+
+#[test]
+fn interned_keys_survive_clone_and_later_interning() {
+    let interner = OwnedInterner::<Vec<&str>>::default();
+    let first = interner.with_mut(|table| {
+        table.push("writer");
+        table.len() - 1
+    });
+    let copy = interner.clone();
+    interner.with_mut(|table| table.push("record"));
+    assert_eq!(interner.with(|table| table[first]), "writer");
+    assert_eq!(copy.with(|table| table[first]), "writer");
+}
+
+#[test]
+fn interner_equality_compares_the_values_at_each_live_slot() {
+    let left = OwnedInterner::<Vec<u32>>::default();
+    left.with_mut(|rows| rows.extend([5, 8]));
+    let right = left.clone();
+    assert_eq!(left, right);
+    right.with_mut(|rows| rows[1] = 9);
+    assert_ne!(left, right);
+
+    let texts = OwnedTextInterner::default();
+    texts.intern("alpha");
+    let fork = texts.clone();
+    assert_eq!(texts, fork);
+    assert_eq!(texts.intern("beta"), fork.intern("other"));
+    assert_ne!(texts, fork);
+    let reordered = OwnedTextInterner::default();
+    reordered.intern("beta");
+    reordered.intern("alpha");
+    assert_ne!(texts, reordered);
+}
+
+#[test]
+fn parallel_text_interning_mints_each_key_once() {
+    let interner = OwnedTextInterner::default();
+    let keys = (0..(FIRST_TEXT_PAGE + FIRST_INDEX_WORDS) * 4)
+        .map(|index| format!("key{index}"))
+        .collect::<Vec<_>>();
+    let seen = std::thread::scope(|scope| {
+        let workers = (0..8)
+            .map(|worker| {
+                let (interner, keys) = (&interner, &keys);
+                scope.spawn(move || {
+                    let mut order = keys.iter().collect::<Vec<_>>();
+                    order.rotate_left(worker * 97);
+                    order
+                        .into_iter()
+                        .map(|key| (key.clone(), interner.intern(key)))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
+    assert_eq!(interner.len(), keys.len());
+    let copy = interner.clone();
+    let decoded: OwnedTextInterner = record_storage::decode(
+        &record_storage::encode(&interner, Default::default()).unwrap(),
+        Default::default(),
+    )
+    .unwrap();
+    for (key, slot) in &seen[0] {
+        assert_eq!(interner.text(*slot), Some(key.as_str()));
+        assert_eq!(interner.slot(key), Some(*slot));
+        assert_eq!(copy.text(*slot), Some(key.as_str()));
+        assert_eq!(decoded.slot(key), Some(*slot));
+    }
+    assert_eq!(interner.slot("never interned"), None);
+    assert_eq!(interner.text(keys.len()), None);
+}
+
+#[test]
+fn text_forks_share_prefixes_but_number_and_append_independently() {
+    let parent = OwnedTextInterner::default();
+    for ordinal in 0..(FIRST_TEXT_PAGE * 3) {
+        assert_eq!(parent.intern(&format!("prefix-{ordinal}")), ordinal);
+    }
+    let first = parent.clone();
+    assert!(first.local.indexes[0].get().is_none());
+    assert!(Arc::ptr_eq(&first.prefixes[0].storage, &parent.local));
+    let prefix_text = first.text(0).unwrap().as_ptr();
+    let prefix_index = first.prefixes[0].storage.current_index().words.as_ptr();
+    let boundary = first.len();
+    assert_eq!(parent.intern("parent-only"), boundary);
+    assert_eq!(first.slot("parent-only"), None);
+    assert_eq!(first.text(boundary), None);
+    assert_eq!(first.intern("child-only"), boundary);
+    // A key added later in the shared ancestor must not mask a local key.
+    assert_eq!(parent.intern("child-only"), boundary + 1);
+    assert_eq!(first.intern("child-only"), boundary);
+    assert_eq!(parent.slot("child-only"), Some(boundary + 1));
+    assert_eq!(first.text(0).unwrap().as_ptr(), prefix_text);
+    assert_eq!(
+        first.prefixes[0].storage.current_index().words.as_ptr(),
+        prefix_index
+    );
+    assert_eq!(parent.slot("child-only"), Some(boundary + 1));
+
+    let mut descendant = first;
+    for generation in 0..24 {
+        let child = descendant.clone();
+        let boundary = child.len();
+        let hidden = format!("ancestor-{generation}");
+        descendant.intern(&hidden);
+        assert_eq!(child.slot(&hidden), None);
+        assert_eq!(child.text(boundary), None);
+        assert_eq!(child.intern(&format!("descendant-{generation}")), boundary);
+        assert_eq!(child.text(0).unwrap().as_ptr(), prefix_text);
+        descendant = child;
+    }
+    drop(parent);
+    assert_eq!(descendant.text(0), Some("prefix-0"));
+    assert_eq!(descendant.text(usize::MAX), None);
+    let bytes = record_storage::encode(&descendant, Default::default()).unwrap();
+    let decoded: OwnedTextInterner = record_storage::decode(&bytes, Default::default()).unwrap();
+    assert_eq!(decoded.texts_in_order(), descendant.texts_in_order());
+    assert_eq!(
+        record_storage::encode(&decoded, Default::default()).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn text_decoder_charges_storage_and_refuses_duplicate_or_invalid_text() {
+    let mut limits = record_storage::RecordLimits::default();
+    let interner = OwnedTextInterner::default();
+    interner.intern("owned");
+    let bytes = record_storage::encode(&interner, limits).unwrap();
+    assert_eq!(
+        bytes,
+        record_storage::encode(&vec!["owned".to_owned()], limits).unwrap()
+    );
+    let required = record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
+        super::TextInternerStorage,
+    >())
+    .unwrap()
+        + FIRST_TEXT_PAGE * std::mem::size_of::<std::sync::OnceLock<Box<str>>>()
+        + FIRST_INDEX_WORDS * std::mem::size_of::<u64>()
+        + "owned".len();
+    limits.allocation = required;
+    limits.depth = 1;
+    assert!(record_storage::decode::<OwnedTextInterner>(&bytes, limits).is_ok());
+    limits.depth = 0;
+    assert!(record_storage::decode::<OwnedTextInterner>(&bytes, limits).is_err());
+    limits.depth = 1;
+    limits.allocation -= 1;
+    assert!(record_storage::decode::<OwnedTextInterner>(&bytes, limits).is_err());
+    limits.allocation = FIRST_INDEX_WORDS * std::mem::size_of::<u64>();
+    assert!(record_storage::decode::<OwnedTextInterner>(&bytes, limits).is_err());
+    let duplicate = record_storage::encode(
+        &vec!["same".to_owned(), "same".to_owned()],
+        Default::default(),
+    )
+    .unwrap();
+    let error =
+        record_storage::decode::<OwnedTextInterner>(&duplicate, Default::default()).unwrap_err();
+    assert!(error.to_string().contains("duplicate interned text"));
+    let mut invalid = bytes;
+    *invalid.last_mut().unwrap() = 0xff;
+    let error =
+        record_storage::decode::<OwnedTextInterner>(&invalid, Default::default()).unwrap_err();
+    assert!(error.to_string().contains("invalid UTF-8"));
+}
+
+#[test]
+fn text_capacity_refusal_leaves_the_storage_unchanged() {
+    let storage = super::TextInternerStorage::default();
+    assert_eq!(storage.intern("first", 1), 0);
+    assert!(std::panic::catch_unwind(|| storage.intern("second", 1)).is_err());
+    assert_eq!(storage.len(), 1);
+    assert_eq!(storage.slot("second"), None);
+    assert_eq!(storage.intern("first", 1), 0);
+    assert_eq!(storage.intern("second", 2), 1);
+}
+
+#[test]
+fn parallel_text_interning_in_a_fork_keeps_one_private_number_per_key() {
+    let parent = OwnedTextInterner::default();
+    parent.intern("prefix");
+    let child = parent.clone();
+    parent.intern("hidden");
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            let child = &child;
+            scope.spawn(move || {
+                for ordinal in 0..300 {
+                    let text = format!("new-{ordinal}");
+                    let slot = child.intern(&text);
+                    assert_eq!(child.slot(&text), Some(slot));
+                    assert_eq!(child.text(slot), Some(text.as_str()));
+                    assert_eq!(child.intern("prefix"), 0);
+                    assert_eq!(child.slot("hidden"), None);
+                }
+            });
+        }
+    });
+    assert_eq!(child.len(), 301);
+    assert_eq!(parent.len(), 2);
+    assert_eq!(parent.slot("new-0"), None);
+}
