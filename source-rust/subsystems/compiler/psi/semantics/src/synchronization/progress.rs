@@ -34,6 +34,8 @@ pub enum ProgressFailure {
     UnprovedImport,
     /// A preceding opaque call left the inputs of a reachable wait unproved.
     UnprovedContinuation,
+    /// Strict lock acquisition constraints form a cycle across concurrent participants.
+    LockOrderCycle,
 }
 
 impl ProgressFailure {
@@ -54,6 +56,9 @@ impl ProgressFailure {
             Self::UnprovedExternal => {
                 "the wait depends on supplied storage and no checked or admitted action establishes progress"
             }
+            Self::LockOrderCycle => {
+                "lock acquisition order forms a cycle across concurrent participants"
+            }
         }
     }
 }
@@ -72,7 +77,8 @@ impl std::fmt::Display for PrivateWaitFailure {
             ProgressFailure::Unproved
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
-            | ProgressFailure::UnprovedContinuation => "cannot prove synchronization progress",
+            | ProgressFailure::UnprovedContinuation
+            | ProgressFailure::LockOrderCycle => "cannot prove synchronization progress",
         };
         write!(
             f,

@@ -1622,7 +1622,8 @@ fn conclude(
             ProgressFailure::Unproved
             | ProgressFailure::UnprovedExternal
             | ProgressFailure::UnprovedImport
-            | ProgressFailure::UnprovedContinuation => {
+            | ProgressFailure::UnprovedContinuation
+            | ProgressFailure::LockOrderCycle => {
                 let sources =
                     terminal_check_tables::row(&elaboration.sources, machine, machine, at)?;
                 unproved.push(UnprovedObligation {

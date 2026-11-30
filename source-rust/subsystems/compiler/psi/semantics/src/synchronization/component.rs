@@ -8,8 +8,71 @@ use terminal_psi::{
 
 use super::private_cells::normal_effects;
 use super::spin::{Operand, Subject, type_path};
-use super::{NormalEffects, SpinWait, selected_spin_wait};
+use super::{LockOrderSummary, NormalEffects, SpinWait, lock_order_summary, selected_spin_wait};
 use terminal_psi::StructuralPathSegment as Segment;
+
+/// Translate the lock-order summary of a selected exported body into the
+/// importing program's type and field coordinates.
+pub fn component_lock_order(
+    receiver: &TerminalModule,
+    receiving: &BoundaryMachineDeclaration,
+    producer: &TerminalModule,
+    candidate: MachineId,
+) -> Option<LockOrderSummary> {
+    let body = producer.machine(candidate)?;
+    let mut summary = lock_order_summary(producer, candidate, |_| None)?;
+    if !summary.has_lock_behavior() && summary.definite_stores.is_empty() {
+        return None;
+    }
+    if let Some(guard) = &mut summary.returned_guard {
+        let result = body.result.structural()?;
+        let terminal_psi::BoundaryMachineResult::Structural(target) = &receiving.result else {
+            return None;
+        };
+        for reference in &mut guard.references {
+            let formal = body.structural_parameters.get(reference.source.parameter)?;
+            let actual = receiving
+                .structural_parameters
+                .get(reference.source.parameter)?;
+            if formal.access != actual.access
+                || formal.access == terminal_psi::StructuralAccess::Owned
+            {
+                return None;
+            }
+            reference_matches(
+                producer,
+                result.structural_type,
+                &reference.field,
+                formal.structural_type,
+                &reference.source.path,
+            )?;
+            reference.field = translate_path(
+                producer,
+                result.structural_type,
+                receiver,
+                target.structural_type,
+                &reference.field,
+            )?;
+            reference.source.path = translate_path(
+                producer,
+                formal.structural_type,
+                receiver,
+                actual.structural_type,
+                &reference.source.path,
+            )?;
+            reference_matches(
+                receiver,
+                target.structural_type,
+                &reference.field,
+                actual.structural_type,
+                &reference.source.path,
+            )?;
+        }
+    }
+    summary
+        .map_subjects(|subject| translate_subject(producer, body, receiver, receiving, subject))?;
+    Some(summary)
+}
 
 /// The caller has matched the boundary signature, argument order and exact
 /// provider selection. Read the exported body from that artifact. Every field

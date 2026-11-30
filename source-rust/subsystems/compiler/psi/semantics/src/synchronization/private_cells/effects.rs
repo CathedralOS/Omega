@@ -16,19 +16,20 @@ use crate::synchronization::spin::{
     AtomicWordUpdate, CellUpdate, Operand, SpinCondition, SpinWait, Subject,
 };
 pub(in crate::synchronization) use calls::normal_effects;
+pub(in crate::synchronization) use guards::guard_locks;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Acquisition {
-    subject: Subject,
-    held: Scalar,
-    blocked: SpinCondition,
-    update: CellUpdate<ScalarFact>,
+pub(in crate::synchronization) struct Acquisition {
+    pub(in crate::synchronization) subject: Subject,
+    pub(in crate::synchronization) held: Scalar,
+    pub(in crate::synchronization) blocked: SpinCondition,
+    pub(in crate::synchronization) update: CellUpdate<ScalarFact>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct AtomicWrite {
-    subject: Subject,
-    value: Operand,
+pub(in crate::synchronization) struct AtomicWrite {
+    pub(in crate::synchronization) subject: Subject,
+    pub(in crate::synchronization) value: Operand,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
