@@ -528,6 +528,7 @@ fn share_sub_loop_entries(
         }
         let mut reaches = vec![false; count];
         let mut in_sub = vec![false; count];
+        let mut tainted = vec![false; count];
         let mut worklist = Vec::with_capacity(count);
         let mut sub_members = Vec::with_capacity(count);
         let mut exiting_targets = Vec::with_capacity(count);
@@ -555,17 +556,29 @@ fn share_sub_loop_entries(
                     }
                 }
                 in_sub.fill(false);
+                tainted.fill(false);
                 in_sub[m_idx] = true;
                 worklist.clear();
                 worklist.push(m_idx);
                 let mut sub_count = 1usize;
                 while let Some(node) = worklist.pop() {
+                    let node_tainted = tainted[node];
                     for &(callee, cuttable) in &internal_edges[node] {
-                        if (!cuttable || reaches[callee])
-                            && !std::mem::replace(&mut in_sub[callee], true)
-                        {
-                            sub_count += 1;
-                            worklist.push(callee);
+                        // A non-cuttable edge can lend local storage to its
+                        // target; keep that target and everything reachable
+                        // from it inside the sub-loop so local loans never
+                        // cross an exiting ordinary call.
+                        let edge_tainted = node_tainted || !cuttable;
+                        if edge_tainted || reaches[callee] {
+                            let added = !std::mem::replace(&mut in_sub[callee], true);
+                            if added {
+                                sub_count += 1;
+                            }
+                            let newly_tainted =
+                                edge_tainted && !std::mem::replace(&mut tainted[callee], true);
+                            if added || newly_tainted {
+                                worklist.push(callee);
+                            }
                         }
                     }
                 }
