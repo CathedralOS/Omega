@@ -1,0 +1,439 @@
+//! Construction, extension, source activation, renaming, and generated child
+//! insertion on `SymbolTable`.
+
+use super::*;
+
+impl SymbolTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /*
+        Whether this table retains `base` exactly and appends only generated
+        declarations with earlier derivation origins. A later frontend may
+        adopt this allocation frontier before minting authored body symbols;
+        this does not turn generated declarations into authored source roots.
+    */
+    pub fn is_generated_extension_of(&self, base: &Self) -> bool {
+        let Self {
+            symbols,
+            names,
+            sources,
+            source_scoped_top_level_bindings,
+            root,
+            supplemental_children,
+            module_symbols,
+            source_module_index,
+            inherited_symbols,
+            root_names: _,
+            binding_source_index: _,
+            module_path_index: _,
+            module_scope_index: _,
+        } = self;
+        if symbols.len() < base.symbols.len()
+            || !symbols
+                .nodes()
+                .iter()
+                .take(base.symbols.len())
+                .eq(base.symbols.nodes().iter())
+            || names.len() < base.names.len()
+            || !names.iter().take(base.names.len()).eq(base.names.iter())
+            || sources != &base.sources
+            || source_scoped_top_level_bindings != &base.source_scoped_top_level_bindings
+            || root != &base.root
+            || module_symbols != &base.module_symbols
+            || source_module_index != &base.source_module_index
+            || inherited_symbols != &base.inherited_symbols
+        {
+            return false;
+        }
+        for (parent, _) in symbols.nodes().iter() {
+            let mut children = supplemental_children.children(parent);
+            if base
+                .supplemental_children
+                .children(parent)
+                .any(|retained| children.next() != Some(retained))
+                || children.any(|child| {
+                    child.arena_index() as usize <= base.symbols.len()
+                        || symbols.get(child).parent != parent
+                })
+            {
+                return false;
+            }
+        }
+        for (handle, symbol) in symbols.nodes().iter().skip(base.symbols.len()) {
+            let origin = symbol.generated_from;
+            if !origin.is_valid()
+                || symbol.declaration_owner.is_valid()
+                || origin.generation() != handle.generation()
+                || origin.arena_index() >= handle.arena_index()
+                || symbols.get(origin).kind == SymbolKind::Unknown
+                || symbol.kind == SymbolKind::Unknown
+                || !names.is_valid(symbol.name)
+                || names.get(symbol.name).source_span().is_some()
+            {
+                return false;
+            }
+            if symbol.parent.is_valid() {
+                if symbol.parent.generation() != handle.generation()
+                    || symbol.parent.arena_index() >= handle.arena_index()
+                {
+                    return false;
+                }
+                let siblings = symbols.get(symbol.parent).children;
+                let in_primary = siblings.start().generation() == handle.generation()
+                    && handle
+                        .arena_index()
+                        .checked_sub(siblings.start().arena_index())
+                        .is_some_and(|offset| offset < siblings.count());
+                let supplemental_count = supplemental_children
+                    .children(symbol.parent)
+                    .filter(|&child| child == handle)
+                    .count();
+                if usize::from(in_primary) + supplemental_count != 1 {
+                    return false;
+                }
+            }
+            let Some(mut children) = self.child_handles(handle) else {
+                return false;
+            };
+            if children.any(|child| {
+                child.arena_index() <= handle.arena_index() || symbols.get(child).parent != handle
+            }) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /*
+        Append an authored child batch without replacing the parent's original
+        children or rebinding any existing handle. Lookup visits the original
+        declaration children first, then appended batches in insertion order.
+        This is also the route for body locals and synthesized state headers.
+    */
+    pub fn append_children<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
+    ) -> HandleSpan<Symbol> {
+        self.append_children_from(
+            parent,
+            children
+                .into_iter()
+                .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
+        )
+    }
+
+    /*
+        Append generated locals to an existing lexical scope while preserving
+        both its frozen child span and each new child's derivation origin.
+    */
+    pub fn append_generated_children_from<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolHandle, SymbolKind, &'name str)>,
+    ) -> HandleSpan<Symbol> {
+        let children = children.into_iter().collect::<Vec<_>>();
+        assert!(
+            children.iter().all(|(origin, _, _)| origin.is_valid()
+                && self.symbols.get(*origin).kind != SymbolKind::Unknown),
+            "compiler-generated symbols require existing derivation origins"
+        );
+        self.append_children_from(
+            parent,
+            children
+                .into_iter()
+                .map(|(origin, kind, name)| (origin, kind, SymbolNameRef::Borrowed(name))),
+        )
+    }
+
+    fn append_children_from<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolHandle, SymbolKind, SymbolNameRef<'name>)>,
+    ) -> HandleSpan<Symbol> {
+        let _ = self.get(parent);
+        let mut appended = HandleSpan::empty();
+        for (generated_from, kind, name) in children {
+            let name = self
+                .names
+                .insert(name_from_source(name, self.sources.as_deref()));
+            let child = self.symbols.insert_supplemental_child(
+                parent,
+                Symbol {
+                    parent,
+                    declaration_owner: SymbolHandle::invalid(),
+                    children: HandleSpan::empty(),
+                    kind,
+                    name,
+                    generated_from,
+                },
+            );
+            appended.push_contiguous(child);
+        }
+        if appended.is_empty() {
+            return appended;
+        }
+        self.supplemental_children.append(parent, appended);
+        self.root_names.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        appended
+    }
+
+    #[inline]
+    pub fn get(&self, symbol: SymbolHandle) -> &Symbol {
+        self.symbols.get(symbol)
+    }
+
+    /*
+        Record the inverse of an owning declaration row. Resolution establishes
+        uniqueness before publication; a retained frontier may rejoin the same
+        relationship, but another owner cannot replace it.
+    */
+    pub fn record_declaration_owner(
+        &mut self,
+        declaration: SymbolHandle,
+        owner: SymbolHandle,
+    ) -> Result<(), &'static str> {
+        if !self.symbols.nodes().is_valid(declaration)
+            || !self.symbols.nodes().is_valid(owner)
+            || self.get(declaration).kind != SymbolKind::Machine
+            || self.get(owner).kind != SymbolKind::Conformance
+        {
+            return Err("owned realization lost its declaration or enclosing capture scope");
+        }
+        let previous = self.get(declaration).declaration_owner;
+        if previous.is_valid() && previous != owner {
+            return Err("owned conformance realization has ambiguous enclosing capture scope");
+        }
+        self.symbols.get_mut(declaration).declaration_owner = owner;
+        Ok(())
+    }
+
+    /* A discarded synthesized declaration cannot lend its old capture scope. */
+    pub fn clear_declaration_owner(&mut self, declaration: SymbolHandle) {
+        self.symbols.get_mut(declaration).declaration_owner = SymbolHandle::invalid();
+    }
+
+    /*
+        Give one symbol a new spelling. Target-family selection promotes the
+        realized target's body to the family path and demotes the body it
+        replaces to its `<path>::<target>` spelling; handles are unchanged.
+        The declaration's source span stays attached to the new spelling, so
+        provenance and diagnostics are unchanged.
+    */
+    pub fn rename(&mut self, symbol: SymbolHandle, name: &str) {
+        let name = match self.names.get(self.get(symbol).name).source_span() {
+            Some(source_span) => {
+                self.names
+                    .insert(SymbolName::from_ref(SymbolNameRef::OwnedSource {
+                        value: name,
+                        source_span,
+                    }))
+            }
+            None => self
+                .names
+                .insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name))),
+        };
+        self.symbols.get_mut(symbol).name = name;
+        self.binding_source_index.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        self.root_names.clear();
+    }
+
+    /*
+        Start an append-only extension of an already resolved symbol table.
+        Existing symbol handles and child ranges remain unchanged.
+    */
+    pub fn begin_extension(
+        mut self,
+        sources: Option<Arc<SourceMap>>,
+        additional_source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> SymbolTableExtension {
+        self.sources = sources;
+        Arc::make_mut(&mut self.source_scoped_top_level_bindings)
+            .extend(additional_source_scoped_top_level_bindings);
+        self.binding_source_index.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        SymbolTableExtension { table: self }
+    }
+
+    /*
+        Start a new compilation view over retained declaration coordinates.
+        Unlike an extension within one activation, its complete loader-supplied
+        loader import roster replaces historical loader bindings, even when both
+        endpoints remain selected for unrelated imports. Selected declarations
+        retain their own authored imports; backing is not loader authority.
+    */
+    pub fn begin_source_activation(
+        mut self,
+        sources: Arc<SourceMap>,
+        source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<SymbolTableExtension, String> {
+        if self
+            .sources
+            .as_deref()
+            .is_some_and(|previous| !sources.retains_source_storage(previous))
+        {
+            return Err(String::from(
+                "source activation changed retained source coordinates",
+            ));
+        }
+        let mut inherited = vec![false; self.symbols.len() + 1];
+        for (handle, _) in self.symbols.nodes().iter() {
+            inherited[handle.arena_index() as usize] = self.symbol_source_is_selected(handle)
+                && self
+                    .provenance_source_span(handle)
+                    .is_none_or(|span| sources.source_is_selected(span.source_id));
+        }
+        if let Some(previous) = self.sources.as_deref() {
+            for (position, module) in Arc::make_mut(&mut self.source_module_index)
+                .iter_mut()
+                .enumerate()
+            {
+                let source = SourceId(position);
+                if sources.source_is_selected(source) && !previous.source_is_selected(source) {
+                    *module = SymbolHandle::invalid();
+                }
+            }
+        }
+        let authored_imports = self
+            .source_scoped_top_level_bindings
+            .iter()
+            .filter(|binding| {
+                matches!(binding.producer, BindingProducer::AuthoredFile { .. })
+                    && sources.source_is_selected(binding.reference_source)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        self.inherited_symbols = Arc::new(inherited);
+        self.sources = Some(sources);
+        self.source_scoped_top_level_bindings = Arc::new(source_scoped_top_level_bindings);
+        self.binding_source_index.clear();
+        self.root_names.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        for binding in authored_imports {
+            if let (BindingProducer::AuthoredFile { root, path }, BindingTarget::FileAlias(alias)) =
+                (&binding.producer, &binding.target)
+            {
+                self.register_source_file_import(
+                    binding.reference_source,
+                    root.as_deref(),
+                    path,
+                    alias,
+                );
+            }
+        }
+        Ok(SymbolTableExtension { table: self })
+    }
+
+    /*
+        Mint a compiler-generated root declaration after symbol resolution.
+        The generated name is owned by the table and authored symbol handles
+        remain unchanged. Children must be installed once, as one batch, via
+        [`Self::insert_generated_children`].
+    */
+    pub fn insert_generated_root_from(
+        &mut self,
+        generated_from: SymbolHandle,
+        kind: SymbolKind,
+        name: &str,
+    ) -> SymbolHandle {
+        assert!(
+            generated_from.is_valid()
+                && self.symbols.get(generated_from).kind != SymbolKind::Unknown,
+            "compiler-generated symbols require one existing derivation origin"
+        );
+        self.root_names.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        let name = self
+            .names
+            .insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name)));
+        self.symbols.insert_root(Symbol {
+            parent: SymbolHandle::invalid(),
+            declaration_owner: SymbolHandle::invalid(),
+            children: HandleSpan::empty(),
+            kind,
+            name,
+            generated_from,
+        })
+    }
+
+    /*
+        Mint the complete child range of a freshly generated symbol. Keeping
+        the batch contiguous preserves the hierarchy arena's compact child-span
+        representation without allowing late mutation of authored parents.
+    */
+    pub fn insert_generated_children<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolKind, &'name str)>,
+    ) -> HandleSpan<Symbol> {
+        self.insert_generated_children_from(
+            parent,
+            children
+                .into_iter()
+                .map(|(kind, name)| (parent, kind, name)),
+        )
+    }
+
+    /*
+        Mint one contiguous child range while retaining each child's exact
+        existing derivation origin. Lexical parentage still belongs to `parent`;
+        specialization provenance belongs to the corresponding source child.
+    */
+    pub fn insert_generated_children_from<'name>(
+        &mut self,
+        parent: SymbolHandle,
+        children: impl IntoIterator<Item = (SymbolHandle, SymbolKind, &'name str)>,
+    ) -> HandleSpan<Symbol> {
+        let children = children.into_iter().collect::<Vec<_>>();
+        assert!(
+            children.iter().all(|(origin, _, _)| origin.is_valid()
+                && self.symbols.get(*origin).kind != SymbolKind::Unknown),
+            "compiler-generated symbols require existing derivation origins"
+        );
+        self.root_names.clear();
+        self.module_path_index.clear();
+        self.module_scope_index.clear();
+        let names = &mut self.names;
+        self.symbols.insert_children(
+            parent,
+            children
+                .into_iter()
+                .map(|(generated_from, kind, name)| Symbol {
+                    parent,
+                    declaration_owner: SymbolHandle::invalid(),
+                    children: HandleSpan::empty(),
+                    kind,
+                    name: names.insert(SymbolName::from_ref(SymbolNameRef::Borrowed(name))),
+                    generated_from,
+                }),
+        )
+    }
+
+    #[inline]
+    pub fn name(&self, symbol: SymbolHandle) -> &str {
+        let symbol = self.get(symbol);
+
+        {
+            let name = self.names.get(symbol.name);
+            name.spelling().unwrap_or_else(|| {
+                name.source_span()
+                    .and_then(|span| self.sources.as_deref().map(|sources| sources.text_at(span)))
+                    .unwrap_or("")
+            })
+        }
+    }
+
+    #[inline]
+    pub fn root(&self) -> SymbolHandle {
+        self.root
+    }
+}
