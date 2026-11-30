@@ -54,6 +54,20 @@ ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 
 public machine allow_readers<'text>(
     plan: @mutable |layout|::AccessPlan<'text>,
+    schema: |reflect|::TypeSchema<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
     field: |reflect|::FieldInfo<'text>,
     callers: [|reflect|::CallableInfo<'text>]
 )
@@ -64,6 +78,34 @@ requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
     allow_readers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: |reflect|::FieldCollection<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+}
+
+public machine allow_readers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: [|reflect|::FieldInfo<'text>],
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.reader_count < 32
+ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
+{
+    allow_readers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
 }
 
 public machine allow_writers<'text>(
@@ -84,6 +126,20 @@ ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 
 public machine allow_writers<'text>(
     plan: @mutable |layout|::AccessPlan<'text>,
+    schema: |reflect|::TypeSchema<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
     field: |reflect|::FieldInfo<'text>,
     callers: [|reflect|::CallableInfo<'text>]
 )
@@ -94,6 +150,34 @@ requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
     allow_writers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: |reflect|::FieldCollection<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+}
+
+public machine allow_writers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    fields: [|reflect|::FieldInfo<'text>],
+    callers: [|reflect|::CallableInfo<'text>]
+)
+reaches none
+crashes none
+terminates
+requires plan.writer_count < 32
+ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
+{
+    allow_writers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
 }
 
 // Appending preserves repeated demands for the same field. Normalization must

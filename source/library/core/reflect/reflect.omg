@@ -1,4 +1,3 @@
-use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/option.omg;
 
 // An explicitly retained, immutable graph in this program's own constant data.
@@ -12,16 +11,6 @@ public data SchemaMembers<'graph> [copy] { graph: @'graph [u8]; handles: @'graph
 // Only this exact toolchain declaration is elaborated by Psi. The occurrence
 // retains its lexical author's visibility, including through generic helpers.
 public machine schema<T>() -> TypeSchema { TypeSchema { storage: "" } }
-
-// A whole-subject rule retains the same immutable semantic schema. Its
-// consumer still authenticates that schema against the policy request.
-public machine TypeSchema::root<'graph>(schema: @TypeSchema<'graph>) -> |layout|::AccessRegion<'graph>
-reaches none
-crashes none
-terminates
-{
-    |layout|::AccessRegion::Subject { schema: TypeSchema { storage: schema.storage } }
-}
 
 // These bytes describe the selected declaration and its chosen arguments.
 // They grant no right to call it or establish a domain. A policy consumer must

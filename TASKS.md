@@ -155,7 +155,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Migrate sources and fixtures to exact filenames and explicit qualifiers. Reject directory and item imports, backslash paths, and old module headers. [Files and imports](wiki/language_guide/chapter_15_modules_imports_visibility.md#files-and-imports)
 
 - **DOMAIN-ACCESS-AUTHORITY.** (covers **DOMAIN-CARRIER-FORMATION**, **NOMINAL-FIELD-FLOW**, **DOMAIN-ISSUER-ROUTES**) Complete [carrier membership](wiki/spec/language/domains.md#carrier-exact-membership) for record, generic and indexed carriers (lowering already refuses `x in D` when a scalar `x` has another carrier than `D`), `[u8; N] in D`, [domain `access Policy`](wiki/spec/resources/access.md), and [repair facts](wiki/drafts/designs/invariant_repair_facts.md).
-  - Add the [whole-subject and field-collection overloads](wiki/spec/resources/access.md#access-rule-subjects) to both reader and writer rules. Check a named field against its enumerated entry, and distinguish an empty selection on `u32` from a whole-subject restriction. Remove the core `TypeSchema::root` machine.
   - Carry exact memberships and selected conformance evidence through record/case casts, qualified foreign inputs and results, and host-issued values. Exercise establishment through the selected requirement.
   - Close access policies applied at static arguments such as `IssuedBy<...>`. Settle domain changes on call results, matches, annotated locals and references at their owning expression.
 
