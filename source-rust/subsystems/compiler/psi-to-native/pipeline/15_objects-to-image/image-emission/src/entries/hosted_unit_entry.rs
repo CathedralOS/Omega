@@ -300,7 +300,7 @@ mod owned_stack {
             ] {
                 use entry_planning::hosted_entry::plan_hosted_entry;
                 use machine_code::hosted_entry::{EntrySymbol, HostedEntryMode};
-                use native_encoding::hosted_entry::encode_hosted_entry;
+                use native_encoding::test_support::encode_hosted_entry;
                 let plan = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();
                 let encoded = encode_hosted_entry(plan).unwrap();
                 let mut bytes = encoded.bytes;
@@ -883,7 +883,7 @@ mod tests {
     ) -> Vec<u8> {
         use entry_planning::hosted_entry::plan_hosted_entry;
         use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
-        use native_encoding::hosted_entry::encode_hosted_entry;
+        use native_encoding::test_support::encode_hosted_entry;
         let code = encode_hosted_entry(plan_hosted_entry(target, mode, &[]).unwrap()).unwrap();
         let mut bytes = code.bytes;
         for fixup in code.fixups {

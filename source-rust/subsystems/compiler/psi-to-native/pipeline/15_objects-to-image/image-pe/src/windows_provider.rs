@@ -210,8 +210,7 @@ mod tests {
     #[test]
     fn loaded_provider_matches_the_classful_definition() {
         let plan = entry_planning::windows_internet::plan_windows_internet_provider();
-        let code =
-            native_encoding::windows_internet::encode_windows_internet_provider(plan).unwrap();
+        let code = native_encoding::test_support::encode_windows_internet_provider(plan).unwrap();
         let image = emit_windows_internet_provider(&code);
         assert_eq!(image, EXPECTED_IMAGE);
         let path =

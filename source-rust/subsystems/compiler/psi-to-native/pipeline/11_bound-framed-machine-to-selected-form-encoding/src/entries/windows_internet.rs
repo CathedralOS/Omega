@@ -1,5 +1,5 @@
 //! Encode the Windows exports from settled instructions and labels.
-use crate::adapters::encode_operation;
+use super::adapters::encode_operation;
 use physical_recipes::windows_internet::{
     Condition, PlannedAuxiliaryExport, Step, WindowsInternetProgram,
 };
@@ -61,7 +61,7 @@ pub fn encode_windows_internet_provider<Origin>(
 mod tests {
     use super::*;
     mod fixtures {
-        include!("../../../tests/fixtures/windows-internet-provider/exports.rs");
+        include!("../../../../tests/fixtures/windows-internet-provider/exports.rs");
     }
     #[test]
     fn internet_export_bytes_and_effects_match_the_published_exports() {

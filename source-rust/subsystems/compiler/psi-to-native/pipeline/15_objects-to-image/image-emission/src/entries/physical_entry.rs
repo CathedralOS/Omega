@@ -357,7 +357,8 @@ mod tests {
             })
             .unwrap();
             let switch = entry_planning::physical_stack_switch::plan(physical).unwrap();
-            let (bridge, wrapper) = native_encoding::physical_stack_switch::encode(switch).unwrap();
+            let (bridge, wrapper) =
+                native_encoding::test_support::encode_physical_stack_switch(switch).unwrap();
             crate::published_entry_bytes::verify_stack_switch_bytes(&wrapper, &wrapper.bytes)
                 .unwrap();
             let mut relocated = wrapper.bytes.clone();

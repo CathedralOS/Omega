@@ -7,6 +7,9 @@ version.workspace = true
 [lib]
 name = "native_encoding"
 
+[features]
+test-support = []
+
 [dependencies]
 bound-framed-machine = { path = "../../representations/bound-framed-machine" }
 function-identity = { path = "../../representations/function-identity" }
@@ -30,4 +33,5 @@ target = { path = "../../targets/target" }
 
 [dev-dependencies]
 entry-planning = { path = "../09_post-allocation-machine-to-framed-machine/entry-planning" }
+native-encoding = { path = ".", features = ["test-support"] }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }

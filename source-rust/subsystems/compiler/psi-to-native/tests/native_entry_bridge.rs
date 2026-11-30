@@ -4,9 +4,9 @@ use entry_planning::native_entry_bridge::{
     NativeEntryBridgeError as Error, NativeEntryBridgeRequest,
     plan_installed_interrupt_entry_bridge, plan_native_entry_bridge,
 };
-use native_encoding::native_entry_bridge::encode_native_entry_bridge;
+use native_encoding::test_support::encode_native_entry_bridge;
 type EncodedNativeEntryBridge =
-    native_encoding::native_entry_bridge::NativeEntryBridge<entry_planning::PhysicalRecipeOrigin>;
+    native_encoding::test_support::NativeEntryBridge<entry_planning::PhysicalRecipeOrigin>;
 
 fn emit_native_entry_bridge(
     request: NativeEntryBridgeRequest,
@@ -814,8 +814,8 @@ mod entry_tests {
         use machine_code::hosted_entry::{
             EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
         };
-        use native_encoding::hosted_entry::encode_hosted_entry;
-        use native_encoding::imports::encode_import_program;
+        use native_encoding::test_support::encode_hosted_entry;
+        use native_encoding::test_support::encode_import_program;
 
         let storage = [ReceiverStorage {
             contents: vec![41, 0, 0, 0, 3, 0, 0, 0],

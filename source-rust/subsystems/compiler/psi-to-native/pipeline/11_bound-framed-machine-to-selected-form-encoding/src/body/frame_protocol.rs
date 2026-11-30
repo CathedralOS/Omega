@@ -86,7 +86,7 @@ fn append(
 
 #[derive(Debug)]
 pub enum FunctionBodyEncodingError {
-    Encoding(crate::OptimizedSelectedFormEncodingError),
+    Encoding(encoding_admission::OptimizedSelectedFormEncodingError),
     BodyContracts(&'static str),
     FrameProtocol(TargetFrameProtocolEncodingError),
     WindowsInternet(&'static str),
@@ -99,10 +99,10 @@ pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(
 ) -> Result<FramedMachineProgram, FunctionBodyEncodingError> {
     let bindings = machine_code::import_code::EncodedBodyBindings {
         private_references: body.private_references.into(),
-        imports: Arc::new(crate::imports::encode_import_program(body.imports)),
+        imports: Arc::new(crate::entries::imports::encode_import_program(body.imports)),
         windows_internet: body
             .windows_internet
-            .map(crate::windows_internet::encode_windows_internet_provider)
+            .map(crate::entries::windows_internet::encode_windows_internet_provider)
             .transpose()
             .map_err(FunctionBodyEncodingError::WindowsInternet)?
             .map(Arc::new),

@@ -1,6 +1,6 @@
 //! Encode the entry and its import stubs from the same selected physical plan.
 use diagnostics::Diagnostic;
-pub use encoded_body::entries::EncodedHostedProgramEntry;
+use encoded_body::entries::EncodedHostedProgramEntry;
 use physical_recipes::hosted_program::HostedProgramParts;
 
 pub fn encode_hosted_program_entry<Origin, Context>(
@@ -14,7 +14,7 @@ pub fn encode_hosted_program_entry<Origin, Context>(
     Ok(EncodedHostedProgramEntry::from_encoding(
         encoded_body_issuer::ENCODER,
         context,
-        crate::hosted_entry::encode_hosted_entry(entry).map_err(Diagnostic::error)?,
-        crate::imports::encode_import_program(imports),
+        super::hosted_entry::encode_hosted_entry(entry).map_err(Diagnostic::error)?,
+        super::imports::encode_import_program(imports),
     ))
 }

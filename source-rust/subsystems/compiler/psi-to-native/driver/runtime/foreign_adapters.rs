@@ -3,8 +3,7 @@
 // planning and encoding. A failed optional adapter remains a boundary-local error.
 
 pub(crate) use entry_planning::native_foreign_bridge::PlannedForeignAdapter;
-pub(crate) type EncodedForeignAdapter =
-    native_encoding::native_foreign_bridge::EncodedForeignAdapter;
+pub(crate) type EncodedForeignAdapter = encoded_body::entries::EncodedForeignAdapter;
 pub(crate) use placement::entry_layout::ResolvedForeignAdapter;
 pub(crate) type ObjectForeignAdapter = published_object::ForeignAdapterObject;
 
@@ -28,7 +27,7 @@ pub(crate) fn compile(
 pub(crate) fn encode(
     entry: bound_framed_machine::entries::BoundForeignAdapter<entry_planning::PhysicalRecipeOrigin>,
 ) -> Result<EncodedForeignAdapter, String> {
-    native_encoding::native_foreign_bridge::encode_foreign_adapter(entry)
+    native_encoding::encode(entry)
         .map_err(|reason| format!("foreign runtime adapter physical transport: {reason:?}"))
 }
 

@@ -1,20 +1,10 @@
 //! Encode the selected adapter with its unresolved foreign-call field.
-pub use encoded_body::entries::EncodedForeignAdapter;
+use encoded_body::entries::EncodedForeignAdapter;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
 use physical_recipes::native_foreign_bridge::{
     NativeForeignBridgeCode, NativeForeignBridgeError as Error, NativeForeignBridgePlan,
 };
 
-/// An encoder cannot wrap its own recipe as a bound entry.
-/// ```compile_fail,E0308
-/// let _ = bound_framed_machine::entries::BoundEntry::from_binding((), ());
-/// ```
-/// Encoding accepts the bound entry issued by stage 09's installation binding.
-/// ```compile_fail,E0308
-/// fn skip_binding(plan: physical_recipes::native_foreign_bridge::ForeignAdapterPlan<entry_planning::PhysicalRecipeOrigin>) {
-///     let _ = native_encoding::native_foreign_bridge::encode_foreign_adapter(plan);
-/// }
-/// ```
 pub fn encode_foreign_adapter<Origin>(
     plan: bound_framed_machine::entries::BoundForeignAdapter<Origin>,
 ) -> Result<EncodedForeignAdapter, Error> {
@@ -28,7 +18,7 @@ pub fn encode_foreign_adapter<Origin>(
         encoded_body_issuer::ENCODER,
         ForeignAdapterParts {
             bridge: encode_native_foreign_bridge(bridge)?.into_code(),
-            imports: crate::imports::encode_import_program(imports),
+            imports: super::imports::encode_import_program(imports),
             locator,
             application,
         },
@@ -39,7 +29,7 @@ pub fn encode_native_foreign_bridge<Origin>(
     plan: NativeForeignBridgePlan<Origin>,
 ) -> Result<NativeForeignBridge<Origin>, Error> {
     let (bytes, call_field_offset) =
-        crate::adapters::encode_instructions(plan.instructions()).map_err(|_| Error::Encoding)?;
+        super::adapters::encode_instructions(plan.instructions()).map_err(|_| Error::Encoding)?;
     Ok(NativeForeignBridge {
         origin: std::marker::PhantomData,
         code: NativeForeignBridgeCode::from_recipe(plan, bytes, call_field_offset),
