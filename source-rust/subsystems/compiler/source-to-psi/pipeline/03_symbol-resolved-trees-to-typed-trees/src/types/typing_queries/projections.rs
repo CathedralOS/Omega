@@ -400,9 +400,7 @@ pub(crate) fn declared_projection_field<'program>(
     let payload = if selected == SymbolHandle::invalid() {
         None
     } else {
-        if !program.symbols.symbols().nodes().is_valid(selected)
-            || program.symbols.get(selected).kind != SymbolKind::Field
-        {
+        if !program.is_record_field_declaration(selected) {
             return Err(crate::unavailable_judgment("assignment field identity"));
         }
         let parent = program.symbols.get(selected).parent;
@@ -411,6 +409,13 @@ pub(crate) fn declared_projection_field<'program>(
                 .data_constructor_case(carrier, data.symbol, parent)
                 .ok_or_else(|| crate::unavailable_judgment("assignment field identity"))?;
             Some(program.data_payload_fields(case))
+        } else if program.symbols.get(data.symbol).kind == SymbolKind::Trait
+            && program.symbols.get(selected).kind == SymbolKind::State
+        {
+            let actual = program
+                .data_constructor_field(carrier, data.symbol, selected)
+                .ok_or_else(|| crate::unavailable_judgment("assignment field identity"))?;
+            return Ok(actual);
         } else {
             program
                 .data_constructor_definition(carrier, parent)

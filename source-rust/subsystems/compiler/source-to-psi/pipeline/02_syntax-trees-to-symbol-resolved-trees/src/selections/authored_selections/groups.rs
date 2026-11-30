@@ -95,6 +95,7 @@ pub(super) fn finalize_expression_groups(
     if authored_expressions.is_empty() {
         return Ok(());
     }
+    resolve_trait_struct_literal_fields(program, &authored_expressions)?;
     let contract_clause_expressions =
         contract_clause_expression_handles(program, first_signature_contract);
     let mut operand_nodes = Vec::new();
@@ -376,4 +377,164 @@ fn attach_expression_static_argument(
         }
     }
     Ok(())
+}
+
+/// Resolve field labels in trait operation-record struct literals against the
+/// trait's complete inherited requirement closure (`conformances.md`,
+/// "Construction and inherited fields"): diamond inheritance contributes one
+/// field per originating declaration, distinct origins with the same short name
+/// require qualification (`DeclaringTrait::member`), and an unqualified short
+/// label is accepted only when unambiguous.
+fn resolve_trait_struct_literal_fields(
+    program: &mut SymbolResolvedTrees,
+    authored_expressions: &[(ExpressionHandle, Exposure)],
+) -> Result<(), Diagnostic> {
+    let mut updates = Vec::new();
+    for &(expression, _) in authored_expressions {
+        let ExpressionNode::StructLiteral(literal) =
+            program.tables.bodies.expressions.expression(expression)
+        else {
+            continue;
+        };
+        if !literal.type_symbol.is_valid()
+            || !program
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(literal.type_symbol)
+            || program.symbols.get(literal.type_symbol).kind != symbols::SymbolKind::Trait
+        {
+            continue;
+        }
+        let mut closure = Vec::new();
+        collect_trait_operation_requirements(
+            program,
+            literal.type_symbol,
+            &mut Vec::new(),
+            &mut closure,
+        );
+        let fields = program
+            .tables
+            .bodies
+            .expressions
+            .struct_fields(literal.fields);
+        for (offset, field) in fields.iter().enumerate() {
+            if field.field_symbol.is_valid() {
+                continue;
+            }
+            let resolved = if let Some(qualifier) = &field.qualifier {
+                if !field.qualifier_symbol.is_valid() {
+                    return Err(Diagnostic::error(format!(
+                        "operation record `{}` field qualifier `{qualifier}` does not name a trait",
+                        literal.type_name
+                    ))
+                    .with_source_span(qualifier.source_span()));
+                }
+                let mut matches = closure.iter().filter(|(declaring_trait, _, op_name)| {
+                    *declaring_trait == field.qualifier_symbol && op_name == field.name.as_str()
+                });
+                match (matches.next(), matches.next()) {
+                    (Some((_, op_symbol, _)), None) => *op_symbol,
+                    (None, _) => {
+                        return Err(Diagnostic::error(format!(
+                            "operation record `{}` has no inherited requirement `{qualifier}::{}`",
+                            literal.type_name, field.name
+                        ))
+                        .with_source_span(field.name.source_span()));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(Diagnostic::error(format!(
+                            "operation record `{}` requirement `{qualifier}::{}` is ambiguous",
+                            literal.type_name, field.name
+                        ))
+                        .with_source_span(field.name.source_span()));
+                    }
+                }
+            } else {
+                let mut matches = closure
+                    .iter()
+                    .filter(|(_, _, op_name)| op_name == field.name.as_str());
+                match (matches.next(), matches.next()) {
+                    (Some((_, op_symbol, _)), None) => *op_symbol,
+                    (Some(_), Some(_)) => {
+                        return Err(Diagnostic::error(format!(
+                            "operation record `{}` field `{}` is ambiguous across inherited traits; qualify it with `DeclaringTrait::{}`",
+                            literal.type_name, field.name, field.name
+                        ))
+                        .with_source_span(field.name.source_span()));
+                    }
+                    (None, _) => program
+                        .symbols
+                        .child_handles(literal.type_symbol)
+                        .into_iter()
+                        .flatten()
+                        .find(|child| {
+                            program.symbols.get(*child).kind == symbols::SymbolKind::Field
+                                && program.symbols.name(*child) == field.name.as_str()
+                        })
+                        .unwrap_or_else(symbols::SymbolHandle::invalid),
+                }
+            };
+            if resolved.is_valid() {
+                updates.push((literal.fields, offset, resolved));
+            }
+        }
+    }
+    for (fields_span, offset, field_symbol) in updates {
+        let field = program.tables.bodies.expressions.struct_fields(fields_span)[offset].clone();
+        program
+            .tables
+            .bodies
+            .expressions
+            .set_struct_field_at_offset(
+                fields_span,
+                offset
+                    .try_into()
+                    .expect("struct literal field count overflow"),
+                crate::source_resolved::expression::TableStructLiteralField {
+                    field_symbol,
+                    ..field
+                },
+            );
+    }
+    Ok(())
+}
+
+fn collect_trait_operation_requirements(
+    program: &SymbolResolvedTrees,
+    trait_symbol: symbols::SymbolHandle,
+    visited: &mut Vec<symbols::SymbolHandle>,
+    out: &mut Vec<(symbols::SymbolHandle, symbols::SymbolHandle, String)>,
+) {
+    if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
+        return;
+    }
+    visited.push(trait_symbol);
+    let Some(owner) = program.roots.trait_definition(trait_symbol) else {
+        return;
+    };
+    for operation in program.trait_machine_signatures(owner.machines) {
+        if operation.symbol.is_valid()
+            && !out
+                .iter()
+                .any(|(_, existing, _)| *existing == operation.symbol)
+        {
+            out.push((
+                trait_symbol,
+                operation.symbol,
+                operation.name.as_str().to_owned(),
+            ));
+        }
+    }
+    let parents = program
+        .tables
+        .declarations
+        .trait_requirements
+        .span_or_empty(owner.requires)
+        .iter()
+        .map(|req| req.symbol)
+        .collect::<Vec<_>>();
+    for parent in parents {
+        collect_trait_operation_requirements(program, parent, visited, out);
+    }
 }

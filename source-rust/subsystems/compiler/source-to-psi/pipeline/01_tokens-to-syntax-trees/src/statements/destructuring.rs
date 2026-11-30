@@ -134,6 +134,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             .insert(ExpressionNode::Member(TableMemberExpression {
                 receiver: value,
                 access_source_span: Default::default(),
+                qualifier: None,
                 member,
                 position,
                 case_variant: None,

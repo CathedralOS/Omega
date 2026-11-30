@@ -89,10 +89,21 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
             .expect("recognized member punctuation has a source token"),
     );
     let after_dot = input.take_punctuation(PunctuationKind::Dot, ".")?;
-    let (member, rest) = after_dot.take_identifier()?;
+    let (qualifier, member, rest) = if let Ok((head, after_head)) = after_dot.take_path_head()
+        && after_head.at_path_member()
+    {
+        let after_colons = after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
+        let (member, rest) = after_colons.take_identifier()?;
+        (Some(head), member, rest)
+    } else {
+        let (member, rest) = after_dot.take_identifier()?;
+        (None, member, rest)
+    };
     access_source_span.span.end = member.source_span().span.end;
 
-    if rest.at_expression_arguments() || rest.at_punctuation(PunctuationKind::Less) {
+    if qualifier.is_none()
+        && (rest.at_expression_arguments() || rest.at_punctuation(PunctuationKind::Less))
+    {
         let retired = match member.as_str(syntax_trees) {
             "accept_boundary" => Some(
                 "receiver-style boundary acceptance is retired; use Build::accept_boundary::<Boundary>(builder)",
@@ -122,6 +133,7 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: expression,
             access_source_span,
+            qualifier,
             member,
             position: None,
             case_variant: None,
@@ -763,6 +775,7 @@ fn spell_test_group_facet(
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: owner,
             access_source_span: facet.source_span(),
+            qualifier: None,
             member: facet.clone(),
             position: None,
             case_variant: None,

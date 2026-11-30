@@ -1069,6 +1069,7 @@ impl SyntaxCopy<'_> {
             ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
                 receiver: self.copy_expression_handle(other, member.receiver),
                 access_source_span: member.access_source_span,
+                qualifier: member.qualifier.clone(),
                 member: member.member.clone(),
                 position: member.position,
                 case_variant: member.case_variant.clone(),
@@ -1160,6 +1161,7 @@ impl SyntaxCopy<'_> {
             .struct_fields(span)
             .iter()
             .map(|field| TableStructLiteralField {
+                qualifier: field.qualifier.clone(),
                 name: field.name.clone(),
                 value: self.copy_expression_handle(other, field.value),
             })

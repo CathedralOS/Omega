@@ -71,6 +71,139 @@ fn a_trait_record_constructor_requires_its_own_operation() {
 }
 
 #[test]
+fn diamond_inheritance_contributes_one_operation_record_field() {
+    let positive = r#"
+trait Base { machine op() -> i32 reaches none crashes none; }
+trait Left: Base {}
+trait Right: Base {}
+trait Diamond: Left + Right {}
+BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+machine built_qualified() -> Diamond { Diamond { Base::op: BaseImpl::op } }
+machine built_short() -> Diamond { Diamond { op: BaseImpl::op } }
+machine forward_from_left(left: @Left) -> Diamond { Diamond { Base::op: left.op } }
+machine call_short(ops: @Diamond) -> i32 { ops.op() }
+machine call_qualified(ops: @Diamond) -> i32 { ops.Base::op() }
+"#;
+    let program = Program::of(positive);
+    program.judged(|_| {}).accepted();
+    let module = &program.elaboration().module;
+    for name in ["call_short", "call_qualified"] {
+        let row = module
+            .execution
+            .callables
+            .machine_envelope(program.machine(name).id)
+            .unwrap();
+        assert!(
+            matches!(row.invocations.as_slice(), [TerminalCallableInvocation::ProjectedParameter { parameter: 0, path }] if !path.is_empty()),
+            "{name}: {row:?}"
+        );
+    }
+
+    // Negative twin 1: supplying both qualified and short labels for the same
+    // diamond-inherited field duplicates the single originating field.
+    let duplicate = r#"
+trait Base { machine op() -> i32 reaches none crashes none; }
+trait Left: Base {}
+trait Right: Base {}
+trait Diamond: Left + Right {}
+BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+machine dup() -> Diamond { Diamond { Base::op: BaseImpl::op, op: BaseImpl::op } }
+"#;
+    assert!(
+        Program::try_of(&[("product/main.omg", duplicate)]).is_err(),
+        "diamond field initialized twice must reject"
+    );
+
+    // Negative twin 2: qualifying by an intermediate inheriting trait rather than
+    // the originating declaring trait rejects.
+    let wrong_qualifier = r#"
+trait Base { machine op() -> i32 reaches none crashes none; }
+trait Left: Base {}
+trait Right: Base {}
+trait Diamond: Left + Right {}
+BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+machine wrong() -> Diamond { Diamond { Left::op: BaseImpl::op } }
+"#;
+    let refusal = Program::try_of(&[("product/main.omg", wrong_qualifier)])
+        .err()
+        .expect("non-originating qualifier Left::op must reject");
+    assert!(
+        refusal.message.contains("has no inherited requirement"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn distinct_inherited_origins_with_same_short_name_require_qualification() {
+    let positive = r#"
+trait Left { machine op() -> i32 reaches none crashes none; }
+trait Right { machine op() -> i32 reaches none crashes none; }
+trait Both: Left + Right {}
+LeftImpl satisfies Left { machine op() -> i32 reaches none crashes none { 10 } }
+RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+machine built() -> Both { Both { Left::op: LeftImpl::op, Right::op: RightImpl::op } }
+machine call_left(ops: @Both) -> i32 { ops.Left::op() }
+machine call_right(ops: @Both) -> i32 { ops.Right::op() }
+"#;
+    let program = Program::of(positive);
+    program.judged(|_| {}).accepted();
+    let module = &program.elaboration().module;
+    let left_row = module
+        .execution
+        .callables
+        .machine_envelope(program.machine("call_left").id)
+        .unwrap();
+    let right_row = module
+        .execution
+        .callables
+        .machine_envelope(program.machine("call_right").id)
+        .unwrap();
+    assert_ne!(left_row.invocations, right_row.invocations);
+
+    // Negative twin 1: unqualified short label in struct literal is ambiguous.
+    let ambiguous_literal = r#"
+trait Left { machine op() -> i32 reaches none crashes none; }
+trait Right { machine op() -> i32 reaches none crashes none; }
+trait Both: Left + Right {}
+LeftImpl satisfies Left { machine op() -> i32 reaches none crashes none { 10 } }
+RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+machine bad() -> Both { Both { op: LeftImpl::op, Right::op: RightImpl::op } }
+"#;
+    let refusal = Program::try_of(&[("product/main.omg", ambiguous_literal)])
+        .err()
+        .expect("ambiguous short label in Both literal must reject");
+    assert!(refusal.message.contains("ambiguous"), "{refusal:?}");
+
+    // Negative twin 2: unqualified projection on @Both is ambiguous.
+    let ambiguous_projection = r#"
+trait Left { machine op() -> i32 reaches none crashes none; }
+trait Right { machine op() -> i32 reaches none crashes none; }
+trait Both: Left + Right {}
+machine bad(ops: @Both) -> i32 { ops.op() }
+"#;
+    assert!(
+        Program::try_of(&[("product/main.omg", ambiguous_projection)]).is_err(),
+        "ambiguous short projection ops.op() must reject"
+    );
+
+    // Negative twin 3: supplying Right::op's selection to Left::op rejects.
+    let wrong_route = r#"
+trait Left { machine op() -> i32 reaches none crashes none; }
+trait Right { machine op() -> i32 reaches none crashes none; }
+trait Both: Left + Right {}
+RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+machine bad() -> Both { Both { Left::op: RightImpl::op, Right::op: RightImpl::op } }
+"#;
+    let refusal = Program::try_of(&[("product/main.omg", wrong_route)])
+        .err()
+        .expect("RightImpl::op cannot satisfy Left::op");
+    assert!(
+        refusal.message.contains("bound to that exact requirement"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn a_named_requirement_parameter_keeps_its_route_when_called() {
     let program = Program::of(
         "trait First { machine read() -> i32 reaches none crashes none; } \

@@ -252,10 +252,18 @@ pub(in crate::names) fn assign_member_symbol(
     member_name: &DiagnosticName,
     expression: ExpressionHandle,
 ) {
-    if matches!(expression_table.expression(expression),
-    ExpressionNode::Member(member) if member.case_variant.is_some())
-    {
-        return;
+    if let ExpressionNode::Member(member) = expression_table.expression(expression) {
+        if member.case_variant.is_some() {
+            return;
+        }
+        if let Some(qualifier) = member.qualifier.clone() {
+            let qualifier_symbol =
+                top_level_symbol_for_source(symbols, SymbolKind::Trait, &qualifier);
+            if let ExpressionNode::Member(member) = expression_table.expression_mut(expression) {
+                member.qualifier_symbol = qualifier_symbol;
+            }
+            return;
+        }
     }
     let mut member_symbol = resolve_expression_table_member_symbol(
         symbols,
@@ -678,6 +686,17 @@ pub(in crate::names) fn assign_struct_literal_symbols(
         .struct_fields(literal.fields)
         .iter()
         .map(|field| {
+            let qualifier_symbol = field
+                .qualifier
+                .as_ref()
+                .map(|qualifier| top_level_symbol_for_source(symbols, SymbolKind::Trait, qualifier))
+                .unwrap_or_else(SymbolHandle::invalid);
+            if field.qualifier.is_some() {
+                // Qualified field labels (`Parent::op`) belong to operation records and
+                // are resolved against the trait's inherited requirement closure once
+                // trait inheritance links are bound.
+                return (qualifier_symbol, SymbolHandle::invalid());
+            }
             let case_field = case_symbol
                 .filter(|case_symbol| case_symbol.is_valid())
                 .map(|case_symbol| {
@@ -689,23 +708,30 @@ pub(in crate::names) fn assign_struct_literal_symbols(
                     )
                 })
                 .unwrap_or_else(SymbolHandle::invalid);
-            if case_field.is_valid() {
+            let field_symbol = if case_field.is_valid() {
                 case_field
             } else if type_symbol.is_valid() {
-                // Named requirements are operation fields only on their own trait.
-                let kinds: &[SymbolKind] = if symbols.get(type_symbol).kind == SymbolKind::Trait {
-                    &[SymbolKind::Field, SymbolKind::State]
+                if symbols.get(type_symbol).kind == SymbolKind::Trait {
+                    // Trait operation-record fields (direct and inherited) are resolved
+                    // against the full inherited closure so short-name collisions across
+                    // distinct origins are never masked by a direct child.
+                    SymbolHandle::invalid()
                 } else {
-                    &[SymbolKind::Field]
-                };
-                child_symbol_by_kinds(symbols, type_symbol, kinds, field.name.as_str())
+                    child_symbol_by_kinds(
+                        symbols,
+                        type_symbol,
+                        &[SymbolKind::Field],
+                        field.name.as_str(),
+                    )
+                }
             } else {
                 SymbolHandle::invalid()
-            }
+            };
+            (qualifier_symbol, field_symbol)
         })
         .collect::<Vec<_>>();
 
-    for (offset, field_symbol) in field_symbols.into_iter().enumerate() {
+    for (offset, (qualifier_symbol, field_symbol)) in field_symbols.into_iter().enumerate() {
         let field = expression_table.struct_fields(literal.fields)[offset].clone();
         expression_table.set_struct_field_at_offset(
             literal.fields,
@@ -713,6 +739,7 @@ pub(in crate::names) fn assign_struct_literal_symbols(
                 .try_into()
                 .expect("struct literal field count overflow"),
             TableStructLiteralField {
+                qualifier_symbol,
                 field_symbol,
                 ..field
             },

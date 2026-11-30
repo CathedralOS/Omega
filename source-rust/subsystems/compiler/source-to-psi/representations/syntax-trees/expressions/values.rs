@@ -536,6 +536,7 @@ pub struct TableMembershipExpression {
 pub struct TableMemberExpression {
     pub receiver: ExpressionHandle,
     pub access_source_span: SourceSpan,
+    pub qualifier: Option<Identifier>,
     pub member: Identifier,
     /// Set on the read a positional pattern generates for one binding: the
     /// field at this place in the receiver's declaration order. `member` is
@@ -667,6 +668,7 @@ impl Default for TableStructLiteral {
     record_storage::Record,
 )]
 pub struct TableStructLiteralField {
+    pub qualifier: Option<Identifier>,
     pub name: Identifier,
     pub value: ExpressionHandle,
 }
@@ -674,6 +676,7 @@ pub struct TableStructLiteralField {
 impl Default for TableStructLiteralField {
     fn default() -> Self {
         Self {
+            qualifier: None,
             name: Identifier::generated(""),
             value: ExpressionHandle::invalid(),
         }

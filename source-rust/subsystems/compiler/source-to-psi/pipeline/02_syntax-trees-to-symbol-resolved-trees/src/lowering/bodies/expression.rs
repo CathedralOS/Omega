@@ -239,6 +239,8 @@ pub(crate) mod match_dispatch {
                     TableMemberExpression {
                         receiver: saved,
                         member_symbol: field.field_symbol,
+                        qualifier: None,
+                        qualifier_symbol: symbols::SymbolHandle::invalid(),
                         member: field.member.clone(),
                         position: None,
                         case_variant: None,
@@ -653,6 +655,11 @@ fn lower_nonbinary_expression_node_into_table(
                 expression_table(lowerer).insert(ExpressionNode::Member(TableMemberExpression {
                     receiver,
                     member_symbol: SymbolHandle::invalid(),
+                    qualifier: member
+                        .qualifier
+                        .as_ref()
+                        .map(|value| lower_name(syntax_trees, value)),
+                    qualifier_symbol: SymbolHandle::invalid(),
                     member: lower_name(syntax_trees, &member.member),
                     position: member.position,
                     case_variant: member
@@ -781,6 +788,11 @@ fn lower_nonbinary_expression_node_into_table(
                         .try_into()
                         .expect("struct literal field span count overflow"),
                     TableStructLiteralField {
+                        qualifier: field
+                            .qualifier
+                            .as_ref()
+                            .map(|value| lower_name(syntax_trees, value)),
+                        qualifier_symbol: SymbolHandle::invalid(),
                         name: lower_name(syntax_trees, &field.name),
                         field_symbol: SymbolHandle::invalid(),
                         value,
