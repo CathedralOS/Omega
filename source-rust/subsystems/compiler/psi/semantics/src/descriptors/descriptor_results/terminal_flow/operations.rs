@@ -1,0 +1,1023 @@
+use super::storage_and_writes::record_owned_consumption;
+use super::*;
+use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
+use terminal_psi::{RecordFieldValue, element_view_establish_pair_pattern, find_structural_type};
+
+impl FlowAdapter<'_> {
+    pub(super) fn adapt_operation(
+        &mut self,
+        block: &terminal_psi::Block,
+        index: usize,
+        operation: &Operation,
+        declarations: &[terminal_psi::StructuralPlaceDeclaration],
+    ) -> Option<()> {
+        *self.failure_position = None;
+        *self.failure_successor = None;
+        *self.failure_detail = None;
+        let position = (block.id, u32::try_from(index).ok()?);
+        *self.failure_position = Some(position);
+
+        let mut step = DescriptorFlowStep::default();
+        self.record_scalar_observations(position, operation, &mut step)?;
+
+        let mut needs_invocation_summary =
+            matches!(
+                &operation.kind,
+                terminal_psi::call_structural_argument_variants!(_arguments)
+            ) || matches!(&operation.kind, OperationKind::Call { .. });
+
+        self.record_storage_uses(operation, &mut step)?;
+
+        let result = operation.result.structural();
+        if let Some(result) = result {
+            self.record_operation_result(position, operation, result, declarations, &mut step)?;
+        }
+
+        self.record_payload_invalidations(position, operation, &mut step)?;
+        let direct_call = self.resolve_direct_call(operation)?;
+
+        // Every constructor establishes the same case membership,
+        // whether its payload contains scalars, values or no fields.
+        if let OperationKind::EstablishScalarCase { result_case, .. }
+        | OperationKind::EstablishStructuralCase { result_case, .. } = &operation.kind
+        {
+            self.record_case_constructor(position, *result_case, result?)?;
+        }
+
+        match &operation.kind {
+            OperationKind::DecomposeStructuralValue { subject } => {
+                // Observe every contained descriptor through the
+                // event; no value is consumed or newly derived.
+                step.replace_value_inputs([self.location(subject.place, &subject.path, None)?]);
+            }
+            OperationKind::ReleaseReference { source, path } => {
+                let source = self.location(*source, path, None)?;
+                step.replace_value_inputs([source.clone()]);
+                step.definitions.push(source);
+            }
+            OperationKind::ByteSequenceLength { source }
+            | OperationKind::ElementViewLength { source } => {
+                let query = descriptor_contents_query(
+                    &self.module.types.structural_types,
+                    source.place,
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                    None,
+                )?;
+                step.replace_value_inputs([query.observation()]);
+            }
+            OperationKind::EstablishNativeCodeLayout { .. } if self.slot_kind.tracks_views() => {
+                let result = result?;
+                let destination =
+                    native_code_layout_regions(&self.module.types.structural_types, result)?;
+                step.definitions.push(destination.clone());
+                self.graph.originations.entry(position).or_default().push((
+                    destination,
+                    DescriptorCallOrigin::Literal {
+                        machine: self.machine.id,
+                        place: result.place,
+                    },
+                ));
+            }
+            OperationKind::EstablishZeroedStructural {} => {
+                let result = result?;
+                self.graph.case_constructors.insert(
+                    position,
+                    self.zeroed_cases
+                        .predicates_for(result.place, result.structural_type),
+                );
+                for slot in self
+                    .slot_kind
+                    .inventory(
+                        &self.module.types.structural_types,
+                        result.place,
+                        result.structural_type,
+                    )?
+                    .slots
+                {
+                    self.graph
+                        .originations
+                        .entry(position)
+                        .or_default()
+                        .push((slot, DescriptorCallOrigin::Empty));
+                }
+            }
+            OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
+                self.graph.payload_producers.insert(position, *destination);
+                let destination = DescriptorLocation::whole(*destination);
+                step.definitions.push(destination.clone());
+                self.graph.originations.entry(position).or_default().push((
+                    destination,
+                    DescriptorCallOrigin::Literal {
+                        machine: self.machine.id,
+                        place: *destination_root(&operation.kind)?,
+                    },
+                ));
+            }
+            OperationKind::BorrowAt { address } => {
+                let origin = crate::storage::native_borrows::address_origin(
+                    self.module,
+                    self.machine,
+                    *address,
+                );
+                self.graph.native_address_borrow(
+                    &self.module.types.structural_types,
+                    position,
+                    &mut step,
+                    operation.id,
+                    result?,
+                    origin.observed_sources(),
+                    origin.exact,
+                    origin.parameters.clone(),
+                    origin.opaque,
+                )?;
+            }
+            OperationKind::UpgradeMutability { source } => {
+                self.graph.mutability_upgrade(
+                    &self.module.types.structural_types,
+                    position,
+                    &mut step,
+                    source,
+                    result?,
+                )?;
+            }
+            OperationKind::EstablishAccessReference { .. }
+                if self.slot_kind == DescriptorSlotKind::AccessOrigins
+                    || self.slot_kind.tracks_references() =>
+            {
+                let result = result?;
+                let StructuralTypeShape::Reference {
+                    referent: carrier, ..
+                } = find_structural_type(
+                    &self.module.types.structural_types,
+                    result.structural_type,
+                )?
+                .shape
+                else {
+                    return None;
+                };
+                self.graph.originations.entry(position).or_default().push((
+                    DescriptorLocation::whole(result.place),
+                    DescriptorCallOrigin::AccessFormation {
+                        machine: self.machine.id,
+                        operation: operation.id,
+                        place: result.place,
+                        carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            }
+            element_view_establish_pair_pattern!(source, ..)
+            | OperationKind::EstablishAccessReference { source, .. }
+            | OperationKind::EstablishReference { source, .. } => {
+                self.adapt_reference_capture(position, operation, source, result?, &mut step)?;
+            }
+            OperationKind::ByteSequenceSubslice {
+                source, start, end, ..
+            }
+            | OperationKind::ElementViewSubslice {
+                source, start, end, ..
+            } => {
+                let query = descriptor_contents_query(
+                    &self.module.types.structural_types,
+                    source.place,
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                    None,
+                )?;
+                let source = query.observation();
+                step.replace_value_inputs([source.clone()]);
+                let destination = DescriptorLocation::whole(result?.place);
+                step.derivations.push((source.clone(), destination.clone()));
+                self.graph
+                    .contents_queries
+                    .insert((position, source.clone(), destination.clone()), query);
+                self.graph.projections.insert(
+                    (position, source, destination),
+                    Projection::window(*start, *end, position),
+                );
+            }
+            // The fixed-array reference presents the source view's whole
+            // window, so its payload is the view's own.
+            OperationKind::ElementViewFixedArray { source, .. } => {
+                let query = descriptor_contents_query(
+                    &self.module.types.structural_types,
+                    source.place,
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                    None,
+                )?;
+                let source = query.observation();
+                step.replace_value_inputs([source.clone()]);
+                let destination = DescriptorLocation::whole(result?.place);
+                step.derivations.push((source.clone(), destination.clone()));
+                self.graph
+                    .contents_queries
+                    .insert((position, source.clone(), destination.clone()), query);
+                self.graph
+                    .projections
+                    .insert((position, source, destination), Projection::new(&[]));
+            }
+            terminal_psi::structural_leaf_copy_pair_pattern!()
+            | OperationKind::MoveStructuralValue { .. }
+            | OperationKind::TransformContent { .. } => {
+                self.adapt_structural_transport(position, operation, result?, &mut step)?;
+            }
+            OperationKind::StructuralByteSequenceFieldLength {
+                source,
+                path,
+                field,
+            }
+            | OperationKind::StructuralByteSequenceFieldRead {
+                source,
+                path,
+                field,
+                ..
+            } => {
+                if let Some(source) = self.location(*source, path, Some(*field)) {
+                    step.replace_value_inputs([source]);
+                } else {
+                    step.may_escape = true;
+                }
+            }
+            OperationKind::MoveStructuralField {
+                source,
+                path,
+                field,
+                ..
+            } => {
+                let result = result?;
+                let expressions = self.scalar_expressions();
+                let scalar_formals = &self.scalar_formals;
+                let selector = |value| {
+                    super::super::entry_selector(expressions.expression(value)?, |id| {
+                        scalar_formals.binary_search(&id).is_ok()
+                    })
+                };
+                self.graph.contents_transfers.insert(
+                    position,
+                    descriptor_contents_transfers(
+                        &self.module.types.structural_types,
+                        self.slot_kind,
+                        DescriptorContentsOperand {
+                            root: *source,
+                            root_type: *self.graph.place_types.get(source)?,
+                            path,
+                            field: *field,
+                        },
+                        DescriptorContentsOperand {
+                            root: result.place,
+                            root_type: result.structural_type,
+                            path: &[],
+                            field: None,
+                        },
+                        result.structural_type,
+                        true,
+                        selector,
+                    )?,
+                );
+                if let Some(source) = self.location(*source, path, *field) {
+                    let destination = DescriptorLocation::whole(result.place);
+                    step.replace_value_inputs([source.clone()]);
+                    step.definitions.push(source.clone());
+                    step.copy_value(source, destination);
+                } else {
+                    step.may_escape = true;
+                }
+            }
+            OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field,
+                value,
+                ..
+            } => {
+                self.adapt_store_structural_field(
+                    position,
+                    *destination,
+                    path,
+                    *field,
+                    value,
+                    &mut step,
+                )?;
+            }
+            OperationKind::StructuralByteViewFieldStore {
+                destination,
+                path,
+                field,
+                source,
+                ..
+            } => {
+                let root_type = *self.graph.place_types.get(destination)?;
+                let expressions = self.scalar_expressions.get_or_init(|| {
+                    super::super::payload_predicates::TerminalScalarExpressions::new(self.machine)
+                });
+                let scalar_formals = &self.scalar_formals;
+                let selector = |value| {
+                    super::super::entry_selector(expressions.expression(value)?, |id| {
+                        scalar_formals.binary_search(&id).is_ok()
+                    })
+                };
+                super::super::descriptor_leaf_store(
+                    super::super::DescriptorStoreFlow {
+                        position,
+                        transfers: &mut self.graph.contents_transfers,
+                        unresolved: &mut self.graph.unresolved_contents_writes,
+                    },
+                    &mut step,
+                    &self.module.types.structural_types,
+                    self.slot_kind,
+                    super::super::DescriptorContentsOperand {
+                        root: *destination,
+                        root_type,
+                        path,
+                        field: *field,
+                    },
+                    *source,
+                    selector,
+                )?;
+            }
+            OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                let destination = self.location(result?.place, &[], None)?;
+                step.scalar_value_stores.push((destination.clone(), *value));
+                if self.scalar_premises
+                    && let Some(value) = self.scalar_expression(*value)
+                {
+                    self.graph
+                        .scalar_payload_writes
+                        .entry(position)
+                        .or_default()
+                        .push((destination, value));
+                }
+            }
+            OperationKind::EstablishScalarArray { elements } => {
+                let result = result?;
+                if crate::scalar_array_application_leaf(
+                    self.module.types.structural_types.iter(),
+                    result.structural_type,
+                )
+                .is_none()
+                {
+                    for (ordinal, value) in elements.iter().enumerate() {
+                        let path = crate::scalar_array_leaf_path(
+                            self.module.types.structural_types.iter(),
+                            result.structural_type,
+                            u64::try_from(ordinal).ok()?,
+                        )?;
+                        let destination = self.location(result.place, &path, None)?;
+                        step.scalar_value_stores.push((destination.clone(), *value));
+                        if self.scalar_premises
+                            && let Some(value) = self.scalar_expression(*value)
+                        {
+                            self.graph
+                                .scalar_payload_writes
+                                .entry(position)
+                                .or_default()
+                                .push((destination, value));
+                        }
+                    }
+                }
+            }
+            OperationKind::EstablishStructuralArray { elements } => {
+                self.adapt_structural_array(position, elements, result?, &mut step)?;
+            }
+            OperationKind::ElementViewRead {
+                source,
+                index,
+                obligation,
+                path,
+                ..
+            } => {
+                if let Some(result) = result {
+                    let mut selected = source.path.clone();
+                    selected.push(StructuralPathSegment::RuntimeIndex {
+                        index: *index,
+                        obligation: *obligation,
+                    });
+                    selected.extend_from_slice(path);
+                    let expressions = self.scalar_expressions();
+                    let scalar_formals = &self.scalar_formals;
+                    let selector = |value| {
+                        super::super::entry_selector(expressions.expression(value)?, |id| {
+                            scalar_formals.binary_search(&id).is_ok()
+                        })
+                    };
+                    self.graph.contents_transfers.insert(
+                        position,
+                        descriptor_contents_transfers(
+                            &self.module.types.structural_types,
+                            self.slot_kind,
+                            DescriptorContentsOperand {
+                                root: source.place,
+                                root_type: *self.graph.place_types.get(&source.place)?,
+                                path: &selected,
+                                field: None,
+                            },
+                            DescriptorContentsOperand {
+                                root: result.place,
+                                root_type: result.structural_type,
+                                path: &[],
+                                field: None,
+                            },
+                            result.structural_type,
+                            false,
+                            selector,
+                        )?,
+                    );
+                } else if operation.result.scalar_ref().is_none() {
+                    return None;
+                }
+            }
+            OperationKind::EstablishRecord { fields }
+            | OperationKind::EstablishStructuralCase { fields, .. } => {
+                self.adapt_record_or_case(position, operation, fields, result, &mut step)?;
+            }
+            OperationKind::CallMachine {
+                contract,
+                structural_arguments,
+                ..
+            } => {
+                self.adapt_call_machine(
+                    position,
+                    operation,
+                    *contract,
+                    structural_arguments,
+                    result,
+                    &mut step,
+                )?;
+            }
+            OperationKind::CallDynamic {
+                selector,
+                interface,
+                slot,
+                structural_arguments,
+                arguments,
+                ..
+            } => {
+                self.adapt_call_dynamic(
+                    position,
+                    operation,
+                    *selector,
+                    *interface,
+                    *slot,
+                    structural_arguments,
+                    arguments,
+                    result,
+                    &mut step,
+                )?;
+            }
+            _ if direct_call.is_some() => {
+                let (callee, structural_arguments) = direct_call?;
+                self.adapt_direct_call(
+                    position,
+                    operation,
+                    callee,
+                    structural_arguments,
+                    result,
+                    &mut step,
+                )?;
+            }
+            OperationKind::BoundaryCall {
+                boundary,
+                structural_arguments,
+                ..
+            } => {
+                self.adapt_boundary_call(
+                    position,
+                    operation,
+                    *boundary,
+                    structural_arguments,
+                    result,
+                    &mut step,
+                    &mut needs_invocation_summary,
+                )?;
+            }
+            _ => {}
+        }
+
+        // Record unresolved invocations only after attempting exact
+        // construction; a later cohort cannot overwrite unknown effects.
+        if needs_invocation_summary && !self.graph.calls.contains_key(&position) {
+            self.graph.calls.insert(position, None);
+        }
+        record_owned_consumption(self.module, self.machine, operation, &mut step)?;
+        // Borrowing a carrier slot makes a child resource, not
+        // another spelling of the parent's permission. Payload
+        // and residence still follow the captured address.
+        if !matches!(
+            operation.kind,
+            OperationKind::EstablishReference { .. }
+                | OperationKind::BorrowAt { .. }
+                | OperationKind::UpgradeMutability { .. }
+                | OperationKind::EstablishAccessReference { .. }
+                | OperationKind::EstablishElementView { .. }
+                | OperationKind::EstablishMutableElementView { .. }
+        ) {
+            step.authority_derivations = step.derivations.clone();
+        }
+        step.successors.push(DescriptorFlowEdge {
+            borrowed_header_ends: Box::default(),
+            edge: None,
+            effects: Vec::new(),
+            definitions: Vec::new(),
+            target: (block.id, position.1 + 1),
+            parameters: Vec::new(),
+            bindings: Vec::new(),
+        });
+        if self.graph.flow.insert(position, step).is_some() {
+            return None;
+        }
+        Some(())
+    }
+
+    fn record_operation_result(
+        &mut self,
+        position: DescriptorPosition,
+        operation: &Operation,
+        result: &terminal_psi::StructuralOperationResult,
+        declarations: &[terminal_psi::StructuralPlaceDeclaration],
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        self.graph.payload_producers.insert(position, result.place);
+        let index = declarations
+            .binary_search_by_key(&result.place, |row| row.id)
+            .ok()?;
+        if declarations[index].kind
+            != (StructuralPlaceKind::OperationResult {
+                producer: operation.id,
+                structural_type: result.structural_type,
+            })
+        {
+            return None;
+        }
+        if self.graph.places[index]
+            .producer
+            .replace(position)
+            .is_some()
+        {
+            return None;
+        }
+        step.definitions
+            .push(DescriptorLocation::whole(result.place));
+        if !is_descriptor(
+            self.module.types.structural_types.iter(),
+            result.structural_type,
+        ) && !self
+            .slot_kind
+            .is_slot(&self.module.types.structural_types, result.structural_type)
+        {
+            self.graph.originations.entry(position).or_default().push((
+                DescriptorLocation::whole(result.place),
+                DescriptorCallOrigin::Argument {
+                    source: result.place,
+                    projection: Projection::new(&[]),
+                },
+            ));
+        }
+        Some(())
+    }
+
+    fn record_case_constructor(
+        &mut self,
+        position: DescriptorPosition,
+        result_case: semantic_vocabulary::StructuralCaseId,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Option<()> {
+        self.graph.case_constructors.insert(
+            position,
+            vec![DescriptorCasePredicate {
+                subject: DescriptorLocation::whole(result.place).into(),
+                case: result_case,
+            }],
+        );
+        let shape = &self.module.structural_type(result.structural_type)?.shape;
+        let cases = match shape {
+            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => cases,
+            _ => return None,
+        };
+        terminal_psi::find_structural_case(cases, result_case)?;
+        for slot in self
+            .slot_kind
+            .inventory(
+                &self.module.types.structural_types,
+                result.place,
+                result.structural_type,
+            )?
+            .slots
+        {
+            if matches!(
+                slot.path.first(),
+                Some(crate::descriptors::descriptor_lifetimes::DescriptorPathSegment::Case(case))
+                    if *case != result_case
+            ) {
+                self.graph
+                    .originations
+                    .entry(position)
+                    .or_default()
+                    .push((slot, DescriptorCallOrigin::Empty));
+            }
+        }
+        Some(())
+    }
+
+    fn adapt_reference_capture(
+        &mut self,
+        position: DescriptorPosition,
+        operation: &Operation,
+        source: &StructuralArgument,
+        result: &terminal_psi::StructuralOperationResult,
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        let destination = DescriptorLocation::whole(result.place);
+        let (source_location, mut backing_projection, capture) = captured_storage_source(
+            &self.module.types.structural_types,
+            source.place,
+            &source.path,
+            *self.graph.place_types.get(&source.place)?,
+            position,
+        )?;
+        if let OperationKind::EstablishReference {
+            storage: Some(storage),
+            ..
+        } = &operation.kind
+        {
+            let StructuralTypeShape::Reference { referent, .. } =
+                find_structural_type(&self.module.types.structural_types, result.structural_type)?
+                    .shape
+            else {
+                return None;
+            };
+            // The loan keeps the source address and its
+            // new presentation together. Dropping this
+            // step would compare the record to its bytes
+            // as though they were different allocations.
+            let view = Projection::new(&[StructuralPathSegment::RepresentationView {
+                structural_type: referent,
+                stored_scalar: storage.stored_scalar,
+            }]);
+            backing_projection = Some(match backing_projection {
+                Some(prefix) => prefix.then(&view),
+                None => view,
+            });
+        }
+        step.derivations
+            .push((source_location.clone(), destination.clone()));
+        // Inline collections lend their current storage
+        // address, just as references do. A view of another
+        // descriptor instead retains that descriptor's
+        // payload origin, never the descriptor's home.
+        let captures_storage = match &operation.kind {
+            element_view_establish_pair_pattern!(source, element, ..) => {
+                let access = if matches!(operation.kind, OperationKind::EstablishElementView { .. })
+                {
+                    StructuralAccess::SharedBorrow
+                } else {
+                    StructuralAccess::MutableBorrow
+                };
+                crate::runtime_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                )
+                .and_then(|collection| {
+                    crate::collection_backing(
+                        self.module.types.structural_types.iter(),
+                        collection.id,
+                        *element,
+                    )
+                })
+                .is_some_and(|backing| match backing.storage {
+                    crate::CollectionStorage::Inline => true,
+                    crate::CollectionStorage::Borrowed => {
+                        step.view_reborrow = Some(access);
+                        false
+                    }
+                })
+            }
+            _ => true,
+        };
+        if capture == CapturedBacking::StorageAddress && captures_storage {
+            self.graph.storage_derivations.insert((
+                position,
+                source_location.clone(),
+                destination.clone(),
+            ));
+        }
+        let preserves_coordinates = match &operation.kind {
+            element_view_establish_pair_pattern!(source, element, region, ..) => {
+                crate::runtime_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                )
+                .is_some_and(|collection| {
+                    crate::collection_view_preserves_coordinates(
+                        self.module.types.structural_types.iter(),
+                        collection.id,
+                        *element,
+                        *region,
+                    )
+                })
+            }
+            _ => true,
+        };
+        if !preserves_coordinates {
+            backing_projection
+                .get_or_insert_with(|| Projection::new(&[]))
+                .forget_address();
+        }
+        if let Some(projection) = backing_projection {
+            self.graph
+                .projections
+                .insert((position, source_location, destination.clone()), projection);
+        }
+        if let Some(origins) = self.graph.originations.get_mut(&position) {
+            origins.retain(|(location, _)| location != &destination);
+        }
+        Some(())
+    }
+
+    fn adapt_structural_transport(
+        &mut self,
+        position: DescriptorPosition,
+        operation: &Operation,
+        result: &terminal_psi::StructuralOperationResult,
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        let destination = DescriptorLocation::whole(result.place);
+        let source = match &operation.kind {
+            OperationKind::StructuralLeafCopy { source, path } => {
+                self.location(*source, path, None)
+            }
+            OperationKind::MoveStructuralValue { source }
+            | OperationKind::TransformContent { source, .. } => {
+                self.location(source.place, &source.path, None)
+            }
+            OperationKind::StructuralCaseLeafCopy { source, path } => {
+                crate::descriptors::descriptor_lifetimes::canonical_descriptor_location(
+                    &self.module.types.structural_types,
+                    *source,
+                    *self.graph.place_types.get(source)?,
+                    path,
+                )
+            }
+            _ => unreachable!("selected structural value transport"),
+        };
+        if let Some(source) = source {
+            step.replace_value_inputs([source.clone()]);
+            if matches!(operation.kind, OperationKind::TransformContent { .. }) {
+                step.derivations.push((source, destination.clone()));
+            } else {
+                step.copy_value(source, destination.clone());
+            }
+        } else if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
+            let expressions = self.scalar_expressions();
+            let scalar_formals = &self.scalar_formals;
+            let selector = |value| {
+                super::super::entry_selector(expressions.expression(value)?, |id| {
+                    scalar_formals.binary_search(&id).is_ok()
+                })
+            };
+            let query = super::super::contents::descriptor_contents_query_with(
+                &self.module.types.structural_types,
+                *source,
+                *self.graph.place_types.get(source)?,
+                path,
+                None,
+                selector,
+            );
+            step.record_selected_copy(
+                &self.module.types.structural_types,
+                self.slot_kind,
+                position,
+                &mut self.graph.contents_queries,
+                (query, *self.graph.place_types.get(source)?),
+                (result.place, result.structural_type),
+            );
+        } else {
+            step.may_escape = true;
+        }
+        if (is_descriptor(
+            self.module.types.structural_types.iter(),
+            result.structural_type,
+        ) || self.module.types.structural_types.iter().any(|ty| {
+            ty.id == result.structural_type
+                && matches!(ty.shape, StructuralTypeShape::Reference { .. })
+        })) && let Some(origins) = self.graph.originations.get_mut(&position)
+        {
+            origins.retain(|(location, _)| location != &destination);
+        }
+        Some(())
+    }
+
+    fn adapt_store_structural_field(
+        &mut self,
+        position: DescriptorPosition,
+        destination: PlaceId,
+        path: &[StructuralPathSegment],
+        field: Option<StructuralFieldId>,
+        value: &StructuralArgument,
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        let value_type = crate::runtime_structural_path_tip(
+            self.module.types.structural_types.iter(),
+            *self.graph.place_types.get(&value.place)?,
+            &value.path,
+        )?
+        .id;
+        let expressions = self.scalar_expressions();
+        let scalar_formals = &self.scalar_formals;
+        let selector = |value| {
+            super::super::entry_selector(expressions.expression(value)?, |id| {
+                scalar_formals.binary_search(&id).is_ok()
+            })
+        };
+        self.graph.contents_transfers.insert(
+            position,
+            descriptor_contents_transfers(
+                &self.module.types.structural_types,
+                self.slot_kind,
+                DescriptorContentsOperand {
+                    root: value.place,
+                    root_type: *self.graph.place_types.get(&value.place)?,
+                    path: &value.path,
+                    field: None,
+                },
+                DescriptorContentsOperand {
+                    root: destination,
+                    root_type: *self.graph.place_types.get(&destination)?,
+                    path,
+                    field,
+                },
+                value_type,
+                false,
+                selector,
+            )?,
+        );
+        if let (Some(destination), Some(source)) = (
+            self.location(destination, path, field),
+            self.location(value.place, &value.path, None),
+        ) {
+            step.definitions.push(destination.clone());
+            step.copy_value(source, destination.clone());
+            if destination.path.is_empty()
+                && !is_descriptor(
+                    self.module.types.structural_types.iter(),
+                    *self.graph.place_types.get(&destination.root)?,
+                )
+                && !self.slot_kind.is_slot(
+                    &self.module.types.structural_types,
+                    *self.graph.place_types.get(&destination.root)?,
+                )
+            {
+                self.graph.originations.entry(position).or_default().push((
+                    destination.clone(),
+                    DescriptorCallOrigin::Argument {
+                        source: destination.root,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            }
+        } else {
+            step.definitions.extend(self.slot_kind.overwritten_slots(
+                &self.module.types.structural_types,
+                destination,
+                *self.graph.place_types.get(&destination)?,
+                path,
+                field,
+                self.graph.contents_transfers.get(&position)?,
+            )?);
+            step.may_escape = true;
+        }
+        Some(())
+    }
+
+    fn adapt_structural_array(
+        &mut self,
+        position: DescriptorPosition,
+        elements: &[StructuralArgument],
+        result: &terminal_psi::StructuralOperationResult,
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        let (element, stored) = match self.module.structural_type(result.structural_type)?.shape {
+            StructuralTypeShape::ElementView {
+                element,
+                access: None | Some(StructuralAccess::SharedBorrow),
+            } => (element, true),
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } if usize::try_from(length).ok() == Some(elements.len()) => (element, false),
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Application(_),
+            } => (element, true),
+            _ => return None,
+        };
+        if stored {
+            // These ordinals belong to this constructor's
+            // real operand roster. They are not unchecked
+            // source indexes under a view descriptor.
+            self.graph.originations.entry(position).or_default().push((
+                DescriptorLocation::whole(result.place),
+                DescriptorCallOrigin::Argument {
+                    source: result.place,
+                    projection: Projection::new(&[]),
+                },
+            ));
+        }
+        for (index, source) in elements.iter().enumerate() {
+            if source.access != StructuralAccess::Owned
+                || source.place == result.place
+                || crate::runtime_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    *self.graph.place_types.get(&source.place)?,
+                    &source.path,
+                )?
+                .id != element
+            {
+                return None;
+            }
+            let index = u64::try_from(index).ok()?;
+            let destination = if stored {
+                DescriptorLocation {
+                    root: result.place,
+                    path: vec![DescriptorPathSegment::FixedIndex(index)],
+                }
+            } else {
+                self.location(
+                    result.place,
+                    &[StructuralPathSegment::FixedIndex(index)],
+                    None,
+                )?
+            };
+            let source = self.location(source.place, &source.path, None)?;
+            step.copy_value(source, destination);
+        }
+        Some(())
+    }
+
+    fn adapt_record_or_case(
+        &mut self,
+        position: DescriptorPosition,
+        operation: &Operation,
+        fields: &[terminal_psi::RecordFieldInitializer],
+        result: Option<&terminal_psi::StructuralOperationResult>,
+        step: &mut DescriptorFlowStep,
+    ) -> Option<()> {
+        let is_package = result.is_some_and(|result| {
+            crate::packages::schema(self.module, result.structural_type).is_ok()
+        });
+        for (field_ordinal, field) in fields.iter().enumerate() {
+            let destination = match &operation.kind {
+                OperationKind::EstablishStructuralCase { result_case, .. } => {
+                    let shape = &self.module.structural_type(result?.structural_type)?.shape;
+                    let path = terminal_psi::structural_case_initializer_path(
+                        shape,
+                        *result_case,
+                        field_ordinal,
+                        field.field,
+                    )?;
+                    self.location(result?.place, &path, None)?
+                }
+                _ => self.location(result?.place, &[], Some(field.field))?,
+            };
+            if let RecordFieldValue::Scalar { value, .. } = &field.value {
+                step.scalar_value_stores.push((destination.clone(), *value));
+                if self.scalar_premises
+                    && let Some(value) = self.scalar_expression(*value)
+                {
+                    self.graph
+                        .scalar_payload_writes
+                        .entry(position)
+                        .or_default()
+                        .push((destination.clone(), value));
+                }
+            }
+            if let Some(source) = field.value.as_structural() {
+                if let Some(source) = self.location(source.place, &source.path, None) {
+                    if is_package {
+                        let source_type = *self.graph.place_types.get(&source.root)?;
+                        step.copy_package_field(
+                            &self.module.types.structural_types,
+                            (source, source_type),
+                            (destination, result?.structural_type),
+                        )?;
+                    } else {
+                        step.copy_value(source, destination);
+                    }
+                } else {
+                    step.may_escape = true;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+fn destination_root(kind: &OperationKind) -> Option<&PlaceId> {
+    match kind {
+        OperationKind::EstablishByteSequenceLiteral { destination, .. } => Some(destination),
+        _ => None,
+    }
+}
