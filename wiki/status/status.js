@@ -30,6 +30,10 @@
       .replace(/"/g, "&quot;");
   }
 
+  function escCode(s) {
+    return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+  }
+
   function statusClass(st) {
     if (st === "pass") return "pass";
     if (st === "partial" || st === "checked" || st === "not-host-runnable" || st === "no-oracle") return "partial";
@@ -97,11 +101,11 @@
     // Section 01: Feature Map
     const features = data.features || [];
     const areas = ["All", ...Array.from(new Set(features.map((f) => f.area)))];
-    const countByStatus = (id) => (id === "all" ? features.length : features.filter((f) => f.status === id).length);
+    const countByStatus = (id) => (id === "all" ? features.length : features.filter((f) => f.rust_status === id).length);
     const statuses = [
       { id: "all", label: `All (${countByStatus("all")})` },
-      { id: "implemented", label: `Implemented (${countByStatus("implemented")})` },
-      { id: "in_progress", label: `In progress (${countByStatus("in_progress")})` },
+      { id: "implemented", label: `Rust implemented (${countByStatus("implemented")})` },
+      { id: "in_progress", label: `Rust in progress (${countByStatus("in_progress")})` },
       { id: "planned", label: `Planned (${countByStatus("planned")})` },
     ];
     let activeArea = "All";
@@ -131,25 +135,29 @@
       });
 
       const filtered = features.filter(
-        (f) => (activeArea === "All" || f.area === activeArea) && (activeStatus === "all" || f.status === activeStatus)
+        (f) => (activeArea === "All" || f.area === activeArea) && (activeStatus === "all" || f.rust_status === activeStatus)
       );
       const pillInfo = {
         implemented: { cls: "pass", label: "Implemented" },
         in_progress: { cls: "partial", label: "In progress" },
         planned: { cls: "not-run", label: "Planned" },
       };
+      const renderPill = (st) => {
+        const p = pillInfo[st] || { cls: "not-run", label: st };
+        return `<span class="pill ${p.cls}" style="cursor:default"><i class="dot ${p.cls}"></i>${esc(p.label)}</span>`;
+      };
       document.getElementById("featuresBody").innerHTML = filtered
         .map((f) => {
-          const p = pillInfo[f.status] || { cls: "not-run", label: f.status };
           const specLink = `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(f.spec)}" target="_blank" rel="noopener">Spec ↗</a>`;
           const taskLink = f.task
             ? `<a href="${REPO_URL}/blob/${esc(data.commit)}/TASKS.md" target="_blank" rel="noopener" title="${esc(f.task)}">Task ↗</a>`
             : "";
           return `<tr>
-            <td><strong>${esc(f.name)}</strong></td>
+            <td><strong>${escCode(f.name)}</strong></td>
             <td class="subcopy" style="white-space:nowrap">${esc(f.area)}</td>
-            <td style="white-space:nowrap"><span class="pill ${p.cls}" style="cursor:default"><i class="dot ${p.cls}"></i>${esc(p.label)}</span></td>
-            <td class="subcopy" style="color:var(--ink)">${esc(f.summary)}</td>
+            <td style="white-space:nowrap">${renderPill(f.rust_status)}</td>
+            <td style="white-space:nowrap">${renderPill(f.omega_status)}</td>
+            <td class="subcopy" style="color:var(--ink)">${escCode(f.summary)}</td>
             <td><div class="ref-links">${specLink}${taskLink}</div></td>
           </tr>`;
         })
