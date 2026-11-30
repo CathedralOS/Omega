@@ -6,7 +6,7 @@
 # Written by `cargo xtask check-rules --update-place-transport`.
 1 source-rust/subsystems/compiler/foundation/declaration-identity/src/symbol.rs
 3 source-rust/subsystems/compiler/foundation/language-core/src/sealed_intrinsics.rs
-3 source-rust/subsystems/compiler/foundation/numerics/src/lib.rs
+3 source-rust/subsystems/compiler/foundation/numerics/src/float_projection.rs
 3 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/structural_places.rs
