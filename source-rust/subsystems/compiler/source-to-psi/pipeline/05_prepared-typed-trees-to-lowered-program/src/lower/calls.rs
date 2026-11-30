@@ -79,13 +79,10 @@ pub(crate) fn publish_write_frames(
     // Commit each checked body's published write frame into its public contract
     // commitment so widening the write frame changes interface identity even
     // when the authored header is unchanged.
-    let mut updated_contracts: Vec<(
-        MachineId,
-        terminal_psi::TerminalIdentityIndex,
-        [u8; 32],
-        [u8; 32],
-    )> = Vec::new();
-    for machine in &module.machines {
+    let mut machine_updates: Vec<(usize, [u8; 32])> = Vec::new();
+    let mut contract_updates: Vec<((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])> =
+        Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
         if machine.blocks.is_empty() {
             continue;
         }
@@ -101,19 +98,30 @@ pub(crate) fn publish_write_frames(
         })?;
         let committed =
             terminal_psi::commit_published_write_frame(declaration.contract, portable.as_deref());
-        updated_contracts.push((
-            machine.id,
-            declaration.semantic_declaration,
-            declaration.contract,
-            committed,
-        ));
+        machine_updates.push((slot, committed));
+        if committed != declaration.contract {
+            contract_updates.push((
+                (declaration.semantic_declaration, declaration.contract),
+                committed,
+            ));
+        }
     }
-    for (id, semantic_declaration, old_contract, committed) in updated_contracts {
-        if let Some(machine) = module.machines.iter_mut().find(|m| m.id == id)
-            && let Some(declaration) = &mut machine.declaration
-        {
+    for (slot, committed) in machine_updates {
+        if let Some(declaration) = &mut module.machines[slot].declaration {
             declaration.contract = committed;
         }
+    }
+    if !contract_updates.is_empty() {
+        // Stable sort + dedup preserves the first matching contract update for
+        // any duplicate `(semantic_declaration, old_contract)` key.
+        contract_updates.sort_by_key(|(key, _)| *key);
+        contract_updates.dedup_by_key(|(key, _)| *key);
+        let lookup = |identity: terminal_psi::TerminalIdentityIndex, old: [u8; 32]| {
+            contract_updates
+                .binary_search_by_key(&(identity, old), |(key, _)| *key)
+                .ok()
+                .map(|index| contract_updates[index].1)
+        };
         // Keep closed-reach machine arguments (such as OwnedActivation::Prepare's
         // selected worker, static-callback arguments, and closed conformances)
         // aligned with the machine's updated contract commitment.
@@ -124,8 +132,7 @@ pub(crate) fn publish_write_frames(
                     identity,
                     contract_commitment,
                 } = arg
-                    && *identity == semantic_declaration
-                    && *contract_commitment == old_contract
+                    && let Some(committed) = lookup(*identity, *contract_commitment)
                 {
                     *contract_commitment = committed;
                     changed = true;
@@ -147,8 +154,10 @@ pub(crate) fn publish_write_frames(
                     .chain(&mut app.telescope)
                 {
                     if let terminal_psi::ClosedReachParameter::Machine(binding) = param
-                        && binding.selected_identity == semantic_declaration
-                        && binding.selected_contract_commitment == old_contract
+                        && let Some(committed) = lookup(
+                            binding.selected_identity,
+                            binding.selected_contract_commitment,
+                        )
                     {
                         binding.selected_contract_commitment = committed;
                     }

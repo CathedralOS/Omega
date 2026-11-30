@@ -250,10 +250,10 @@ fn project_callable_values<'m>(
             .filter(|(id, _)| *id == machine)
             .map(|(_, position)| &graph[*position])
     };
-    let mut bodies: Vec<(semantic_vocabulary::MachineId, CallableValueBody)> =
-        Vec::with_capacity(module.machines.len());
-    let mut cleanups = Vec::new();
-    for machine in &module.machines {
+    let project_machine = |machine: &terminal_psi::TerminalMachine| -> Result<
+        (semantic_vocabulary::MachineId, CallableValueBody),
+        CallableValuePreparationError,
+    > {
         let flow = flow_of(machine.id)
             .ok_or("callable provenance machine lost its current Terminal storage flow")?;
         let mut body = CallableValueBody {
@@ -269,6 +269,7 @@ fn project_callable_values<'m>(
                 .collect(),
             ..Default::default()
         };
+        let mut cleanups = Vec::new();
         for (position, parameter) in machine.parameters.iter().enumerate() {
             body.scalar_parameters
                 .push((parameter.id, parameter.scalar_type));
@@ -515,39 +516,48 @@ fn project_callable_values<'m>(
                 None
             }
         });
-        let Err(position) = bodies.binary_search_by_key(&machine.id, |(id, _)| *id) else {
-            return Err("callable provenance has duplicate Terminal machine identities".into());
-        };
-        bodies.insert(position, (machine.id, body));
-    }
-    for (caller, position, edge, successor, ordinal, cleanup) in cleanups {
-        let flow =
-            flow_of(caller).ok_or("callable cleanup lost its current Terminal storage flow")?;
-        let site = CallableInvocationSite::CleanupAction {
-            edge,
-            action_ordinal: ordinal,
-        };
-        let call = project_owned_cleanup_invocation(
-            &module.types.structural_types,
-            flow,
-            position,
-            edge,
-            successor,
-            ordinal,
-            &cleanup,
-        );
-        let body_position = bodies
-            .binary_search_by_key(&caller, |(id, _)| *id)
-            .map_err(|_| "callable cleanup lost its caller")?;
-        let body = &mut bodies[body_position].1;
-        match call {
-            Ok(call) => {
-                body.retain_invocation(site, position, Ok(call))?;
-            }
-            Err(reason) => {
-                body.retain_invocation(site, position, Err(reason))?;
+        for (_caller, position, edge, successor, ordinal, cleanup) in cleanups {
+            let site = CallableInvocationSite::CleanupAction {
+                edge,
+                action_ordinal: ordinal,
+            };
+            let call = project_owned_cleanup_invocation(
+                &module.types.structural_types,
+                flow,
+                position,
+                edge,
+                successor,
+                ordinal,
+                &cleanup,
+            );
+            match call {
+                Ok(call) => {
+                    body.retain_invocation(site, position, Ok(call))?;
+                }
+                Err(reason) => {
+                    body.retain_invocation(site, position, Err(reason))?;
+                }
             }
         }
+        Ok((machine.id, body))
+    };
+    let mut bodies = if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
+        use rayon::prelude::*;
+        module
+            .machines
+            .par_iter()
+            .map(project_machine)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        module
+            .machines
+            .iter()
+            .map(project_machine)
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    bodies.sort_unstable_by_key(|(id, _)| *id);
+    if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("callable provenance has duplicate Terminal machine identities".into());
     }
     Ok(CallableValueProgram {
         catalog: &module.execution.callables,
