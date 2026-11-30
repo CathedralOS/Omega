@@ -476,6 +476,7 @@ mod routing {
                     symbols,
                     machine,
                     state_symbol,
+                    child_type_references,
                     &call.target,
                     call.target_symbol,
                     !call.receiver.is_empty(),

@@ -593,6 +593,7 @@ fn assign_contract_call_symbols(
                         symbols,
                         machine,
                         state_symbol,
+                        child_type_references,
                         target_symbol,
                         position,
                         argument,

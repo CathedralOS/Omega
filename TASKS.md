@@ -143,8 +143,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
 
-- **ROLE-SEPARATED-BUILTIN-TYPE-NAMES.** Apply [builtin type roles](wiki/spec/language/modules.md#builtin-type-names) to same-named operation records. A domain annotation selects the builtin carrier and a named machine call can select the supplied record. Diagnose multiple owners eligible in the same role.
-
 - **APPLIED-BOUNDARY-SERVICE-REACH.** Implement [boundary services with parameters](wiki/spec/language/effects.md#boundary-services-with-parameters): name a boundary trait with parameters in `reaches` and `invokes` rows by its application, and carry that application end to end.
   - Carry applications such as `Sensor<17u64>` and `Sensor<Id>` through resolution, specialization, comparison, publication and separate consumption. Diagnose a missing application at its use.
   - Close boundary parents by substituting the child's arguments into its declared boundary parents, then closing transitively; ordinary trait parents add nothing. `invokes` shares the application resolution but not reach semantics or parent closure.

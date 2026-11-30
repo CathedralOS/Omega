@@ -18,7 +18,7 @@ use super::lookup::diagnostic_path_source_span;
 use super::lookup::membership_selection;
 use super::targets::resolve_free_call_target_symbol;
 use super::type_references::{
-    assign_type_reference_argument_symbols_with_constraints, bind_named_value_arguments,
+    assign_type_reference_argument_symbols_with_constraints, bind_named_slot_arguments,
     resolve_value_in_type_symbol,
 };
 use crate::declaration_selection::CollectionMeasure;
@@ -334,7 +334,10 @@ pub(super) fn assign_domain_fact_symbols(program: &mut SymbolResolvedTrees, symb
                         {
                             let binders =
                                 data_type_parameters.span_or_empty(family.type_parameters);
-                            bind_named_value_arguments(
+                            bind_named_slot_arguments(
+                                symbols,
+                                SymbolHandle::invalid(),
+                                locals,
                                 family.index_binders(binders),
                                 child_type_references,
                                 membership.domain_arguments,

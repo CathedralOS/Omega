@@ -87,6 +87,7 @@ pub(super) fn inspect_bindings(
                 let name = symbols.name(parameter.symbol);
                 record_overlap(&parameter.name);
                 record_opening_names(
+                    symbols,
                     child_types,
                     &parameter.type_reference,
                     &visible,
@@ -149,6 +150,7 @@ pub(super) fn inspect_bindings(
 /// A witness type may share spelling in disjoint bodies or blocks. Two live
 /// binders for the same type name would make the second subject unreachable.
 fn record_opening_names<'program>(
+    symbols: &crate::source_symbols::SymbolTable,
     types: &'program TypeReferenceArena,
     reference: &TypeReference,
     type_parameters: &[TypeParameter],
@@ -164,7 +166,7 @@ fn record_opening_names<'program>(
             || type_parameters.iter().any(|parameter| {
                 parameter.name.as_str() == name
                     && parameter.symbol.is_valid()
-                    && !super::type_references::introduces_value(&parameter.kind)
+                    && super::type_references::introduces_type(symbols, &parameter.kind)
             })
         {
             diagnostics.push(
@@ -216,6 +218,7 @@ impl ArmBindings<'_> {
             let name = self.symbols.name(local.symbol);
             (self.record_overlap)(&local.name);
             record_opening_names(
+                self.symbols,
                 self.child_types,
                 &local.type_reference,
                 self.type_parameters,

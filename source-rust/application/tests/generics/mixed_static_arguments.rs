@@ -379,3 +379,136 @@ machine main() { let result: bool = again::<bool, restricted>(false); }
         "{report}"
     );
 }
+
+#[test]
+fn role_separated_builtin_type_names_run_with_same_named_operation_records() {
+    let supplied_records = r#"
+domain u32::Small requires self < 20u32;
+domain bool::TrueOnly requires self == true;
+
+trait Player {
+    machine play(v: u32) -> u32 reaches none crashes none;
+}
+trait Gate {
+    machine open(flag: bool) -> bool reaches none crashes none;
+}
+
+data Transform = machine(v: u32) -> u32 reaches none crashes none;
+data Holder<const u32: u64> {
+    value: u32 in u32::Small;
+}
+
+Impl satisfies Player {
+    machine play(v: u32) -> u32 reaches none crashes none { v +% 1u32 }
+}
+GateImpl satisfies Gate {
+    machine open(flag: bool) -> bool reaches none crashes none { flag }
+}
+
+machine u32(v: u32) -> u32 reaches none crashes none { v +% 3u32 }
+machine apply<const F: Transform>(v: u32) -> u32 reaches none crashes none { F(v) }
+machine preview_record<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32::play(v as -u32::Small)
+}
+machine preview_impl_binder<u32 satisfies Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32::play(v as -u32::Small)
+}
+machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    u32(v as -u32::Small)
+}
+machine preview_gate<const bool: Gate>(flag: bool in bool::TrueOnly) -> bool reaches none crashes none {
+    bool::open(flag as -bool::TrueOnly)
+}
+
+machine main() crashes Trap {
+    let holder: Holder<7u64> = Holder { value: 5u32 as +u32::Small };
+    let v: u32 in u32::Small = holder.value;
+    let from_record: u32 = preview_record::<Impl>(v);
+    let from_impl_binder: u32 = preview_impl_binder::<Impl>(v);
+    let from_callable: u32 = preview_callable::<u32>(v);
+    let from_apply: u32 = apply::<u32>(v as -u32::Small);
+    let flag: bool in bool::TrueOnly = true as +bool::TrueOnly;
+    let opened: bool = preview_gate::<GateImpl>(flag);
+    transition from_record == 6u32
+        && from_impl_binder == 6u32
+        && from_callable == 8u32
+        && from_apply == 8u32
+        && opened
+    {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(supplied_records);
+
+    let named_implementation = r#"
+domain u32::Small requires self < 20u32;
+trait Player {
+    machine play(v: u32) -> u32 reaches none crashes none;
+}
+u32 satisfies Player {
+    machine play(v: u32) -> u32 reaches none crashes none { v +% 2u32 }
+}
+machine run_with<const P: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+    P::play(v as -u32::Small)
+}
+machine main() crashes Trap {
+    let v: u32 in u32::Small = 5u32 as +u32::Small;
+    let direct: u32 = u32::play(v as -u32::Small);
+    let passed: u32 = run_with::<u32>(v);
+    transition direct == 7u32 && passed == 7u32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(named_implementation);
+
+    // Negative twin 1: supplied operation record competing with a named implementation.
+    let competing_record = r#"
+trait Player { machine play() -> u32 reaches none crashes none; }
+trait Other { machine play() -> u32 reaches none crashes none; }
+u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
+machine preview<const u32: Other>() -> u32 { u32::play() }
+machine main() {}
+"#;
+    let (output, report) = program::invoke(competing_record, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("ambiguous static call owner `u32`"),
+        "{report}"
+    );
+
+    // Negative twin 2: two named implementations sharing a builtin spelling.
+    let competing_impls = r#"
+trait Player { machine play() -> u32 reaches none crashes none; }
+trait Other { machine play() -> u32 reaches none crashes none; }
+u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
+u32 satisfies Other { machine play() -> u32 reaches none crashes none { 8u32 } }
+machine main() { let x: u32 = u32::play(); }
+"#;
+    let (output, report) = program::invoke(competing_impls, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("ambiguous static call owner `u32`"),
+        "{report}"
+    );
+
+    // Negative twin 3: package opening type binder using a builtin spelling.
+    let builtin_opening = r#"
+data Box<some T> { item: @T; }
+machine take(b: @Box<some u32>) {}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(builtin_opening, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("package opening type binder `u32` is spelled like the builtin type `u32`"),
+        "{report}"
+    );
+}

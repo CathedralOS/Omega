@@ -1309,9 +1309,7 @@ pub(super) fn trait_parameter_tables(
                     .map(|parameter| {
                         matches!(
                             parameter.kind,
-                            TypeParameterKind::Machine {
-                                contract: MachineParameterContract::RequirementIdentity
-                            }
+                            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
                         )
                     })
                     .collect::<Vec<_>>(),

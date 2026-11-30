@@ -607,3 +607,95 @@ fn a_domain_operation_retains_its_qualified_callee() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn role_separated_builtin_type_names_keep_carrier_and_callable_roles_distinct() {
+    use crate::source_resolved::types::TypeReference;
+    use symbols::SymbolKind;
+
+    // A non-type binder named like a carrier does not hijack `u32 in u32::Small`
+    // in a generic data declaration, while a mismatched type binder still rejects.
+    let holder = "domain u32::Small requires self < 20u32;
+        data Holder<const u32: u64> { value: u32 in u32::Small; }
+        machine probe(h: Holder<7u64>) -> u32 { h.value as -u32::Small }";
+    let resolved = resolve(super::source_request(holder)).expect("Holder resolves");
+    let data = resolved
+        .data_definitions
+        .iter()
+        .find(|item| item.name.as_str() == "Holder")
+        .expect("Holder declaration");
+    let [crate::source_resolved::data::DataMember::Field(field)] =
+        resolved.data_members(data.members)
+    else {
+        panic!("expected one field on Holder");
+    };
+    let TypeReference::Constrained(constrained) = &field.type_reference else {
+        panic!("expected constrained field type");
+    };
+    let TypeReference::Named { symbol, .. } = resolved.child_type_reference(constrained.base_type)
+    else {
+        panic!("expected named builtin carrier");
+    };
+    assert_eq!(resolved.symbols.get(*symbol).kind, SymbolKind::BuiltinType);
+
+    let bad_carrier = "domain u32::Small requires self < 20u32;
+        data Bad<T> { value: u32 in T::Small; }";
+    let errors = resolve(super::source_request(bad_carrier)).expect_err("mismatched type binder");
+    assert!(
+        errors.iter().any(|error| error.message.contains(
+            "domain qualification `T::Small` must name this field's carrier type binder"
+        )),
+        "{errors:?}"
+    );
+
+    // Callable and legacy implementation binders named `u32` keep `u32` in type position.
+    let callable = "domain u32::Small requires self < 20u32;
+        data Transform = machine(v: u32) -> u32;
+        trait Player { machine play(v: u32) -> u32; }
+        machine u32(v: u32) -> u32 { v }
+        machine apply<const F: Transform>(v: u32) -> u32 { F(v) }
+        machine with_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 { u32(v as -u32::Small) }
+        machine with_impl<u32 satisfies Player>(v: u32 in u32::Small) -> u32 { u32::play(v as -u32::Small) }
+        machine caller() -> u32 { apply::<u32>(5u32) }";
+    let (resolved, _) = compare(callable);
+    let apply_arg = body_expressions(&resolved)
+        .iter_expressions()
+        .find_map(|(_, node)| {
+            let ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            (call.target.as_str() == "apply").then(|| call.machine_arguments[0].symbol)
+        })
+        .expect("static argument to apply");
+    assert_eq!(resolved.symbols.get(apply_arg).kind, SymbolKind::State);
+    assert_eq!(
+        resolved
+            .symbols
+            .name(resolved.symbols.get(apply_arg).parent),
+        "u32"
+    );
+
+    // A named package opening introduces a type name and rejects builtin spellings.
+    let opening = "data Box<some T> { item: @T; }
+        machine take(b: @Box<some u32>) {}";
+    let errors = resolve(super::source_request(opening)).expect_err("builtin opening name");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("package opening type binder `u32` is spelled like the builtin type `u32`")),
+        "{errors:?}"
+    );
+
+    // Multiple eligible static call owners sharing a builtin spelling reject before member lookup.
+    let competing = "trait Player { machine play() -> u32; }
+        trait Other { machine play() -> u32; }
+        u32 satisfies Player { machine play() -> u32 { 7u32 } }
+        machine preview<const u32: Other>() -> u32 { u32::play() }";
+    let errors = resolve(super::source_request(competing)).expect_err("competing builtin owners");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("ambiguous static call owner `u32`")),
+        "{errors:?}"
+    );
+}
