@@ -1,0 +1,340 @@
+use super::dispatched_rule;
+use super::integer_math_normalization::{
+    lift_exact_integer_order, lower_integer_math_relation,
+    propositions_match_under_integer_math_normalization,
+};
+use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, mathematical_order, scalar_order};
+use semantic_vocabulary::{IntegerMathTerm, Proposition, ScalarType};
+use terminal_psi::{ProofNode, ProofRule};
+
+pub(super) fn check_integer_subtract_order(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerSubtractOrder { difference, positive } => IntegerSubtractOrder);
+    super::subtract_order::check(
+        &difference.conclusion,
+        &positive.conclusion,
+        &proof.conclusion,
+    )
+}
+
+pub(super) fn check_integer_add_order(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerAddOrder { sum, positive } => IntegerAddOrder);
+    super::add_order::check(&sum.conclusion, &positive.conclusion, &proof.conclusion)
+}
+
+pub(super) fn check_integer_subtract_antitone(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerSubtractAntitone { smaller, larger, order } => IntegerSubtractAntitone);
+    super::subtract_antitone::check(
+        &smaller.conclusion,
+        &larger.conclusion,
+        &order.conclusion,
+        &proof.conclusion,
+    )
+}
+
+pub(super) fn check_integer_order_discreteness(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerOrderDiscreteness { relation } => IntegerOrderDiscreteness);
+    super::order_discreteness::check(&relation.conclusion, &proof.conclusion)
+}
+
+pub(crate) fn order_weakening(
+    relation: &Proposition,
+    conclusion: &Proposition,
+) -> Result<(), ProofError> {
+    let expected = match relation {
+        Proposition::Equal(left, right) | Proposition::LessThan(left, right)
+            if matches!(left.scalar_type(), ScalarType::Integer(_))
+                && left.scalar_type() == right.scalar_type() =>
+        {
+            Proposition::LessOrEqual(left.clone(), right.clone())
+        }
+        Proposition::IntegerMathLessThan(left, right) => {
+            Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
+        }
+        _ => return Err(ProofError::RulePremiseMismatch("integer order weakening")),
+    };
+    propositions_match_under_integer_math_normalization(&expected, conclusion)
+        .then_some(())
+        .ok_or(ProofError::IntegerOrderConclusionMismatch)
+}
+
+pub(super) fn check_integer_order_weakening(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerOrderWeakening { relation } => IntegerOrderWeakening);
+    order_weakening(&relation.conclusion, &proof.conclusion)
+}
+
+pub(crate) fn less_or_equal_transitivity(
+    left_less_or_equal_middle: &Proposition,
+    middle_less_or_equal_right: &Proposition,
+    conclusion: &Proposition,
+) -> Result<(), ProofError> {
+    match (left_less_or_equal_middle, middle_less_or_equal_right) {
+        (
+            Proposition::LessOrEqual(left, first_middle),
+            Proposition::LessOrEqual(second_middle, right),
+        ) => {
+            if first_middle != second_middle {
+                return Err(ProofError::IntegerOrderMiddleMismatch);
+            }
+            let composed = Proposition::LessOrEqual(left.clone(), right.clone());
+            if !propositions_match_under_integer_math_normalization(&composed, conclusion) {
+                return Err(ProofError::IntegerOrderConclusionMismatch);
+            }
+            Ok(())
+        }
+        (
+            Proposition::IntegerMathLessOrEqual(left, first_middle),
+            Proposition::IntegerMathLessOrEqual(second_middle, right),
+        ) => {
+            if first_middle != second_middle {
+                return Err(ProofError::IntegerOrderMiddleMismatch);
+            }
+            (conclusion == &Proposition::IntegerMathLessOrEqual(left.clone(), right.clone()))
+                .then_some(())
+                .ok_or(ProofError::IntegerOrderConclusionMismatch)
+        }
+        _ => Err(ProofError::RulePremiseMismatch("integer <= transitivity")),
+    }
+}
+
+pub(super) fn check_integer_less_or_equal_transitivity(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerLessOrEqualTransitivity { left_less_or_equal_middle, middle_less_or_equal_right } => IntegerLessOrEqualTransitivity);
+    less_or_equal_transitivity(
+        &left_less_or_equal_middle.conclusion,
+        &middle_less_or_equal_right.conclusion,
+        &proof.conclusion,
+    )
+}
+
+pub(super) fn check_integer_strict_order_transitivity(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerStrictOrderTransitivity { left_to_middle, middle_to_right } => IntegerStrictOrderTransitivity);
+    super::strict_order_transitivity::check(
+        &left_to_middle.conclusion,
+        &middle_to_right.conclusion,
+        &proof.conclusion,
+    )
+}
+
+pub(super) fn check_integer_order_substitution(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerOrderSubstitution { relation, equality, endpoint } => IntegerOrderSubstitution);
+    endpoint_substitution(
+        &relation.conclusion,
+        &equality.conclusion,
+        *endpoint,
+        &proof.conclusion,
+    )
+    .map(|_| ())
+}
+
+pub(crate) enum Substitution {
+    Endpoint,
+    ProductFactor,
+}
+
+pub(crate) fn endpoint_substitution(
+    relation: &Proposition,
+    equality: &Proposition,
+    endpoint: usize,
+    conclusion: &Proposition,
+) -> Result<Substitution, ProofError> {
+    fn check_endpoints<T: PartialEq>(
+        relation: (bool, &T, &T),
+        equality: (&T, &T),
+        endpoint: usize,
+        conclusion: (bool, &T, &T),
+        substitutes: impl Fn(&T, &T, &T, &T) -> bool,
+    ) -> Result<Substitution, ProofError> {
+        let (relation_strict, relation_left, relation_right) = relation;
+        let (conclusion_strict, conclusion_left, conclusion_right) = conclusion;
+        if relation_strict != conclusion_strict {
+            return Err(ProofError::IntegerOrderConclusionMismatch);
+        }
+        let (old_endpoint, new_endpoint) = match endpoint {
+            0 => {
+                if relation_right != conclusion_right {
+                    return Err(ProofError::IntegerOrderUnchangedEndpointMismatch);
+                }
+                (relation_left, conclusion_left)
+            }
+            1 => {
+                if relation_left != conclusion_left {
+                    return Err(ProofError::IntegerOrderUnchangedEndpointMismatch);
+                }
+                (relation_right, conclusion_right)
+            }
+            endpoint => return Err(ProofError::UnknownIntegerOrderEndpoint(endpoint)),
+        };
+        if (old_endpoint == equality.0 && new_endpoint == equality.1)
+            || (old_endpoint == equality.1 && new_endpoint == equality.0)
+        {
+            return Ok(Substitution::Endpoint);
+        }
+        (substitutes(old_endpoint, new_endpoint, equality.0, equality.1)
+            || substitutes(old_endpoint, new_endpoint, equality.1, equality.0))
+        .then_some(Substitution::ProductFactor)
+        .ok_or(ProofError::IntegerOrderSubstitutionMismatch)
+    }
+
+    if let Some(relation) = mathematical_order(relation) {
+        let Proposition::IntegerMathEqual(left, right) = equality else {
+            return Err(ProofError::RulePremiseMismatch(
+                "integer order substitution equality",
+            ));
+        };
+        let lifted = lift_exact_integer_order(conclusion);
+        let conclusion = mathematical_order(lifted.as_ref().unwrap_or(conclusion)).ok_or(
+            ProofError::RuleConclusionMismatch("integer order substitution"),
+        )?;
+        // Substituting equal factors preserves a product for every integer,
+        // including zero and negative factors. The other factor must agree.
+        return check_endpoints(
+            relation,
+            (left, right),
+            endpoint,
+            conclusion,
+            |old, new, from, to| match (old, new) {
+                (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
+                    (a == c && b.as_ref() == from && d.as_ref() == to)
+                        || (b == d && a.as_ref() == from && c.as_ref() == to)
+                }
+                _ => false,
+            },
+        );
+    }
+    let relation = scalar_order(relation).ok_or(ProofError::RulePremiseMismatch(
+        "integer order substitution relation",
+    ))?;
+    let Proposition::Equal(left, right) = equality else {
+        return Err(ProofError::RulePremiseMismatch(
+            "integer order substitution equality",
+        ));
+    };
+    let normalized_conclusion =
+        lower_integer_math_relation(conclusion).unwrap_or_else(|| conclusion.clone());
+    let conclusion = scalar_order(&normalized_conclusion).ok_or(
+        ProofError::RuleConclusionMismatch("integer order substitution"),
+    )?;
+    check_endpoints(
+        relation,
+        (left, right),
+        endpoint,
+        conclusion,
+        |_, _, _, _| false,
+    )
+}
+
+pub(crate) fn math_order_translation(
+    relation: &Proposition,
+    addend: &IntegerMathTerm,
+    conclusion: &Proposition,
+) -> Result<(), ProofError> {
+    let Proposition::IntegerMathLessOrEqual(left, right) = relation else {
+        return Err(ProofError::RulePremiseMismatch(
+            "mathematical integer order translation",
+        ));
+    };
+    let Proposition::IntegerMathLessOrEqual(
+        IntegerMathTerm::Add(conclusion_left, left_addend),
+        IntegerMathTerm::Add(conclusion_right, right_addend),
+    ) = conclusion
+    else {
+        return Err(ProofError::IntegerOrderConclusionMismatch);
+    };
+    (conclusion_left.as_ref() == left
+        && conclusion_right.as_ref() == right
+        && left_addend.as_ref() == addend
+        && right_addend.as_ref() == addend)
+        .then_some(())
+        .ok_or(ProofError::IntegerOrderConclusionMismatch)
+}
+
+pub(super) fn check_integer_math_order_translation(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerMathOrderTranslation { relation, addend } => IntegerMathOrderTranslation);
+    math_order_translation(&relation.conclusion, addend, &proof.conclusion)?;
+    Ok(())
+}
+
+pub(crate) fn order_antisymmetry(
+    forward: &Proposition,
+    backward: &Proposition,
+    conclusion: &Proposition,
+) -> Result<(), ProofError> {
+    fn endpoints<T: PartialEq>(
+        forward: (&T, &T),
+        backward: (&T, &T),
+        conclusion: Option<(&T, &T)>,
+    ) -> Result<(), ProofError> {
+        if backward != (forward.1, forward.0) {
+            return Err(ProofError::IntegerOrderMiddleMismatch);
+        }
+        if conclusion != Some(forward) {
+            return Err(ProofError::IntegerOrderConclusionMismatch);
+        }
+        Ok(())
+    }
+
+    match (forward, backward) {
+        (Proposition::LessOrEqual(a, b), Proposition::LessOrEqual(c, d)) => {
+            let Some(carrier) = a.scalar_type().as_integer() else {
+                return Err(ProofError::RulePremiseMismatch(
+                    "integer order antisymmetry carrier",
+                ));
+            };
+            if carrier.is_address() || b.scalar_type() != ScalarType::Integer(carrier) {
+                return Err(ProofError::RulePremiseMismatch(
+                    "integer order antisymmetry carrier",
+                ));
+            }
+            let result = match conclusion {
+                Proposition::Equal(x, y) => Some((x, y)),
+                _ => None,
+            };
+            endpoints((a, b), (c, d), result)
+        }
+        (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) => {
+            let result = match conclusion {
+                Proposition::IntegerMathEqual(x, y) => Some((x, y)),
+                _ => None,
+            };
+            endpoints((a, b), (c, d), result)
+        }
+        _ => Err(ProofError::RulePremiseMismatch(
+            "integer order antisymmetry",
+        )),
+    }
+}
+
+pub(super) fn check_integer_order_antisymmetry(
+    proof: &ProofNode,
+    acceptance: &mut AcceptanceBuilder,
+) -> Result<(), ProofError> {
+    dispatched_rule!(proof, acceptance, ProofRule::IntegerOrderAntisymmetry { forward, backward } => IntegerOrderAntisymmetry);
+    order_antisymmetry(&forward.conclusion, &backward.conclusion, &proof.conclusion)?;
+    Ok(())
+}

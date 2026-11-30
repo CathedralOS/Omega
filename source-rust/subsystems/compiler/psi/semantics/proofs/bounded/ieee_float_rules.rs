@@ -10,7 +10,6 @@ use semantic_vocabulary::{
 use crate::ProofError;
 
 #[cfg(test)]
-#[path = "ieee_float_rules/tests.rs"]
 mod tests;
 
 struct Order<'a> {
