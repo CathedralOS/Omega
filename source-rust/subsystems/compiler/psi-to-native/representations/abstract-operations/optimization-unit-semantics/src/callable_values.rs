@@ -23,12 +23,12 @@ pub fn optimized_callable_values(
     )
 }
 
-fn project<'a>(
+fn project<'a, 'f>(
     catalog: &'a terminal_psi::TerminalCallableCatalog,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     dynamic: &terminal_psi::TerminalDynamicDispatchCatalog,
-    functions: &[PsiOptimizationFunction],
+    functions: &'f [PsiOptimizationFunction],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
     let graph = crate::descriptor_results::optimized_reference_catalog_graph(
         functions,
@@ -39,16 +39,22 @@ fn project<'a>(
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
     .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
-    let mut bodies: Vec<(semantic_vocabulary::MachineId, CallableValueBody)> =
-        Vec::with_capacity(functions.len());
-    let mut cleanups = Vec::new();
-    let mut package_initializers = Vec::new();
-    for function in functions {
+    let project_one = |(function, flow): (
+        &'f PsiOptimizationFunction,
+        &terminal_semantics::descriptor_results::DescriptorMachine,
+    )|
+     -> CallableValueResult<(
+        (semantic_vocabulary::MachineId, CallableValueBody),
+        Option<(
+            semantic_vocabulary::MachineId,
+            Vec<PackageReferenceInitializer<'f>>,
+        )>,
+    )> {
+        if flow.id != function.machine {
+            return Err("callable provenance function lost its current Abstract storage flow");
+        }
         let mut reference_fields = Vec::new();
-        let flow = graph
-            .iter()
-            .find(|row| row.id == function.machine)
-            .ok_or("callable provenance function lost its current Abstract storage flow")?;
+        let mut cleanups = Vec::new();
         let mut body = CallableValueBody {
             scalar_result: function.result.scalar().map(|result| result.scalar_type),
             structural_result: function
@@ -285,44 +291,58 @@ fn project<'a>(
             }
             Some(operands)
         });
-        let Err(position) = bodies.binary_search_by_key(&function.machine, |(id, _)| *id) else {
-            return Err("callable provenance has duplicate Abstract machine identities");
-        };
-        bodies.insert(position, (function.machine, body));
-        if !reference_fields.is_empty() {
-            package_initializers.push((function.machine, reference_fields));
+        for (_, position, edge, successor, ordinal, cleanup) in cleanups {
+            let site = CallableInvocationSite::CleanupAction {
+                edge,
+                action_ordinal: ordinal,
+            };
+            let call = project_owned_cleanup_invocation(
+                structural_types,
+                flow,
+                position,
+                edge,
+                successor,
+                ordinal,
+                &cleanup,
+            );
+            match call {
+                Ok(call) => {
+                    body.retain_invocation(site, position, Ok(call))?;
+                }
+                Err(reason) => {
+                    body.retain_invocation(site, position, Err(reason))?;
+                }
+            }
+        }
+        let initializers =
+            (!reference_fields.is_empty()).then_some((function.machine, reference_fields));
+        Ok(((function.machine, body), initializers))
+    };
+    let projected = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
+        use rayon::prelude::*;
+        functions
+            .par_iter()
+            .zip(graph.par_iter())
+            .map(project_one)
+            .collect::<CallableValueResult<Vec<_>>>()?
+    } else {
+        functions
+            .iter()
+            .zip(graph.iter())
+            .map(project_one)
+            .collect::<CallableValueResult<Vec<_>>>()?
+    };
+    let mut bodies = Vec::with_capacity(projected.len());
+    let mut package_initializers = Vec::new();
+    for (body_row, initializers) in projected {
+        bodies.push(body_row);
+        if let Some(row) = initializers {
+            package_initializers.push(row);
         }
     }
-    for (caller, position, edge, successor, ordinal, cleanup) in cleanups {
-        let flow = graph
-            .iter()
-            .find(|row| row.id == caller)
-            .ok_or("callable cleanup lost its current Abstract storage flow")?;
-        let site = CallableInvocationSite::CleanupAction {
-            edge,
-            action_ordinal: ordinal,
-        };
-        let call = project_owned_cleanup_invocation(
-            structural_types,
-            flow,
-            position,
-            edge,
-            successor,
-            ordinal,
-            &cleanup,
-        );
-        let body_position = bodies
-            .binary_search_by_key(&caller, |(id, _)| *id)
-            .map_err(|_| "callable cleanup lost its caller")?;
-        let body = &mut bodies[body_position].1;
-        match call {
-            Ok(call) => {
-                body.retain_invocation(site, position, Ok(call))?;
-            }
-            Err(reason) => {
-                body.retain_invocation(site, position, Err(reason))?;
-            }
-        }
+    bodies.sort_unstable_by_key(|(id, _)| *id);
+    if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("callable provenance has duplicate Abstract machine identities");
     }
     let mut program = CallableValueProgram {
         catalog,

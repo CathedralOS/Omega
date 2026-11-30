@@ -9,9 +9,11 @@ name = "optimization_unit_semantics"
 path = "src/lib.rs"
 
 [dependencies]
+rayon = "1.11"
 structural-storage-queries = { path = "../../structural-storage/queries" }
 optimization-unit = { path = "../optimization-unit" }
 abstract-operations = { path = ".." }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
