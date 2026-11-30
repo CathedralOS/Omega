@@ -38,7 +38,9 @@ pub mod embedding {
         EstablishedEntry, HostContext, HostedTerminalProgram, bind_numeric_import_slot,
         establish_host_entry, establish_private_entry_ram, execute_with_image_installation,
     };
-    pub use crate::owned_provider::{OwnedPsiProvider, PsiProviderMember};
+    pub use crate::owned_provider::{
+        OwnedPsiProvider, OwnedPsiProviderRetirement, PsiProviderMember, PsiProviderRecord,
+    };
 }
 pub use execution::{
     ObservedFiles, TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,

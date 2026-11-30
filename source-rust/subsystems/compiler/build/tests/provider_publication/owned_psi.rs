@@ -478,3 +478,340 @@ machine build(b: @mutable BuildPlan) {{
         "{refusal:?}"
     );
 }
+
+#[test]
+fn editor_fixed_console_and_replaceable_local_preview_provider() {
+    use native_behavior_exclusions::CanonicalBehaviorExclusionSet;
+    use terminal_interpreter::TerminalProviderBacking;
+
+    // 1. Build the editor application with a fixed Console and a separate local
+    //    preview requirement.
+    let editor_dir =
+        platform_custody::temporary_directory::TemporaryDirectory::create("editor_app", false)
+            .unwrap();
+    let editor_build = editor_dir.path().join("build.omg");
+    std::fs::write(
+        &editor_build,
+        r#"use main.omg as app;
+use {omega}/language/core/sandbox/streams.omg as streams;
+machine build(b: @mutable BuildPlan) {
+    b.product = BuildProduct::Application { name: "editor" };
+    Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Console, |app|::FixedConsole>(b, linux_x86_64);
+    Build::select_provider::<|streams|::SandboxInput, |app|::FallbackPreview>(b, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        editor_dir.path().join("main.omg"),
+        r#"use {omega}/language/core/sandbox/streams.omg as streams;
+
+public boundary trait Console {
+    machine status() -> i32 reaches none crashes none;
+}
+
+public FixedConsole satisfies Console {
+    machine status() -> i32 reaches none crashes none { 101i32 }
+}
+
+public FallbackPreview satisfies |streams|::SandboxInput {
+    machine read_byte() -> i32 reaches none crashes none { 7i32 }
+}
+
+machine main() reaches none crashes Trap {
+    let status: i32 = Console::status();
+    transition status == 101i32 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#,
+    )
+    .unwrap();
+
+    let target = TargetProfile::LinuxX64;
+    let (editor_stage, editor_inputs) = run_project_build(&editor_build, &[target]);
+    let editor_product = editor_stage
+        .settle_dependency(editor_inputs.clone())
+        .unwrap()
+        .open_product(editor_inputs)
+        .unwrap();
+    let editor_product_stage = editor_product.product_stage(&[target]).unwrap();
+    let Artifact::Runtime(editor_runtime) = compiler::compile(
+        CompileRequest::Runtime {
+            program: editor_product_stage.program(target, vec![]).unwrap(),
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .unwrap()
+    .artifact
+    else {
+        panic!("expected runtime product for editor");
+    };
+    let editor_artifact = editor_runtime.artifact().expect("editor runtime artifact");
+    let editor_received =
+        Arc::new(CanonicalTerminalArtifact::from_bytes(&editor_artifact.to_bytes()).unwrap());
+    let editor_trust = HostProducerTrust::accept("editor fixture");
+    let editor =
+        authorize_terminal_artifact(Arc::clone(&editor_received), Some(&editor_trust)).unwrap();
+
+    let run_editor_console = || {
+        let observation = terminal_runtime::execute(terminal_runtime::TerminalRuntimeRequest {
+            entry: None,
+            filesystem: Default::default(),
+            native_services: Default::default(),
+            native_provider: None,
+            x86_flags: None,
+            memory_ordering: None,
+            provider_proposal: None,
+            artifact: editor_artifact,
+            target: Some(target.target_name()),
+            provisions: editor_runtime
+                .runtime_provisions()
+                .map(|runtime| runtime.execution()),
+            work_budget: 100_000,
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: None,
+            standard_input: None,
+            clock: None,
+            containment: None,
+        })
+        .unwrap();
+        assert!(
+            matches!(
+                observation.status,
+                TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
+            ),
+            "editor entry should complete cleanly, got {:?}",
+            observation.status
+        );
+        observation.stdout
+    };
+
+    // Fixed Console works before any preview provider is loaded.
+    assert!(run_editor_console().is_empty());
+
+    // 2. Independently build two preview suppliers and one unexported private supplier.
+    let (preview_v1, desc_v1) = supplier("preview_v1", 29, true);
+    let (preview_v2, desc_v2) = supplier("preview_v2", 31, true);
+    let (private_preview, desc_private) = supplier("private_preview", 99, false);
+
+    // Locate the editor's SandboxInput (preview) schema and boundary slot.
+    let editor_module = editor.artifact().semantic_module();
+    let preview_selection = editor_module
+        .interfaces
+        .provider_selections
+        .iter()
+        .find(|selection| {
+            editor_module
+                .identities
+                .text(selection.schema_declaration)
+                .is_some_and(|name| name.contains("SandboxInput"))
+        })
+        .expect("editor publishes the SandboxInput preview schema");
+    let preview_schema = editor_module
+        .service_schema(
+            preview_selection.schema_declaration,
+            preview_selection.schema_application,
+        )
+        .unwrap();
+    let [preview_method] = preview_schema.surface.methods.as_slice() else {
+        panic!("expected one preview operation")
+    };
+    let preview_slot = editor_module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .find(|candidate| {
+            candidate.provider_identity == preview_selection.provider_identity
+                && editor_module
+                    .identities
+                    .text(candidate.source_requirement_identity)
+                    == Some(
+                        preview_schema
+                            .surface
+                            .identity_text(preview_method.requirement_identity),
+                    )
+        })
+        .unwrap()
+        .boundary;
+
+    let empty_env = || terminal_interpreter::TerminalRuntimeSupplyRequest {
+        native_code_layouts: None,
+        x86_flags: None,
+        memory_ordering: None,
+        entry: None,
+        installation: None,
+        host_imports: &[],
+        external_completions: &[],
+        target_machines: None,
+        target_layouts: None,
+    };
+
+    // 3. Load preview_v1 with staged backing custody.
+    let mut preview = OwnedPsiProvider::load_staged(
+        &editor,
+        preview_selection.schema_declaration,
+        preview_selection.schema_application,
+        preview_v1.clone(),
+        &desc_v1,
+        empty_env(),
+        &CanonicalBehaviorExclusionSet::default(),
+        vec![TerminalProviderBacking::new(b"v1-staged-backing".to_vec())],
+    )
+    .unwrap();
+
+    // Reject wrong receiver custody on Provider::get.
+    let wrong_receiver = preview
+        .get(&preview_v2)
+        .err()
+        .expect("Provider::get must reject a different receiver artifact");
+    assert!(
+        wrong_receiver.contains("receiver artifact differs"),
+        "{wrong_receiver}"
+    );
+
+    // 4. Project the borrowed operation record via Provider::get and drive an
+    //    invocation session (including work-budget pause/resume) before ending
+    //    its last loan.
+    let invoke_via_record = |installed: &OwnedPsiProvider| -> i128 {
+        let member = {
+            let record = installed.get(&editor).unwrap();
+            assert_eq!(
+                record.schema_declaration(),
+                preview_selection.schema_declaration
+            );
+            assert_eq!(
+                record.schema_application(),
+                preview_selection.schema_application
+            );
+            assert_eq!(record.provider_identity(), installed.provider_identity());
+            assert_eq!(record.len(), 1);
+            assert!(!record.is_empty());
+            // Member retains the 'owner loan after the borrowed record leaves scope.
+            record.member(preview_slot).unwrap()
+        };
+        let mut session = member.start(Default::default()).unwrap();
+        let mut status = session
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1))
+            .unwrap();
+        while matches!(status, TerminalExecutionStatus::SponsorExhausted(_)) {
+            status = session
+                .invoke(&mut terminal_work::WorkMeter::with_budget(1000))
+                .unwrap();
+        }
+        let TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+            TerminalScalarValue::Integer {
+                value: semantic_vocabulary::IntegerValue::Signed(value),
+                ..
+            },
+        )) = status
+        else {
+            panic!("expected integer preview result, got {status:?}")
+        };
+        value
+    };
+    assert_eq!(invoke_via_record(&preview), 29);
+
+    // 5. Exercise failed loading with staged resources: every failed attempt
+    //    returns its staged backing intact for explicit retirement and leaves
+    //    preview_v1 and the fixed Console untouched.
+    let (mismatch_err, mut returned_backings) = preview
+        .replace_staged(
+            &editor,
+            preview_selection.schema_declaration,
+            preview_selection.schema_application,
+            preview_v2.clone(),
+            &desc_v1,
+            empty_env(),
+            vec![TerminalProviderBacking::new(b"failed-mismatch".to_vec())],
+        )
+        .err()
+        .expect("mismatched image/description custody must reject");
+    assert!(
+        mismatch_err.contains("is not the admitted subject"),
+        "{mismatch_err}"
+    );
+    let failed_backing = returned_backings.pop().expect("staged backing returned");
+    assert_eq!(failed_backing.retire().unwrap(), b"failed-mismatch");
+    assert!(
+        failed_backing.retire().is_err(),
+        "retired staged backing must reject double retirement"
+    );
+
+    let (private_err, mut returned_private_backings) = preview
+        .replace_staged(
+            &editor,
+            preview_selection.schema_declaration,
+            preview_selection.schema_application,
+            private_preview,
+            &desc_private,
+            empty_env(),
+            vec![TerminalProviderBacking::new(b"failed-private".to_vec())],
+        )
+        .err()
+        .expect("unexported private provider must reject");
+    assert!(
+        private_err.contains("does not export the requested closed provider record"),
+        "{private_err}"
+    );
+    assert_eq!(
+        returned_private_backings.pop().unwrap().retire().unwrap(),
+        b"failed-private"
+    );
+
+    // Current preview_v1 is still intact after failed loads.
+    assert_eq!(
+        preview.provider_identity(),
+        preview_v1.artifact().view().identity()
+    );
+    assert_eq!(invoke_via_record(&preview), 29);
+
+    // 6. After the last loan on preview_v1 ends, replace ONLY the preview with
+    //    preview_v2 and explicitly retire preview_v1's installation and staged
+    //    backing.
+    let next_preview = preview
+        .replace_staged(
+            &editor,
+            preview_selection.schema_declaration,
+            preview_selection.schema_application,
+            preview_v2.clone(),
+            &desc_v2,
+            empty_env(),
+            vec![TerminalProviderBacking::new(b"v2-staged-backing".to_vec())],
+        )
+        .unwrap();
+    let old_preview = std::mem::replace(&mut preview, next_preview);
+    let old_retirement = old_preview.retire().unwrap();
+    assert_eq!(
+        old_retirement.receiver(),
+        editor.artifact().view().identity()
+    );
+    assert_eq!(
+        old_retirement.provider(),
+        preview_v1.artifact().view().identity()
+    );
+    assert_eq!(
+        old_retirement.retired_backings(),
+        &[b"v1-staged-backing".to_vec()]
+    );
+
+    // New preview runs preview_v2; editor's fixed Console is unchanged.
+    assert_eq!(
+        preview.provider_identity(),
+        preview_v2.artifact().view().identity()
+    );
+    assert_eq!(invoke_via_record(&preview), 31);
+    assert!(run_editor_console().is_empty());
+
+    // 7. Retire preview_v2 cleanly.
+    let final_retirement = preview.retire().unwrap();
+    assert_eq!(
+        final_retirement.provider(),
+        preview_v2.artifact().view().identity()
+    );
+    assert_eq!(
+        final_retirement.into_retired_backings(),
+        vec![b"v2-staged-backing".to_vec()]
+    );
+}
