@@ -2,6 +2,7 @@
 // Expected exit: 0. Completion observes the original value 37 through the
 // retained shared backing; a live registration excludes overlapping writes.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -38,7 +39,7 @@ machine run_main(main: @mutable Main) reaches Reader crashes Trap {
     let returned: Capacity in Capacity::Available = Reader::complete(pending, @mutable observed);
     Reader::release(returned);
     let value: u64 = buffer.value;
-    drop(buffer);
+    |drop|::drop(buffer);
     transition observed == 37 && value == 37 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

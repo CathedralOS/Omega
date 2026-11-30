@@ -4,6 +4,7 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 domain Region::First established by issue;
 domain Region::Second established by issue;
@@ -52,8 +53,8 @@ machine inspect(parts: Parts) -> bool {
     let correct: bool = parts.left.base == 10 && parts.left.length == 16
         && parts.right.base == 26 && parts.right.length == 32;
     let { left, right } = parts;
-    drop(left);
-    drop(right);
+    |drop|::drop(left);
+    |drop|::drop(right);
     correct
 }
 machine main() crashes Trap {

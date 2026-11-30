@@ -1,13 +1,14 @@
 // A saved byte predicate certifies the same bytes after a disjoint write, but not after an overlapping write.
 // Expected exit: 0
 // Place: other_machine.
+use {omega}/language/core/byte_observation/byte_observation.omg;
 machine inspect(bytes: @[u8]) -> u8
-requires ascii_only(bytes) && bytes.length >= 1
+requires |byte_observation|::ascii_only(bytes) && bytes.length >= 1
 { bytes[0] }
 machine observe(bytes: @mutable [u8], other: @mutable [u8]) -> u8
 requires bytes.length >= 1 && other.length >= 1 {
     let view: @mutable [u8] = @mutable bytes[0..1];
-    let saved: bool = ascii_only(view);
+    let saved: bool = |byte_observation|::ascii_only(view);
     other[0] = 255u8;
     transition saved { true -> inspect(view), false -> 0u8 }
 }

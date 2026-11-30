@@ -3,6 +3,7 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
 
 const BASE: u64 = 10;
 const LENGTH: u64 = 48;
@@ -43,7 +44,7 @@ ensures result.base == left.base, result.length == left.length,
         Owned::content(@result)
     )
 {
-    drop(right);
+    |drop|::drop(right);
     let rebuilt: Region in Owned = rebuild_region(left);
     rebuilt
 }
@@ -96,7 +97,7 @@ ensures result in Owned,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))
 {
     let parts: Parts = partition(issue(), requested);
-    drop(whole);
+    |drop|::drop(whole);
     let left: Region in Owned = parts.left;
     let right: Region in Owned = parts.right;
     let joined: Region in Owned = merge(left, right);
@@ -111,7 +112,7 @@ requires requested <= LENGTH
 {
     let reunited: Region in Owned = rejoin(issue(), requested);
     let correct: bool = reunited.base == BASE && reunited.length == LENGTH;
-    drop(reunited);
+    |drop|::drop(reunited);
     correct
 }
 

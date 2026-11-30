@@ -1,5 +1,6 @@
 // Observe a linear receipt through a shared borrow before disposing of it.
 
+use {omega}/language/core/drop.omg;
 data Receipt [linear] dropped by drop_receipt {
     code: i32;
 }
@@ -20,7 +21,7 @@ machine observe(receipt: @Receipt) -> i32 {
 machine linear_receipt_drop() {
     let receipt: Receipt = issue(70);
     let observed: i32 = observe(@receipt);
-    drop(receipt);
+    |drop|::drop(receipt);
     transition observed == 70 {
         true -> done(70),
         _ -> done(71)

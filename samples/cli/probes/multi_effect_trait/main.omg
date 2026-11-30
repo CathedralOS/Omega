@@ -7,9 +7,10 @@
 //     Allocator; }` — requirement with a multi-service reach set.
 //   * `hits` records the reached arm.
 
+use {omega}/language/core/byte_observation/byte_observation.omg;
 public domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |byte_observation|::valid_utf8(@self[..]);
 
 boundary trait Allocator {
 }

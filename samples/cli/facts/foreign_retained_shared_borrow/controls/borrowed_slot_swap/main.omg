@@ -1,5 +1,6 @@
 // Expected exit: 0. Swapping retained slots preserves the exact 37/91 backing loans.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -53,8 +54,8 @@ machine main() reaches Reader crashes Trap {
     Reader::release(first_returned);
     let first_value: u64 = first_buffer.value;
     let second_value: u64 = second_buffer.value;
-    drop(first_buffer);
-    drop(second_buffer);
+    |drop|::drop(first_buffer);
+    |drop|::drop(second_buffer);
     transition first_value == 37 && second_value == 99 && observed_first == 37 && observed_second == 91 { true -> good(), _ -> bad() }
     machine good() {}
     machine bad() { crash Trap; }

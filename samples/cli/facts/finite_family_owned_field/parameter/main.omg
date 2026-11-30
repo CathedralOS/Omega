@@ -1,6 +1,7 @@
 // A finite-family call reads the original nested scalar beneath its owned input's content claim.
 // Expected exit: 0
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 
 data Units {}
 domain u64::StoredValue requires self >= 100 && self <= 1000;
@@ -24,7 +25,7 @@ ReadField satisfies FieldReader {
     ensures result >= 100
     {
         let observed: u64 = input.owned.value;
-        drop(input.owned);
+        |drop|::drop(input.owned);
         observed
     }
 }

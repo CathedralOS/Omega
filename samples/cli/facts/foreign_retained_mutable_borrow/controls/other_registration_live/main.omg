@@ -1,6 +1,7 @@
 // Fact: A mutable foreign registration retains exclusive access to the exact original Buffer backing until completion consumes Pending; completion writes 73 while an earlier copied value remains 37.
 // Expected exit: 0. Completion changes the original cell to 73; prior copied value stays 37.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -50,8 +51,8 @@ machine Main::main(main: @mutable Main) reaches Writer crashes Trap {
     Writer::release(first_returned);
     let first_value: u64 = first.value;
     let second_value: u64 = second.value;
-    drop(first);
-    drop(second);
+    |drop|::drop(first);
+    |drop|::drop(second);
     transition first_observed == 73 && second_observed == 73 && first_value == 73 && second_value == 73 && original == 37 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

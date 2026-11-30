@@ -1,8 +1,9 @@
 // A saved byte predicate certifies the same bytes after a disjoint write, but not after an overlapping write.
 // Expected exit: 0
 // Place: target_body.
+use {omega}/language/core/byte_observation/byte_observation.omg;
 machine inspect(bytes: @[u8]) -> u8
-requires ascii_only(bytes) && bytes.length >= 1
+requires |byte_observation|::ascii_only(bytes) && bytes.length >= 1
 { bytes[0] }
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes Trap;
@@ -35,7 +36,7 @@ X86Probe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(17u64);
         let view: @mutable [u8] = @mutable bytes[0..1];
-        let saved: bool = ascii_only(view);
+        let saved: bool = |byte_observation|::ascii_only(view);
         view[0] = 255u8;
         transition saved { true -> inspect(view), false -> 0u8 }
     }
@@ -47,7 +48,7 @@ ArmProbe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(29u64);
         let view: @mutable [u8] = @mutable bytes[0..1];
-        let saved: bool = ascii_only(view);
+        let saved: bool = |byte_observation|::ascii_only(view);
         view[0] = 255u8;
         transition saved { true -> inspect(view), false -> 0u8 }
     }

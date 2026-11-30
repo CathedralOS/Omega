@@ -1,6 +1,7 @@
 // Expected exit: 0. Completion observes the original value 37 through the
 // retained shared backing; a live registration excludes overlapping writes.
 use {omega}/language/core/content.omg;
+use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: @mutable Buffer) {}
@@ -34,7 +35,7 @@ data RawCell<'a> { pending: Pending<'a>; }
 machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer) {
     let prior: Pending<'a> = cell.pending;
     cell.pending = Pending { slot: 11 };
-    drop(prior);
+    |drop|::drop(prior);
 }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes Trap {
@@ -45,13 +46,13 @@ machine run_main(main: @mutable Main) reaches Reader crashes Trap {
     reset_raw(@mutable cell, @buffer);
     buffer.value = 37;
     let raw_marker: u64 = cell.pending.slot;
-    drop(cell.pending);
+    |drop|::drop(cell.pending);
     let pending: Pending = Reader::register(capacity, @buffer);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(pending, @mutable observed);
     Reader::release(returned);
     let value: u64 = buffer.value;
-    drop(buffer);
+    |drop|::drop(buffer);
     transition observed == 37 && value == 37 && raw_marker == 11 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

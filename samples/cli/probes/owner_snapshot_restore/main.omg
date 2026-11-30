@@ -11,6 +11,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Guard dropped by drop_guard {
     handle: i32;
 }
@@ -24,7 +25,7 @@ machine consume(value: Guard) {
 machine work() -> i32 {
     let mutable g: Guard = Guard { handle: 7 };
     let snapshot: i32 = g.handle;
-    drop(g);
+    |drop|::drop(g);
     g = Guard { handle: snapshot };
     let restored: i32 = g.handle;
     consume(g);

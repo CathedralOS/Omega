@@ -11,6 +11,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/drop.omg;
 data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: @mutable Receipt) {}
 
@@ -18,7 +19,7 @@ data Pair { left: Receipt; right: Receipt; }
 
 machine consume(receipt: Receipt) -> i32 {
     let observed: i32 = receipt.code;
-    drop(receipt);
+    |drop|::drop(receipt);
     observed
 }
 
@@ -37,8 +38,8 @@ machine exercise(main: @mutable Main) {
     }
     machine other(main: @mutable Main, pair: Pair) {
         main.hits = -1;
-        drop(pair.left);
-        drop(pair.right);
+        |drop|::drop(pair.left);
+        |drop|::drop(pair.right);
     }
 }
 

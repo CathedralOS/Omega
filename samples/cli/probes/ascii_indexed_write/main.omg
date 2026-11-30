@@ -14,7 +14,8 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
-domain [u8; 8]::Ascii requires ascii_only(self);
+use {omega}/language/core/byte_observation/byte_observation.omg;
+domain [u8; 8]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 
 machine replace(at: u64, bytes: @mutable [u8; 8] in Ascii, value: u8) -> bool {
     transition at < bytes.length && value < 128 {

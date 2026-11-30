@@ -2,6 +2,7 @@
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 domain Region::Owned established by issue;
 machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
@@ -33,7 +34,7 @@ ensures result.base == left.base, result.length == left.length,
         Owned::content(@result)
     )
 {
-    drop(right);
+    |drop|::drop(right);
     let rebuilt: Region in Owned = rebuild_region(left);
     rebuilt
 }
@@ -197,13 +198,13 @@ requires requested <= 48
         composed.base == 10 && composed.length == 48 &&
         returned_local.base == 10 && returned_local.length == 48 &&
         anonymous.base == 10 && anonymous.length == 48;
-    drop(local);
-    drop(field);
-    drop(state_result);
-    drop(nested);
-    drop(composed);
-    drop(returned_local);
-    drop(anonymous);
+    |drop|::drop(local);
+    |drop|::drop(field);
+    |drop|::drop(state_result);
+    |drop|::drop(nested);
+    |drop|::drop(composed);
+    |drop|::drop(returned_local);
+    |drop|::drop(anonymous);
     correct
 }
 machine main() crashes Trap {
