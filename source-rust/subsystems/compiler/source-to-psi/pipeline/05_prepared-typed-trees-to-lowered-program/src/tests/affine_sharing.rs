@@ -235,10 +235,11 @@ fn applying_plans_shares_one_round_until_an_application_edits_a_machine() {
     );
     assert_eq!(module.machines[0].attachment, Some(id(LEFT)));
     // Each walk asserted it planned what it plans alone. On several workers
-    // every machine is planned in advance and the ones after the edit again.
+    // static callee-first waves plan and apply LEAF and MIDDLE before LEFT's
+    // edit, so only RIGHT needs re-planning after LEFT mutates (5 walks total).
     let (parallel, parallel_module) = applied(4, LEFT);
     assert_eq!(parallel_module, module);
-    assert_eq!(parallel.len(), 2 * 4 - 1);
+    assert_eq!(parallel.len(), 5);
 }
 
 /// Storage planning as `finish_storage` runs it: each walk reads its round's
