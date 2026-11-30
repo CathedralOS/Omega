@@ -598,6 +598,7 @@ impl<'a> Storage<'a> {
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::EstablishReference { .. }
+            | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }
             | OperationKind::EstablishMutableElementView { .. } => {
                 rows.push((fresh()?, Stored::Established));

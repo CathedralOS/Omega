@@ -22,6 +22,7 @@ subset is refused with `Unsupported` and its name. A field the subset does not
 serve is refused when it is set, never ignored.
 */
 
+mod access_views;
 mod bodies;
 mod clauses;
 mod invocations;
@@ -257,6 +258,8 @@ pub(crate) struct Program<'t> {
     pub callables: crate::callables::CallableNamespace,
     pub boundaries: crate::declare::boundaries::BoundaryNamespace,
     pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
+    pub(crate) access_views: Vec<access_views::ReadAccessView>,
+    pub(crate) access_view_accessors: Vec<access_views::ReadAccessAccessor>,
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
@@ -679,6 +682,8 @@ impl<'t> Program<'t> {
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
             installed_interrupts: Vec::new(),
+            access_views: Vec::new(),
+            access_view_accessors: Vec::new(),
             external_providers:
                 crate::declare::external_providers::ExternalProviderNamespace::default(),
             static_contracts: crate::callables::static_contracts::StaticContracts::default(),

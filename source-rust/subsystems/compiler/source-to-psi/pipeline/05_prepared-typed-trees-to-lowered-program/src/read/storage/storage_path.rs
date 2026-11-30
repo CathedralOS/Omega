@@ -43,6 +43,7 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::Slot(_)
             | ExpressionKind::OwnedTemporary { .. }
             | ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
             | ExpressionKind::Integer(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::ErasedApplication(_)

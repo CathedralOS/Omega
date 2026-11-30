@@ -427,6 +427,7 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
                 matches!(
                     operation.kind,
                     terminal_psi::OperationKind::EstablishReference { .. }
+                        | terminal_psi::OperationKind::EstablishAccessReference { .. }
                         | terminal_psi::OperationKind::BorrowAt { .. }
                         | terminal_psi::OperationKind::UpgradeMutability { .. }
                         | terminal_psi::OperationKind::EstablishElementView { .. }

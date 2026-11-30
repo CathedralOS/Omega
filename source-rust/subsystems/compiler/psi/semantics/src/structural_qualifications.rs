@@ -1460,9 +1460,14 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("captured storage family is empty"))?;
         let mut backings = Vec::new();
         for origin in captured {
-            if matches!(origin, DescriptorCallOrigin::NativeAddress { .. }) {
-                // The displayed native referent supplies its own type's
-                // restoration obligations. There is no known enclosing owner.
+            if matches!(
+                origin,
+                DescriptorCallOrigin::NativeAddress { .. }
+                    | DescriptorCallOrigin::AccessFormation { .. }
+            ) {
+                // The displayed native or placed-access referent supplies its
+                // own type's restoration obligations. There is no known
+                // enclosing owner with separate structural defaults.
                 backings.push((root, path.to_vec()));
                 continue;
             }

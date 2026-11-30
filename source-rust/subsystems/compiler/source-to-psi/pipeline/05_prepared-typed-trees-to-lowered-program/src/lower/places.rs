@@ -1197,6 +1197,7 @@ fn expression_homes<'b>(
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishAccessReference { place: operand, .. }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Field { base: operand, .. }
         | ExpressionKind::CollectionView { base: operand, .. }
@@ -3658,6 +3659,92 @@ impl<'a> Lowering<'a> {
                     operation,
                     value_type,
                     OperationKind::EstablishReference { source, storage },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::EstablishAccessReference {
+                access,
+                place,
+                resident,
+            } => {
+                let Some(value_type @ ValueType::Record(record, _, _)) = expression.result else {
+                    return Err(self.internal("placed access reference has no record result"));
+                };
+                let StorageShape::Reference {
+                    access: declared, ..
+                } = self.record_type(record)?.shape
+                else {
+                    return Err(
+                        self.internal("placed access reference has no reference descriptor type")
+                    );
+                };
+                if declared != borrowed_access(*access) {
+                    return Err(self.internal("placed access reference changed its source access"));
+                }
+                let captured = continuing!(self.capture_loan_backing(place, *access));
+                let lent = self.captured_loan(place, declared, captured, None)?;
+                let resident = match resident {
+                    None => None,
+                    Some(info) => {
+                        let granted = self
+                            .qualifications
+                            .structural_domain_id(info.granted, info.extent_carrier)
+                            .ok_or_else(|| {
+                                self.internal(
+                                    "resident access reference lost its Granted domain identity",
+                                )
+                            })?;
+                        let resident = self
+                            .qualifications
+                            .structural_domain_id(info.resident, info.extent_carrier)
+                            .ok_or_else(|| {
+                                self.internal(
+                                    "resident access reference lost its Resident domain identity",
+                                )
+                            })?;
+                        Some(terminal_psi::ResidentReferenceSource {
+                            base: info.base,
+                            length: info.length,
+                            granted,
+                            resident,
+                        })
+                    }
+                };
+                let operation = self.operation_identity(expression.source);
+                let before = self.here()?;
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured: lent.place,
+                        access: *access,
+                        lender: lent.lender,
+                    },
+                    before,
+                    expression.source,
+                );
+                let source = StructuralArgument {
+                    place: lent.argument.0,
+                    path: self.storage_path(
+                        &lent.argument.1,
+                        ExecutionSite::Operation(operation),
+                        expression.source,
+                    )?,
+                    access: lent.argument.2,
+                };
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishAccessReference { source, resident },
                 )?;
                 self.write(
                     place,

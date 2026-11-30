@@ -272,6 +272,43 @@ pub use verdict::{
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use verdict::{ObligationSource, UnprovedObligation};
 
+pub(crate) fn is_generated_accessor_boundary(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
+pub(crate) fn boundary_envelope_or_generated(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<&terminal_psi::TerminalCallableEnvelope> {
+    static GENERATED_ACCESSOR_ENVELOPE: terminal_psi::TerminalCallableEnvelope =
+        terminal_psi::TerminalCallableEnvelope {
+            service_reach: Vec::new(),
+            invocations: Vec::new(),
+            suspends: false,
+            blocks: false,
+            termination: terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            },
+        };
+    module
+        .execution
+        .callables
+        .boundary_envelope(boundary)
+        .or_else(|| {
+            is_generated_accessor_boundary(module, boundary).then_some(&GENERATED_ACCESSOR_ENVELOPE)
+        })
+}
+
 #[cfg(test)]
 pub(crate) use prove::has_rules_for;
 

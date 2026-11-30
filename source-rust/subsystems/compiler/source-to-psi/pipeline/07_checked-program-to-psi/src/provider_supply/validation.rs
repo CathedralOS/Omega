@@ -214,6 +214,22 @@ pub(crate) fn is_direct_compiler_primitive(
     })
 }
 
+/// Compiler-generated accessor boundaries belong to `access_view_plans` rather
+/// than an external provider trait slot.
+pub(crate) fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
 // Source closure observes the target's declared support only. It never obtains
 // a register, calling convention or native plan from this observation.
 pub(super) fn require_numeric_support(

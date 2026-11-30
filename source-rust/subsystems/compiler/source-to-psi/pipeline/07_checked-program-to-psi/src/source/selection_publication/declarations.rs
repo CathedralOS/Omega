@@ -108,6 +108,9 @@ impl<'source> Declarations<'source> {
             identities.retain_identity(symbol, identity, true)?;
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
+            if crate::provider_supply::is_generated_accessor_boundary(module, boundary) {
+                continue;
+            }
             let declaration = module
                 .boundary_machine(boundary)
                 .and_then(|boundary| boundary.declaration.as_ref())

@@ -352,7 +352,10 @@ impl<'a> super::super::Storage<'a> {
         let native = |source: &DescriptorSourceOrigin| {
             matches!(
                 source,
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress { .. })
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. }
+                )
             )
         };
         let bounds = |source: &DescriptorSourceOrigin| {
@@ -875,6 +878,7 @@ impl<'a> super::super::Storage<'a> {
         if !matches!(
             &operation.kind,
             OperationKind::EstablishReference { .. }
+                | OperationKind::EstablishAccessReference { .. }
                 | OperationKind::EstablishElementView { .. }
                 | OperationKind::EstablishMutableElementView { .. }
                 | OperationKind::BorrowAt { .. }

@@ -39,6 +39,8 @@ mathematical-kernel = { path = "../../../psi/semantics/proofs/mathematical" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
+access-admission = { path = "../../../psi/access/validated-placements" }
+access-vocabulary = { path = "../../../psi/access/policies" }
 artifacts = { path = "../../../foundation/measurements" }
 worker-budget = { path = "../../../foundation/worker-budget" }
 rayon = "1.11"

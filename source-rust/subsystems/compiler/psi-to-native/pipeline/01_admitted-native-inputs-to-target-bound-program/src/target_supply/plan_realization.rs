@@ -653,6 +653,16 @@ pub(crate) fn assess_target_supply(
         let row = module
             .boundary_machine(*boundary)
             .ok_or("reached boundary has no genuine checked declaration")?;
+        if module.access.access_view_plans.iter().any(|plan| {
+            plan.fields.iter().any(|field| {
+                field
+                    .operations
+                    .iter()
+                    .any(|operation| operation.boundary == *boundary)
+            })
+        }) {
+            continue;
+        }
         let declaration = row
             .declaration
             .as_ref()

@@ -889,7 +889,7 @@ fn same_substitutions(
 }
 
 impl Program<'_> {
-    fn layout_plan(
+    pub(in crate::read) fn layout_plan(
         &self,
         reference: TypeReferenceHandle,
     ) -> Option<(usize, &crate::source_state::PlanLaidLayout)> {
@@ -1418,6 +1418,9 @@ impl Program<'_> {
                 }
                 continue;
             }
+            if self.is_access_projection_record(record) {
+                continue;
+            }
             if let crate::StorageShape::ByteSequence(_) = declaration.shape {
                 if !crate::read::bytes::byte_record_source_matches(
                     self.typed,
@@ -1502,9 +1505,12 @@ impl Program<'_> {
                     return Err(refusal);
                 }
                 let expected = identity(&application.scope, *referee);
+                let referent_record = self
+                    .access_view_for_carrier(referent)
+                    .map_or(referent, |view| view.layout_record);
                 let actual = self
                     .record_sources
-                    .get(referent)
+                    .get(referent_record)
                     .and_then(|source| source.application.as_ref())
                     .and_then(|source| identity(&source.scope, source.reference));
                 if actual.is_none() || actual != expected {

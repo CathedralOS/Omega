@@ -252,6 +252,7 @@ impl Program<'_> {
             completion,
             owning_service: Some(owning_service),
             declaration,
+            accessor: None,
         });
         Ok(Some((id, signature)))
     }
@@ -310,6 +311,7 @@ impl Program<'_> {
                 completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
                 owning_service: None,
                 declaration,
+                accessor: None,
             });
             self.admitted_declarations.include(target);
             return Ok(Some((id, signature)));
@@ -348,6 +350,7 @@ impl Program<'_> {
                 completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
                 owning_service: None,
                 declaration,
+                accessor: None,
             });
             self.admitted_declarations.include(target);
             return Ok(Some((id, signature)));
@@ -468,6 +471,7 @@ impl Program<'_> {
             completion,
             owning_service: Some(owning_service),
             declaration,
+            accessor: None,
         });
         Ok(Some((id, signature)))
     }

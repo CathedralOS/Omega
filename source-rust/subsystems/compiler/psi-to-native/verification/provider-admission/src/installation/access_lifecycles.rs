@@ -270,6 +270,157 @@ pub(crate) fn settle_empty_releases<'execution>(
     Ok((settlements, mechanisms))
 }
 
+pub(crate) fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
+pub(crate) fn generated_accessor_intrinsic(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    demand: &terminal_semantics::AccessorScalarBoundaryDemand,
+) -> ([u8; 32], CompilerIntrinsicExecutionIdentity) {
+    let mut encoder =
+        crate::digest_encoder::DomainDigestEncoder::new(b"omega.generated-accessor-boundary.v1\0");
+    let identity = module
+        .boundary_machine(boundary)
+        .and_then(|declaration| module.identities.text(declaration.identity))
+        .unwrap_or_default();
+    encoder.raw(&(identity.len() as u32).to_be_bytes());
+    encoder.raw(identity.as_bytes());
+    encoder.raw(&demand.placement_commitment);
+    encoder.raw(&demand.access_slot.to_be_bytes());
+    let compiler_operation = crate::compiler_builtins::access_operation(demand.operation);
+    let schema =
+        semantic_vocabulary::provider_identity::ServiceSchemaDigest::from_digest(encoder.finish());
+    let contract = native_intrinsics::compiler_accessor_scalar_contract_identity(
+        schema,
+        demand.placement_commitment,
+        demand.access_slot,
+        compiler_operation,
+    );
+    let mechanism = CompilerIntrinsicExecutionIdentity::AccessorScalarAccess {
+        contract,
+        placement_commitment: demand.placement_commitment,
+        access_slot: demand.access_slot,
+        operation: compiler_operation,
+    };
+    (contract, mechanism)
+}
+
+pub(crate) fn settle_native_accessors<'execution>(
+    input: &AdmissionSource,
+    reached: &[(MachineId, OperationId)],
+    already_settled: &[AdmittedBoundarySettlement<'execution>],
+    policy: &TerminalAuthorityPolicy,
+) -> Result<
+    (
+        Vec<AdmittedBoundarySettlement<'execution>>,
+        Vec<AdmittedTerminalMechanism>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let module = input.module();
+    if module.access.access_view_plans.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut candidate_boundaries = Vec::new();
+    for machine in &module.machines {
+        let first = reached.partition_point(|(id, _)| *id < machine.id);
+        let count = reached[first..].partition_point(|(id, _)| *id == machine.id);
+        let operations = &reached[first..first + count];
+        if operations.is_empty() {
+            continue;
+        }
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
+                    continue;
+                };
+                if operations
+                    .binary_search_by_key(&operation.id, |(_, id)| *id)
+                    .is_err()
+                {
+                    continue;
+                }
+                if is_generated_accessor_boundary(module, *boundary)
+                    && !already_settled.iter().any(|row| row.boundary == *boundary)
+                {
+                    candidate_boundaries.push(*boundary);
+                }
+            }
+        }
+    }
+    candidate_boundaries.sort_unstable();
+    candidate_boundaries.dedup();
+    if candidate_boundaries.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let access_origin_rows = std::cell::OnceCell::new();
+    let mut settlements = Vec::new();
+    let mut mechanisms = Vec::new();
+    for boundary in candidate_boundaries {
+        let demand = terminal_semantics::accessor_scalar_boundary_demand(
+            &module.types.structural_types,
+            &module.identities,
+            &module.access.access_view_plans,
+            &module.interfaces.boundary_machines,
+            boundary,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        if demand.operation == terminal_psi::TerminalAccessorKind::Take {
+            return Err(vec![Diagnostic::error(
+                "placed scalar native access does not support destructive take",
+            )]);
+        }
+        crate::compiler_builtins::validate_accessor_container_completeness(
+            input.closed_module(),
+            &demand,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        crate::compiler_builtins::require_access_backing_origins(
+            input,
+            &access_origin_rows,
+            boundary,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let (contract, mechanism) = generated_accessor_intrinsic(module, boundary, &demand);
+        policy.classify(mechanism).map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "placed scalar accessor {boundary:?} has no receiving classification for {:?}",
+                error.mechanism(),
+            ))]
+        })?;
+        let settled =
+            SettledCompilerBuiltin::from_identity(mechanism, boundary, None).ok_or_else(|| {
+                vec![Diagnostic::error(format!(
+                    "placed scalar accessor {boundary:?} has no catalog entry",
+                ))]
+            })?;
+        settlements.push(AdmittedBoundarySettlement {
+            boundary,
+            execution: AdmittedBoundaryExecution::CompilerBuiltin(settled),
+            realization: target_vocabulary::BoundarySettlementRealization::Builtin(
+                target_vocabulary::AccessorScalarAccessRealization { contract, demand }.into(),
+            ),
+        });
+        mechanisms.push(AdmittedTerminalMechanism {
+            boundary,
+            mechanism: mechanism.into(),
+        });
+    }
+    Ok((settlements, mechanisms))
+}
+
 fn require_image_contract(
     module: &TerminalModule,
     plan: &TerminalAccessLifecyclePlan,

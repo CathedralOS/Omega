@@ -488,6 +488,7 @@ impl<'a> super::super::Storage<'a> {
                     matches!(
                         operation.kind,
                         terminal_psi::OperationKind::EstablishReference { .. }
+                            | terminal_psi::OperationKind::EstablishAccessReference { .. }
                             | terminal_psi::OperationKind::BorrowAt { .. }
                             | terminal_psi::OperationKind::UpgradeMutability { .. }
                             | terminal_psi::OperationKind::EstablishElementView { .. }

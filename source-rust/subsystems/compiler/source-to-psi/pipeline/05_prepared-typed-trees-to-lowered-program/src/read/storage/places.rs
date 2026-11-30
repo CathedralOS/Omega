@@ -2072,6 +2072,12 @@ impl Program<'_> {
         let regions = base
             .result
             .map_or(crate::body::Regions::NONE, ValueType::regions);
+        self.check_inaccessible_access_view_field(
+            id,
+            record.record(),
+            member.selection.field_symbol(),
+            source,
+        )?;
         let base = Box::new(base);
         Ok(
             match self.member_of(id, record, member.selection.field_symbol())? {

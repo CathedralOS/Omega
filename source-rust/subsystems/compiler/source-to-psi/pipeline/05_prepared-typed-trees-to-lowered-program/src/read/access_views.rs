@@ -1,0 +1,1487 @@
+//! Placed access views: join an evaluated `LayoutStorage<Schema, Layout>` with an
+//! evaluated `AccessPolicy` domain into a canonical `AccessView` carrier, its per-field
+//! `Accessor` leaf types and generated boundary operations, and publish `TerminalAccessViewPlan`
+//! and `TerminalAccessViewInput` onto the lowered `TerminalModule`.
+
+use access_admission::{AccessFields, ValidatedPlacement, validate_placement};
+use access_vocabulary::{
+    AccessExposure, AccessPermissions, ExternalRead, FieldAccess, ObservationDemand,
+    ObservationModel,
+};
+use language_core::ReferenceAccess;
+use semantic_vocabulary::{
+    AuthoredFieldStorage, AuthoredRecordStorage, BoundaryCompletion, BoundaryMachineId,
+    BoundaryRequirementKind, MachineId, ScalarType, StructuralFieldId, StructuralTypeId,
+};
+use symbols::SymbolHandle;
+use terminal_check_tables::{Checked, Construct};
+use terminal_psi::{
+    ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralRecordStorage,
+    StructuralTypeShape, TerminalAccessFieldPlan, TerminalAccessViewInput, TerminalAccessViewPlan,
+    TerminalAccessor, TerminalAccessorKind, TerminalCallableTermination, TerminalModule,
+};
+
+use super::{Program, refuse_at};
+use crate::body::{
+    Borrowed, BorrowedReferent, CallTarget, Ceiling, CrashCeiling, DomainInstance, Expression,
+    ExpressionKind, OperationalCeilings, Qualification, RecordField, RecordType, Regions,
+    Signature, StorageShape, Termination, ValueType,
+};
+use crate::declare::boundaries::{BoundarySource, GeneratedAccessorBoundary};
+use crate::{SourceOrigin, Unserved, refuse};
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReadAccessViewField {
+    pub access_slot: u32,
+    pub schema_field_symbol: SymbolHandle,
+    pub schema_field_identity: String,
+    pub view_field_id: StructuralFieldId,
+    pub view_field_identity: String,
+    pub accessor: StructuralTypeId,
+    pub accessor_leaf: StructuralTypeId,
+    pub byte_offset: u64,
+    pub leaf_byte_size: u64,
+    pub operations: Vec<TerminalAccessor>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReadAccessView {
+    pub carrier: StructuralTypeId,
+    pub schema: StructuralTypeId,
+    pub layout_record: StructuralTypeId,
+    pub domain: DomainInstance,
+    pub policy_identity: String,
+    pub policy_plan_machine_identity: String,
+    pub schema_identity: String,
+    pub view_identity: String,
+    pub placement: ValidatedPlacement,
+    pub fields: Vec<ReadAccessViewField>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReadAccessAccessor {
+    pub accessor_leaf: StructuralTypeId,
+    pub view_index: usize,
+    pub field_index: usize,
+    pub leaf_scalar: ScalarType,
+    pub read_boundary: Option<BoundaryMachineId>,
+    pub write_boundary: Option<BoundaryMachineId>,
+}
+
+impl Program<'_> {
+    /// Returns the placed access view metadata when `record` is an `AccessView` carrier.
+    pub(super) fn access_view_for_carrier(
+        &self,
+        record: StructuralTypeId,
+    ) -> Option<&ReadAccessView> {
+        self.access_views.iter().find(|view| view.carrier == record)
+    }
+
+    /// Returns the accessor-leaf metadata when `value_type` is an `Accessor` leaf record.
+    pub(super) fn accessor_leaf_info(&self, value_type: ValueType) -> Option<&ReadAccessAccessor> {
+        let ValueType::Record(record, _, _) = value_type else {
+            return None;
+        };
+        self.access_view_accessors
+            .iter()
+            .find(|entry| entry.accessor_leaf == record)
+    }
+
+    pub(super) fn is_generated_accessor_boundary(&self, boundary: BoundaryMachineId) -> bool {
+        self.access_view_accessors.iter().any(|entry| {
+            entry.read_boundary == Some(boundary) || entry.write_boundary == Some(boundary)
+        })
+    }
+
+    /// Returns `true` if `record` is an `AccessView` carrier, an `Accessor` leaf,
+    /// or a fixed array wrapping an `Accessor` leaf.
+    pub(super) fn is_access_projection_record(&self, mut record: StructuralTypeId) -> bool {
+        if self.access_view_for_carrier(record).is_some() {
+            return true;
+        }
+        let mut depth = 0usize;
+        while depth < 16 {
+            depth += 1;
+            if self
+                .access_view_accessors
+                .iter()
+                .any(|entry| entry.accessor_leaf == record)
+            {
+                return true;
+            }
+            match self.records.get(record).map(|row| &row.shape) {
+                Some(StorageShape::FixedArray { element, .. }) => record = *element,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Returns `true` when `accessor_record` is a fixed-array wrapper around an
+    /// `Accessor` leaf whose dimensions and leaf scalar type match `declared`.
+    pub(super) fn accessor_array_matches_declared(
+        &self,
+        mut accessor_record: StructuralTypeId,
+        declared: ValueType,
+    ) -> bool {
+        let ValueType::Record(mut declared_record, _, _) = declared else {
+            return false;
+        };
+        for _ in 0..16 {
+            let (
+                Some(StorageShape::FixedArray {
+                    element: acc_elem,
+                    length: acc_len,
+                    ..
+                }),
+                Some(StorageShape::FixedArray {
+                    element: decl_elem,
+                    length: decl_len,
+                    ..
+                }),
+            ) = (
+                self.records.get(accessor_record).map(|row| &row.shape),
+                self.records.get(declared_record).map(|row| &row.shape),
+            )
+            else {
+                return false;
+            };
+            if acc_len != decl_len {
+                return false;
+            }
+            if let Some(accessor) = self
+                .access_view_accessors
+                .iter()
+                .find(|entry| entry.accessor_leaf == *acc_elem)
+            {
+                return matches!(
+                    self.records.get(*decl_elem).map(|row| &row.shape),
+                    Some(StorageShape::PrimitiveScalar { scalar_type, .. })
+                        if *scalar_type == accessor.leaf_scalar
+                );
+            }
+            accessor_record = *acc_elem;
+            declared_record = *decl_elem;
+        }
+        false
+    }
+
+    /// Returns the domains logically carried by `value_type`, including the
+    /// domain absorbed into an `AccessView` carrier.
+    pub(super) fn effective_qualification(&self, value_type: ValueType) -> Qualification {
+        let mut qualification = value_type.qualification();
+        if let ValueType::Record(record, _, _) = value_type
+            && let Some(view) = self.access_view_for_carrier(record)
+            && !qualification.domains.contains(view.domain)
+            && let Some(updated) = qualification.domains.with(view.domain)
+        {
+            qualification.domains = updated;
+        }
+        qualification
+    }
+
+    /// Locate the `(base, length)` geometry field IDs of an `Extent` carrier record.
+    pub(super) fn extent_geometry_fields(
+        &self,
+        id: MachineId,
+        extent: StructuralTypeId,
+    ) -> Checked<(StructuralFieldId, StructuralFieldId)> {
+        let row = self.data_type(id, extent)?;
+        let StorageShape::Record(fields) = &row.shape else {
+            return Err(refuse_at(
+                id,
+                Unserved::Call("resident extent carrier is not a record"),
+            ));
+        };
+        let base = fields
+            .iter()
+            .find(|field| field.identity == "base")
+            .map(|field| field.id);
+        let length = fields
+            .iter()
+            .find(|field| field.identity == "length")
+            .map(|field| field.id);
+        match (base, length) {
+            (Some(base), Some(length)) => Ok((base, length)),
+            _ => Err(refuse_at(
+                id,
+                Unserved::Call("resident extent carrier lost its base/length fields"),
+            )),
+        }
+    }
+
+    /// If `carrier` is a `LayoutStorage<Schema, Layout>` record qualified by a domain
+    /// whose evaluated `AccessPolicy` demands observation backing, materialize (or reuse)
+    /// the canonical `AccessView` carrier and return it with that domain absorbed.
+    pub(super) fn try_placed_access_view(
+        &mut self,
+        id: MachineId,
+        carrier: ValueType,
+        qualification: Qualification,
+        regions: Regions,
+    ) -> Checked<Option<ValueType>> {
+        let ValueType::Record(layout_record, _, _) = carrier else {
+            return Ok(None);
+        };
+        let Some(storage) = self
+            .record_sources
+            .get(layout_record)
+            .and_then(|source| source.application.as_ref())
+            .and_then(|application| self.typed.layout_storage_arguments(application.reference))
+        else {
+            return Ok(None);
+        };
+        let mut policy_domain = None;
+        for domain in qualification.domains.members() {
+            let definition = self.domain_theory(id, domain)?;
+            let Some(policy) = &definition.access_policy else {
+                continue;
+            };
+            if let crate::source_state::domain::AccessPlanJudgment::Checked(checked) = &policy.plan
+                && checked.normalized.requires_observation_backing()
+            {
+                if policy_domain.is_some() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type(
+                            "placed access view combines multiple observation-backed access policies",
+                        ),
+                    ));
+                }
+                policy_domain = Some(domain);
+            }
+        }
+        let Some(domain) = policy_domain else {
+            return Ok(None);
+        };
+
+        // Remaining qualifications after absorbing the access-policy domain.
+        let mut remaining_domains = crate::body::DomainSet::EMPTY;
+        for other in qualification.domains.members() {
+            if other != domain {
+                remaining_domains = remaining_domains.with(other).ok_or_else(|| {
+                    refuse_at(id, Unserved::Type("placed access view domain overflow"))
+                })?;
+            }
+        }
+        let remaining = Qualification {
+            policy: qualification.policy,
+            domains: remaining_domains,
+        };
+
+        if let Some(existing) = self
+            .access_views
+            .iter()
+            .find(|view| view.layout_record == layout_record && view.domain == domain)
+        {
+            return Ok(Some(ValueType::Record(
+                existing.carrier,
+                remaining,
+                regions,
+            )));
+        }
+
+        let carrier_id = self.build_placed_access_view(id, layout_record, storage, domain)?;
+        Ok(Some(ValueType::Record(carrier_id, remaining, regions)))
+    }
+
+    fn build_placed_access_view(
+        &mut self,
+        id: MachineId,
+        layout_record: StructuralTypeId,
+        storage: crate::source_state::layout_storage::LayoutStorageArguments,
+        domain: DomainInstance,
+    ) -> Checked<StructuralTypeId> {
+        let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
+        let typed = self.typed;
+
+        // 1. Locate the evaluated FixedLayout geometry for this LayoutStorage<Schema, Layout>.
+        let (_, plan_laid) = self
+            .layout_plan(storage.application)
+            .ok_or_else(|| unavailable("placed access view needs an evaluated FixedLayout plan"))?;
+        let target_name = self
+            .symbols
+            .get(id)
+            .copied()
+            .and_then(|symbol| typed.machine_by_symbol(symbol))
+            .and_then(|machine| {
+                typed
+                    .machine_authored_target(machine)
+                    .or_else(|| typed.source_target_context(machine))
+            });
+        let geometry = plan_laid
+            .geometry_for_target(typed, target_name)
+            .or_else(|| {
+                let mut all = plan_laid.geometries(typed);
+                let first = all.next()?;
+                if all.all(|other| other.validated_layout == first.validated_layout) {
+                    Some(first)
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                unavailable("placed access view needs target-resolved FixedLayout geometry")
+            })?
+            .clone();
+        let layout_report = geometry.validated_layout;
+        let layout_size = layout_report
+            .size
+            .ok_or_else(|| unavailable("placed access view layout has no fixed byte size"))?;
+        let layout_align = layout_report.align;
+
+        // 2. Resolve the semantic schema record.
+        let schema_value = self.value_type(id, storage.semantic_type)?;
+        let ValueType::Record(schema_record, _, _) = schema_value else {
+            return Err(unavailable("placed access view schema is not a record"));
+        };
+        let schema_fields_info: Vec<(StructuralFieldId, String, ValueType, SymbolHandle)> = {
+            let schema_row = self.data_type(id, schema_record)?;
+            let schema_source = terminal_check_tables::row(
+                &self.record_sources,
+                schema_record,
+                id,
+                Construct::Machine,
+            )?;
+            let StorageShape::Record(fields) = &schema_row.shape else {
+                return Err(unavailable("placed access view schema is not a record"));
+            };
+            fields
+                .iter()
+                .zip(&schema_source.fields)
+                .map(|(field, symbol)| {
+                    (field.id, field.identity.clone(), field.value_type, *symbol)
+                })
+                .collect()
+        };
+        let schema_identity = self.data_type(id, schema_record)?.identity.clone();
+
+        // 3. Read the domain's evaluated CheckedDomainAccessPlan.
+        let definition = self.domain_theory(id, domain)?.clone();
+        let Some(policy) = &definition.access_policy else {
+            return Err(unavailable("placed access view lost its access policy"));
+        };
+        let crate::source_state::domain::AccessPlanJudgment::Checked(checked) = &policy.plan else {
+            return Err(unavailable("placed access view policy is not evaluated"));
+        };
+        let checked = checked.clone();
+
+        // 4. Compute canonical identities for policy, plan machine, and view.
+        let sources = match self.shared.exact_toolchain_sources(typed) {
+            Ok(sources) => sources.to_vec(),
+            Err(_) => Vec::new(),
+        };
+        let mut temp_identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let domain_id_idx =
+            crate::qualifications::domain_identity(typed, &sources, domain, &mut temp_identities)
+                .map_err(unavailable)?;
+        let domain_id_text = temp_identities
+            .text(domain_id_idx)
+            .ok_or_else(|| unavailable("placed access view domain lost its identity"))?
+            .to_owned();
+        let layout_policy_text = storage
+            .native_policy_identity(typed)
+            .map_err(|_| unavailable("placed access view layout lost its policy identity"))?;
+        let policy_identity = format!("{domain_id_text}@{layout_policy_text}");
+        let policy_plan_machine_identity = typed
+            .normalized_hermetic_symbol_identity(checked.plan_machine)
+            .unwrap_or_else(|_| typed.symbols.display_path(checked.plan_machine, "::"));
+        let view_identity =
+            terminal_psi::canonical_access_view_identity(&policy_identity, &schema_identity);
+
+        // 5. Join CheckedDomainAccessPlan observations with LayoutPlanReport into ValidatedPlacement.
+        let governed_fields = checked
+            .normalized
+            .schema
+            .governed_fields()
+            .map_err(|_| unavailable("placed access view schema lost its governed fields"))?;
+
+        let mut access_fields = AccessFields::inaccessible(&layout_report)
+            .map_err(|_| unavailable("placed access view could not initialize access slots"))?;
+
+        // Group observations by governed field name/member_identity.
+        for (region_node, demand) in &checked.normalized.observations {
+            let Some((field_name, field_number)) = governed_fields
+                .iter()
+                .find(|(handle, _)| handle == region_node)
+                .map(|(_, field)| (field.name.as_str(), field.stable_number))
+            else {
+                return Err(unavailable(
+                    "placed access view observation names an absent schema field",
+                ));
+            };
+            let canonical_member =
+                field_number.map_or_else(|| field_name.to_owned(), |number| format!("#{number}"));
+            let slot_index = access_fields
+                .entries()
+                .iter()
+                .position(|entry| {
+                    layout_report.entries.iter().any(|layout_entry| {
+                        layout_entry.field == entry.field()
+                            && (layout_entry.field == field_name
+                                || (field_number.is_some()
+                                    && layout_entry.member_identity == field_number))
+                    })
+                })
+                .ok_or_else(|| {
+                    unavailable("placed access view observation field is absent from layout")
+                })?;
+            let key = access_fields
+                .key_at(slot_index)
+                .ok_or_else(|| unavailable("placed access view lost its access key"))?;
+            let Some((_, _, schema_field_type, _)) = schema_fields_info
+                .iter()
+                .find(|(_, ident, _, _)| ident == &canonical_member || ident == field_name)
+            else {
+                return Err(unavailable(
+                    "placed access view observation field is absent from semantic record",
+                ));
+            };
+            let field_access = match demand {
+                None => FieldAccess::Inaccessible,
+                Some((observation, exposure)) => {
+                    self.build_field_access(id, *schema_field_type, *observation, *exposure)?
+                }
+            };
+            access_fields
+                .set(key, field_access)
+                .map_err(|_| unavailable("placed access view rejected field access entry"))?;
+        }
+
+        let placement = validate_placement(
+            layout_report,
+            access_fields,
+            checked.normalized.reach.clone(),
+        )
+        .map_err(|diagnostic| {
+            crate::reject(
+                id,
+                SourceOrigin::of(policy.source_span),
+                format!("invalid placed access policy: {}", diagnostic.0),
+            )
+        })?;
+
+        // 6. Mint Accessor leaf types, array wrappers, generated boundaries, and AccessView fields.
+        let view_index = self.access_views.len();
+        let mut view_record_fields = Vec::new();
+        let mut view_field_symbols = Vec::new();
+        let mut read_fields = Vec::new();
+
+        for entry in placement.access().plan().entries() {
+            if matches!(entry.access(), FieldAccess::Inaccessible) {
+                continue;
+            }
+            let access_slot = entry.key().slot();
+            let layout_entry = placement
+                .layout()
+                .entries
+                .iter()
+                .find(|row| row.field == entry.field())
+                .ok_or_else(|| unavailable("placed access view lost its layout entry"))?;
+            let canonical_member = layout_entry.member_identity.map_or_else(
+                || layout_entry.field.clone(),
+                |identity| format!("#{identity}"),
+            );
+            let Some((_, schema_field_identity, schema_field_type, schema_field_symbol)) =
+                schema_fields_info
+                    .iter()
+                    .find(|(_, ident, _, _)| ident == &canonical_member)
+                    .cloned()
+            else {
+                return Err(unavailable(
+                    "placed access view could not match canonical schema field",
+                ));
+            };
+
+            let (leaf_scalar, array_dimensions) =
+                self.unwrap_access_field_shape(id, schema_field_type)?;
+            let descriptor = placement.access().field_descriptor(entry.key());
+            let region = placement.access().field_region(entry.key());
+            let leaf_byte_size = if region.is_some() {
+                u64::from(
+                    terminal_semantics::reference_storage_byte_width(leaf_scalar)
+                        .ok_or_else(|| unavailable("placed region scalar has no fixed width"))?,
+                )
+            } else {
+                descriptor.map_or(0, |d| d.effect_footprint().length_bytes())
+            };
+            let byte_offset = descriptor
+                .map(|d| d.container_byte_offset())
+                .or_else(|| region.map(|r| r.byte_offset()))
+                .ok_or_else(|| unavailable("placed access view field has no byte offset"))?;
+
+            // Push Accessor leaf record FIRST (so FixedArray wrappers refer to earlier IDs).
+            let accessor_leaf_identity = format!("{view_identity}::accessor::{canonical_member}");
+            let accessor_leaf = self.push_record_row(
+                RecordType {
+                    multiplicity: StructuralMultiplicity::Affine,
+                    cleanup: None,
+                    identity: accessor_leaf_identity.clone(),
+                    shape: StorageShape::Record(Vec::new()),
+                    requires: Vec::new(),
+                    authored_layout: false,
+                    erased: Vec::new(),
+                },
+                super::places::RecordSource {
+                    constant_input_owner: None,
+                    declaration: SymbolHandle::invalid(),
+                    cleanup: None,
+                    application: None,
+                    region_owner: SymbolHandle::invalid(),
+                    fields: Vec::new(),
+                    cases: Vec::new(),
+                    erased: Vec::new(),
+                },
+            );
+
+            // Wrap in FixedArray dimensions from innermost to outermost so field.accessor
+            // mirrors schema_field's exact array shape.
+            let mut field_accessor = accessor_leaf;
+            for (dim_index, &length) in array_dimensions.iter().rev().enumerate() {
+                let array_identity = format!("{accessor_leaf_identity}::dim{dim_index}[{length}]");
+                field_accessor = self.push_record_row(
+                    RecordType {
+                        multiplicity: StructuralMultiplicity::Affine,
+                        cleanup: None,
+                        identity: array_identity,
+                        shape: StorageShape::FixedArray {
+                            element: field_accessor,
+                            qualification: Qualification::NONE,
+                            length: ArrayExtent::Literal(length),
+                        },
+                        requires: Vec::new(),
+                        authored_layout: false,
+                        erased: Vec::new(),
+                    },
+                    super::places::RecordSource {
+                        constant_input_owner: None,
+                        declaration: SymbolHandle::invalid(),
+                        cleanup: None,
+                        application: None,
+                        region_owner: SymbolHandle::invalid(),
+                        fields: Vec::new(),
+                        cases: Vec::new(),
+                        erased: Vec::new(),
+                    },
+                );
+            }
+
+            // Generate BoundaryMachineId for each admitted operation ("read", "take", "write").
+            let mut operations = Vec::new();
+            let mut read_boundary = None;
+            let mut write_boundary = None;
+            for op_name in entry.access().operation_names() {
+                let kind = match op_name {
+                    "read" => TerminalAccessorKind::Read,
+                    "take" => TerminalAccessorKind::Take,
+                    "write" => TerminalAccessorKind::Write,
+                    _ => continue,
+                };
+                let boundary = self.register_accessor_boundary(
+                    &view_identity,
+                    &canonical_member,
+                    accessor_leaf,
+                    leaf_scalar,
+                    kind,
+                );
+                match kind {
+                    TerminalAccessorKind::Read => read_boundary = Some(boundary),
+                    TerminalAccessorKind::Take => {}
+                    TerminalAccessorKind::Write => write_boundary = Some(boundary),
+                }
+                operations.push(TerminalAccessor { kind, boundary });
+            }
+
+            let view_field_id = self.mint_access_field_id(id)?;
+            let field_index = read_fields.len();
+            view_record_fields.push(RecordField {
+                id: view_field_id,
+                identity: schema_field_identity.clone(),
+                value_type: ValueType::record(field_accessor),
+                byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
+            });
+            view_field_symbols.push(schema_field_symbol);
+            read_fields.push(ReadAccessViewField {
+                access_slot,
+                schema_field_symbol,
+                schema_field_identity: schema_field_identity.clone(),
+                view_field_id,
+                view_field_identity: schema_field_identity,
+                accessor: field_accessor,
+                accessor_leaf,
+                byte_offset,
+                leaf_byte_size,
+                operations,
+            });
+            self.access_view_accessors.push(ReadAccessAccessor {
+                accessor_leaf,
+                view_index,
+                field_index,
+                leaf_scalar,
+                read_boundary,
+                write_boundary,
+            });
+        }
+
+        // Push the AccessView carrier record LAST (after all its Accessor fields).
+        let _ = (layout_size, layout_align);
+        let carrier = self.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: view_identity.clone(),
+                shape: StorageShape::Record(view_record_fields),
+                requires: Vec::new(),
+                authored_layout: false,
+                erased: Vec::new(),
+            },
+            super::places::RecordSource {
+                constant_input_owner: None,
+                declaration: SymbolHandle::invalid(),
+                cleanup: None,
+                application: None,
+                region_owner: SymbolHandle::invalid(),
+                fields: view_field_symbols,
+                cases: Vec::new(),
+                erased: Vec::new(),
+            },
+        );
+
+        self.access_views.push(ReadAccessView {
+            carrier,
+            schema: schema_record,
+            layout_record,
+            domain,
+            policy_identity,
+            policy_plan_machine_identity,
+            schema_identity,
+            view_identity,
+            placement,
+            fields: read_fields,
+        });
+
+        Ok(carrier)
+    }
+
+    fn mint_access_field_id(&mut self, id: MachineId) -> Checked<StructuralFieldId> {
+        let next = self
+            .fields_minted
+            .checked_add(1)
+            .and_then(StructuralFieldId::new)
+            .ok_or_else(|| refuse_at(id, Unserved::Type("structural field id overflow")))?;
+        self.fields_minted += 1;
+        Ok(next)
+    }
+
+    fn unwrap_access_field_shape(
+        &self,
+        id: MachineId,
+        mut value_type: ValueType,
+    ) -> Checked<(ScalarType, Vec<u64>)> {
+        let mut dimensions = Vec::new();
+        loop {
+            match value_type {
+                ValueType::Scalar(scalar, _) => return Ok((scalar, dimensions)),
+                ValueType::Record(record, _, _) => match &self.data_type(id, record)?.shape {
+                    StorageShape::PrimitiveScalar { scalar_type, .. } => {
+                        return Ok((*scalar_type, dimensions));
+                    }
+                    StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length: ArrayExtent::Literal(length),
+                    } if *length != 0 => {
+                        dimensions.push(*length);
+                        value_type = self.storage_value_type(id, *element, *qualification)?;
+                    }
+                    _ => {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Type(
+                                "placed access field must be a scalar or fixed array of scalars",
+                            ),
+                        ));
+                    }
+                },
+                ValueType::Rigid(_) => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("placed access field has a rigid type parameter"),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn build_field_access(
+        &self,
+        id: MachineId,
+        schema_field_type: ValueType,
+        observation: ObservationDemand,
+        exposure: AccessExposure,
+    ) -> Checked<FieldAccess> {
+        let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
+        let (leaf_scalar, dimensions) = self.unwrap_access_field_shape(id, schema_field_type)?;
+        let leaf_bytes = terminal_semantics::reference_storage_byte_width(leaf_scalar)
+            .ok_or_else(|| unavailable("placed access field scalar has no fixed byte width"))?;
+        let transfer_width_bits = u16::from(leaf_bytes)
+            .checked_mul(8)
+            .ok_or_else(|| unavailable("placed access field transfer width overflows"))?;
+
+        if dimensions.is_empty() {
+            match observation {
+                ObservationDemand::Stable {
+                    read,
+                    take: false,
+                    write,
+                    swap: false,
+                } => Ok(FieldAccess::Stable {
+                    transfer_width_bits,
+                    read,
+                    write,
+                    exposure,
+                }),
+                ObservationDemand::Stable { .. } => Err(unavailable(
+                    "placed stable scalar take/swap observation is not supported yet",
+                )),
+                ObservationDemand::External { read, write } => Ok(FieldAccess::External {
+                    transfer_width_bits,
+                    read,
+                    write,
+                    exposure,
+                }),
+                ObservationDemand::Atomic(operations) => Ok(FieldAccess::Atomic {
+                    transfer_width_bits,
+                    operations,
+                    exposure,
+                }),
+            }
+        } else {
+            let mut total_elements = 1u64;
+            for dim in dimensions {
+                total_elements = total_elements
+                    .checked_mul(dim)
+                    .ok_or_else(|| unavailable("placed access array element count overflows"))?;
+            }
+            let byte_alignment = u64::from(leaf_bytes);
+            let byte_length = total_elements
+                .checked_mul(byte_alignment)
+                .ok_or_else(|| unavailable("placed access array byte length overflows"))?;
+            let (model, permissions) = match observation {
+                ObservationDemand::Stable {
+                    read,
+                    take: false,
+                    write,
+                    swap: false,
+                } => (
+                    ObservationModel::Stable,
+                    AccessPermissions {
+                        read,
+                        take: false,
+                        write,
+                        atomic: Default::default(),
+                    },
+                ),
+                ObservationDemand::Stable { .. } => {
+                    return Err(unavailable(
+                        "placed stable region take/swap observation is not supported yet",
+                    ));
+                }
+                ObservationDemand::External { read, write } => (
+                    ObservationModel::External,
+                    AccessPermissions {
+                        read: read == ExternalRead::Read,
+                        take: read == ExternalRead::Take,
+                        write,
+                        atomic: Default::default(),
+                    },
+                ),
+                ObservationDemand::Atomic(_) => {
+                    return Err(unavailable(
+                        "placed atomic region observation is not supported yet",
+                    ));
+                }
+            };
+            Ok(FieldAccess::Region {
+                byte_length,
+                byte_alignment,
+                transfer_width_bits,
+                observation: model,
+                permissions,
+                exposure,
+            })
+        }
+    }
+
+    fn register_accessor_boundary(
+        &mut self,
+        view_identity: &str,
+        canonical_member: &str,
+        accessor_leaf: StructuralTypeId,
+        leaf_scalar: ScalarType,
+        kind: TerminalAccessorKind,
+    ) -> BoundaryMachineId {
+        let op_name = match kind {
+            TerminalAccessorKind::Read => "read",
+            TerminalAccessorKind::Take => "take",
+            TerminalAccessorKind::Write => "write",
+        };
+        let access = match kind {
+            TerminalAccessorKind::Read => ReferenceAccess::Shared,
+            TerminalAccessorKind::Take | TerminalAccessorKind::Write => ReferenceAccess::Mutable,
+        };
+        let mut parameters = vec![ValueType::record(accessor_leaf)];
+        let result = match kind {
+            TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
+                Some(ValueType::Scalar(leaf_scalar, Qualification::NONE))
+            }
+            TerminalAccessorKind::Write => {
+                parameters.push(ValueType::Scalar(leaf_scalar, Qualification::NONE));
+                None
+            }
+        };
+        let signature = Signature {
+            operational: OperationalCeilings {
+                suspension: Some(false),
+                blocking: Some(false),
+            },
+            parameters,
+            erased: Vec::new(),
+            borrowed: vec![Borrowed {
+                position: 0,
+                access,
+                referent: BorrowedReferent::Value,
+                regions: Regions::NONE,
+                home: None,
+            }],
+            result,
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            content_ensures: Vec::new(),
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            crashes: CrashCeiling::DeclaredNone,
+            reaches: Ceiling::Authored(Vec::new()),
+            invokes: Ceiling::Authored(Vec::new()),
+            termination: Termination::Promised,
+            ranking: None,
+        };
+        let owner_identity = format!("{view_identity}::{canonical_member}");
+        let identity = format!("{owner_identity}::{op_name}");
+        self.boundaries.rows.push(BoundarySource {
+            source: SymbolHandle::invalid(),
+            kind: BoundaryRequirementKind::Machine,
+            owner: SymbolHandle::invalid(),
+            signature,
+            envelope: crate::publication::reach::SourceEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+            completion: BoundaryCompletion::NormalReturn,
+            owning_service: None,
+            declaration: crate::declare::BoundaryDeclarationSource::empty(),
+            accessor: Some(GeneratedAccessorBoundary {
+                identity,
+                owner_identity,
+            }),
+        })
+    }
+
+    /// Check caller read/write rules from the domain's evaluated `AccessPolicy`, if any.
+    fn check_access_view_caller(
+        &self,
+        id: MachineId,
+        view_index: usize,
+        field_index: usize,
+        is_write: bool,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let view = &self.access_views[view_index];
+        let field = &view.fields[field_index];
+        let definition = self.domain_theory(id, view.domain)?;
+        let Some(policy) = &definition.access_policy else {
+            return Ok(());
+        };
+        let crate::source_state::domain::AccessPlanJudgment::Checked(checked) = &policy.plan else {
+            return Ok(());
+        };
+        let rules = if is_write {
+            &checked.normalized.writers
+        } else {
+            &checked.normalized.readers
+        };
+        if rules.is_empty() {
+            return Ok(());
+        }
+        let governed_fields = checked.normalized.schema.governed_fields().map_err(|_| {
+            refuse_at(
+                id,
+                Unserved::Expression("access policy lost governed fields"),
+            )
+        })?;
+        let field_node = governed_fields.iter().find_map(|(node, candidate)| {
+            let canonical = candidate
+                .stable_number
+                .map_or_else(|| candidate.name.clone(), |n| format!("#{n}"));
+            (canonical == field.schema_field_identity).then_some(*node)
+        });
+        let root_node = checked.normalized.schema.root();
+        let applicable: Vec<_> = rules
+            .iter()
+            .filter(|(region, _)| *region == root_node || Some(*region) == field_node)
+            .collect();
+        if applicable.is_empty() {
+            return Ok(());
+        }
+        let caller_symbol = self.machine_symbol(id)?;
+        let caller_template = self
+            .typed
+            .machine_specialization(caller_symbol)
+            .map_or(caller_symbol, |row| row.template);
+        for (_, allowed) in applicable {
+            if allowed.is_empty() {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "access policy forbids {} of field `{}`",
+                        if is_write { "writing" } else { "reading" },
+                        field.schema_field_identity
+                    ),
+                ));
+            }
+            let bindings =
+                crate::source_state::reflection::construction::callable_description_sources(
+                    self.typed, allowed,
+                )
+                .map_err(|_| {
+                    refuse_at(
+                        id,
+                        Unserved::Expression("access caller descriptions lost their exact sources"),
+                    )
+                })?;
+            let permitted = bindings.iter().any(|(_, selected, _)| {
+                let target = selected.symbol;
+                target == caller_symbol || target == caller_template
+            });
+            if !permitted {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "machine `{}` is not permitted to {} field `{}` under its access policy",
+                        self.typed.symbols.display_path(caller_symbol, "::"),
+                        if is_write { "write" } else { "read" },
+                        field.schema_field_identity
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// If `expr` projects an `Accessor` leaf (e.g., `view.value` or `view.words[i]`) in
+    /// rvalue position, lower it to a `BoundaryCall` to that field's `Read` boundary.
+    /// If `expr` is an `AccessView` carrier or `[Accessor; N]` array in rvalue position,
+    /// refuse copying it by value.
+    pub(super) fn maybe_read_access_leaf(
+        &self,
+        id: MachineId,
+        expr: Expression,
+    ) -> Checked<Expression> {
+        let Some(result) = expr.result else {
+            return Ok(expr);
+        };
+        if let Some(accessor) = self.accessor_leaf_info(result) {
+            let source = expr.source;
+            self.check_access_view_caller(
+                id,
+                accessor.view_index,
+                accessor.field_index,
+                false,
+                source,
+            )?;
+            let Some(boundary) = accessor.read_boundary else {
+                let field_name = &self.access_views[accessor.view_index].fields
+                    [accessor.field_index]
+                    .schema_field_identity;
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!("field `{field_name}` is not readable under its access policy"),
+                ));
+            };
+            let leaf_scalar = accessor.leaf_scalar;
+            let borrow_arg = Expression {
+                call_context: None,
+                result: Some(result),
+                kind: ExpressionKind::Borrow {
+                    access: ReferenceAccess::Shared,
+                    place: Box::new(expr),
+                    home: None,
+                },
+                source,
+            };
+            return Ok(Expression {
+                call_context: None,
+                result: Some(ValueType::Scalar(leaf_scalar, Qualification::NONE)),
+                kind: ExpressionKind::Call {
+                    callee: CallTarget::Boundary {
+                        boundary,
+                        installed_interrupt: None,
+                    },
+                    required_contract: None,
+                    static_reach_binding: None,
+                    static_reach_arguments: Vec::new(),
+                    forwarded_binders: Vec::new(),
+                    proof_arguments: Vec::new(),
+                    arguments: vec![borrow_arg],
+                    designated: None,
+                },
+                source,
+            });
+        }
+        if let ValueType::Record(record, _, _) = result
+            && self.is_access_projection_record(record)
+        {
+            return Err(crate::reject(
+                id,
+                expr.source,
+                "cannot copy a placed access view or accessor region by value",
+            ));
+        }
+        Ok(expr)
+    }
+
+    /// Lower an assignment (`view.value = x` or `view.words[i] = x`) targeting an
+    /// `Accessor` leaf into a `BoundaryCall` to that field's `Write` boundary.
+    pub(super) fn make_accessor_write_call(
+        &self,
+        id: MachineId,
+        place: Expression,
+        value: Expression,
+        accessor: &ReadAccessAccessor,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        self.check_access_view_caller(id, accessor.view_index, accessor.field_index, true, source)?;
+        let Some(boundary) = accessor.write_boundary else {
+            let field_name = &self.access_views[accessor.view_index].fields[accessor.field_index]
+                .schema_field_identity;
+            return Err(crate::reject(
+                id,
+                source,
+                format!("field `{field_name}` is not writable under its access policy"),
+            ));
+        };
+        let place_type = place.result;
+        let borrow_arg = Expression {
+            call_context: None,
+            result: place_type,
+            kind: ExpressionKind::Borrow {
+                access: ReferenceAccess::Mutable,
+                place: Box::new(place),
+                home: None,
+            },
+            source,
+        };
+        Ok(Expression {
+            call_context: None,
+            result: None,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Boundary {
+                    boundary,
+                    installed_interrupt: None,
+                },
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+                arguments: vec![borrow_arg, value],
+                designated: None,
+            },
+            source,
+        })
+    }
+
+    /// Lower explicit `|layout|::read::<Accessor<T>, T>(@view.field)` and
+    /// `|layout|::write::<Accessor<T>, T>(@mutable view.field, value)` calls.
+    /// Confirm that a write to an `Accessor` leaf reaches a mutable access view,
+    /// whether through a local `@mutable` reference or a `@mutable` borrowed parameter.
+    pub(super) fn require_mutable_access_view_place(
+        &self,
+        id: MachineId,
+        slots: &[super::Slot],
+        place: &Expression,
+        requested: ReferenceAccess,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let crossed = self.reference_place_access(id, slots, place, requested)?;
+        if !crossed {
+            let root = super::storage_path::walk(
+                place,
+                |_| {
+                    Err(refuse_at(
+                        id,
+                        Unserved::Expression("write through a non-local access view"),
+                    ))
+                },
+                |_, _| Ok(()),
+            )?;
+            let ExpressionKind::Slot(slot) = root.kind else {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Expression("write through a non-local access view"),
+                ));
+            };
+            if !slots[slot].assignable {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "writing a placed access field requires a mutable access view",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn accessor_primitive_call(
+        &mut self,
+        id: MachineId,
+        slots: &[super::Slot],
+        primitive: crate::source_state::AccessorPrimitive,
+        target: SymbolHandle,
+        arguments: &[crate::source_state::expression::ExpressionHandle],
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        use super::authority::Access;
+        use crate::source_state::AccessorPrimitive;
+        use crate::source_state::expression::ExpressionNode;
+
+        self.visible_to(id, target)?;
+        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let (expected_access, expected_argc) = match primitive {
+            AccessorPrimitive::Read => (ReferenceAccess::Shared, 1),
+            AccessorPrimitive::Write => (ReferenceAccess::Mutable, 2),
+        };
+        if arguments.len() != expected_argc {
+            return Err(unavailable(
+                "placed accessor primitive received wrong argument count",
+            ));
+        }
+        let ExpressionNode::Borrow(borrow) = self.node(id, arguments[0])? else {
+            return Err(unavailable(
+                "placed accessor primitive requires a direct borrow of a placed field",
+            ));
+        };
+        if borrow.access != expected_access {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "placed accessor `{}` requires a {} borrow",
+                    primitive.operation(),
+                    if expected_access == ReferenceAccess::Mutable {
+                        "mutable"
+                    } else {
+                        "shared"
+                    }
+                ),
+            ));
+        }
+        let place_access = if expected_access == ReferenceAccess::Mutable {
+            Access::Write
+        } else {
+            Access::Borrow
+        };
+        let place = self.place(id, slots, borrow.target, None, place_access)?;
+        if expected_access == ReferenceAccess::Mutable {
+            self.require_mutable_access_view_place(
+                id,
+                slots,
+                &place,
+                ReferenceAccess::Mutable,
+                source,
+            )?;
+        } else {
+            self.reference_place_access(id, slots, &place, ReferenceAccess::Shared)?;
+        }
+        let Some(place_type) = place.result else {
+            return Err(unavailable("placed accessor operand has no type"));
+        };
+        let accessor = self
+            .accessor_leaf_info(place_type)
+            .cloned()
+            .ok_or_else(|| {
+                crate::reject(
+                    id,
+                    source,
+                    "placed accessor operand is not a placed access field",
+                )
+            })?;
+        match primitive {
+            AccessorPrimitive::Read => self.maybe_read_access_leaf(id, place),
+            AccessorPrimitive::Write => {
+                let value_expected = ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+                let value = self.expression(id, slots, arguments[1], Some(value_expected))?;
+                if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {
+                    return Err(crate::reject(
+                        id,
+                        value.source,
+                        "placed accessor write value type disagrees with field scalar type",
+                    ));
+                }
+                self.make_accessor_write_call(id, place, value, &accessor, source)
+            }
+        }
+    }
+
+    /// Reject accessing an inaccessible field of an `AccessView` carrier with a clear message.
+    pub(super) fn check_inaccessible_access_view_field(
+        &self,
+        id: MachineId,
+        carrier: StructuralTypeId,
+        field_symbol: SymbolHandle,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let Some(view) = self.access_view_for_carrier(carrier) else {
+            return Ok(());
+        };
+        let schema_source =
+            terminal_check_tables::row(&self.record_sources, view.schema, id, Construct::Machine)?;
+        if schema_source.fields.contains(&field_symbol)
+            && !view
+                .fields
+                .iter()
+                .any(|field| field.schema_field_symbol == field_symbol)
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "field `{}` is inaccessible under its access policy",
+                    self.typed.symbols.name(field_symbol)
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Patch `StructuralRecordStorage::AccessView` / `Accessor` and field direct byte offsets
+    /// onto `module.types.structural_types`.
+    pub(crate) fn publish_access_view_storage(
+        &self,
+        diagnostic: MachineId,
+        module: &mut TerminalModule,
+    ) -> Checked<()> {
+        if self.access_views.is_empty() {
+            return Ok(());
+        }
+        let malformed = |detail| {
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Declaration(detail),
+            )
+        };
+        for view in &self.access_views {
+            let layout_size = view
+                .placement
+                .layout()
+                .size
+                .ok_or_else(|| malformed("access view placement lost its fixed byte size"))?;
+            let layout_align = view.placement.layout().align;
+            let carrier_decl = module
+                .types
+                .structural_types
+                .iter_mut()
+                .find(|decl| decl.id == view.carrier)
+                .ok_or_else(|| malformed("access view carrier is absent from structural types"))?;
+            let StructuralTypeShape::Record { fields, storage } = &mut carrier_decl.shape else {
+                return Err(malformed("access view carrier is not a record"));
+            };
+            *storage = StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                byte_size: layout_size,
+                byte_alignment: layout_align,
+            });
+            for field in &view.fields {
+                let target = fields
+                    .iter_mut()
+                    .find(|row| row.id == field.view_field_id)
+                    .ok_or_else(|| malformed("access view field is absent from carrier"))?;
+                target.storage = Some(AuthoredFieldStorage::Direct {
+                    byte_offset: field.byte_offset,
+                });
+            }
+            for field in &view.fields {
+                let accessor_decl = module
+                    .types
+                    .structural_types
+                    .iter_mut()
+                    .find(|decl| decl.id == field.accessor_leaf)
+                    .ok_or_else(|| malformed("accessor leaf is absent from structural types"))?;
+                let StructuralTypeShape::Record { storage, .. } = &mut accessor_decl.shape else {
+                    return Err(malformed("accessor leaf is not a record"));
+                };
+                *storage = StructuralRecordStorage::Accessor(AuthoredRecordStorage {
+                    byte_size: field.leaf_byte_size,
+                    byte_alignment: 1,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish `TerminalAccessViewPlan` and sorted `TerminalAccessViewInput` rows onto `module`.
+    pub(crate) fn publish_access_views(
+        &self,
+        diagnostic: MachineId,
+        module: &mut TerminalModule,
+    ) -> Checked<()> {
+        if self.access_views.is_empty() {
+            return Ok(());
+        }
+        let malformed = |detail| {
+            refuse(
+                diagnostic,
+                Construct::Machine,
+                Unserved::Declaration(detail),
+            )
+        };
+        let mut identities = std::mem::take(&mut module.identities).into_builder();
+        let result = (|| {
+            for view in &self.access_views {
+                let policy_identity = identities.intern(&view.policy_identity);
+                let policy_plan_machine_identity =
+                    identities.intern(&view.policy_plan_machine_identity);
+                let schema_identity = identities.intern(&view.schema_identity);
+                let view_identity = identities.intern(&view.view_identity);
+                let mut fields = Vec::with_capacity(view.fields.len());
+                for field in &view.fields {
+                    let schema_field = identities.intern(&field.schema_field_identity);
+                    let view_field = identities.intern(&field.view_field_identity);
+                    fields.push(TerminalAccessFieldPlan {
+                        access_slot: field.access_slot,
+                        schema_field,
+                        view_field,
+                        accessor: field.accessor,
+                        operations: field.operations.clone(),
+                    });
+                }
+                module
+                    .access
+                    .access_view_plans
+                    .push(TerminalAccessViewPlan {
+                        carrier: view.carrier,
+                        schema: view.schema,
+                        view_identity,
+                        policy_identity,
+                        policy_plan_machine_identity,
+                        schema_identity,
+                        placement: view.placement.clone(),
+                        fields,
+                    });
+            }
+
+            // Collect TerminalAccessViewInput rows for every machine formal borrowing an AccessView.
+            let mut inputs = Vec::new();
+            for machine in &module.machines {
+                let Some(declaration) = &machine.declaration else {
+                    continue;
+                };
+                let machine_symbol = self.symbols.get(machine.id).copied();
+                let source_params: Vec<_> = machine_symbol
+                    .and_then(|sym| self.typed.machine_by_symbol(sym))
+                    .and_then(|m| self.typed.machine_states(m).first())
+                    .map(|state| self.typed.state_parameters(state).to_vec())
+                    .unwrap_or_default();
+
+                // Map runtime structural parameter position back to source formal position.
+                let sig_borrowed: Vec<_> = self
+                    .signatures
+                    .get(machine.id)
+                    .map(|sig| {
+                        sig.parameters
+                            .iter()
+                            .enumerate()
+                            .filter(|(pos, ty)| {
+                                !sig.erased.contains(pos)
+                                    && (matches!(ty, ValueType::Record(..))
+                                        || sig.borrowed.iter().any(|b| b.position == *pos))
+                            })
+                            .map(|(pos, _)| pos)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                for (runtime_position, parameter) in
+                    machine.structural_parameters.iter().enumerate()
+                {
+                    if parameter.access == StructuralAccess::Owned {
+                        continue;
+                    }
+                    let Some(plan) = module
+                        .access
+                        .access_view_plans
+                        .iter()
+                        .find(|plan| plan.carrier == parameter.structural_type)
+                    else {
+                        continue;
+                    };
+                    let carrier_decl = module
+                        .types
+                        .structural_types
+                        .iter()
+                        .find(|row| row.id == parameter.structural_type)
+                        .ok_or_else(|| malformed("access view input carrier is missing"))?;
+                    let source_pos = sig_borrowed
+                        .get(runtime_position)
+                        .copied()
+                        .unwrap_or(runtime_position);
+                    let source_param = source_params.get(source_pos);
+                    let source_param_text = source_param
+                        .map(|p| {
+                            self.typed
+                                .normalized_hermetic_symbol_identity(p.symbol)
+                                .unwrap_or_else(|_| self.typed.symbols.name(p.symbol).to_owned())
+                        })
+                        .unwrap_or_else(|| format!("param#{source_pos}"));
+                    let source_parameter_identity = identities.intern(&source_param_text);
+                    inputs.push(TerminalAccessViewInput {
+                        machine: machine.id,
+                        position: u32::try_from(source_pos)
+                            .map_err(|_| malformed("access view input position overflow"))?,
+                        runtime_position: u32::try_from(runtime_position)
+                            .map_err(|_| malformed("access view runtime position overflow"))?,
+                        carrier_identity: carrier_decl.identity,
+                        source_machine_identity: declaration.machine.identity(),
+                        source_state_identity: declaration.state.identity(),
+                        source_parameter_identity,
+                        access: parameter.access,
+                        binding_is_const: source_param.is_some_and(|p| p.is_const),
+                        binding_is_mutable: source_param.is_some_and(|p| p.is_mutable),
+                        view_identity: plan.view_identity,
+                        policy_identity: plan.policy_identity,
+                        policy_plan_machine_identity: plan.policy_plan_machine_identity,
+                        schema_identity: plan.schema_identity,
+                        placement_report_fingerprint: plan
+                            .placement
+                            .identity()
+                            .compatibility_fingerprint(),
+                        placement_commitment: plan.placement.content_interpretation().commitment(),
+                    });
+                }
+            }
+            inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
+            module.access.access_view_inputs = inputs;
+            Ok(())
+        })();
+        module.identities = identities.build();
+        result
+    }
+}

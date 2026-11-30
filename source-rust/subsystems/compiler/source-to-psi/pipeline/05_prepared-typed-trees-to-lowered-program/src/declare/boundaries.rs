@@ -16,6 +16,12 @@ use terminal_psi::{
 use crate::{Outcome, Signature};
 
 #[derive(Debug, Clone)]
+pub(crate) struct GeneratedAccessorBoundary {
+    pub identity: String,
+    pub owner_identity: String,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct BoundarySource {
     pub source: SymbolHandle,
     pub kind: semantic_vocabulary::BoundaryRequirementKind,
@@ -25,6 +31,7 @@ pub(crate) struct BoundarySource {
     pub completion: BoundaryCompletion,
     pub owning_service: Option<semantic_vocabulary::ServiceId>,
     pub declaration: crate::declare::BoundaryDeclarationSource,
+    pub accessor: Option<GeneratedAccessorBoundary>,
 }
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BoundaryNamespace {
@@ -123,6 +130,54 @@ impl BoundaryNamespace {
                     })
                 }
             };
+            if let Some(accessor) = &source.accessor {
+                let identity = qualifications.identities.intern(&accessor.identity);
+                let owner = terminal_psi::NominalDeclarationIdentity::new(
+                    qualifications.identities.intern(&accessor.owner_identity),
+                );
+                module
+                    .interfaces
+                    .boundary_machines
+                    .push(BoundaryMachineDeclaration {
+                        id,
+                        identity,
+                        owner,
+                        declaration: None,
+                        numeric_intrinsic: None,
+                        role: BoundaryDeclarationRole::Callable,
+                        kind: source.kind,
+                        completion: source.completion,
+                        unconditional_termination: true,
+                        attachment: None,
+                        parameter_order: header.parameter_order,
+                        scalar_parameters: header
+                            .scalar_parameters
+                            .iter()
+                            .map(|parameter| parameter.scalar_type)
+                            .collect(),
+                        crash_routes: Vec::new(),
+                        structural_parameters: header.structural_parameters,
+                        result,
+                        result_reference_regions: Vec::new(),
+                        result_lifetimes: Some(Vec::new()),
+                        requires: Vec::new(),
+                        normal_qualifications: Vec::new(),
+                        scalar_domain_requirements: Vec::new(),
+                        membership_requires: Vec::new(),
+                        membership_ensures: Vec::new(),
+                        scalar_requires: Vec::new(),
+                        scalar_ensures: Vec::new(),
+                        reference_outputs: Vec::new(),
+                        program_local_root_introductions: Vec::new(),
+                        content_guarantees: Vec::new(),
+                        service_reach_is_installation_bound: false,
+                        fixed_service_reach: Vec::new(),
+                        owning_service: None,
+                        published_service_ceiling: Vec::new(),
+                        published_synchronous_entries: Vec::new(),
+                    });
+                continue;
+            }
             let declaration = crate::declare::provider_declaration(
                 declarations.map(|source| source.typed),
                 &source.declaration,

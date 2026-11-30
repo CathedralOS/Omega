@@ -1101,6 +1101,7 @@ fn publish_parents(
                 use terminal_psi::OperationKind as Op;
                 let formation = match &operation.kind {
                     Op::EstablishReference { source, .. }
+                    | Op::EstablishAccessReference { source, .. }
                     | Op::EstablishElementView { source, .. }
                     | Op::EstablishMutableElementView { source, .. }
                     | Op::UpgradeMutability { source } => {

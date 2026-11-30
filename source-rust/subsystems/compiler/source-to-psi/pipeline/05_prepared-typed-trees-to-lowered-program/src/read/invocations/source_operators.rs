@@ -324,6 +324,10 @@ impl Program<'_> {
         {
             self.view_type_with_formal_access(machine, reference, true)?
                 .is_some_and(|formal| formal.erased() == operand.erased())
+        } else if let ValueType::Record(record, _, _) = operand
+            && self.accessor_array_matches_declared(record, declared)
+        {
+            true
         } else {
             false
         };
@@ -398,6 +402,29 @@ impl Program<'_> {
                         if binary.operator == crate::source_state::expression::BinaryOperator::NotEqual) =>
             {
                 equal
+            }
+            // Reading a placed array element wraps the `Index` projection in a
+            // generated accessor read call; the indexing operator selection
+            // belongs to the inner `Index` operand.
+            ExpressionKind::Call {
+                callee: crate::body::CallTarget::Boundary { boundary, .. },
+                arguments,
+                ..
+            } if self.is_generated_accessor_boundary(*boundary)
+                && matches!(
+                    self.typed.expression_table.expression(expression),
+                    ExpressionNode::Indexed(_)
+                ) =>
+            {
+                match arguments.as_slice() {
+                    [
+                        Expression {
+                            kind: ExpressionKind::Borrow { place, .. },
+                            ..
+                        },
+                    ] => place.as_ref(),
+                    _ => value,
+                }
             }
             _ => value,
         };

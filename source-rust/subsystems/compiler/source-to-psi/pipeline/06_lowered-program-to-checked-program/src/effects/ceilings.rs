@@ -293,17 +293,16 @@ fn envelope_for<'a>(
                 machine_envelope(elaboration, machine)
             }
         }
-        Callee::Declared(TargetMachineCallable::Boundary(boundary)) => module
-            .execution
-            .callables
-            .boundary_envelope(boundary)
-            .map(Envelope::Runtime)
-            .ok_or_else(|| {
-                fault(
-                    caller,
-                    "boundary invocation has no complete operational envelope",
-                )
-            }),
+        Callee::Declared(TargetMachineCallable::Boundary(boundary)) => {
+            crate::boundary_envelope_or_generated(module, boundary)
+                .map(Envelope::Runtime)
+                .ok_or_else(|| {
+                    fault(
+                        caller,
+                        "boundary invocation has no complete operational envelope",
+                    )
+                })
+        }
         Callee::Selected { .. } => inputs
             .contract
             .and_then(|contract| module.execution.callables.contract(contract))
@@ -1133,10 +1132,7 @@ fn judge_axes(
         }
     }
     for boundary in &module.interfaces.boundary_machines {
-        let envelope = module
-            .execution
-            .callables
-            .boundary_envelope(boundary.id)
+        let envelope = crate::boundary_envelope_or_generated(module, boundary.id)
             .ok_or_else(|| fault(first, "boundary has no complete operational envelope"))?;
         well_formed_reach(module, first, &envelope.service_reach)?;
         service_row(

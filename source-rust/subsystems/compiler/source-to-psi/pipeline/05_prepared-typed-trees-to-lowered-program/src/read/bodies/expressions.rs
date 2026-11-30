@@ -385,7 +385,8 @@ impl<'t> Program<'t> {
         let source = SourceOrigin::of(self.typed.expression_table.source_span(handle));
         let node = self.node(id, handle)?;
         if let ExpressionNode::Member(member) = node {
-            return self.member(id, slots, handle, member, source, Access::Read);
+            let value = self.member(id, slots, handle, member, source, Access::Read)?;
+            return self.maybe_read_access_leaf(id, value);
         }
         let expected = match node {
             // A constant supplies its declared carrier through the ordinary
@@ -1011,7 +1012,7 @@ impl<'t> Program<'t> {
                 {
                     return Ok(view);
                 }
-                return self.indexed(
+                let value = self.indexed(
                     id,
                     slots,
                     indexed,
@@ -1019,10 +1020,12 @@ impl<'t> Program<'t> {
                     expected,
                     Access::Read,
                     crate::read::arrays::ElementRead::Whole,
-                );
+                )?;
+                return self.maybe_read_access_leaf(id, value);
             }
             ExpressionNode::Member(member) => {
                 let value = self.member(id, slots, handle, member, source, Access::Read)?;
+                let value = self.maybe_read_access_leaf(id, value)?;
                 return self.held(id, slots, handle, value, expected, source);
             }
             ExpressionNode::Borrow(_) => {
@@ -1220,7 +1223,54 @@ impl<'t> Program<'t> {
         access: Access,
     ) -> Checked<Expression> {
         if access == Access::Read {
-            return self.expression(id, slots, target, expected);
+            return match self.node(id, target)? {
+                ExpressionNode::Member(member) => {
+                    let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
+                    let value = self.member(id, slots, target, member, source, Access::Read)?;
+                    let value = if value
+                        .result
+                        .is_some_and(|ty| self.accessor_leaf_info(ty).is_some())
+                    {
+                        self.maybe_read_access_leaf(id, value)?
+                    } else {
+                        value
+                    };
+                    self.held(id, slots, target, value, expected, source)
+                }
+                ExpressionNode::Indexed(indexed) => {
+                    if let Some(expected) = expected
+                        && let Some(view) = self.borrowed_array_range(
+                            id,
+                            slots,
+                            target,
+                            expected,
+                            SourceOrigin::of(self.typed.expression_table.source_span(target)),
+                            None,
+                        )?
+                    {
+                        return Ok(view);
+                    }
+                    let value = self.indexed(
+                        id,
+                        slots,
+                        indexed,
+                        target,
+                        expected,
+                        Access::Read,
+                        crate::read::arrays::ElementRead::Whole,
+                    )?;
+                    self.complete_formed_operator(id, target, &value)?;
+                    if value
+                        .result
+                        .is_some_and(|ty| self.accessor_leaf_info(ty).is_some())
+                    {
+                        self.maybe_read_access_leaf(id, value)
+                    } else {
+                        Ok(value)
+                    }
+                }
+                _ => self.expression(id, slots, target, expected),
+            };
         }
         if self.constant_value(id, target)? != target {
             let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
@@ -1938,6 +1988,7 @@ fn same_under_captures(
                 // Each evaluation forms its own loan and temporary home.
                 | ExpressionKind::OwnedTemporary { .. }
                 | ExpressionKind::Borrow { .. }
+                | ExpressionKind::EstablishAccessReference { .. }
                 | ExpressionKind::NativeBorrow { .. }
                 | ExpressionKind::Referent(_),
                 _,

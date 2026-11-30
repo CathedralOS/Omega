@@ -382,6 +382,12 @@ impl Backing {
         {
             return false;
         }
+        if matches!(comparison, CaptureComparison::CheckedReborrow)
+            && parent.origin.is_none()
+            && child.origin.is_none()
+        {
+            return true;
+        }
         let (
             Some(DescriptorCallOrigin::Argument {
                 source: a,
@@ -944,7 +950,10 @@ impl<'a> Storage<'a> {
         if !origins.iter().any(|origin| {
             matches!(
                 origin,
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress { .. })
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. }
+                )
             )
         }) {
             return Ok(None);
@@ -977,16 +986,67 @@ impl<'a> Storage<'a> {
                 regions.extend(backing.regions);
                 continue;
             }
-            let DescriptorCallOrigin::NativeAddress {
+            if let DescriptorCallOrigin::AccessFormation {
+                machine, operation, ..
+            } = &origin
+                && *machine == self.machine
+                && let Some((est_block, est_pos, source_arg)) =
+                    self.lowered.blocks.iter().find_map(|block| {
+                        block
+                            .operations
+                            .iter()
+                            .enumerate()
+                            .find_map(|(pos, op)| match &op.kind {
+                                terminal_psi::OperationKind::EstablishAccessReference {
+                                    source,
+                                    ..
+                                } if op.id == *operation => Some((block.id, pos, source)),
+                                _ => None,
+                            })
+                    })
+            {
+                let source_lineage =
+                    self.stored_at(source_arg.place, &source_arg.path, concerns)?;
+                if let Some(mut source_backing) = self.optional_backing(
+                    references,
+                    &source_lineage,
+                    est_block,
+                    est_pos,
+                    concerns,
+                    false,
+                )? {
+                    if !suffix.is_empty() {
+                        for region in &mut source_backing.regions {
+                            region.place_is_exact = false;
+                        }
+                    }
+                    regions.extend(source_backing.regions);
+                    continue;
+                }
+            }
+            let (DescriptorCallOrigin::NativeAddress {
                 machine,
                 place,
                 projection,
                 ..
-            } = &origin
+            }
+            | DescriptorCallOrigin::AccessFormation {
+                machine,
+                place,
+                projection,
+                ..
+            }) = &origin
             else {
                 return Ok(None);
             };
-            let local = *machine == self.machine;
+            let local = *machine == self.machine
+                && self
+                    .lowered
+                    .structural_place_type(*place)
+                    .and_then(|ty| self.declaration(ty, concerns).ok())
+                    .is_some_and(|decl| {
+                        matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                    });
             let (storage, exact) = if local
                 && let Some(path) = projection
                     .validate_captured_storage_address(|_| true)
@@ -1059,9 +1119,13 @@ impl<'a> Storage<'a> {
         let at = (block, before);
         let addresses = match references.observed_storage_family(self.lowered, at, &location) {
             Ok(Some(addresses))
-                if addresses
-                    .iter()
-                    .any(|source| matches!(source, DescriptorCallOrigin::NativeAddress { .. })) =>
+                if addresses.iter().any(|source| {
+                    matches!(
+                        source,
+                        DescriptorCallOrigin::NativeAddress { .. }
+                            | DescriptorCallOrigin::AccessFormation { .. }
+                    )
+                }) =>
             {
                 return self
                     .native_referent_backing(references, place, at, concerns)?

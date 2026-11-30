@@ -5804,7 +5804,8 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
                 spans(value, binder, out);
             }
         }
-        ExpressionKind::Borrow { place, .. } => spans(place, binder, out),
+        ExpressionKind::Borrow { place, .. }
+        | ExpressionKind::EstablishAccessReference { place, .. } => spans(place, binder, out),
         ExpressionKind::Match {
             subjects,
             arms,
