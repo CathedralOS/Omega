@@ -372,14 +372,10 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
                     || forbidden_frontend(start, next)
                     || (!scoped_reader
                         && (later
-                            || native_pair
-                                .is_some_and(|(owner, dependency)| dependency + 1 < owner)))
+                            || native_pair.is_some_and(|(owner, dependency)| dependency != owner)))
                 {
                     errors.push(format!("forbidden production dependency: {chain} ({next})"));
-                } else if !scoped_reader
-                    && !native_pair.is_some_and(|(owner, dependency)| dependency + 1 == owner)
-                    && visited.insert(next)
-                {
+                } else if !scoped_reader && visited.insert(next) {
                     queue.push_back((next.as_str(), chain));
                 }
             }
@@ -662,6 +658,79 @@ mod tests {
                 "{chain}: {errors:?}"
             );
         }
+    }
+
+    /// No native stage may link another numbered native stage in production,
+    /// even its immediate predecessor, directly or through a shared helper.
+    /// Nested packages inside the same numbered stage remain allowed.
+    #[test]
+    fn a_native_stage_cannot_link_another_stages_implementation() {
+        const SHARED: &str = "shared";
+        let name = |path: &'static str| path.rsplit('/').next().unwrap();
+        let mut packages: Vec<_> = NATIVE_STAGES
+            .iter()
+            .map(|&path| pkg(name(path), path, &[]))
+            .collect();
+        packages.push(pkg(
+            "image-emission",
+            native_stages::IMAGE_EMISSION,
+            &[(name(NATIVE_STAGES[12]), NATIVE_STAGES[12], None)],
+        ));
+        packages.push(pkg(
+            "native-artifact",
+            native_stages::NATIVE_ARTIFACT,
+            &[("image-emission", native_stages::IMAGE_EMISSION, None)],
+        ));
+        packages.push(pkg(
+            SHARED,
+            SHARED,
+            &[(name(NATIVE_STAGES[5]), NATIVE_STAGES[5], None)],
+        ));
+        // Stage 07 links stage 06 both directly and through `shared`.
+        let stage_07 = packages
+            .iter_mut()
+            .find(|p| p.manifest_path.contains(NATIVE_STAGES[6]))
+            .unwrap();
+        stage_07.dependencies.push(Dependency {
+            name: name(NATIVE_STAGES[5]).to_owned(),
+            path: Some(format!("/repo/{}", NATIVE_STAGES[5])),
+            kind: None,
+            features: Vec::new(),
+        });
+        stage_07.dependencies.push(Dependency {
+            name: SHARED.to_owned(),
+            path: Some(format!("/repo/{SHARED}")),
+            kind: None,
+            features: Vec::new(),
+        });
+        let errors: Vec<_> = violations(&Metadata {
+            workspace_root: "/repo".into(),
+            packages,
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|error| error.starts_with("forbidden production dependency"))
+        .collect();
+        let stage_06 = name(NATIVE_STAGES[5]);
+        let stage_07_name = name(NATIVE_STAGES[6]);
+        let stage_14 = name(NATIVE_STAGES[12]);
+        for chain in [
+            format!(": {stage_07_name} -> {stage_06} "),
+            format!(": {stage_07_name} -> shared -> {stage_06} "),
+            format!(": image-emission -> {stage_14} "),
+            format!(": native-artifact -> image-emission -> {stage_14} "),
+        ] {
+            assert!(
+                errors.iter().any(|error| error.contains(&chain)),
+                "{chain}: {errors:?}"
+            );
+        }
+        assert!(
+            !errors
+                .iter()
+                .any(|error| error.ends_with(&format!("({})", native_stages::IMAGE_EMISSION))),
+            "intra-stage edge should stay allowed: {errors:?}"
+        );
     }
 
     /// Only the stage that produces a product, and the representation whose
