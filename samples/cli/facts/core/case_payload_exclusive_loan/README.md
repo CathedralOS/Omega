@@ -91,7 +91,7 @@ still refuses.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), borrowed joins with case-bearing referents: "Still missing: write-only joins (**WRITE-ONLY-BORROW**), case/reference/descriptor-bearing referents, runtime-sized element-view selections, ranges, computed roots, and join-place reads/projections. End loans at last use …"
+- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), borrowed joins with case-bearing referents: "Still missing: write-only joins (write-only borrows), case/reference/descriptor-bearing referents, runtime-sized element-view selections, ranges, computed roots, and join-place reads/projections. End loans at last use …"
 
 ### Specification and Lowering Layers
 

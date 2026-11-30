@@ -168,7 +168,7 @@ custody-identity disagreement between a successor machine's owned descriptor
 leaf and the caller's carrier argument at the transition call.
 
 Under MATCH-SELECTIVE-LOWERING, open after this row: write-only joins
-(**WRITE-ONLY-BORROW**), runtime-sized element-view selections, ranges,
+(write-only borrows), runtime-sized element-view selections, ranges,
 computed roots, and join-place reads/projections; borrowing joins that end at
 last use rather than pinning origins through the whole dominated region
 (`optimization-unit-semantics/src/current_ownership/address_joins.rs`); and

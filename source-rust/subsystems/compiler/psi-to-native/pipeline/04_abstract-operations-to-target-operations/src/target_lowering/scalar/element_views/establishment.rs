@@ -156,8 +156,18 @@ pub(crate) fn source(
     }
     let mut representation_source_stride = None;
     let (extent_kind, storage, representation) = match geometry {
-        terminal_semantics::ElementViewRegionGeometry::WholeCollection(collection) => {
-            (collection.extent, collection.storage, None)
+        terminal_semantics::ElementViewRegionGeometry::WholeCollection(collection_backing) => {
+            if let Some(owned) = collection.owned_sequence {
+                (
+                    terminal_semantics::CollectionExtent::LiveLength {
+                        capacity: owned.capacity,
+                    },
+                    terminal_semantics::CollectionStorage::Inline,
+                    None,
+                )
+            } else {
+                (collection_backing.extent, collection_backing.storage, None)
+            }
         }
         terminal_semantics::ElementViewRegionGeometry::WholeRepresentation {
             backing,
@@ -169,7 +179,8 @@ pub(crate) fn source(
                 | StructuralTypeShape::ElementView { element, .. } => *element,
                 _ => return Err(invalid()),
             };
-            if byte_window.is_some()
+            if collection.owned_sequence.is_some()
+                || byte_window.is_some()
                 || source.access != StructuralAccess::SharedBorrow
                 || target_layout.size == 0
                 || source_layout.size == 0
@@ -228,7 +239,13 @@ pub(crate) fn source(
         u32::from(element_shape.alignment),
     )
     .ok_or_else(invalid)?;
+    let live_length_header = collection
+        .owned_sequence
+        .map_or(8, |owned| owned.elements_offset);
     if element_stride == 0
+        || collection
+            .owned_sequence
+            .is_some_and(|owned| owned.stride != element_stride)
         || match storage {
             terminal_semantics::CollectionStorage::Inline => {
                 (if let Some(source_stride) = representation_source_stride {
@@ -251,7 +268,7 @@ pub(crate) fn source(
                         terminal_semantics::CollectionExtent::LiveLength { capacity } => {
                             u64::from(element_stride)
                                 .checked_mul(capacity)
-                                .and_then(|span| span.checked_add(8))
+                                .and_then(|span| span.checked_add(u64::from(live_length_header)))
                         }
                         terminal_semantics::CollectionExtent::StoredLength
                         | terminal_semantics::CollectionExtent::Parameter { .. }
@@ -304,9 +321,10 @@ pub(crate) fn source(
         (None, terminal_semantics::CollectionExtent::Fixed(length)) => {
             (0, target_operations::TargetViewExtent::Fixed(length))
         }
-        (None, terminal_semantics::CollectionExtent::LiveLength { .. }) => {
-            (8, target_operations::TargetViewExtent::LiveLength)
-        }
+        (None, terminal_semantics::CollectionExtent::LiveLength { .. }) => (
+            live_length_header,
+            target_operations::TargetViewExtent::LiveLength,
+        ),
         (
             None,
             terminal_semantics::CollectionExtent::Parameter { .. }

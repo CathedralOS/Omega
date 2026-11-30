@@ -42,7 +42,7 @@ from 4. Cross-target checking is distinct from matching-host execution.
 
 ## Requirements and Evidence
 
-Owning task: **TERMINAL-SLICE-VIEW-VOCABULARY** (TASKS.md, P3). This row
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md). This row
 discharges one requirement of its acceptance: a consuming non-byte `@[T]` view
 call executes natively with Terminal interpreter agreement across the nine
 places. The task's wider acceptance (restricted scalar-array constructors,

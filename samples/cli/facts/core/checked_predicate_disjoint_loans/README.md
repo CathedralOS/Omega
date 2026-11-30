@@ -2,7 +2,7 @@
 
 A checked distinct-index predicate authorizes two mutable element loans that write 17 and 53 to the original distinct caller elements.
 
-Owner: **BORROW-PROOF-CONVERGENCE** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md).
 This row establishes relational consequences of an ordinary pure, total checked
 predicate at loan formation. Its body states `first_index != second_index`;
 its name and its Boolean result type establish no separation. The complete
@@ -326,7 +326,7 @@ static-environment forms are not established by this production.
 ## Composed checked helpers
 
 The `*/composed_runtime_predicate/` production discharges the same
-`BORROW-PROOF-CONVERGENCE` requirement through an ordinary checked helper:
+borrow-proof convergence requirement through an ordinary checked helper:
 `ordered(left, right)` returns `left < right || right < left`. The enclosing
 predicate retains its runtime-selector bounds. Every place keeps the same fact,
 two-element bound, original caller loans and writes of 17 and 53. The weak twin
@@ -403,7 +403,7 @@ All four hosted entry bindings are present; actual execution here is macOS ARM64
 ## Boolean fields in framed predicates
 
 The `*/boolean_guard_predicate/` production retains an owned Boolean field in
-`BORROW-PROOF-CONVERGENCE`'s complete checked predicate. `distinct(indices)`
+borrow-proof convergence's complete checked predicate. `distinct(indices)`
 requires `indices.enabled` before the selector bounds and the checked helper's
 disequality. All places preserve the same fact, two-element bound, original
 caller loans, and writes of 17 and 53. The twin changes only the helper's first
@@ -509,7 +509,7 @@ and 10 native additions remain the Boolean production's scoped additions.
 
 The original `ea503`/`4ef139` observations and review remain historical. The old
 16b comparison loss and byte-identical 33da/ea503 ranking refusal remain explicit
-and uncredited as described above. Broader BORROW-PROOF-CONVERGENCE acceptance
+and uncredited as described above. Broader borrow-proof convergence acceptance
 remains open; this completion establishes only the Boolean guard production.
 
 ## Build-owned target-body migration

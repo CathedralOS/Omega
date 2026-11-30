@@ -72,7 +72,7 @@ The fixture family is `mutable_slice_element_write_bound_through_<place>_exit`
 
 ## Requirements and evidence
 
-Parent: **TERMINAL-SLICE-VIEW-VOCABULARY** in [TASKS.md](../../../../../TASKS.md).
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md).
 This regression repair establishes returned collection-region provenance for
 mutable scalar and record element slices. The ongoing **CML4** assignment
 resumes afterward; this does not close its remaining cleanup acceptance.

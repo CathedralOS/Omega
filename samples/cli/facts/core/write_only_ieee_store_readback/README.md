@@ -2,7 +2,7 @@
 
 Fact: an IEEE f64 computed and stored through a write-only borrow (@write) preserves its exact bit pattern on readback, satisfying the 0.75 comparison across all nine places.
 
-Owning Task: `WRITE-ONLY-BORROW` (`TASKS.md`) — "computed IEEE store/readback" acceptance item.
+Governing spec: [ownership](../../../../../wiki/spec/language/ownership.md) — "computed IEEE store/readback" acceptance item.
 
 ## Places
 

@@ -327,7 +327,9 @@ pub(crate) fn establish(
                 }
                 terminal_semantics::CollectionExtent::LiveLength { .. } => {
                     let base = base.ok_or_else(invalid)?;
-                    let header = field_offset.checked_sub(8).ok_or(invalid())?;
+                    let header = field_offset
+                        .checked_sub(geometry.live_length_header)
+                        .ok_or(invalid())?;
                     let pointer = transport_register(builder, *destination, 0)?;
                     footprint(
                         builder,
