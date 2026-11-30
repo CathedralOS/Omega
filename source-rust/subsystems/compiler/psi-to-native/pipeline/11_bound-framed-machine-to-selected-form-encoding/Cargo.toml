@@ -12,7 +12,6 @@ test-support = []
 
 [dependencies]
 bound-framed-machine = { path = "../../representations/bound-framed-machine" }
-function-identity = { path = "../../representations/function-identity" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 arena = { path = "../../../../../foundation/arena" }
 runtime-abi = { path = "../../targets/runtime-abi" }

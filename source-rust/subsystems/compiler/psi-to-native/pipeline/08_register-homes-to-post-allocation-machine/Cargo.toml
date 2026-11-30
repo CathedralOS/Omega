@@ -5,7 +5,6 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-physical-program = { path = "../../representations/post-allocation-machine/body-facts" }
 allocated-body = { path = "../../representations/register-homes/published" }
 optimization-core = { path = "../../representations/optimization-records" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }

@@ -33,7 +33,6 @@ native-scalar-inputs = { path = "pipeline/01_admitted-native-inputs-to-target-bo
 published-object-verification = { path = "verification/published-objects" }
 artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/02_target-bound-program-to-abstract-operations" }
 entry-planning = { path = "pipeline/09_post-allocation-machine-to-framed-machine/entry-planning" }
-legalized-operations = { path = "representations/target-operations/legalized-operations" }
 provider-realization = { package = "admitted-native-inputs-to-target-bound-program", path = "pipeline/01_admitted-native-inputs-to-target-bound-program" }
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/04_abstract-operations-to-target-operations" }
 frame-planning = { package = "post-allocation-machine-to-framed-machine", path = "pipeline/09_post-allocation-machine-to-framed-machine" }
@@ -42,15 +41,9 @@ selected-rewrites = { package = "selected-instructions-to-selected-instructions"
 allocation = { package = "selected-instructions-to-register-homes", path = "pipeline/07_selected-instructions-to-register-homes" }
 machine = { package = "register-homes-to-post-allocation-machine", path = "pipeline/08_register-homes-to-post-allocation-machine" }
 installation-admission = { path = "verification/installation-admission" }
-physical-program = { path = "representations/post-allocation-machine/body-facts" }
 provider-admission = { path = "verification/provider-admission" }
-arena = { path = "../../../foundation/arena" }
 function-identity = { path = "representations/function-identity" }
-selected-instructions = { path = "representations/selected-instructions" }
-abstract-operations = { path = "representations/abstract-operations" }
-bound-installations = { path = "verification/installation-admission/bound-installations" }
 installation-conditions = { path = "verification/installation-admission/conditions" }
-selected-instruction-analyses = { path = "representations/selected-instructions/analyses" }
 native-encoding = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding" }
 encoded-body = { path = "representations/machine-code/encoded" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
@@ -64,8 +57,6 @@ boundary-applications = { path = "representations/operation-evidence/boundary-ap
 diagnostics = { path = "../../../foundation/diagnostics" }
 image-emission = { path = "pipeline/15_objects-to-image/image-emission" }
 machine-code = { path = "representations/machine-code" }
-post-allocation-machine = { path = "representations/post-allocation-machine" }
-register-homes = { path = "representations/register-homes" }
 function-layout = { path = "pipeline/13_resolved-layout-to-placed-functions" }
 native-artifact = { path = "pipeline/15_objects-to-image/native-artifact" }
 optimization-core = { path = "representations/optimization-records" }
@@ -96,6 +87,11 @@ verified-optimization-input = { path = "representations/abstract-operations/veri
 legalized-operations = { path = "representations/target-operations/legalized-operations" }
 program-entry-contracts = { path = "representations/program-entry-contracts" }
 target-operations = { path = "representations/target-operations" }
+physical-program = { path = "representations/post-allocation-machine/body-facts" }
+arena = { path = "../../../foundation/arena" }
+selected-instructions = { path = "representations/selected-instructions" }
+bound-installations = { path = "verification/installation-admission/bound-installations" }
+post-allocation-machine = { path = "representations/post-allocation-machine" }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]
 bounded-process = { path = "../../../foundation/bounded-process" }
