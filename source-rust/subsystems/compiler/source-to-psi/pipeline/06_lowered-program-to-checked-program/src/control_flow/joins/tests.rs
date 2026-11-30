@@ -274,3 +274,59 @@ fn renaming_preserves_local_storage_subjects_and_swaps_values_simultaneously() {
         ])
     );
 }
+
+#[test]
+fn fit_inferred_predicate_drops_oversized_disjunction_and_keeps_common_facts() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let value = ScalarTerm::value(ValueId::new(1).unwrap(), u64_ty);
+    let lit = |n: u128| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+
+    let common_low = Proposition::LessOrEqual(lit(0), value.clone());
+    let common_high = Proposition::LessThan(value.clone(), lit(64));
+    // Build a disjunction that exceeds `PredicateBudget` (`NODE_LIMIT = 4096`).
+    let arms: Vec<Proposition> = (0..1500u128)
+        .map(|n| Proposition::Equal(value.clone(), lit(n)))
+        .collect();
+    let oversized_disjunction = Proposition::Disjunction(arms);
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&oversized_disjunction))
+            .is_err()
+    );
+
+    let inferred = Proposition::Conjunction(vec![
+        common_low.clone(),
+        oversized_disjunction.clone(),
+        common_high.clone(),
+    ]);
+    let fitted = super::inference::fit_inferred_predicate(None, inferred);
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&fitted)).is_ok(),
+        "fitted inferred join predicate must stay within kernel budget"
+    );
+    assert_eq!(
+        fitted,
+        connective(vec![common_low.clone(), common_high.clone()], true)
+    );
+
+    // When strengthening a declared invariant, the declared invariant stays
+    // intact and only the fitting inferred conjuncts are added.
+    let declared = Proposition::LessOrEqual(value, lit(100));
+    let inferred_with_base = Proposition::Conjunction(vec![
+        common_low.clone(),
+        oversized_disjunction,
+        common_high.clone(),
+    ]);
+    let fitted_for_declared =
+        super::inference::fit_inferred_predicate(Some(&declared), inferred_with_base);
+    assert_eq!(
+        fitted_for_declared,
+        connective(vec![common_low, common_high], true)
+    );
+    let strengthened = connective(vec![declared, fitted_for_declared], true);
+    assert!(
+        proof_admission::check_predicate_evaluation_size(std::iter::once(&strengthened)).is_ok()
+    );
+}

@@ -116,40 +116,56 @@ pub(crate) fn check<'a>(
     let save_verdicts = reuse && decided.is_none();
     let mut saved_verdicts: Option<Vec<Option<(usize, SavedJoinVerdict)>>> =
         save_verdicts.then(|| (0..machine.plan.obligations.len()).map(|_| None).collect());
+    enum JoinVerdict {
+        Discharged(Discharged),
+        Cached {
+            slot: usize,
+            assumptions: Vec<terminal_check_tables::KnowledgeId>,
+            axioms: Vec<terminal_check_tables::KnowledgeId>,
+        },
+    }
+    let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
+        crate::ArrivalOutcome::Evidence(evidence) => {
+            JoinVerdict::Discharged(Discharged::Certificate(evidence))
+        }
+        crate::ArrivalOutcome::Cached {
+            slot,
+            assumptions,
+            axioms,
+        } => JoinVerdict::Cached {
+            slot,
+            assumptions,
+            axioms,
+        },
+    };
     let save_verdict =
         |slot: usize,
          index: usize,
-         verdict: Checked<Discharged>,
+         verdict: Checked<JoinVerdict>,
          saved_verdicts: &mut Option<Vec<Option<(usize, SavedJoinVerdict)>>>| {
             let Some(saved) = saved_verdicts.as_mut() else {
                 return;
             };
             match verdict {
-                Ok(Discharged::Certificate(evidence)) => {
-                    let cached = evidence.goal != Proposition::Truth
-                        && machine
-                            .plan
-                            .verified_arrivals
-                            .lock()
-                            .expect("verified arrivals")
-                            .get(slot)
-                            .and_then(Option::as_ref)
-                            .is_some();
-                    if cached {
-                        saved[slot] = Some((
-                            index,
-                            SavedJoinVerdict::Cached {
-                                slot,
-                                assumptions: evidence.assumptions,
-                                axioms: evidence.axioms,
-                            },
-                        ));
-                    } else {
-                        saved[slot] = Some((
-                            index,
-                            SavedJoinVerdict::Inline(Discharged::Certificate(evidence)),
-                        ));
-                    }
+                Ok(JoinVerdict::Cached {
+                    slot: cached_slot,
+                    assumptions,
+                    axioms,
+                }) => {
+                    saved[slot] = Some((
+                        index,
+                        SavedJoinVerdict::Cached {
+                            slot: cached_slot,
+                            assumptions,
+                            axioms,
+                        },
+                    ));
+                }
+                Ok(JoinVerdict::Discharged(Discharged::Certificate(evidence))) => {
+                    saved[slot] = Some((
+                        index,
+                        SavedJoinVerdict::Inline(Discharged::Certificate(evidence)),
+                    ));
                 }
                 Err(_) => {
                     saved[slot] = None;
@@ -276,6 +292,14 @@ pub(crate) fn check<'a>(
             use std::sync::atomic::{AtomicBool, Ordering};
             let record_counterexamples = counterexamples.is_some();
             let want_diagnose = decided.is_some();
+            let any_weakenable = parallel_groups.iter().any(|(_, can_weaken, _)| *can_weaken);
+            let disposition = if !want_diagnose {
+                crate::ArrivalDisposition::CacheOnly
+            } else if any_weakenable {
+                crate::ArrivalDisposition::ReturnAndCache
+            } else {
+                crate::ArrivalDisposition::ReturnOnce
+            };
             let context = machine.context;
             let graph = machine.graph;
             let id = machine.id;
@@ -330,11 +354,12 @@ pub(crate) fn check<'a>(
                                 unreached,
                                 verified_arrivals,
                                 slot,
+                                disposition,
                                 &mut local_activity,
                                 record_counterexamples.then_some(&mut local_ce),
                                 want_diagnose && !can_weaken,
                             )
-                            .map(Discharged::Certificate),
+                            .map(from_outcome),
                             Err(refused) => Err(refused.clone()),
                         };
                         if verdict.is_err() && can_weaken {
@@ -411,6 +436,12 @@ pub(crate) fn check<'a>(
                     }
                 }
                 if let Some(verdicts_out) = decided.as_deref_mut() {
+                    let verdict = verdict.map(|v| match v {
+                        JoinVerdict::Discharged(discharged) => discharged,
+                        JoinVerdict::Cached { .. } => {
+                            unreachable!("CacheOnly is not used when decided is Some")
+                        }
+                    });
                     *verdicts_out.get_mut(index).ok_or_else(|| {
                         refuse("the obligation is past the end of the verdicts")
                     })? = Some(verdict);
@@ -468,6 +499,11 @@ pub(crate) fn check<'a>(
                     machine.ranking_bindings,
                 ),
             };
+            let seq_disposition = if decided.is_none() {
+                crate::ArrivalDisposition::CacheOnly
+            } else {
+                crate::ArrivalDisposition::ReturnAndCache
+            };
             let verdict = formed.and_then(|goal| {
                 let mut certify = |goal| {
                     let knowledge = match &mut knowledge {
@@ -488,11 +524,12 @@ pub(crate) fn check<'a>(
                         machine.unreached,
                         &machine.plan.verified_arrivals,
                         slot,
+                        seq_disposition,
                         activity,
                         counterexamples.as_deref_mut(),
                         decided.is_some(),
                     )
-                    .map(Discharged::Certificate)
+                    .map(from_outcome)
                 };
                 if let Proposition::DeclarationIdentity(clause) = &goal
                     && !clause.is_float_meaning()
@@ -511,7 +548,7 @@ pub(crate) fn check<'a>(
                             machine.law_instances.identities,
                             &mut machine.storage.at_entry(references, tables),
                         )
-                        .map(Discharged::Identity)
+                        .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
                     });
                 }
                 certify(goal)
@@ -548,6 +585,12 @@ pub(crate) fn check<'a>(
                 }
             }
             if let Some(verdicts) = decided.as_deref_mut() {
+                let verdict = verdict.map(|v| match v {
+                    JoinVerdict::Discharged(discharged) => discharged,
+                    JoinVerdict::Cached { .. } => {
+                        unreachable!("CacheOnly is not used when decided is Some")
+                    }
+                });
                 *verdicts
                     .get_mut(index)
                     .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =

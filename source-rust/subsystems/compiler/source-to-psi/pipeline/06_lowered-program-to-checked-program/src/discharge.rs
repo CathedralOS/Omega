@@ -16,8 +16,8 @@ mod substitution;
 mod verification;
 
 pub(crate) use goals::{
-    VerifiedArrivalEvidence, decide, decide_identity, decide_indexed, decide_indexed_with_arrivals,
-    goal, unproved_conservation,
+    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence, decide, decide_identity,
+    decide_indexed, decide_indexed_with_arrivals, goal, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;

@@ -793,8 +793,9 @@ pub(crate) fn verify(
 }
 
 /// Like [`verify`], but retains the compacted premise rows and remapped
-/// certificate in the returned `Evidence` so reused arrival evidence only
-/// depend on the premises the proof actually referenced.
+/// certificate in the returned `Evidence` (together with the compacted premise
+/// propositions) so reused arrival evidence only depends on the premises the
+/// proof actually referenced without cloning the uncompacted hypotheses.
 pub(super) fn verify_compacted(
     context: &PropositionContext,
     id: MachineId,
@@ -802,7 +803,7 @@ pub(super) fn verify_compacted(
     goal: Proposition,
     mut hypotheses: Hypotheses,
     mut certificate: CertificateEnvelope,
-) -> Checked<Evidence> {
+) -> Checked<(Evidence, Vec<Proposition>, Vec<Proposition>)> {
     compact_for_verification(&mut hypotheses, &mut certificate);
     let fact = verify_certificate(
         context,
@@ -813,13 +814,14 @@ pub(super) fn verify_compacted(
         &hypotheses.axioms_for(&goal),
         &certificate,
     )?;
-    Ok(Evidence {
+    let evidence = Evidence {
         goal,
         assumptions: hypotheses.assumption_rows,
         axioms: hypotheses.axiom_rows,
         certificate,
         fact,
-    })
+    };
+    Ok((evidence, hypotheses.assumptions, hypotheses.axioms))
 }
 
 /// The kernel checks the exact goal and independent premises before this

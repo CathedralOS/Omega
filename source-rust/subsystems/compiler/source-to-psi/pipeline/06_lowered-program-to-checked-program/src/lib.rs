@@ -141,16 +141,16 @@ use terminal_check_tables::{
 
 // Internal crate-root re-exports for sibling modules inside Stage 06.
 pub(crate) use discharge::{
-    Bindings, CaseAnswer, ElaborationView, FormedMachine, Hypotheses, InferenceAnalyses,
-    KnowledgeIndex, MachineStructure, MachineStructures, ModuleReplays, PreparedMachine, Unbound,
-    Unreached, VerifiedAffine, VerifiedArrivalEvidence, at_call_actuals, bound, decide,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals, derive_theorem_obligation,
-    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
-    operation_result, position, prepare_discharge, publish_rankings, push_knowledge, refusal,
-    result_equation, returned_for_result, scalar_actual, scalar_actuals, search_certificate,
-    semantics_refusal, storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
-    terminal_machine, unproved, unproved_conservation, verify, verify_certificate,
-    with_prepared_machine,
+    ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
+    Hypotheses, InferenceAnalyses, KnowledgeIndex, MachineStructure, MachineStructures,
+    ModuleReplays, PreparedMachine, Unbound, Unreached, VerifiedAffine, VerifiedArrivalEvidence,
+    at_call_actuals, bound, decide, decide_identity, decide_indexed, decide_indexed_with_arrivals,
+    derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts, erased_actuals,
+    finish_discharge, goal, hypotheses, operation_result, position, prepare_discharge,
+    publish_rankings, push_knowledge, refusal, result_equation, returned_for_result, scalar_actual,
+    scalar_actuals, search_certificate, semantics_refusal, storage_conjuncts, substitute,
+    substitute_goal, substitute_observed_premise, terminal_machine, unproved,
+    unproved_conservation, verify, verify_certificate, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use discharge::{
