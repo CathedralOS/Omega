@@ -11,9 +11,9 @@
   work settlements.
 */
 
-use super::SelectedInstructionId;
-use super::SelectedMemoryAccessRole::{ReadIndexedPrimitive, ReadPlace};
-use super::{SelectedBlockId, SelectedInstruction, VirtualRegister, VirtualRegisterId};
+use crate::SelectedInstructionId;
+use crate::SelectedMemoryAccessRole::{ReadIndexedPrimitive, ReadPlace};
+use crate::{SelectedBlockId, SelectedInstruction, VirtualRegister, VirtualRegisterId};
 use operation_evidence::provenance::WorkSettlement;
 use operation_operands::values::ValueBinding;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
@@ -23,7 +23,7 @@ use target_vocabulary::TerminalPsiProvenance;
 pub struct SelectedFunction {
     pub contracts: std::sync::Arc<SelectedFunctionContracts>,
     pub entry_block: SelectedBlockId,
-    pub blocks: super::SelectedBlocks,
+    pub blocks: crate::SelectedBlocks,
 }
 
 /// Cloned selected functions share these facts while their control graphs change.
@@ -36,12 +36,12 @@ pub struct SelectedFunctionContracts {
     pub structural: Option<target_vocabulary::LegalizedStructuralContract>,
     /// Original block declarations remain shared when selection expands control.
     pub structural_block_parameters: Vec<SelectedStructuralBlockParameters>,
-    pub local_storage_slots: Vec<super::SelectedLocalStorageSlot>,
-    pub outgoing_arguments: Vec<super::SelectedOutgoingArgumentSlot>,
-    pub calls: Vec<super::SelectedCallContract>,
-    pub normalized_foreign_calls: Vec<super::SelectedNormalizedForeignCall>,
-    pub memory_accesses: Vec<super::SelectedMemoryAccess>,
-    pub boundary_settlements: Vec<super::SelectedBoundarySettlement>,
+    pub local_storage_slots: Vec<crate::SelectedLocalStorageSlot>,
+    pub outgoing_arguments: Vec<crate::SelectedOutgoingArgumentSlot>,
+    pub calls: Vec<crate::SelectedCallContract>,
+    pub normalized_foreign_calls: Vec<crate::SelectedNormalizedForeignCall>,
+    pub memory_accesses: Vec<crate::SelectedMemoryAccess>,
+    pub boundary_settlements: Vec<crate::SelectedBoundarySettlement>,
     pub virtual_registers: Vec<VirtualRegister>,
 }
 
@@ -97,7 +97,7 @@ impl SelectedFunction {
                 .all(|pair| pair[0].0 < pair[1].0)
     }
 
-    pub fn instructions(&self) -> impl Iterator<Item = &super::SelectedInstruction> + '_ {
+    pub fn instructions(&self) -> impl Iterator<Item = &crate::SelectedInstruction> + '_ {
         self.blocks.iter().flat_map(|block| &block.instructions)
     }
 
@@ -106,12 +106,12 @@ impl SelectedFunction {
     /// though they have no normal successor instruction.
     pub fn instructions_and_terminators(
         &self,
-    ) -> impl Iterator<Item = &super::SelectedInstruction> + '_ {
+    ) -> impl Iterator<Item = &crate::SelectedInstruction> + '_ {
         self.blocks.iter().flat_map(|block| {
             block
                 .instructions
                 .iter()
-                .chain(std::iter::once(super::terminator_instruction(
+                .chain(std::iter::once(crate::terminator_instruction(
                     &block.terminator,
                 )))
         })
@@ -123,7 +123,7 @@ impl SelectedFunction {
     }
 
     pub fn is_entry_register(&self, register: &VirtualRegister) -> bool {
-        use super::VirtualRegisterOrigin;
+        use crate::VirtualRegisterOrigin;
         match register.origin {
             VirtualRegisterOrigin::EntryParameter { .. }
             | VirtualRegisterOrigin::StructuralParameter { .. } => true,
@@ -177,7 +177,7 @@ impl SelectedFunctionContracts {
             .filter(|row| row.id == register)
     }
 
-    pub fn call(&self, instruction: SelectedInstructionId) -> Option<&super::SelectedCallContract> {
+    pub fn call(&self, instruction: SelectedInstructionId) -> Option<&crate::SelectedCallContract> {
         self.calls
             .iter()
             .find(|call| call.instruction == instruction)
@@ -186,7 +186,7 @@ impl SelectedFunctionContracts {
     pub fn memory_access(
         &self,
         instruction: SelectedInstructionId,
-    ) -> Option<&super::SelectedMemoryAccess> {
+    ) -> Option<&crate::SelectedMemoryAccess> {
         self.memory_accesses
             .iter()
             .find(|access| access.instruction == instruction)
@@ -311,7 +311,7 @@ pub struct SelectedSuccessor {
     pub source_target: BlockId,
     pub bindings: Vec<SelectedValueBinding>,
     pub structural_bindings: Vec<SelectedStructuralBinding>,
-    pub structural_case: Option<super::SelectedStructuralCaseEdge>,
+    pub structural_case: Option<crate::SelectedStructuralCaseEdge>,
     pub work: Vec<WorkSettlement>,
 }
 
@@ -323,7 +323,7 @@ pub struct SelectedStructuralBinding {
 }
 
 impl SelectedStructuralBinding {
-    pub fn source_read_roles(&self) -> impl Iterator<Item = super::SelectedMemoryAccessRole> + '_ {
+    pub fn source_read_roles(&self) -> impl Iterator<Item = crate::SelectedMemoryAccessRole> + '_ {
         self.source_indices
             .iter()
             .map(|index| ReadIndexedPrimitive {
@@ -344,12 +344,12 @@ pub enum SelectedStructuralTransport {
         base: SelectedAddressBase,
         byte_offset: u32,
         source: SelectedScalarReferenceSource,
-        destination: super::LocalStorageSlotId,
+        destination: crate::LocalStorageSlotId,
     },
     WholeValue {
         argument: VirtualRegisterId,
         source_byte_offset: u32,
-        destination: super::LocalStorageSlotId,
+        destination: crate::LocalStorageSlotId,
         byte_size: u32,
         alignment: u16,
     },
@@ -357,7 +357,7 @@ pub enum SelectedStructuralTransport {
         base: SelectedAddressBase,
         byte_offset: u32,
         byte_count: u32,
-        destination: super::LocalStorageSlotId,
+        destination: crate::LocalStorageSlotId,
     },
 }
 
@@ -370,7 +370,7 @@ pub enum SelectedScalarReferenceSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedAddressBase {
     Register(VirtualRegisterId),
-    Local(super::LocalStorageSlotId),
+    Local(crate::LocalStorageSlotId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

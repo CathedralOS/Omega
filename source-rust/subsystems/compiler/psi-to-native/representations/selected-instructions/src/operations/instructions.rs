@@ -9,9 +9,9 @@
   `SelectedInstructionProvenance`.
 */
 
-use super::SaturatingCarrier;
-use super::{MachineAlternativeFamily, MachineAlternativeKey};
-use super::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
+use crate::SaturatingCarrier;
+use crate::{MachineAlternativeFamily, MachineAlternativeKey};
+use crate::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
 use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
@@ -191,19 +191,19 @@ pub enum SelectedInstructionKind {
         value: u8,
     },
     AccessorScalarAccess {
-        form: super::AccessorScalarForm,
+        form: crate::AccessorScalarForm,
         contract: [u8; 32],
         byte_offset: u32,
     },
     AtomicFence,
     AtomicAccess {
-        form: super::AtomicForm,
+        form: crate::AtomicForm,
     },
     NearestIeeeFloatArithmetic {
-        form: super::IeeeFloatArithmeticForm,
+        form: crate::IeeeFloatArithmeticForm,
     },
     FloatResultPolicy {
-        form: super::FloatResultPolicyForm,
+        form: crate::FloatResultPolicyForm,
     },
     Crash,
     PrivilegedCrash,
@@ -296,7 +296,7 @@ pub enum SelectedInstructionKind {
         slot: crate::LocalStorageSlotId,
     },
     HostedWriteByteI32 {
-        slot: super::LocalStorageSlotId,
+        slot: crate::LocalStorageSlotId,
     },
     Store {
         byte_offset: u32,
@@ -323,11 +323,11 @@ pub enum SelectedInstructionKind {
         byte_offset: u32,
     },
     Store64 {
-        slot: super::FrameStorageSlotId,
+        slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
     FrameAddress {
-        slot: super::FrameStorageSlotId,
+        slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
     ImageAddress {
@@ -388,7 +388,7 @@ pub enum SelectedInstructionKind {
         carrier: SaturatingCarrier,
     },
     TrappingInteger {
-        form: super::TrappingForm,
+        form: crate::TrappingForm,
     },
     WrappingAddI64,
     WrappingSubtractI64,

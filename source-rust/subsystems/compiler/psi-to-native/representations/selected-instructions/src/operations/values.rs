@@ -4,7 +4,7 @@
   register assignment.
 */
 
-use super::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
+use crate::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
 use operation_evidence::provenance::ValueDefinitionSite;
 use register_model::{RegisterClassId, RegisterOperandAccess, RegisterViewId};
 use semantic_vocabulary::{PlaceId, ScalarType, ValueId};

@@ -9,7 +9,7 @@
   branch.
 */
 
-use super::{LocalStorageSlotId, VirtualRegisterId};
+use crate::{LocalStorageSlotId, VirtualRegisterId};
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
 use target_vocabulary::LegalizedStructuralCasePayload;
 
