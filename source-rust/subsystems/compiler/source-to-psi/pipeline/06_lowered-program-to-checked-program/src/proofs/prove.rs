@@ -1039,7 +1039,11 @@ impl<'a> Prover<'a> {
         axioms: &'a [Proposition],
         values: &'a dyn ProofValues,
         activity: &'a mut ProofSearchActivity,
-        parent: Option<(&[Fact], &crate::known::NormalizedPremises)>,
+        parent: Option<(
+            &[Fact],
+            &crate::known::NormalizedPremises,
+            &crate::known::ValueFamily,
+        )>,
     ) -> Self {
         let is_branch = parent.is_some();
         let mut branch = crate::known::BranchPreparation::new(parent);

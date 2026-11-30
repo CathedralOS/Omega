@@ -763,7 +763,11 @@ mod bound_fact_index {
             Some(&mut root),
         );
         // Flattening the new conjunction also moves the axiom's fact position.
-        let mut branch = BranchPreparation::new(Some((&parent.facts, &root.prepared)));
+        let mut branch = BranchPreparation::new(Some((
+            &parent.facts,
+            &root.prepared,
+            parent.definitions.family(),
+        )));
         let child = Known::prepare(
             &context,
             assumptions.iter(),

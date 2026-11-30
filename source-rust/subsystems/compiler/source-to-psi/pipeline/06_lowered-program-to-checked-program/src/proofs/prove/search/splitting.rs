@@ -657,7 +657,11 @@ impl<'a> Prover<'a> {
             self.axioms,
             self.values,
             self.activity,
-            Some((&self.facts, &self.normalized_premises)),
+            Some((
+                &self.facts,
+                &self.normalized_premises,
+                self.definitions.family(),
+            )),
         );
         branch.mode = self.mode;
         branch.case_split = self.case_split;
