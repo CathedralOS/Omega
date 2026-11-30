@@ -1199,6 +1199,13 @@ fn check_prepared_machine(
         .knowledge
         .iter()
         .any(|(_, row)| tables.propositions.is_declaration_identity(row.proposition));
+    let can_parallelize_obligations = worker_budget::current_workers() > 1
+        && activity.has_constant_search_budget()
+        && carrier.is_none()
+        && !has_call_congruence
+        && !identity_known;
+    let mut parallel_obligations: Vec<(usize, ObligationId, ProgramPoint, Proposition)> =
+        Vec::new();
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_some() {
             continue;
@@ -1265,7 +1272,7 @@ fn check_prepared_machine(
             decided[index] = Some(Ok(Discharged::Law(Box::new((*law).clone()))));
             continue;
         }
-        let verdict = goal(
+        let formed_goal = goal(
             module,
             lowered,
             (storage, references),
@@ -1275,8 +1282,15 @@ fn check_prepared_machine(
             tables,
             types,
             ranking_bindings,
-        )
-        .and_then(|goal| {
+        );
+        if can_parallelize_obligations
+            && let Ok(goal) = &formed_goal
+            && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
+        {
+            parallel_obligations.push((index, obligation, row.created_at, goal.clone()));
+            continue;
+        }
+        let verdict = formed_goal.and_then(|goal| {
             let mut certify = |goal| {
                 decide_indexed(
                     context,
@@ -1484,6 +1498,64 @@ fn check_prepared_machine(
             }
         });
         decided[index] = Some(verdict);
+    }
+    if parallel_obligations.len() >= 64 && activity.has_constant_search_budget() {
+        use rayon::prelude::*;
+        let mut results: Vec<_> = parallel_obligations
+            .into_par_iter()
+            .with_max_len(1)
+            .map_init(
+                || KnowledgeIndex::new(graph, tables),
+                |knowledge, (index, obligation, created_at, goal)| {
+                    let mut local_activity = activity.continuation();
+                    let mut local_counterexamples = Vec::new();
+                    let verdict = match knowledge {
+                        Ok(knowledge) => decide_indexed(
+                            context,
+                            graph,
+                            tables,
+                            knowledge,
+                            id,
+                            obligation,
+                            created_at,
+                            goal,
+                            unreached,
+                            &mut local_activity,
+                            Some(&mut local_counterexamples),
+                        )
+                        .map(Discharged::Certificate),
+                        Err(refused) => Err(refused.clone()),
+                    };
+                    (index, verdict, local_activity, local_counterexamples)
+                },
+            )
+            .collect();
+        for (_, _, local_activity, _) in &mut results {
+            activity.record_continuation_work(local_activity);
+        }
+        for (index, verdict, local_activity, local_counterexamples) in results {
+            activity.finish_continuation(local_activity);
+            counterexamples.extend(local_counterexamples);
+            decided[index] = Some(verdict);
+        }
+    } else {
+        for (index, obligation, created_at, goal) in parallel_obligations {
+            let verdict = decide_indexed(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                obligation,
+                created_at,
+                goal,
+                unreached,
+                activity,
+                Some(&mut counterexamples),
+            )
+            .map(Discharged::Certificate);
+            decided[index] = Some(verdict);
+        }
     }
     rankings::settle_comparisons(
         lowered,
@@ -4779,6 +4851,14 @@ fn search_certificate(
 ) -> Checked<CertificateEnvelope> {
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     let proof = prover.prove(goal).map_err(|reason| {
+        if !diagnose {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                reason.to_owned(),
+            );
+        }
         // Classified by the goal's form, not by which search path failed
         // last, so the outcome does not depend on search order: the form as
         // written, and the form of the operations that define the values it

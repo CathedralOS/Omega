@@ -90,6 +90,9 @@ struct CheckedJoinFacts {
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     additions: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     declared: Vec<(BlockId, Proposition)>,
+    /// Blocks whose inferred join predicates were weakened to reach the cached
+    /// fixed point, returned directly when `restore` succeeds.
+    weakened: Vec<BlockId>,
     /// Kernel-verified `Discharged::Certificate` verdicts from the inference
     /// pass when every arrival was discharged by a bounded certificate (none
     /// depended on `law_instances`). Reused directly by `finish_discharge`
@@ -1563,6 +1566,7 @@ pub(crate) fn check<'a>(
             facts.restore(tables, machine.unreached).then(|| {
                 (
                     facts.declared.clone(),
+                    facts.weakened.clone(),
                     decided.is_some().then(|| facts.verdicts.clone()).flatten(),
                 )
             })
@@ -1570,9 +1574,9 @@ pub(crate) fn check<'a>(
     } else {
         None
     };
-    let declared = if let Some((declared, cached_verdicts)) = restored {
+    let declared = if let Some((declared, cached_weakened, cached_verdicts)) = restored {
         if decided.is_none() {
-            return Ok(Vec::new());
+            return Ok(cached_weakened);
         }
         if let (Some(verdicts), Some(cached)) = (decided.as_deref_mut(), cached_verdicts) {
             for (index, discharged) in cached {
@@ -1586,7 +1590,7 @@ pub(crate) fn check<'a>(
                 })?;
                 *slot = Some(Ok(discharged));
             }
-            return Ok(Vec::new());
+            return Ok(cached_weakened);
         }
         // Final discharge must issue identity verdicts in the final law scope.
         declared
@@ -1605,12 +1609,12 @@ pub(crate) fn check<'a>(
             activity,
         )?
     };
-    let mut all_proved = true;
+    let mut slot_proved = vec![false; machine.plan.obligations.len()];
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let save_verdicts = reuse && decided.is_none();
-    let mut saved_verdicts =
-        save_verdicts.then(|| Vec::with_capacity(machine.plan.obligations.len()));
+    let mut saved_verdicts: Option<Vec<Option<(usize, Discharged)>>> =
+        save_verdicts.then(|| vec![None; machine.plan.obligations.len()]);
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
@@ -1713,8 +1717,8 @@ pub(crate) fn check<'a>(
                     detail,
                 )
             };
+            slot_proved[slot] = verdict.is_ok();
             if verdict.is_err() {
-                all_proved = false;
                 let (target, _, _) = machine
                     .storage
                     .arrival(edge, Construct::Obligation(obligation))?;
@@ -1744,9 +1748,12 @@ pub(crate) fn check<'a>(
             } else if let Some(saved) = &mut saved_verdicts {
                 match verdict {
                     Ok(discharged @ Discharged::Certificate(_)) => {
-                        saved.push((index, discharged));
+                        saved[slot] = Some((index, discharged));
                     }
-                    _ => {
+                    Err(_) => {
+                        saved[slot] = None;
+                    }
+                    Ok(_) => {
                         saved_verdicts = None;
                     }
                 }
@@ -1783,8 +1790,7 @@ pub(crate) fn check<'a>(
         if weakened.len() == changed_since {
             if reuse
                 && decided.is_none()
-                && all_proved
-                && weakened.is_empty()
+                && slot_proved.iter().all(|&ok| ok)
                 && let Some(rows) = tables.knowledge.contract_and_join_rows()
             {
                 let (prior, added) = rows.split_at(prior_len.expect("shared body"));
@@ -1800,12 +1806,15 @@ pub(crate) fn check<'a>(
                     .any(|row| matches!(row.justification, Justification::BlockInvariant { .. }))
                     && let (Some(premises), Some(additions)) = (retain(prior), retain(added))
                 {
+                    let verdicts = saved_verdicts
+                        .and_then(|slots| slots.into_iter().collect::<Option<Vec<_>>>());
                     *machine.plan.checked.lock().expect("join facts") = Some(CheckedJoinFacts {
                         unreached: machine.unreached.to_vec(),
                         premises,
                         additions,
                         declared,
-                        verdicts: saved_verdicts,
+                        weakened: weakened.clone(),
+                        verdicts,
                     });
                 }
             }
