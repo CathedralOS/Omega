@@ -618,7 +618,14 @@ impl<'a> Lowering<'a> {
             StorageShape::PrimitiveScalar {
                 scalar_type,
                 qualification,
-            } => ValueType::Scalar(scalar_type, qualification),
+            } => ValueType::Scalar(
+                scalar_type,
+                if qualification.is_none() {
+                    record_qualification
+                } else {
+                    qualification
+                },
+            ),
             _ => ValueType::Record(storage, record_qualification, crate::body::Regions::NONE),
         })
     }

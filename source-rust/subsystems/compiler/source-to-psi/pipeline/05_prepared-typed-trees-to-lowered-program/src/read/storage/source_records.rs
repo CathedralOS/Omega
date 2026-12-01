@@ -29,19 +29,14 @@ use semantic_vocabulary::StructuralTypeId;
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 
-/// Scalar domains are part of the referenced primitive storage. A record
-/// reference instead records its domains on the path to the referent.
+/// References share one canonical carrier storage identity across domain
+/// qualifications; their referent domains live on the referent path.
 pub(in crate::read) fn reference_storage_identity(
     typed: &crate::source_state::TypedTrees,
     scope: &crate::source_state::SourceTypeScope,
     reference: TypeReferenceHandle,
-    scalar_referent: bool,
 ) -> Option<String> {
-    let identity = if scalar_referent {
-        scope.type_identity(typed, reference)
-    } else {
-        scope.declared_carrier_identity(typed, reference)?
-    };
+    let identity = scope.declared_carrier_identity(typed, reference)?;
     typed.type_identity_text(identity)
 }
 

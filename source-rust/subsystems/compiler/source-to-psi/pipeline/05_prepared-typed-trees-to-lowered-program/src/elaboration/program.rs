@@ -444,11 +444,24 @@ pub(super) fn lower_program_with_parallel<'source>(
             .evidence_field_citations
             .extend(program.evidence_field_citations.iter().cloned());
     }
+    let mut plain_primitives: Vec<_> = declared
+        .records
+        .primitive_types()
+        .filter_map(|(value_type, structural_type)| match value_type {
+            ValueType::Scalar(scalar_type, qualifier) if qualifier.is_none() => {
+                Some((scalar_type, structural_type))
+            }
+            _ => None,
+        })
+        .collect();
+    plain_primitives.sort_unstable();
+    plain_primitives.dedup();
     let mut qualifications = qualifications::Qualifications::declare(
         diagnostic,
         declarations,
         std::mem::take(&mut module.identities),
         declared.structural_domains,
+        &plain_primitives,
     )?;
     for (_, record) in records.iter() {
         for field in record

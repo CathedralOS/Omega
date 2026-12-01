@@ -714,9 +714,16 @@ impl Lowering<'_> {
                 if block.is_none() && place.get() != formals.records.len() as u64 + 1 {
                     return Err(self.internal("place formals are not the first places"));
                 }
-                // The referent's domains are the formal's: a scalar referent
-                // keeps them on its primitive home type instead.
-                let (qualifications, projected_qualifications) = if scalar {
+                // The referent's domains live on the formal place itself when
+                // the referent row is a bare carrier (records and plain scalar
+                // homes). Only a pre-qualified primitive array row keeps them
+                // in the scalar catalog instead.
+                let (qualifications, projected_qualifications) = if scalar
+                    && self
+                        .records
+                        .primitive_value_type(referent)
+                        .is_some_and(|known| !known.qualification().is_none())
+                {
                     (Vec::new(), Vec::new())
                 } else {
                     self.memberships(referent, value_type.qualification())?
@@ -1233,7 +1240,8 @@ impl<'a> Lowering<'a> {
         // home at its initializer.
         for (slot, home) in self.slot_homes.iter().copied().enumerate() {
             if let (Some(home), Some(Bound::Scalar(value))) = (home, *self.slot_mut(slot)?) {
-                let place = self.establish_home(value, home, source)?;
+                let qualification = self.slot_type(slot)?.qualification();
+                let place = self.establish_home(value, home, qualification, source)?;
                 *self.slot_mut(slot)? = Some(Bound::Home(place));
             }
         }

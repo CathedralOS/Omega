@@ -1311,6 +1311,10 @@ pub(crate) fn follow_the_lowered_form(
             | terminal_psi::OperationKind::EstablishElementView {
                 region: terminal_psi::ElementViewRegion::WholeRepresentation { obligation, .. },
                 ..
+            }
+            | terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
+                range_obligation: Some(obligation),
+                ..
             } = &operation.kind
             {
                 minted.claim(*obligation, safety, before)?;

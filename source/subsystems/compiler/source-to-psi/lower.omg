@@ -5068,29 +5068,17 @@ requires lhs.next_tok < 4093 terminates? {
         let src_is_flt: bool = |fir|::is_float_type(src_base);
         let dst_is_flt: bool = |fir|::is_float_type(dst_ty);
         let pol_mode: u64 = |fir|::policy_mode_from_mask(src_mask);
-        let pol_only: bool = src_mask != 0 && (src_mask & (~(|arena|::DOM_MASK_WRAPPING | |arena|::DOM_MASK_SATURATING | |arena|::DOM_MASK_TRAPPING))) == 0;
         transition {
+            src_mask != 0 -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && src_is_flt && dst_is_flt && exp_ok
                 -> emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|fir|::FCVT_F2F << 4) | pol_mode, has_trail_dom, expected_ty, pos, base, ir),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && is_int_type(src_base) && dst_is_flt && exp_ok
                 -> emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|fir|::FCVT_I2F << 4), has_trail_dom, expected_ty, pos, base, ir),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && src_is_flt && is_int_type(dst_ty) && exp_ok
                 -> emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|fir|::FCVT_F2I << 4) | pol_mode, has_trail_dom, expected_ty, pos, base, ir),
-            pol_only && tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && is_int_type(dst_ty) && dst_ty == src_base && exp_ok
-                -> strip_pol_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, src_mask, has_trail_dom, expected_ty, pos, base, ir),
-            src_mask != 0 -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && is_int_type(dst_ty) && is_int_type(lhs.type_id) && exp_ok
                 -> emit_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, has_trail_dom, expected_ty, pos, base, ir),
             _ -> err_expr(ir, pos)
-        }
-    }
-
-    machine strip_pol_carrier(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, after_t: u64, src_v: u64, dst_ty: u16, rem_m: u64, has_trail_dom: bool, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        let vid: u64 = emit_val_inst(|fir|::OP_STRIP_DOMAIN, dst_ty, src_v, 0, rem_m, pos, ir);
-        transition {
-            vid == 0 -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
-            has_trail_dom -> cast_domains(src, prog, ts, vid, dst_ty, after_t, expected_ty, pos, base, ir),
-            _ -> ExprResult { val_id: vid, type_id: dst_ty, next_tok: after_t }
         }
     }
 
