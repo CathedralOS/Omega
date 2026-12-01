@@ -147,7 +147,10 @@ impl Program<'_> {
             }
             let parent = self.typed.symbols.get(symbol).parent;
             let declared = self.typed.declaration_type_parameters(parent);
-            let Some(parameter) = declared.iter().find(|parameter| parameter.symbol == symbol)
+            let Some(parameter) = declared
+                .iter()
+                .find(|parameter| parameter.symbol == symbol)
+                .or_else(|| self.typed.data_type_parameter_by_symbol(symbol))
             else {
                 return Err(unavailable("array extent lost its declared parameter"));
             };

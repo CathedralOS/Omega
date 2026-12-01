@@ -530,6 +530,70 @@ fn matches_materialized(
                 })
         }
         (ExpressionNode::StructLiteral(actual), value) => {
+            if let expected @ DecodedCanonicalConstValue::StaticCallable { .. } = value
+                && program
+                    .finite_family_tables
+                    .record_fields(actual.type_symbol)
+                    .is_some()
+            {
+                let Ok(sources) = sources.get_or_init(|| {
+                    source_admission::source_identity::toolchain_source_identities(
+                        program.symbols.source_files(),
+                    )
+                }) else {
+                    return false;
+                };
+                let literal_fields = program.expression_table.struct_fields(actual.fields);
+                if literal_fields.is_empty() {
+                    return false;
+                }
+                let mut template_symbol: Option<symbols::SymbolHandle> = None;
+                for field in literal_fields {
+                    let ExpressionNode::MachineValue(row) =
+                        program.expression_table.expression(field.value)
+                    else {
+                        return false;
+                    };
+                    let Some(machine) = program
+                        .machine_by_symbol(row.selected.symbol)
+                        .or_else(|| program.machine_holding_state(row.selected.symbol))
+                    else {
+                        return false;
+                    };
+                    let Some(template) = program
+                        .machine_instantiation(machine.symbol)
+                        .ok()
+                        .flatten()
+                        .map(|inst| inst.template())
+                    else {
+                        return false;
+                    };
+                    match template_symbol {
+                        None => template_symbol = Some(template),
+                        Some(existing) if existing == template => {}
+                        Some(_) => return false,
+                    }
+                }
+                let Some(template) = template_symbol else {
+                    return false;
+                };
+                let first_row = match program.expression_table.expression(literal_fields[0].value) {
+                    ExpressionNode::MachineValue(row) => row,
+                    _ => return false,
+                };
+                let synthetic = crate::source_state::callable_values::MachineValue {
+                    selected: crate::source_state::expression::StaticMachineArgument {
+                        symbol: template,
+                        ..Default::default()
+                    },
+                    application: crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
+                    ..first_row.clone()
+                };
+                return program
+                    .canonical_static_callable_value(&synthetic, sources)
+                    .as_ref()
+                    == Ok(expected);
+            }
             let (type_name, case_name, fields) = match value {
                 DecodedCanonicalConstValue::Record { type_name, fields } => {
                     (type_name, None, fields)

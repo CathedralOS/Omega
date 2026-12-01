@@ -625,6 +625,114 @@ impl Program<'_> {
                     }
                 }
             }
+            for (position, source) in self.nominal_calls.iter().enumerate() {
+                if consumed[position]
+                    || !matches!(
+                        source.source,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::ConformanceWitness)
+                    )
+                {
+                    continue;
+                }
+                let Some(first_callee) = source.types.first().map(|input| input.callee) else {
+                    consumed[position] = true;
+                    continue;
+                };
+                let matching_sites: Vec<CallSite> = targets
+                    .iter()
+                    .filter_map(|(&(caller, site), &callee)| {
+                        (caller == source.caller && callee == first_callee).then_some(site)
+                    })
+                    .collect();
+                let [site] = matching_sites.as_slice() else {
+                    return Err(refuse_at(
+                        source.caller,
+                        Unserved::Call("conformance witness nominal call lost its unique site"),
+                    ));
+                };
+                let site = *site;
+                let machine = source.caller;
+                let member = source.caller;
+                let fault = |detail| refuse(machine, site.into(), Unserved::Call(detail));
+                if source
+                    .types
+                    .iter()
+                    .all(|input| input.callee == first_callee)
+                {
+                    consumed[position] = true;
+                }
+                for input in &source.types {
+                    if input.callee != first_callee {
+                        continue;
+                    }
+                    let callee = module
+                        .machine(first_callee)
+                        .ok_or_else(|| fault("nominal call lost its exact callee"))?;
+                    let actual_type = frame_types.type_in_frame(machine, member, input.actual);
+                    let actual_constructor_id =
+                        frame_types.type_in_frame(machine, member, input.actual_constructor);
+                    let actual_constructor = module
+                        .structural_type(actual_constructor_id)
+                        .ok_or_else(|| fault("nominal call lost its actual constructor"))?;
+                    let expected_constructor =
+                        module
+                            .structural_type(input.expected_constructor)
+                            .ok_or_else(|| fault("nominal call lost its formal constructor"))?;
+                    if actual_constructor.declaration_identity.is_absent()
+                        || actual_constructor.declaration_identity
+                            != expected_constructor.declaration_identity
+                    {
+                        return Err(fault("nominal call changed its authored constructor"));
+                    }
+                    let const_arguments = input
+                        .const_arguments
+                        .iter()
+                        .map(|(formal, actual)| {
+                            let position = callee
+                                .parameters
+                                .iter()
+                                .position(|parameter| parameter.id == *formal)
+                                .and_then(|position| u32::try_from(position).ok())
+                                .ok_or_else(|| {
+                                    fault("nominal call lost its const parameter coordinate")
+                                })?;
+                            Ok(NominalConstArgument {
+                                parameter: position,
+                                actual: forwarded
+                                    .term_in_frame(actual, member, machine, &self.signatures)
+                                    .ok_or_else(|| {
+                                        fault("nominal index changes across the folded call cycle")
+                                    })?,
+                            })
+                        })
+                        .collect::<Checked<Vec<_>>>()?;
+                    result.push(NominalCallType {
+                        caller: machine,
+                        site,
+                        callee: callee.id,
+                        position: input.position,
+                        actual: actual_type,
+                        expected: input.expected,
+                        actual_constructor: actual_constructor_id,
+                        expected_constructor: input.expected_constructor,
+                        declaration: actual_constructor.declaration_identity,
+                        actual_application: identities.intern(
+                            self.typed
+                                .type_identities
+                                .text(input.actual_application)
+                                .ok_or_else(|| fault("nominal actual lost its canonical key"))?,
+                        ),
+                        expected_application: identities.intern(
+                            self.typed
+                                .type_identities
+                                .text(input.expected_application)
+                                .ok_or_else(|| fault("nominal formal lost its canonical key"))?,
+                        ),
+                        const_arguments,
+                        same_family_transport: input.same_family_transport,
+                    });
+                }
+            }
             if let Some(position) = consumed.iter().position(|consumed| !consumed) {
                 let source = &self.nominal_calls[position];
                 return Err(refuse_at(
@@ -655,6 +763,118 @@ impl Program<'_> {
 impl NominalTypeSource {
     pub(in crate::read) fn agrees(&self) -> bool {
         self.actual_application == self.expected_application
+    }
+}
+
+impl Program<'_> {
+    /// Record nominal call-type correspondence for a rigid conformance witness
+    /// call that forwards its `const` inputs positionally to `callee`.
+    pub(crate) fn record_witness_nominal_call(
+        &mut self,
+        entry: MachineId,
+        callee: MachineId,
+        required: &crate::body::Signature,
+        supplied: &crate::body::Signature,
+    ) -> Checked<()> {
+        if !self.rigid {
+            return Ok(());
+        }
+        let inputs = required.formal_values();
+        let formals = supplied.formal_values();
+        let mut types = Vec::new();
+        let positions = required
+            .parameters
+            .iter()
+            .copied()
+            .zip(supplied.parameters.iter().copied())
+            .enumerate()
+            .map(|(index, (actual, expected))| {
+                (CallTypePosition::Parameter(index as u32), actual, expected)
+            })
+            .chain(
+                required
+                    .result
+                    .zip(supplied.result)
+                    .map(|(actual, expected)| (CallTypePosition::Result, actual, expected)),
+            );
+        for (position, actual_vt, expected_vt) in positions {
+            let (ValueType::Record(actual_type, _, _), ValueType::Record(expected_type, _, _)) =
+                (actual_vt, expected_vt)
+            else {
+                continue;
+            };
+            let Some(expected_constructor) = self.nominal_constructor(expected_type) else {
+                continue;
+            };
+            let Some(expected_source) = self
+                .record_sources
+                .get(expected_constructor)
+                .and_then(|source| source.application.as_ref())
+            else {
+                continue;
+            };
+            let Some(used) = self.nominal_const_inputs(expected_source, callee) else {
+                continue;
+            };
+            if used.is_empty() {
+                continue;
+            }
+            let Some(actual_constructor) = self.nominal_constructor(actual_type) else {
+                continue;
+            };
+            let Some((actual_application, expected_application)) =
+                self.nominal_argument_identity(Some(actual_vt), expected_vt, &[])
+            else {
+                continue;
+            };
+            if actual_application != expected_application {
+                continue;
+            }
+            let mut const_arguments = Vec::with_capacity(used.len());
+            let mut complete = true;
+            for input in used {
+                let Some((caller_val, scalar_type)) =
+                    inputs.iter().zip(&formals).enumerate().find_map(
+                        |(slot, (actual_v, expected_v))| {
+                            if expected_v.as_ref() == Some(&input.value) {
+                                let caller_val = (*actual_v)?;
+                                let scalar_type = required.parameters.get(slot)?.scalar()?;
+                                Some((caller_val, scalar_type))
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                else {
+                    complete = false;
+                    break;
+                };
+                const_arguments.push((input.value, ScalarTerm::value(caller_val, scalar_type)));
+            }
+            if !complete {
+                continue;
+            }
+            types.push(NominalTypeSource {
+                callee,
+                position,
+                actual: actual_type,
+                expected: expected_type,
+                actual_constructor,
+                expected_constructor,
+                actual_application,
+                expected_application,
+                const_arguments,
+                same_family_transport: false,
+            });
+        }
+        if !types.is_empty() {
+            self.nominal_calls.push(NominalCallSource {
+                caller: entry,
+                source: SourceOrigin::Unpositioned(crate::Unpositioned::ConformanceWitness),
+                types,
+            });
+        }
+        Ok(())
     }
 }
 

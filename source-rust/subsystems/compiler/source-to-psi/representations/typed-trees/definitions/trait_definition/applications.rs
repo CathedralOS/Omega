@@ -721,20 +721,37 @@ impl<'program> AppliedTraitScope<'program> {
             .iter()
             .find(|declared| declared.symbol == parameter)
             .ok_or("implementation binder is not declared by this trait scope")?;
-        if declared.kind != crate::source_state::data::TypeParameterKind::Implementation {
-            return Err("trait argument is not an implementation binder");
-        }
-        let mut bounds = self
-            .declaration
-            .conformance_bounds
-            .iter()
-            .filter(|bound| bound.binder == parameter);
-        let (Some(bound), None) = (bounds.next(), bounds.next()) else {
-            return Err("implementation binder has no unique exact bound");
+        let bound_trait_symbol = match declared.kind {
+            crate::source_state::data::TypeParameterKind::Implementation => {
+                let mut bounds = self
+                    .declaration
+                    .conformance_bounds
+                    .iter()
+                    .filter(|bound| bound.binder == parameter);
+                let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+                    return Err("implementation binder has no unique exact bound");
+                };
+                if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                    return Err("applied implementation bound needs closed source preparation");
+                }
+                bound.trait_symbol
+            }
+            crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                let base = program
+                    .type_reference_table
+                    .unconstrained_type_reference(type_reference);
+                let TypeReferenceNode::Named { symbol, .. } =
+                    program.type_reference_table.type_reference(base)
+                else {
+                    return Err("trait argument is not an implementation binder");
+                };
+                if program.trait_definition_by_symbol(*symbol).is_none() {
+                    return Err("trait argument is not an implementation binder");
+                }
+                *symbol
+            }
+            _ => return Err("trait argument is not an implementation binder"),
         };
-        if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
-            return Err("applied implementation bound needs closed source preparation");
-        }
         let argument = self.parameter_argument(program, parameter);
         if !program
             .type_reference_table
@@ -750,7 +767,7 @@ impl<'program> AppliedTraitScope<'program> {
         let selected = program
             .conformance_by_symbol(*symbol)
             .ok_or("implementation argument does not name an exact operation record")?;
-        if selected.trait_symbol != bound.trait_symbol {
+        if selected.trait_symbol != bound_trait_symbol {
             return Err("implementation argument supplies another nominal trait");
         }
         if !selected.arguments.is_empty()

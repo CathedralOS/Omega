@@ -248,8 +248,11 @@ impl<'t> Program<'t> {
                     program.signature_view_owner = outer;
                     read
                 } else {
-                    let arguments = program.conformer_value_arguments(id, machine, requirement)?;
-                    program.requirement_signature(id, requirement, &arguments)
+                    let (arguments, sources) =
+                        program.conformer_value_bindings(id, machine, requirement)?;
+                    program.with_conformer_source_scope(sources, |program| {
+                        program.requirement_signature(id, requirement, &arguments)
+                    })
                 }
             })?;
         self.same_conformer_shape(id, signature, &inherited, machine.symbol)?;
@@ -326,15 +329,24 @@ impl<'t> Program<'t> {
     /// Reuse the generated member's exact invocation bindings when advertising
     /// its public requirement. The two declarations have distinct binder IDs;
     /// their ordered, carrier-checked telescope supplies the correspondence.
-    pub(super) fn conformer_value_arguments(
+    /// Returns both the scalar clause values and the source type substitutions
+    /// so dependent types in the requirement's signature (`Prepared<Width>`)
+    /// resolve their bound `const`/value binders.
+    pub(super) fn conformer_value_bindings(
         &self,
         id: MachineId,
         machine: &Machine,
         requirement: &StateSignature,
-    ) -> Checked<Vec<semantic_vocabulary::ScalarTerm>> {
+    ) -> Checked<(
+        Vec<semantic_vocabulary::ScalarTerm>,
+        Vec<(
+            SymbolHandle,
+            crate::source_state::types::TypeReferenceHandle,
+        )>,
+    )> {
         let required = self.requirement_binders(id, requirement)?;
         if required.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let unserved = |what| refuse_at(id, Unserved::Machine(what));
         let application = self
@@ -361,7 +373,44 @@ impl<'t> Program<'t> {
                 "member application belongs to another declaration",
             ));
         }
-        self.bound_scalar_values(id, &binders, binding)
+        let values = self.bound_scalar_values(id, &binders, binding)?;
+        let retained = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(binding);
+        let mut sources = Vec::with_capacity(required.len());
+        for (&(req_symbol, _), &(tpl_symbol, _)) in required.iter().zip(&binders) {
+            if let Some(
+                crate::source_state::static_applications::StaticMachineBindingValue::Const(
+                    reference,
+                ),
+            ) = retained
+                .iter()
+                .find(|entry| entry.parameter == tpl_symbol)
+                .map(|entry| &entry.value)
+            {
+                sources.push((req_symbol, *reference));
+            }
+        }
+        Ok((values, sources))
+    }
+
+    pub(super) fn with_conformer_source_scope<T>(
+        &mut self,
+        substitutions: Vec<(
+            SymbolHandle,
+            crate::source_state::types::TypeReferenceHandle,
+        )>,
+        action: impl FnOnce(&mut Self) -> Checked<T>,
+    ) -> Checked<T> {
+        if substitutions.is_empty() {
+            return action(self);
+        }
+        let scope = self.extended_source_scope(substitutions);
+        let outer = std::mem::replace(&mut self.source_scope, scope);
+        let result = action(self);
+        self.source_scope = outer;
+        result
     }
 
     pub(in crate::read) fn value_binder_correspondence(
