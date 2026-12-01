@@ -370,9 +370,13 @@ impl<'a> Analysis<'a> {
                     // storage"), so the store displaces a discardable value
                     // and no region of this root changes.
                     if !exact
-                        && path
-                            .iter()
-                            .any(|segment| matches!(segment, StructuralPathSegment::Referent))
+                        && path.iter().any(|segment| {
+                            matches!(
+                                segment,
+                                StructuralPathSegment::Referent
+                                    | StructuralPathSegment::RepresentationView { .. }
+                            )
+                        })
                     {
                         self.read(state, *destination, &receiving, site)?;
                         required_disposition = Some(StructuralStoreDisposition::ReplaceDiscardable);

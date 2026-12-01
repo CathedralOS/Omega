@@ -120,8 +120,10 @@ impl<'t> Program<'t> {
                 (self.expression(id, slots, operand, Some(expected))?, None)
             }
             ExpressionNode::Cast(cast) if cast.form.is_recast() => {
-                if !matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable)
-                    || cast.form.recast_access() != Some(access)
+                if !matches!(
+                    access,
+                    ReferenceAccess::Shared | ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
+                ) || cast.form.recast_access() != Some(access)
                 {
                     return unserved(
                         "exclusive storage view without establishment and handback evidence",
@@ -294,11 +296,7 @@ impl<'t> Program<'t> {
                 {
                     self.domain_removal(id, domain, backing, source)?;
                 }
-            } else if access != ReferenceAccess::Shared {
-                return unserved(
-                    "exclusive storage view without establishment and handback evidence",
-                );
-            } else {
+            } else if matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable) {
                 self.representation_read_authorized(id, &place)?;
             }
         }
@@ -389,7 +387,13 @@ impl<'t> Program<'t> {
                 .result
                 .is_some_and(|backing| backing.qualification() != shown.qualification())
         });
-        if attenuated || weaker_view.is_some() {
+        let recast_view = presentation.filter(|shown| {
+            weaker_view.is_none()
+                && place
+                    .result
+                    .is_some_and(|backing| !self.same_type(Some(backing), *shown))
+        });
+        if attenuated || weaker_view.is_some() || recast_view.is_some() {
             let reference = self
                 .typed
                 .expression_table
@@ -419,6 +423,12 @@ impl<'t> Program<'t> {
                 formed.qualified(backing_qualification).ok_or_else(|| {
                     refuse_at(id, Unserved::Call("storage view without its backing type"))
                 })?
+            } else if let Some(shown) = recast_view {
+                let expected_access = crate::lower::places::borrowed_access(access);
+                if reference_access != expected_access || !self.same_type(Some(referent), shown) {
+                    return unserved("storage view changes its captured referent type or access");
+                }
+                formed
             } else {
                 if reference_access != StructuralAccess::MutableBorrow
                     || !self.same_type(Some(backing), referent)
@@ -427,7 +437,7 @@ impl<'t> Program<'t> {
                 }
                 formed
             };
-            let result = place.result;
+            let result = recast_view.or(place.result);
             let value = Expression {
                 call_context: None,
                 result,

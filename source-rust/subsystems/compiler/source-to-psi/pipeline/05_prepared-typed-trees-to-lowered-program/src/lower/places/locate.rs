@@ -912,15 +912,6 @@ impl<'a> Lowering<'a> {
                 }
                 let reinterpret = place.result.map(ValueType::erased)
                     != Some(self.storage_value_type(referent, qualification)?.erased());
-                if reinterpret && *access != language_core::ReferenceAccess::Shared {
-                    return Err(refuse(
-                        self.id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "exclusive reference view without restoration evidence",
-                        ),
-                    ));
-                }
                 // A persistent reference borrows the original storage. The
                 // descriptor snapshot used for a call argument expires with
                 // that call and cannot become this reference's backing.

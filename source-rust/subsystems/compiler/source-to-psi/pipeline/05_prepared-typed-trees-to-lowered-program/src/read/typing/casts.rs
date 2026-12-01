@@ -57,8 +57,10 @@ impl Program<'_> {
         if let Some(access) = cast.form.recast_access() {
             // A view of exactly `N` elements casts to `@mutable [T; N]` over
             // the same elements, so its writes land in the view's backing
-            // with no establishment to defer. Every other exclusive recast
-            // still needs establishment and handback evidence.
+            // with no establishment to defer. Other exclusive collection
+            // re-views still need establishment and handback evidence; sized
+            // exclusive value recasts are judged by stage 06 against exact
+            // layout and two-way validity.
             let fixed_window = access == ReferenceAccess::Mutable
                 && self
                     .typed
@@ -70,11 +72,6 @@ impl Program<'_> {
                         .type_reference(cast.target_type),
                     TypeReferenceNode::FixedArray { .. }
                 );
-            if access != ReferenceAccess::Shared && !fixed_window {
-                return unserved(
-                    "exclusive storage view without establishment and handback evidence",
-                );
-            }
             let reference = self
                 .typed
                 .expression_table
@@ -97,6 +94,11 @@ impl Program<'_> {
                 return unserved("storage view differs from its retained reference type");
             }
             if let Some(view) = self.view_type(id, reference)? {
+                if access != ReferenceAccess::Shared {
+                    return unserved(
+                        "exclusive storage view without establishment and handback evidence",
+                    );
+                }
                 return self.collection_recast(id, slots, cast, reference, view, source);
             }
             let expected = self.value_type(id, reference)?;
