@@ -122,13 +122,13 @@ machine build(plan: @mutable BuildPlan) {{
     fs::write(
         root.join("main.omg"),
         r#"use generated.omg;
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition |generated|::answer() == 42u32 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#,
     )
     .unwrap();
@@ -474,9 +474,9 @@ fn differing_root_grants_and_source_inputs_produce_distinct_contexts() {
         pkg.join("build.omg"),
         r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks {
+machine build(plan: @mutable BuildPlan) blocks? {
     let mutable data: [u8; 1] = [0u8];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all(
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/data/tag.txt" as + |paths|::Path, @mutable data[..], 1u64);
     transition read {
         |files|::IoResult::Ok { count } -> select(plan, count, data[0]),
