@@ -318,9 +318,18 @@ impl PolicySource<'_> {
                 ));
             }
             let checked_signature = if let Some(closed) = application {
+                let local_parameters = source.state_signature_type_parameters(signature);
+                let only_machine_local_arguments = closed.local_arguments.len()
+                    == local_parameters.len()
+                    && local_parameters.iter().all(|parameter| {
+                        matches!(
+                            parameter.kind,
+                            source_compiler::representations::source_state::data::TypeParameterKind::Machine { .. }
+                        )
+                    });
                 if closed.declaring_trait != owner.symbol
                     || !source.requirement_application_matches_contract_scope(*original, declaring)
-                    || !closed.local_arguments.is_empty()
+                    || (!closed.local_arguments.is_empty() && !only_machine_local_arguments)
                 {
                     return Err(unavailable("the selected provider's exact applied method"));
                 }

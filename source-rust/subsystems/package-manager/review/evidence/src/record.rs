@@ -105,8 +105,7 @@ pub use policy_rows::{
     PACKAGE_POLICY_ROW_VERSION, PackagePolicyRow, PackagePolicyRowKind, PackagePolicyRowLimits,
     PackagePolicyRowUsage,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use public_policy::PackagePolicyMachineParameterSignature;
+pub use public_policy::PackagePolicyMachineParameterSignature;
 pub(crate) use public_policy::PackagePolicyOperatorShape;
 pub(in crate::record) use public_policy::validation;
 pub use public_policy::{

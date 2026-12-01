@@ -890,6 +890,63 @@ fn parses_machine_parameter_with_mandatory_contract() {
 }
 
 #[test]
+fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
+    let source = r#"
+        boundary trait CallbackApply {
+            machine apply<machine Selected>(value: u64) -> u64
+                requires machine Selected(input: u64) -> u64
+                    reaches none requires input <= 64 ensures result <= 64 && result >= input crashes none;
+                reaches none requires value <= 64 ensures result <= 64 crashes none;
+        }
+        SharedApply satisfies CallbackApply {
+            machine apply<machine Action>(value: u64) -> u64
+                requires value <= 64
+                requires machine Action(input: u64) -> u64
+                    reaches none requires input <= 64 ensures result <= 64 && result >= input crashes none;
+                ensures result <= 64
+            { Action(value) }
+        }
+    "#;
+    let parsed = crate::tests::parse_source(source);
+    let requirement = parsed
+        .root_items()
+        .find_map(|item| match item {
+            Item::Trait(definition) => Some(definition),
+            _ => None,
+        })
+        .expect("CallbackApply trait");
+    let apply = parsed
+        .items
+        .state_signature(parsed.items.state_signatures(requirement.machines)[0]);
+    let [selected] = parsed.items.type_parameters(apply.type_parameters) else {
+        panic!("expected one Selected machine parameter");
+    };
+    let syntax_trees::item::TypeParameterKind::Machine {
+        contract: Some(syntax_trees::item::MachineParameterContract::Structural(nested)),
+    } = &selected.kind
+    else {
+        panic!("Selected must retain its nested structural contract");
+    };
+    // Nested clauses stay on Selected; outer clauses stay on apply.
+    assert_eq!(parsed.items.capability_contracts(nested.contracts).len(), 2);
+    assert_eq!(parsed.items.capability_contracts(apply.contracts).len(), 2);
+
+    // An extra same-level terminator before the body is refused under machine header delimiters.
+    let extra_semicolon = r#"
+        machine apply<machine Action>(value: u64) -> u64
+            requires machine Action(input: u64) -> u64
+                reaches none requires input <= 64 ensures result <= 64 crashes none;
+            requires value <= 64;
+        { Action(value) }
+    "#;
+    let error = crate::tests::parse_error(extra_semicolon);
+    assert!(
+        !error.message.is_empty(),
+        "extra same-level terminator before body must be refused"
+    );
+}
+
+#[test]
 fn parses_nominal_callable_as_a_typed_static_parameter() {
     let source = r"boundary machine register<const Selected: |window|::WindowProcedure::call>(); use window.omg;";
     let parsed = crate::tests::parse_source(source);

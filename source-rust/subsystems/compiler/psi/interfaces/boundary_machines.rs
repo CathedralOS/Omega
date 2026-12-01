@@ -361,19 +361,29 @@ impl CheckedBoundaryCallable {
                 && usize::try_from(operand.ordinal).ok() == Some(ordinal)
             {
                 use semantic_vocabulary::CallingOperandKind;
-                let index = match (argument, operand.kind) {
+                let matches = match (argument, operand.kind) {
                     (crate::ClosedReachArgument::Type(index), CallingOperandKind::Type)
                     | (
                         crate::ClosedReachArgument::Const(index),
                         CallingOperandKind::Const | CallingOperandKind::Value,
-                    ) => *index,
+                    ) => identities.text(*index) == Some(operand.identity.as_str()),
                     (
                         crate::ClosedReachArgument::Machine { identity, .. },
                         CallingOperandKind::Machine,
-                    ) => *identity,
-                    _ => return Ok(false),
+                    ) => identities
+                        .text(*identity)
+                        .map(|declared| {
+                            application_identity::type_identity::machine_operand_matches_declaration(
+                                &operand.identity,
+                                declared,
+                            )
+                        })
+                        .transpose()
+                        .map_err(|reason| reason.to_string())?
+                        .unwrap_or(false),
+                    _ => false,
                 };
-                if identities.text(index) != Some(operand.identity.as_str()) {
+                if !matches {
                     return Ok(false);
                 }
                 abi_index += 1;

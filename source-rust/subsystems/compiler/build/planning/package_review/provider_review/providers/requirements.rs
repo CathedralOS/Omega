@@ -499,15 +499,20 @@ impl PolicySource<'_> {
             .iter()
             .map(|parameter| {
                 use review_evidence::record::PackagePolicyTypeParameterKind as Kind;
-                use source_compiler::representations::source_state::data::TypeParameterKind as Source;
-                let kind = match parameter.kind {
+                use source_compiler::representations::source_state::data::{
+                    MachineParameterContract, TypeParameterKind as Source,
+                };
+                let kind = match &parameter.kind {
                     Source::Type => Kind::Type,
-                    Source::Const { type_reference } => {
-                        Kind::Const(self.type_identity_for_private_contract(signature.symbol, type_reference)?)
-                    }
-                    Source::Value { type_reference } => {
-                        Kind::Value(self.type_identity_for_private_contract(signature.symbol, type_reference)?)
-                    }
+                    Source::Const { type_reference } => Kind::Const(
+                        self.type_identity_for_private_contract(signature.symbol, *type_reference)?,
+                    ),
+                    Source::Value { type_reference } => Kind::Value(
+                        self.type_identity_for_private_contract(signature.symbol, *type_reference)?,
+                    ),
+                    Source::Machine {
+                        contract: MachineParameterContract::Structural(nested),
+                    } => Kind::Machine(self.structural_machine_parameter_contract(nested)?),
                     _ => {
                         return Err(unavailable(
                             "the requirement's complete static parameter contract",
