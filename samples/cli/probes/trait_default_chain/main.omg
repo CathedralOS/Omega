@@ -3,11 +3,11 @@
 // (`Resettable<T>: Settable<T>`), default bodies that call requirements by
 // bare spelling in the trait's scope, and a named implementation that
 // fills a requirement with an inline machine that calls a data-attached machine
-// (`machine set(..) { Counter::set(..) }`).
+// (`machine set(..) { counter_set(..) }`).
 //
 //   * `reset` is a DEFAULT body: it calls `prepare` and `set`, each run
 //     through the conforming implementation's own rows.
-//   * `Counter::set` is the called helper: value 10 marks `prepared`, anything
+//   * `counter_set` is the called helper: value 10 marks `prepared`, anything
 //     else just stores — so reset() leaves value 30 AND prepared true.
 //   * `Store<Container, Item>` is a two-parameter trait whose `put_twice`
 //     default calls `put` under the conformance's Item.
@@ -45,10 +45,10 @@ data Counter {
 }
 
 CounterResettable satisfies Resettable<Counter> {
-    machine set(subject: @mutable Counter, value: i32) { Counter::set(subject, value) }
+    machine set(subject: @mutable Counter, value: i32) { counter_set(subject, value) }
 }
 
-machine Counter::set(counter: @mutable Counter, value: i32) {
+machine counter_set(counter: @mutable Counter, value: i32) {
     transition value == 10 {
         true -> prepared(counter),
         _ -> assigned(counter, value)
@@ -70,10 +70,10 @@ data Ledger {
 }
 
 LedgerStore satisfies Store<Ledger, i32> {
-    machine put(subject: @mutable Ledger, item: i32) { Ledger::put(subject, item) }
+    machine put(subject: @mutable Ledger, item: i32) { ledger_put(subject, item) }
 }
 
-machine Ledger::put(ledger: @mutable Ledger, item: i32) {
+machine ledger_put(ledger: @mutable Ledger, item: i32) {
     ledger.total = ledger.total + (item as i32 +Wrapping);
     ledger.count = ledger.count + 1;
 }

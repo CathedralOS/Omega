@@ -6,7 +6,7 @@ public data Cell { held: u64; }
 
 public data CellPlacement {}
 
-machine CellPlacement::plan(schema: Schema) -> AccessPlan {
+machine plan(schema: Schema) -> AccessPlan {
     let mutable entries: [FieldEntry; 64];
     entries[0] = FieldEntry {
         key: schema.fields[0].key,

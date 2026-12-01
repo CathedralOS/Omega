@@ -91,7 +91,7 @@ machine choose_initial(flag: bool, route: @mutable u64) -> Buffer in Buffer::Own
     transition flag { true -> mark_initial(InitialSupplyProvider::acquire(), route, 17), _ -> mark_initial(InitialSupplyProvider::acquire(), route, 23) }
 }
 data Main {}
-machine Main::main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {
+machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {
     let mutable route: u64 = 0;
     let buffer: Buffer in Buffer::Owned = choose_initial(true, @mutable route);
     let original_pointer: address = buffer.pointer;
@@ -112,5 +112,5 @@ machine Main::main(context: @mutable Main) reaches InitialSupply + Writer + Nati
 // The hosted entry owns its ordinary application storage.
 machine entry_start() reaches InitialSupply + Writer + NativeBytes crashes? Trap {
     let mutable application: Main = Main {};
-    Main::main(@mutable application);
+    main(@mutable application);
 }

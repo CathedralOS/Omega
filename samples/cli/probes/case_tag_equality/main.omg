@@ -25,7 +25,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.hits = 0;
     let mutable equal: bool = main.cmd == Command::None;
     main.cmd = Command::Move { dx: 3 };
@@ -41,5 +41,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

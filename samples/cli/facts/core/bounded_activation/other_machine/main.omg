@@ -3,7 +3,7 @@
 use {omega}/language/core/activation.omg;
 
 data Accessor {}
-machine Accessor::write_read(bytes: @mutable [u8]) -> u8 {
+machine write_read(bytes: @mutable [u8]) -> u8 {
     transition bytes.length >= 3 {
         true -> access(bytes),
         false -> (0u8)
@@ -24,7 +24,7 @@ machine main() crashes? Trap {
         let mutable live: |activation|::ActivationClaim = claim;
         let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
         let length: u64 = bytes.length;
-        let observed: u8 = Accessor::write_read(bytes);
+        let observed: u8 = write_read(bytes);
         |activation|::ActivationClaim::release(live);
         transition length == 3 && observed == 37u8 {
             true -> over_bound(),

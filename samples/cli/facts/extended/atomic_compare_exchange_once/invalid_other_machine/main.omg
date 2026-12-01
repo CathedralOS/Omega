@@ -2,7 +2,7 @@
 use {omega}/language/core/layout.omg;
 data Cells { selected: AtomicU32; untouched: AtomicU32; }
 data Inspector {}
-machine Inspector::check(outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32>, cells: @Cells, want_success: bool) -> bool {
+machine check(outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32>, cells: @Cells, want_success: bool) -> bool {
     let after: u32 = cells.selected.load(NoOrdering);
     let sibling: u32 = cells.untouched.load(NoOrdering);
     transition outcome {
@@ -15,7 +15,7 @@ machine probe(cells: @Cells, expected: u32, want_success: bool) -> bool {
     cells.selected.store(10, NoOrdering);
     cells.untouched.store(17, NoOrdering);
     let outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cells.selected.compare_exchange_once(expected, 99, ReceivePublish, Publish);
-    Inspector::check(outcome, cells, want_success)
+    check(outcome, cells, want_success)
 }
 machine main() crashes? Trap {
     let cells: Cells;

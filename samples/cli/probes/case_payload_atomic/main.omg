@@ -17,7 +17,7 @@ requires choice in Choice::Cell
     transition { _ -> (resident) }
 }
 data Main { hits: i32 in Wrapping; }
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     let choice: Choice = make();
     let first: u32 in Wrapping = increment(@choice, 5);
     let second: u32 in Wrapping = increment(@choice, 8);
@@ -35,5 +35,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }
