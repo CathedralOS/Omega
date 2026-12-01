@@ -578,8 +578,9 @@ impl Program<'_> {
             || source.blocks
             || source.service_reach_is_installation_bound
             || !matches!(
-                source.termination_guarantee,
-                source_declarations::TerminationGuarantee::NoGuarantee
+                &source.termination_guarantee,
+                source_declarations::TerminationGuarantee::Terminates { premises }
+                    if premises.is_empty()
             )
         {
             return Err(unavailable(
