@@ -399,20 +399,31 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     // Phase 4: lower finite-family call expressions and call statements in
-    // concrete (non-generic, non-deferred) machines.
+    // non-deferred machines (including generic templates checked under their
+    // binders, where enclosing generic value/const parameters remain valid
+    // arguments for `const` family parameters).
     let mut dispatch_machines: HashMap<RuntimeCallableContractHandle, (SymbolHandle, Identifier)> =
         HashMap::new();
     let machine_count = program.machines().len();
-    let mut expr_calls = Vec::new();
-    let mut stmt_calls = Vec::new();
+    let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
+    let mut stmt_calls: Vec<(crate::source_state::statement::StatementHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
     for position in 0..machine_count {
         let machine = &program.machines()[position];
         if machine.body_status == MachineBodyStatus::Deferred {
             continue;
         }
-        if !program.machine_callable_parameters(machine).is_empty() {
-            continue;
-        }
+        let enclosing_static_params: Vec<SymbolHandle> = program
+            .machine_callable_parameters(machine)
+            .iter()
+            .filter(|param| {
+                matches!(
+                    param.kind,
+                    crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                )
+            })
+            .map(|param| param.symbol)
+            .collect();
         let states = program.machine_states(machine).to_vec();
         for state in states {
             for stmt_handle in state.statement_nodes.handles() {
@@ -420,7 +431,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     && let Some(binding) = call.runtime_call
                     && lowered.contains_key(&binding.contract)
                 {
-                    stmt_calls.push((stmt_handle, binding));
+                    stmt_calls.push((stmt_handle, binding, enclosing_static_params.clone()));
                 }
                 let statement = program.statement_table.statement(stmt_handle);
                 for (_, root) in program.tables.expression_roots(statement) {
@@ -435,7 +446,11 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                                 && let Some(binding) = call.runtime_call
                                 && lowered.contains_key(&binding.contract)
                             {
-                                expr_calls.push((expr_handle, binding));
+                                expr_calls.push((
+                                    expr_handle,
+                                    binding,
+                                    enclosing_static_params.clone(),
+                                ));
                             }
                         },
                     );
@@ -444,7 +459,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         }
     }
 
-    for (expr_handle, binding) in expr_calls {
+    for (expr_handle, binding, enclosing_static_params) in expr_calls {
         let Some(info) = lowered.get(&binding.contract).cloned() else {
             continue;
         };
@@ -461,7 +476,12 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     .to_vec(),
             )
         };
-        match classify_call_arguments(program, &info.family, &machine_arguments)? {
+        match classify_call_arguments(
+            program,
+            &info.family,
+            &machine_arguments,
+            &enclosing_static_params,
+        )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member_expr =
                     program
@@ -522,7 +542,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         }
     }
 
-    for (stmt_handle, binding) in stmt_calls {
+    for (stmt_handle, binding, enclosing_static_params) in stmt_calls {
         let Some(info) = lowered.get(&binding.contract).cloned() else {
             continue;
         };
@@ -538,7 +558,12 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     .to_vec(),
             )
         };
-        match classify_call_arguments(program, &info.family, &machine_arguments)? {
+        match classify_call_arguments(
+            program,
+            &info.family,
+            &machine_arguments,
+            &enclosing_static_params,
+        )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member_expr =
                     program
@@ -608,6 +633,7 @@ fn classify_call_arguments(
     program: &mut TypedTrees,
     family: &FiniteCallableFamily,
     arguments: &[StaticMachineArgument],
+    enclosing_static_params: &[SymbolHandle],
 ) -> Served<CallDispatchKind> {
     if arguments.len() != family.parameters.len() {
         return Err(Stop::Rejected(format!(
@@ -619,7 +645,9 @@ fn classify_call_arguments(
     let mut static_values: Vec<Option<FiniteFamilyValue>> = Vec::with_capacity(arguments.len());
     for (arg, fparam) in arguments.iter().zip(&family.parameters) {
         let resolved = extract_argument_static_value(program, arg, fparam.carrier);
-        if resolved.is_none() && fparam.is_const {
+        let is_enclosing_static_param =
+            arg.symbol.is_valid() && enclosing_static_params.contains(&arg.symbol);
+        if resolved.is_none() && fparam.is_const && !is_enclosing_static_param {
             return Err(Stop::Rejected(format!(
                 "cannot pass a runtime value to `const` finite-family parameter `{}`",
                 fparam.name.as_str()
@@ -906,7 +934,9 @@ fn ensure_dispatch_machine(
         lifetime_parameters: declared.signature.lifetime_parameters.clone(),
         contracts: substituted.contracts,
         service_reach_row: substituted.service_reach_row,
-        invokes: substituted.invokes,
+        // Omit `invokes` so the lowered-form checker infers the exact union
+        // of the row contracts' invocations plus `$callee.row_k` and forwards
+        // them to callers.
         suspends: substituted.suspends,
         blocks: substituted.blocks,
         suspend_modality: substituted.suspend_modality,
