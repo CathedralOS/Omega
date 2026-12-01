@@ -836,6 +836,7 @@ public data DeadlockGraph {
     blk_in_held: [u16; 32];       // CFG-exact union of held-lock masks entering block b
     blk_out_held: [u16; 32];      // Held-lock mask leaving block b
     blk_visited: [u8; 32];        // Block reachability flag during deadlock fixed point
+    held_rank: [u16; 16];         // Dynamic rank ValId of held lock class u (0 = static/unranked)
 }
 
 public data TypeEntry [copy] {
@@ -2988,6 +2989,7 @@ public machine reset_deadlock_graph(g: @mutable DeadlockGraph) terminates? {
     requires i < 16 terminates? {
         g.edge_adj[i] = 0;
         g.wait_adj[i] = 0;
+        g.held_rank[i] = 0;
         transition { _ -> clear_16(g, i + 1) }
     }
     machine clear_32(g: @mutable DeadlockGraph, i: u64) terminates? {

@@ -1390,6 +1390,8 @@ public data BuildDepEntry [copy] {
     kind: u8;
     loc_start: u64;
     loc_len: u64;
+    alias_start: u64;
+    alias_len: u64;
 }
 
 public data BuildDepList {
@@ -1425,10 +1427,35 @@ public machine parse_build_dependencies(src: @[u8], ts: @|lex|::TokenStream, out
     machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
     requires i < 4095 terminates? {
         let s_source: [u8; 6] = "Source";
+        let s_walias: [u8; 10] = "with_alias";
         let tok: |lex|::Token = ts.tokens[i];
-        transition tok.kind == |lex|::TOK_IDENT && span_eq(src, tok.start, tok.len, @s_source[..]) && i + 7 <= ts.count && i < 4088 {
-            true -> check_variant(src, ts, i, out),
+        transition {
+            tok.kind == |lex|::TOK_IDENT && span_eq(src, tok.start, tok.len, @s_source[..]) && i + 7 <= ts.count && i < 4088 -> check_variant(src, ts, i, out),
+            tok.kind == |lex|::TOK_IDENT && span_eq(src, tok.start, tok.len, @s_walias[..]) && out.count > 0 && out.count <= 16 && i + 4 <= ts.count && i < 4090 -> parse_alias(src, ts, i + 1, i + 1, out),
             _ -> walk(src, ts, i + 1, out)
+        }
+    }
+    machine parse_alias(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, cur: u64, out: @mutable BuildDepList) -> bool
+    requires start_i < 4095, out.count > 0, out.count <= 16 terminates? {
+        transition cur <= ts.count && cur < 4095 && cur <= start_i + 8 {
+            true -> step_alias(src, ts, start_i, cur, out),
+            _ -> walk(src, ts, cur, out)
+        }
+        machine step_alias(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, cur: u64, out: @mutable BuildDepList) -> bool
+        requires start_i < 4095, cur < 4095, out.count > 0, out.count <= 16 terminates? {
+            let t: |lex|::Token = ts.tokens[cur];
+            transition {
+                t.kind == |lex|::TOK_STRING && t.len >= 2 && t.start < 18446744073709551615 -> apply_alias(src, ts, cur + 1, t.start + 1, t.len - 2, out),
+                t.kind == |lex|::TOK_SEMI || t.kind == |lex|::TOK_RPAREN -> walk(src, ts, cur + 1, out),
+                _ -> parse_alias(src, ts, start_i, cur + 1, out)
+            }
+        }
+        machine apply_alias(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, as_s: u64, as_l: u64, out: @mutable BuildDepList) -> bool
+        requires out.count > 0, out.count <= 16 terminates? {
+            let idx: u64 = out.count - 1;
+            out.entries[idx].alias_start = as_s;
+            out.entries[idx].alias_len = as_l;
+            walk(src, ts, next_i, out)
         }
     }
     machine check_variant(src: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable BuildDepList) -> bool
@@ -1458,7 +1485,7 @@ public machine parse_build_dependencies(src: @[u8], ts: @|lex|::TokenStream, out
     machine do_push(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, kind: u8, st: u64, ln: u64, out: @mutable BuildDepList) -> bool
     requires out.count < 16 terminates? {
         let idx: u64 = out.count;
-        out.entries[idx] = BuildDepEntry { kind: kind, loc_start: st, loc_len: ln };
+        out.entries[idx] = BuildDepEntry { kind: kind, loc_start: st, loc_len: ln, alias_start: 0, alias_len: 0 };
         out.count = idx + 1;
         walk(src, ts, next_i, out)
     }

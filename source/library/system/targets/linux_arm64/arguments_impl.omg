@@ -1,0 +1,121 @@
+use arguments.omg;
+use calling.omg as abi;
+use posix_byte_view_calling.omg as byte_views;
+use {omega}/language/core/process_authority.omg as process;
+
+// Linux arm64 command-line provider over `/proc/self/cmdline` via direct
+// syscalls (`openat` = 56, `read` = 63, `close` = 57). Zero `Unsafe`: every
+// transfer lends a bounded stack/caller buffer, and NUL separators between
+// argv tokens are joined with ASCII spaces in-place.
+boundary trait LinuxArm64CommandLineIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine openat(dirfd: i32, path: @[u8; 20], flags: i32, mode: i32) -> i32
+    reaches |process|::ProcessArguments;
+
+    machine read(fd: i32, buffer: @mutable [u8]) -> i64
+    reaches |process|::ProcessArguments;
+
+    machine close(fd: i32) -> i32
+    reaches none;
+}
+
+public LinuxArm64CommandLine satisfies |arguments|::CommandLine {
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        // NUL-terminated "/proc/self/cmdline".
+        let path: [u8; 20] = [
+            47, 112, 114, 111, 99, 47, 115, 101, 108, 102,
+            47, 99, 109, 100, 108, 105, 110, 101, 0, 0
+        ];
+        // AT_FDCWD (-100), O_RDONLY (0)
+        let fd: i32 = LinuxArm64CommandLineIo::openat(-100, @path, 0, 0);
+        transition fd >= 0 {
+            true -> read_and_format(fd, out_line),
+            false -> 0
+        }
+
+        machine read_and_format(fd: i32, out_line: @mutable [u8; 4096]) -> u64
+        ensures result <= 4096
+        reaches |process|::ProcessArguments {
+            let total: u64 = read_loop(fd, out_line, 0, 4096);
+            _ = LinuxArm64CommandLineIo::close(fd);
+            let trimmed: u64 = trim_trailing_nuls(out_line, total);
+            replace_nuls(out_line, 0, trimmed);
+            trimmed
+        }
+
+        machine read_loop(fd: i32, out_line: @mutable [u8; 4096], pos: u64, remaining: u64) -> u64
+        requires pos <= 4096 && remaining <= 4096
+        ensures result <= 4096
+        reaches |process|::ProcessArguments
+        terminates by remaining {
+            transition pos < 4096 && remaining > 0 {
+                true -> read_chunk(fd, out_line, pos, remaining),
+                false -> pos
+            }
+        }
+
+        machine read_chunk(fd: i32, out_line: @mutable [u8; 4096], pos: u64, remaining: u64) -> u64
+        requires pos < 4096 && remaining > 0 && remaining <= 4096
+        ensures result <= 4096
+        reaches |process|::ProcessArguments
+        terminates by remaining {
+            let got: i64 = LinuxArm64CommandLineIo::read(fd, @mutable out_line[pos..4096]);
+            transition got > 0 {
+                true -> advance(fd, out_line, pos, remaining, got as u64),
+                false -> pos
+            }
+        }
+
+        machine advance(fd: i32, out_line: @mutable [u8; 4096], pos: u64, remaining: u64, got: u64) -> u64
+        requires pos < 4096 && remaining > 0 && remaining <= 4096 && got > 0
+        ensures result <= 4096
+        reaches |process|::ProcessArguments
+        terminates by remaining {
+            let space: u64 = 4096 - pos;
+            transition got <= space && got <= remaining {
+                true -> read_loop(fd, out_line, pos + got, remaining - got),
+                false -> 4096
+            }
+        }
+
+        machine trim_trailing_nuls(buf: @[u8; 4096], len: u64) -> u64
+        requires len <= 4096
+        ensures result <= 4096
+        terminates by len {
+            transition len > 0 {
+                true -> check_tail(buf, len),
+                false -> 0
+            }
+        }
+
+        machine check_tail(buf: @[u8; 4096], len: u64) -> u64
+        requires len > 0 && len <= 4096
+        ensures result <= 4096
+        terminates by len {
+            transition buf[len - 1] == 0 {
+                true -> trim_trailing_nuls(buf, len - 1),
+                false -> len
+            }
+        }
+
+        machine replace_nuls(buf: @mutable [u8; 4096], pos: u64, remaining: u64)
+        requires pos <= 4096 && remaining <= 4096
+        terminates by remaining {
+            transition pos < 4096 && remaining > 0 {
+                true -> step_nul(buf, pos, remaining),
+                false -> {}
+            }
+        }
+
+        machine step_nul(buf: @mutable [u8; 4096], pos: u64, remaining: u64)
+        requires pos < 4096 && remaining > 0 && remaining <= 4096
+        terminates by remaining {
+            match buf[pos] == 0 {
+                true -> { buf[pos] = 32; },
+                false -> {}
+            };
+            transition { _ -> replace_nuls(buf, pos + 1, remaining - 1) }
+        }
+    }
+}

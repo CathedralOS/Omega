@@ -241,6 +241,139 @@ machine test_g4_deadlock_lock_orders() -> bool terminates? {
     let neg_self_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
 
     pos1 && pos2 && neg_cyc_ok && neg_self_ok
+        && test_g4_try_lock_backoff()
+        && test_g4_dynamic_lock_rank()
+}
+
+// Deadlock Completeness #1 (`wiki/spec/language/concurrency.md` L240):
+// Non-waiting `try_lock` updates held-lock state ONLY on success branch and never adds wait-for edges.
+machine test_g4_try_lock_backoff() -> bool terminates? {
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+
+    // Worker 1: blocking L1 -> L2 (establishes wait-for edge 1 -> 2)
+    |arena|::reset_program(@mutable prog);
+    |fir|::reset_flat_ir(@mutable ir);
+    ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, 1), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 1), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(@mutable ir, r1, 0);
+    ir.ok = true;
+    let w1_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+
+    // Positive: Worker 2 acquires L2, then non-waiting `try_lock L1` -> B2 (acquired) / B3 (backoff).
+    // No 2 -> 1 wait-for edge is added, so lock-and-backoff is soundly admitted!
+    |fir|::reset_flat_ir(@mutable ir);
+    ir.decl_id = 2; ir.ret_type = |fir|::TY_UNIT;
+    let v_try: u64 = |fir|::push_val(@mutable ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 2), 0);
+    // B1: acquire L2, try_lock L1, branch(v_try -> B2, B3)
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 2, 1, 2), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_try, 1, 1, 2), 0);
+    let br1: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_try, 2, 3), 0);
+    _ = |fir|::close_block(@mutable ir, br1, 0);
+    // B2 (success): holds L2 & L1 -> release L1, release L2, return
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    let r2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(@mutable ir, r2, 0);
+    // B3 (backoff): holds only L2 -> release L2, return
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 2, 0, 0), 0);
+    let r3: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(@mutable ir, r3, 0);
+    ir.ok = true;
+    let pos_try_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+
+    // Negative twin: B2 (success branch) waits on a signal while holding L1 from `try_lock` -> CHK_DEADLOCK_HELD_WAIT!
+    |fir|::reset_flat_ir(@mutable ir);
+    ir.decl_id = 3; ir.ret_type = |fir|::TY_UNIT;
+    let v_t2: u64 = |fir|::push_val(@mutable ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 1), 0);
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_TRY, |fir|::TY_BOOL, v_t2, 1, 1, 2), 0);
+    let br2: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_BRANCH, |fir|::TY_UNIT, 0, v_t2, 2, 3), 0);
+    _ = |fir|::close_block(@mutable ir, br2, 0);
+    // B2 (success): holds L1 -> OP_SIGNAL_WAIT MUST be rejected!
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r4: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(@mutable ir, r4, 0);
+    // B3 (backoff): holds nothing -> OP_SIGNAL_WAIT is allowed!
+    _ = |fir|::open_block(@mutable ir, 0);
+    _ = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_SIGNAL_WAIT, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+    let r5: u64 = |fir|::push_inst(@mutable ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+    _ = |fir|::close_block(@mutable ir, r5, 0);
+    ir.ok = true;
+    let neg_try_held_wait: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_HELD_WAIT;
+
+    w1_ok && pos_try_ok && neg_try_held_wait
+}
+
+// Deadlock Completeness #2 (`wiki/spec/language/concurrency.md` L242-246):
+// Contract-proved strict rank ordering (`a.rank < b.rank`) admits same-class ordered acquisition,
+// while unproved `a.rank <= b.rank` or reversed `b.rank < a.rank` is strictly rejected.
+machine test_g4_dynamic_lock_rank() -> bool terminates? {
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+
+    // Positive: `requires a.rank < b.rank` -> acquiring L1(a.rank) then L1(b.rank) is admitted!
+    |arena|::reset_program(@mutable prog);
+    build_rank_pair_ir(@mutable ir, 1);
+    let pos_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
+
+    // Negative twin 1: `requires a.rank <= b.rank` (non-strict) -> CHK_DEADLOCK_SELF_LOOP!
+    |arena|::reset_program(@mutable prog);
+    build_rank_pair_ir(@mutable ir, 2);
+    let neg_le_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+
+    // Negative twin 2: reversed `requires b.rank < a.rank` -> CHK_DEADLOCK_SELF_LOOP!
+    |arena|::reset_program(@mutable prog);
+    build_rank_pair_ir(@mutable ir, 3);
+    let neg_rev_ok: bool = !|chk|::check_machine(@mutable prog, @ir, @mutable cs) && cs.err_kind == |chk|::CHK_DEADLOCK_SELF_LOOP;
+
+    pos_ok && neg_le_ok && neg_rev_ok
+
+    machine mk_param(ty: u16) -> |fir|::Place terminates? {
+        |fir|::Place {
+            kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0, type_id: ty, elem_type: 0, name_start: 0, name_len: 0,
+            byte_offset: 0, check_slot: 0, field_count: 1
+        }
+    }
+
+    // mode: 1 = strict a < b (positive), 2 = non-strict a <= b (neg), 3 = reversed b < a (neg)
+    machine build_rank_pair_ir(ir: @mutable |fir|::FlatIR, mode: u64) terminates? {
+        |fir|::reset_flat_ir(ir);
+        ir.decl_id = 1; ir.ret_type = |fir|::TY_UNIT;
+        let pa: u64 = |fir|::push_place(ir, mk_param(|fir|::TY_U64), 0);
+        let pb: u64 = |fir|::push_place(ir, mk_param(|fir|::TY_U64), 0);
+        let va: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_READ_PLACE, |fir|::TY_U64, 1), 0);
+        let vb: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_READ_PLACE, |fir|::TY_U64, 2), 0);
+        let vc: u64 = |fir|::push_val(ir, mk_val(|fir|::VAL_OP_RESULT, |fir|::TY_BOOL, 3), 0);
+        _ = |fir|::open_block(ir, 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_READ, |fir|::TY_U64, va, pa, 0, 0), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_READ, |fir|::TY_U64, vb, pb, 0, 0), 0);
+        match mode {
+            1 -> { _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_CMP_LT, |fir|::TY_BOOL, vc, va, vb, 0), 0); },
+            2 -> { _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_CMP_LE, |fir|::TY_BOOL, vc, va, vb, 0), 0); },
+            _ -> { _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_CMP_LT, |fir|::TY_BOOL, vc, vb, va, 0), 0); }
+        };
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_ASSUME, |fir|::TY_UNIT, 0, vc, 0, 0), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, ((va & 511) << 8) | 1), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_ACQUIRE, |fir|::TY_UNIT, 0, 1, 1, ((vb & 511) << 8) | 1), 0);
+        _ = |fir|::push_inst(ir, mk_inst(|fir|::OP_LOCK_RELEASE, |fir|::TY_UNIT, 0, 1, 0, 0), 0);
+        let r: u64 = |fir|::push_inst(ir, mk_inst(|fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0), 0);
+        _ = |fir|::close_block(ir, r, 0);
+        ir.ok = true;
+    }
 }
 
 // --- G5: Monotone Completion Signals vs Resettable Signal Refusal (186) ---

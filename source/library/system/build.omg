@@ -31,16 +31,19 @@ use windows_gui_host.omg;
 use windows_x86_64_clock.omg;
 use windows_x86_64_time_host.omg;
 
+use targets/linux_arm64/arguments_impl.omg as linux_arm64_arguments_impl;
 use targets/linux_arm64/clock_impl.omg as linux_arm64_wait;
 use targets/linux_arm64/filesystem_impl.omg as linux_arm64_filesystem_impl;
 use targets/linux_arm64/posix_filesystem_impl.omg as linux_arm64_posix_filesystem_impl;
 use targets/linux_arm64/time_host_impl.omg as linux_arm64_time_read;
 
+use targets/linux_x86_64/arguments_impl.omg as linux_x86_64_arguments_impl;
 use targets/linux_x86_64/clock_impl.omg as linux_x86_64_wait;
 use targets/linux_x86_64/filesystem_impl.omg as linux_x86_64_filesystem_impl;
 use targets/linux_x86_64/posix_filesystem_impl.omg as linux_x86_64_posix_filesystem_impl;
 use targets/linux_x86_64/time_host_impl.omg as linux_x86_64_time_read;
 
+use targets/macos_arm64/arguments_impl.omg as macos_arm64_arguments_impl;
 use targets/macos_arm64/clock_impl.omg as macos_arm64_wait;
 use targets/macos_arm64/filesystem_impl.omg as macos_arm64_filesystem_impl;
 use targets/macos_arm64/posix_filesystem_impl.omg as macos_arm64_posix_filesystem_impl;
@@ -1199,9 +1202,31 @@ machine configure_arguments(builder: @mutable BuildPlan) {
         } });
     Build::select_provider::<|arguments|::CommandLine, |windows_arm64_arguments_impl|::WindowsArm64CommandLine>(builder, windows_arm64);
 
-    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_x86_64);
-    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_arm64);
-    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_arm64);
+    Build::bind_native::<|linux_x86_64_arguments_impl|::LinuxX64CommandLineIo::openat>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 257 });
+    Build::bind_native::<|linux_x86_64_arguments_impl|::LinuxX64CommandLineIo::read>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|linux_x86_64_arguments_impl|::LinuxX64CommandLineIo::close>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 3 });
+    Build::select_provider::<|arguments|::CommandLine, |linux_x86_64_arguments_impl|::LinuxX64CommandLine>(builder, linux_x86_64);
+
+    Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::openat>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 56 });
+    Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::read>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::close>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 57 });
+    Build::select_provider::<|arguments|::CommandLine, |linux_arm64_arguments_impl|::LinuxArm64CommandLine>(builder, linux_arm64);
+
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_getpid"
+        } });
+    Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::sysctl>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysctl"
+        } });
+    Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_arm64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
 }
