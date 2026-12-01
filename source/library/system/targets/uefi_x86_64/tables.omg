@@ -14,7 +14,7 @@
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/c_layout.omg;
 
-data EfiLoadedImage {
+public data EfiLoadedImage {
     revision: u32;
     parent_handle: u64;
     system_table: u64;
@@ -30,7 +30,7 @@ data EfiLoadedImage {
     unload: u64;
 }
 
-EfiLoadedImageLayout satisfies |layout|::FixedLayout<EfiLoadedImage> {
+public EfiLoadedImageLayout satisfies |layout|::FixedLayout<EfiLoadedImage> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
     terminates {
@@ -50,6 +50,24 @@ EfiLoadedImageLayout satisfies |layout|::FixedLayout<EfiLoadedImage> {
     entries[12] = |layout|::FieldEntry { key: schema.fields[12].key, representation: |layout|::FieldPlan::At { offset: 88 } };
     |layout|::LayoutPlan { entries: entries, entry_count: 13, size_fixed: 96, size_is_dynamic: false, align: 8 }
 }
+}
+
+public data EfiLoadedImageTable = |layout|::LayoutStorage<EfiLoadedImage, EfiLoadedImageLayout>;
+
+// EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL function table layout.
+public data EfiTextOutputProtocol = |c_layout|::CLayout<EfiTextOutputProtocolFields>;
+
+public data EfiTextOutputProtocolFields {
+    reset: address;
+    output_string: address;
+    test_string: address;
+    query_mode: address;
+    set_mode: address;
+    set_attribute: address;
+    clear_screen: address;
+    set_cursor_position: address;
+    enable_cursor: address;
+    mode: address;
 }
 
 // Both firmware tables start with the 24-byte EFI_TABLE_HEADER.

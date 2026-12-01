@@ -16,6 +16,7 @@ impl SynchronousCallGraph<'_> {
             [TargetMachineCallable::Machine(root)],
             &mut BTreeSet::new(),
             installation_requirements,
+            None,
         )?;
         let mut concrete = BTreeSet::new();
         let mut installation_dependencies = Vec::new();

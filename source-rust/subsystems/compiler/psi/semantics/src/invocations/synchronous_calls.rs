@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
-use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
 use terminal_psi::{OperationKind, TargetMachineCallable, TerminalModule};
 
 use crate::callable_values::{
@@ -175,6 +175,25 @@ impl<'module> SynchronousCallGraph<'module> {
         self.from_callables([TargetMachineCallable::Machine(root)])
     }
 
+    /// Close synchronous calls from a standalone provider root, collecting the
+    /// declared `invokes` entries of any unresolved callback formals so
+    /// whole-plan composition checks both acyclicity and `invokes` ceilings.
+    pub fn from_root_with_callback_invocations(
+        &self,
+        root: MachineId,
+    ) -> Result<(SynchronousCallClosure<'module>, Vec<ServiceId>), String> {
+        let mut callback_invocations = Vec::new();
+        let closure = self.visit_callables_stopping_at(
+            [TargetMachineCallable::Machine(root)],
+            &mut BTreeSet::new(),
+            &[],
+            Some(&mut callback_invocations),
+        )?;
+        callback_invocations.sort_unstable();
+        callback_invocations.dedup();
+        Ok((closure, callback_invocations))
+    }
+
     pub fn from_callables(
         &self,
         roots: impl IntoIterator<Item = TargetMachineCallable>,
@@ -187,7 +206,7 @@ impl<'module> SynchronousCallGraph<'module> {
         roots: impl IntoIterator<Item = TargetMachineCallable>,
         visited: &mut BTreeSet<TargetMachineCallable>,
     ) -> Result<SynchronousCallClosure<'module>, String> {
-        self.visit_callables_stopping_at(roots, visited, &[])
+        self.visit_callables_stopping_at(roots, visited, &[], None)
     }
 
     fn visit_callables_stopping_at(
@@ -195,6 +214,7 @@ impl<'module> SynchronousCallGraph<'module> {
         roots: impl IntoIterator<Item = TargetMachineCallable>,
         visited: &mut BTreeSet<TargetMachineCallable>,
         installation_requirements: &[BoundaryMachineId],
+        mut callback_invocations: Option<&mut Vec<ServiceId>>,
     ) -> Result<SynchronousCallClosure<'module>, String> {
         let mut pending: Vec<_> = roots.into_iter().collect();
         let roots = pending.clone();
@@ -277,8 +297,28 @@ impl<'module> SynchronousCallGraph<'module> {
                                         self.module.execution.callables.contract(*ceiling).ok_or(
                                             "synchronous computed call has no exact contract",
                                         )?;
-                                    if !contract.envelope.invocations.is_empty() {
-                                        return Err("synchronous computed call has unresolved advertised arrivals".into());
+                                    for entry in &contract.envelope.invocations {
+                                        match entry {
+                                            semantic_vocabulary::SynchronousInvocation::Service(
+                                                service,
+                                            ) => {
+                                                if let Some(collected) =
+                                                    callback_invocations.as_deref_mut()
+                                                {
+                                                    collected.push(*service);
+                                                } else {
+                                                    return Err("synchronous computed call has unresolved advertised arrivals".into());
+                                                }
+                                            }
+                                            semantic_vocabulary::SynchronousInvocation::Parameter(
+                                                _,
+                                            )
+                                            | semantic_vocabulary::SynchronousInvocation::ProjectedParameter {
+                                                ..
+                                            } => {
+                                                return Err("synchronous computed call has unresolved advertised arrivals".into());
+                                            }
+                                        }
                                     }
                                 }
                             }

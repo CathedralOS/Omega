@@ -1,6 +1,8 @@
 use calling.omg as abi;
 use targets/uefi_x86_64/tables.omg as tables;
 use {omega}/language/core/extent.omg as storage;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/program_image.omg as program_image;
 use uefi_x86_64_handoff.omg as boot;
 
 // Target-owned UEFI x86-64 physical contract. Source-owned firmware calls
@@ -8,16 +10,83 @@ use uefi_x86_64_handoff.omg as boot;
 // physical adapter. The generated shell enters the adapter under this calling
 // policy. The adapter validates arrival, obtains the image and initial storage
 // through scoped firmware providers, accounts for its stack, and crosses
-// ProgramStorageEntry::enter. The ABI alone conveys no storage grant or
-// firmware-service authority.
+// UefiApplicationEntry::enter (for a returning application) or
+// ProgramStorageEntry::enter (for an OS handoff). The ABI alone conveys no
+// storage grant or firmware-service authority.
 public data EfiImageHandle {
     raw: address;
 }
 
 public data EfiSystemTable = |tables|::EfiSystemTable;
 
+public data EfiTextOutputProtocol = |tables|::EfiTextOutputProtocol;
+
 public data EfiStatus {
     code: u64;
+}
+
+// Loaded Image mapping reported for this invocation's image handle.
+public data EfiImageMapping [copy] {
+    status: u64;
+    image_base: address;
+    image_size: u64;
+}
+
+// Separate initial-storage page allocation obtained through Boot Services.
+public data EfiStorageAllocation [copy] {
+    status: u64;
+    base: address;
+    pages: u64;
+}
+
+public boundary trait UefiApplicationEntry {
+    machine enter(
+        image: |storage|::Extent in |storage|::Extent::Granted,
+        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        console_output: @EfiTextOutputProtocol
+    ) reaches |process|::StandardOutput
+      crashes Trap crashes Abort;
+}
+
+public data UefiConsoleApplicationCallback = machine(
+    image: |storage|::Extent in |storage|::Extent::Granted,
+    initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+    console_output: @EfiTextOutputProtocol
+) reaches |process|::StandardOutput + UefiApplicationEntry
+  invokes UefiApplicationEntry
+  crashes Trap crashes Abort;
+
+// Scoped firmware bootstrap operations invoked while Boot Services are live.
+// Every operation publishes `UefiBootServices` reach.
+public boundary trait UefiFirmwareBootstrap {
+    machine loaded_image(
+        image_handle: EfiImageHandle,
+        system_table: @EfiSystemTable
+    ) -> EfiImageMapping
+        reaches |boot|::UefiBootServices
+        crashes none;
+    machine allocate_initial_storage(
+        system_table: @EfiSystemTable,
+        pages: u64
+    ) -> EfiStorageAllocation
+        reaches |boot|::UefiBootServices
+        crashes none;
+    machine release_initial_storage(
+        system_table: @EfiSystemTable,
+        base: address,
+        pages: u64
+    ) -> u64
+        reaches |boot|::UefiBootServices
+        crashes none;
+    machine with_console_output(
+        system_table: @EfiSystemTable,
+        image: |storage|::Extent in |storage|::Extent::Granted,
+        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        body: UefiConsoleApplicationCallback
+    ) reaches |boot|::UefiBootServices + |process|::StandardOutput + UefiApplicationEntry
+      invokes UefiApplicationEntry
+      invokes body
+      crashes Trap crashes Abort;
 }
 
 public boundary trait UefiPhysicalEntry {
@@ -26,7 +95,18 @@ public boundary trait UefiPhysicalEntry {
         system_table: @EfiSystemTable
     ) -> EfiStatus
         reaches |boot|::UefiBootServices
+            + |process|::StandardOutput
+            + |program_image|::ProgramImage
+            + |storage|::ExtentRootProvider
+            + |storage|::ProgramStorageEntry
+            + UefiFirmwareBootstrap
+            + UefiApplicationEntry
+        invokes |boot|::UefiBootServices
         invokes |storage|::ProgramStorageEntry
+        invokes UefiApplicationEntry
+        invokes UefiFirmwareBootstrap
+        invokes |storage|::ExtentRootProvider
+        invokes |program_image|::ProgramImage
         crashes Trap crashes Abort;
 }
 

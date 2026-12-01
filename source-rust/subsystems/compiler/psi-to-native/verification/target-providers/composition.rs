@@ -36,13 +36,16 @@ pub fn derive_provider_realization_inventory(
     calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
     candidate: semantic_vocabulary::MachineId,
 ) -> Result<ProviderRealizationInventory, String> {
-    let reached = calls.from_root(candidate)?;
+    let (reached, callback_invocations) = calls.from_root_with_callback_invocations(candidate)?;
     let mut provider_slots = Vec::new();
     let mut synchronous_entries = Vec::new();
     for machine in &reached.machines {
         for &service in &machine.contract.published_synchronous_entries {
             synchronous_entries.push(service_entry_identity(module, service)?);
         }
+    }
+    for service in callback_invocations {
+        synchronous_entries.push(service_entry_identity(module, service)?);
     }
     for boundary in reached.boundaries {
         let declaration = module

@@ -252,20 +252,45 @@ impl ProviderReach<'_> {
                     .reach(entry, Some(target))
                     .map_err(|error| vec![error])
             };
-            let (mut reached, invoked_machines) = match entry {
+            let (mut reached, mut invoked_machines) = match entry {
                 Some(entry) => {
                     let reach = reach_from(entry)?;
                     (reach.boundaries, reach.reached_machines)
                 }
                 None => (Vec::new(), Vec::new()),
             };
-            for binding in &bindings {
-                if selected_requirements
-                    .binary_search(&binding.boundary)
-                    .is_ok()
-                    && invoked_machines.binary_search(&binding.machine).is_err()
-                {
-                    reached.extend(reach_from(binding.machine)?.boundaries);
+            // Walk callback-free selected provider roots before those with
+            // callable formals and accumulate reached machines, so a selected
+            // provider called by another selected root (such as a physical
+            // entry adapter calling a scoped callback helper) receives its
+            // concrete caller actuals instead of being analyzed as an uncalled
+            // root with unresolved callback arrivals.
+            let mut selected_bindings: Vec<_> = bindings
+                .iter()
+                .filter(|binding| {
+                    selected_requirements
+                        .binary_search(&binding.boundary)
+                        .is_ok()
+                })
+                .collect();
+            selected_bindings.sort_by_key(|binding| {
+                let has_callable_formal = module.machine(binding.machine).is_some_and(|machine| {
+                    machine.parameters.iter().any(|parameter| {
+                        matches!(
+                            parameter.scalar_type,
+                            semantic_vocabulary::ScalarType::Callable(_)
+                        )
+                    })
+                });
+                (has_callable_formal, binding.boundary, binding.machine)
+            });
+            for binding in selected_bindings {
+                if invoked_machines.binary_search(&binding.machine).is_err() {
+                    let sub = reach_from(binding.machine)?;
+                    reached.extend(sub.boundaries);
+                    invoked_machines.extend(sub.reached_machines);
+                    invoked_machines.sort_unstable();
+                    invoked_machines.dedup();
                 }
             }
             reached.extend(selected_requirements.iter().copied());
