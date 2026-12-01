@@ -160,8 +160,9 @@ facts cannot supply a missing law or select an implementation. Preserve the
 complete telescope, trait application, and normalized row map.
 
 No dedicated formula declaration or authored logical-result machine is required
-by this model. [Optional naming syntax](../../proposals/0001_proof_formula_syntax.md)
-is an unproven ergonomic proposal, not a prerequisite for general logic.
+by this model; use
+[parameterized top-level `let`](mathematical_bindings.md#named-mathematical-definitions)
+to name reusable logical expressions.
 
 ## Mathematical values and quantification
 

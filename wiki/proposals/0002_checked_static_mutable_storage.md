@@ -1,4 +1,4 @@
-# 0009: Checked process-lifetime mutable static storage
+# 0002: Checked process-lifetime mutable static storage
 
 Status: draft proposal, not accepted syntax, architecture, or an implementation
 prerequisite. Deferred for a dedicated owner sit-down because the competing

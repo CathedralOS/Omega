@@ -1,4 +1,4 @@
-# 0006: Initializer-based local type inference
+# 0001: Initializer-based local type inference
 
 Status: draft proposal, not accepted syntax or an implementation prerequisite.
 The owner requested this proposal separately from the accepted explicit mutable
