@@ -181,6 +181,7 @@ fn unwrap_nested_machine(path: &str) -> String {
     }
     if let (Some(owner), Some(leaf)) = (owner, leaf) {
         let owner_name = owner.rsplit("::").next().unwrap_or(&owner);
+        let owner_name = owner_name.split('#').next().unwrap_or(owner_name);
         format!("{file}::{owner_name}::{leaf}")
     } else {
         path.to_owned()
