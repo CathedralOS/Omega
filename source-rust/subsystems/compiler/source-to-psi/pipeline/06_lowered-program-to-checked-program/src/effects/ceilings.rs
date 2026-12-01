@@ -533,12 +533,21 @@ impl Calls<'_> {
             union(&mut reached.entries, [self.formal(input)?]);
         }
         for ceiling in &values.unresolved_ceilings {
-            self.contract(*ceiling)?;
-        }
-        if !values.unresolved_ceilings.is_empty() {
-            return Err(self.unsupported(
-                "invoked opaque callable has a contract ceiling but no retained entry origin",
-            ));
+            let envelope = &self.contract(*ceiling)?.envelope;
+            self.operational(Envelope::Runtime(envelope), reached)?;
+            union(&mut reached.reach, envelope.service_reach.iter().copied());
+            for entry in &envelope.invocations {
+                match entry {
+                    Entry::Service(service) => {
+                        union(&mut reached.entries, [Entry::Service(*service)]);
+                    }
+                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
+                        return Err(self.unsupported(
+                            "nested callable invocation needs its exact invocation actual mapping",
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     }

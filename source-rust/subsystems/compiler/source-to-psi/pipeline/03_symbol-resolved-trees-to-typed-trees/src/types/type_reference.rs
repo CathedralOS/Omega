@@ -411,6 +411,53 @@ pub(super) fn retain_operation_record(
     typed.push_data_definition(record);
 }
 
+/// Core `Provider<R>` requires `R` to name a closed, runtime-materializable
+/// requirement trait (or an uninstantiated type parameter inside a generic
+/// declaration). Reject concrete non-trait types and non-materializable traits.
+pub(super) fn validate_owned_provider_argument(
+    source_trees: &resolved::SymbolResolvedTrees,
+    typed_trees: &typed::TypedTrees,
+    base_symbol: SymbolHandle,
+    base_span: source_text::SourceSpan,
+    arguments: &[typed::types::TypeReferenceHandle],
+) -> Result<(), Diagnostic> {
+    if source_trees.symbols.sealed_intrinsic(base_symbol)
+        != Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedProviderData)
+    {
+        return Ok(());
+    }
+    let [requirement] = arguments else {
+        return Ok(());
+    };
+    let valid = match typed_trees
+        .type_reference_table
+        .type_reference(*requirement)
+    {
+        typed::types::TypeReferenceNode::Named { symbol, .. }
+        | typed::types::TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } if source_trees.symbols.symbols().nodes().is_valid(*symbol) => {
+            match source_trees.symbols.get(*symbol).kind {
+                symbols::SymbolKind::TypeParameter => true,
+                symbols::SymbolKind::Trait => {
+                    typed_trees.data_definition_by_symbol(*symbol).is_some()
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(Diagnostic::error(
+            "Provider<R> requires a closed, runtime-materializable requirement trait",
+        )
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+        .with_source_span(base_span));
+    }
+    Ok(())
+}
+
 fn collect_closed_operation_record_requirements<'source>(
     source: &'source resolved::SymbolResolvedTrees,
     trait_symbol: SymbolHandle,

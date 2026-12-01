@@ -57,6 +57,8 @@ pub enum SealedIntrinsic {
     },
     /// One of the four static-interrupt operations in core `static_interrupt.omg`.
     StaticInterrupt(StaticInterruptOperation),
+    /// Core `provider.omg`'s owned runtime provider carrier `Provider<R>`.
+    OwnedProviderData,
     /// `TaskRuntime::start` in core `task.omg`.
     TaskRuntimeStart,
     /// `TaskRuntime::try_start` in core `task.omg`.
@@ -1150,6 +1152,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "resume",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
+    ),
+    row(
+        "provider.omg",
+        "Provider",
+        BundledFile::CoreProvider,
+        SealedIntrinsic::OwnedProviderData,
     ),
     SealedIntrinsicRow {
         file: "task.omg",

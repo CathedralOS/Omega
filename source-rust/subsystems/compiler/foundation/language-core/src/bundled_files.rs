@@ -37,6 +37,7 @@ macro_rules! bundled_library_files {
             CoreProcessExit => "core/process_exit.omg",
             CoreProcessExitNative => "core/process_exit_native.omg",
             CoreProgramImage => "core/program_image.omg",
+            CoreProvider => "core/provider.omg",
             CoreReflect => "core/reflect/reflect.omg",
             CoreRelation => "core/relation.omg",
             CoreReply => "core/reply.omg",

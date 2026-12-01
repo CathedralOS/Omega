@@ -60,6 +60,7 @@ mod formation;
 
 mod ancestry;
 mod conflicts;
+mod projected_callables;
 mod site_effects;
 mod sources;
 use super::overlap;
@@ -576,6 +577,8 @@ impl<'a> super::Storage<'a> {
         self.parents(references, module, &mut formed, &active_loans)?;
         self.successor_borrows(references, &formed, &active_loans)?;
         self.reference_completions(references, module, &formed, flow.as_ref())?;
+        let escaped_callables =
+            self.retain_projected_callables(module, &mut formed, &active_loans)?;
         self.retain_ancestors(&mut formed)?;
         let post_loans = PostRetentionLoanIndex::build(&formed, active_loans.by_obligation());
         let mut cleanup_flow = std::collections::BTreeMap::new();
@@ -621,16 +624,22 @@ impl<'a> super::Storage<'a> {
         let mut verdicts = Vec::with_capacity(formed.len());
         let mut conflicts = Vec::new();
         for (at, loan) in formed.iter().enumerate() {
-            let used = self.uses_retained_loan(
-                references,
-                at,
-                loan,
-                &formed,
-                &post_loans,
-                &cleanup_cohorts,
-                &mut prepared,
-                &mut events,
-            )?;
+            let used = self
+                .uses_retained_loan(
+                    references,
+                    at,
+                    loan,
+                    &formed,
+                    &post_loans,
+                    &cleanup_cohorts,
+                    &mut prepared,
+                    &mut events,
+                )?
+                .or_else(|| {
+                    escaped_callables
+                        .get(&at)
+                        .map(|&edge| (edge, LoanConflict::ReleaseBeforeChildren))
+                });
             let site = used.map_or(Construct::Obligation(loan.obligation), |(at, _)| at);
             let exclusive = loan.access.is_exclusive();
             let mut found = used.map(|(_, conflict)| (None, conflict));
