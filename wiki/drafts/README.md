@@ -84,8 +84,6 @@ superseded run is not a current correctness or performance claim.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
 - [Required automatic discharge](designs/required_automatic_discharge.md):
   implement the proof floor and `--floor-only`, then delete the plan.
-- [Activation storage](designs/activation_storage_plans.md): explicit backing at
-  activation start and preservation across suspension; delete after delivery.
 - [Translation coordinates](designs/translation_coordinate_space.md): interval
   projection and implementation limits; delete when its customer passes.
 - [Named domain casts](designs/named_domain_casts.md): explicit accounting for

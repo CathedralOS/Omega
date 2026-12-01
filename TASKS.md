@@ -16,7 +16,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Keep live loans and their backing valid across suspension.
 
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
-  - `Split` storage plan (tracked under `ACTIVATION-STORAGE-PLANS`) and selected `TaskRuntime` boundary provider integration with explicit runtime authority.
+  - Selected `TaskRuntime` boundary provider integration with explicit runtime authority.
 
 - **OPERATOR-MACHINE-SUPPLY.** Run declared operations/premises; implement [identity](wiki/drafts/designs/index_identity.md) and [integer arithmetic](wiki/drafts/designs/computational_and_mathematical_integers.md).
   - Separate fixed identity from budgeted algebra proofs; carry generic evidence through specialization.
@@ -26,8 +26,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## Lowering, checker, and data-flow
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
-
-- **ACTIVATION-STORAGE-PLANS.** Implement [storage plans](wiki/drafts/designs/activation_storage_plans.md).
 
 ## Immediate product closure
 

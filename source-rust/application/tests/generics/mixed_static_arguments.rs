@@ -952,6 +952,63 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
 "#;
     let (output, report) = program::invoke(source, &["run"]);
     assert!(output.status.success(), "{report}");
+
+    // Interpreter budget pauses must not release borrowed Split execution backing
+    // or close the paused activation before it settles.
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "split-budget-pause",
+        false,
+    )
+    .unwrap();
+    let main_path = scratch.path().join("main.omg");
+    let psi_path = scratch.path().join("split.psi");
+    std::fs::write(&main_path, source).unwrap();
+    let emit = program::project::omega(
+        scratch.path(),
+        &[
+            "--emit-psi",
+            psi_path.to_str().unwrap(),
+            "--target",
+            "linux_x86_64",
+            main_path.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        emit.status.success(),
+        "emit-psi failed:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let bytes = std::fs::read(&psi_path).unwrap();
+    let received =
+        std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
+    let host = psi_authorization::HostProducerTrust::accept("split budget pause test");
+    let authorized = psi_authorization::authorize_terminal_artifact(received, Some(&host)).unwrap();
+    let prepared = terminal_interpreter::PreparedTerminalProgram::new(&authorized).unwrap();
+    let mut instance = prepared
+        .instantiate(terminal_interpreter::TerminalExecutionInputs::default())
+        .unwrap();
+    let mut pauses = 0usize;
+    loop {
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::SponsorExhausted(_) => {
+                pauses += 1;
+                assert_eq!(
+                    instance.close(),
+                    Err(terminal_interpreter::TerminalInstanceCloseError::Busy)
+                );
+            }
+            terminal_interpreter::TerminalExecutionStatus::Complete(_) => break,
+            other => panic!("unexpected interpreter status during Split budget pause: {other:?}"),
+        }
+    }
+    assert!(
+        pauses >= 10,
+        "expected multiple budget pauses while stepping Split activation, saw {pauses}"
+    );
+    assert_eq!(instance.close(), Ok(()));
 }
 
 #[test]
@@ -1196,14 +1253,98 @@ machine drive<'back, 'exec, 'slot>(
     blocks? step_until_return(move ready3, exec)
 }
 
+data ReadyFixed<'back, 'slot> =
+    |activation|::ReadyActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Fixed>;
+data ParkedFixed<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Fixed>;
+data SharedLeaseFixed<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>;
+data MutLeaseFixed<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>;
+
+machine prepare_fixed<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> ReadyFixed<'back, 'slot> crashes? Trap {
+    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Fixed>(move work, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_fixed_until_park<'back, 'slot>(ready: ReadyFixed<'back, 'slot>) -> ParkedFixed<'back, 'slot>
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
+        |activation|::ActivationStep::Parked { owner } -> move owner,
+        |activation|::ActivationStep::Returned { value, retained } -> failed()
+    }
+}
+
+machine step_fixed_until_return<'back, 'slot>(ready: ReadyFixed<'back, 'slot>) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local_split>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine open_shared_fixed<'back, 'slot>(parked: ParkedFixed<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLeaseFixed<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
+        move parked, move allowed
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine open_mut_fixed<'back, 'slot>(parked: ParkedFixed<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLeaseFixed<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(
+        move parked, move allowed
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine drive_fixed<'back, 'slot>(
+    shared_slot: @'slot mutable |reply|::ReplySlot,
+    mut_slot: @'slot mutable |reply|::ReplySlot,
+    retained: @'back mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let shared_pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(shared_slot);
+    let mut_pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::MutableLease, Packet, |generator|::Decision>(mut_slot);
+
+    let ready: ReadyFixed<'back, 'slot> = prepare_fixed(
+        LeaseWork { shared_req: move shared_pair.request, mut_req: move mut_pair.request },
+        retained
+    );
+    let parked1: ParkedFixed<'back, 'slot> = blocks? step_fixed_until_park(move ready);
+    let shared_lease: SharedLeaseFixed<'back, 'slot> = open_shared_fixed(move parked1, move shared_pair.permit);
+    let view: @Packet = |activation|::lease_get::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(@shared_lease);
+    expect(view.a == 17u32 && view.b == 25u32);
+    let ready2: ReadyFixed<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(move shared_lease, |generator|::Decision::Continue);
+
+    let parked2: ParkedFixed<'back, 'slot> = blocks? step_fixed_until_park(move ready2);
+    let mutable mut_lease: MutLeaseFixed<'back, 'slot> = open_mut_fixed(move parked2, move mut_pair.permit);
+    let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(@mutable mut_lease);
+    view_mut.a = 30u32;
+    view_mut.b = 43u32;
+    let ready3: ReadyFixed<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Fixed>(move mut_lease, |generator|::Decision::Stop);
+
+    blocks? step_fixed_until_return(move ready3)
+}
+
 public machine main() blocks? crashes? Trap crashes? Abort terminates? {
     let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
     let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable fixed_shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable fixed_mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
     let mutable retained: [u8; 65536];
+    let mutable fixed_stack: [u8; 65536];
     let mutable tiny_exec: [u8; 16];
     let mutable exec: [u8; 16384];
-    let total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable tiny_exec[..], @mutable exec[..]);
-    expect(total == 78u32);
+    let split_total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable tiny_exec[..], @mutable exec[..]);
+    let fixed_total: u32 = blocks? drive_fixed(@mutable fixed_shared_slot, @mutable fixed_mut_slot, @mutable fixed_stack[..]);
+    expect(split_total == 78u32 && fixed_total == 78u32);
 }
 "#;
     let (psi_output, psi_report) = program::invoke(source, &["run"]);
