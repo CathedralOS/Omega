@@ -413,6 +413,25 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                     let Some(definition) = selection.select(syntax, &name)? else {
                         continue;
                     };
+                    if definition.preparation().pending_qualification.is_some()
+                        || crate::constants::requires_const_initializer_evaluation(
+                            syntax,
+                            &definition,
+                        )
+                        || crate::declarations::generic_data::const_destination_requires_proof(
+                            syntax,
+                            &definition,
+                            Some(selection),
+                        )
+                        || super::const_type_requires_declaration_proof(
+                            syntax,
+                            *parameter_type,
+                            &mut Vec::new(),
+                            Some(selection),
+                        )
+                    {
+                        continue;
+                    }
                     let value = canonicalize_selected_const_definition(
                         syntax,
                         &definition,
@@ -457,6 +476,12 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
             TypeReferenceNode::ConstExpression(expression) => {
                 if syntax.const_expression_contains_name(expression)
                     || super::anonymous::requires_const_operator_selection(syntax, expression)
+                    || super::const_type_requires_declaration_proof(
+                        syntax,
+                        *parameter_type,
+                        &mut Vec::new(),
+                        selection,
+                    )
                 {
                     continue;
                 }

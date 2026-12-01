@@ -64,10 +64,9 @@ pub(in crate::declarations::generic_data) use const_evaluation::{
     capture_machine_runtime_template_names, collect_data_type_reference_positions,
     const_integer_type, const_integer_within_budget, domain_index_parameters,
     evaluate_const_argument_expression, generic_const_integer_types, integer_literal_value,
-    normalize_generic_template_const_expressions, prepare_closed_application,
-    prove_const_leaf_domain_constraints, qualified_const_name, replace_const_expression_names_from,
-    replace_machine_const_expression_names_from, syntax_type_identity,
-    validate_syntax_integer_range,
+    normalize_generic_template_const_expressions, prepare_closed_application, qualified_const_name,
+    replace_const_expression_names_from, replace_machine_const_expression_names_from,
+    syntax_type_identity, validate_syntax_integer_range,
 };
 pub(in crate::declarations) use const_evaluation::{
     canonicalize_selected_const_definition, collect_type_positions,

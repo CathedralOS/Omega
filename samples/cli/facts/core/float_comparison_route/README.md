@@ -174,7 +174,7 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Token-machine identity regression (TERMINAL-BUILD-SEED)
+## Token-machine identity regression
 
 At fixed base `bc2c778d57d90b75587d484a6a882ad2cecac9a4`, the optimized
 producer refuses the existing local place with `Terminal boundary application

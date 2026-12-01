@@ -54,17 +54,18 @@ pub fn canonical_const_argument_value(
             canonical_const_declaration_value(program, symbol)
         }
     };
-    let value = match program.type_reference_table.type_reference(reference) {
-        types::TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => named(*symbol)?,
-        types::TypeReferenceNode::Named { name, .. } => {
-            CanonicalConstValue::from_atom(name.as_str()).or_else(|| {
-                boolean_literal_spelling(name.as_str()).map(CanonicalConstValue::boolean)
-            })?
-        }
-        types::TypeReferenceNode::ConstExpression(expression)
-            if program.expression_table.expression_is_valid(*expression) =>
-        {
-            match program.expression_table.expression(*expression) {
+    let value =
+        match program.type_reference_table.type_reference(reference) {
+            types::TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => named(*symbol)?,
+            types::TypeReferenceNode::Named { name, .. } => {
+                CanonicalConstValue::from_atom(name.as_str()).or_else(|| {
+                    boolean_literal_spelling(name.as_str()).map(CanonicalConstValue::boolean)
+                })?
+            }
+            types::TypeReferenceNode::ConstExpression(expression)
+                if program.expression_table.expression_is_valid(*expression) =>
+            {
+                match program.expression_table.expression(*expression) {
                 expression::ExpressionNode::Boolean(value) => CanonicalConstValue::boolean(*value),
                 expression::ExpressionNode::Integer(literal) => CanonicalConstValue::from_decoded(
                     &application_identity::const_value::DecodedCanonicalConstValue::Integer {
@@ -74,13 +75,167 @@ pub fn canonical_const_argument_value(
                     literal.to_string(),
                 )?,
                 expression::ExpressionNode::Name(path) => named(path.symbol)?,
+                expression::ExpressionNode::StructLiteral(_)
+                | expression::ExpressionNode::ArrayLiteral(_)
+                | expression::ExpressionNode::Cast(_)
+                    if program
+                        .expression_table
+                        .materialization_source(*expression)
+                        .is_valid() =>
+                {
+                    let decoded = decode_materialized_const_expression(program, *expression)?;
+                    let display = decoded_const_display(&decoded);
+                    let carrier = program
+                        .expression_table
+                        .constructed_value_type_reference(*expression);
+                    if carrier.is_valid()
+                        && program.type_reference_table.contains_type_reference(carrier)
+                    {
+                        CanonicalConstValue::from_decoded_in_type(
+                            program.normalized_type_identity_text(carrier),
+                            &decoded,
+                            display,
+                        )?
+                    } else {
+                        CanonicalConstValue::from_decoded(&decoded, display)?
+                    }
+                }
                 _ => return None,
             }
-        }
-        _ => return None,
-    };
+            }
+            _ => return None,
+        };
     value.decode_encoding()?;
     Some(value)
+}
+
+/// Decode a settled const expression that was materialized after ordinary
+/// checked evaluation. Unsettled syntax never reaches this function.
+fn decode_materialized_const_expression(
+    program: &TypedTrees,
+    expression: expression::ExpressionHandle,
+) -> Option<application_identity::const_value::DecodedCanonicalConstValue> {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    use language_core::cast_form::{CastEntryKind, CastForm};
+
+    if !program.expression_table.expression_is_valid(expression) {
+        return None;
+    }
+    match program.expression_table.expression(expression) {
+        expression::ExpressionNode::Cast(cast)
+            if matches!(
+                cast.form,
+                CastForm::Entry(entry) if entry.kind == CastEntryKind::Add
+            ) =>
+        {
+            decode_materialized_const_expression(program, cast.value)
+        }
+        expression::ExpressionNode::Boolean(value) => {
+            Some(DecodedCanonicalConstValue::Boolean(*value))
+        }
+        expression::ExpressionNode::Integer(literal) => Some(DecodedCanonicalConstValue::Integer {
+            integer_type: literal.landing()?.landed_type,
+            value: literal.value_bignum()?,
+        }),
+        expression::ExpressionNode::StructLiteral(literal) => {
+            let mut fields = Vec::new();
+            for field in program.expression_table.struct_fields(literal.fields) {
+                fields.push((
+                    field.name.as_str().to_owned(),
+                    decode_materialized_const_expression(program, field.value)?,
+                ));
+            }
+            if let Some(case_name) = &literal.case_name {
+                Some(DecodedCanonicalConstValue::Variant {
+                    type_name: literal.type_name.as_str().to_owned(),
+                    case_name: case_name.as_str().to_owned(),
+                    fields,
+                })
+            } else {
+                Some(DecodedCanonicalConstValue::Record {
+                    type_name: literal.type_name.as_str().to_owned(),
+                    fields,
+                })
+            }
+        }
+        expression::ExpressionNode::ArrayLiteral(elements) => {
+            let handles = program.expression_table.expression_handles(*elements);
+            let mut values = Vec::with_capacity(handles.len());
+            for element in handles {
+                values.push(decode_materialized_const_expression(program, *element)?);
+            }
+            let carrier = program
+                .expression_table
+                .constructed_value_type_reference(expression);
+            let type_name = if carrier.is_valid()
+                && program
+                    .type_reference_table
+                    .contains_type_reference(carrier)
+            {
+                program.display_type_reference(carrier)
+            } else {
+                let element_type = match values.first()? {
+                    DecodedCanonicalConstValue::Integer { integer_type, .. } => integer_type.name(),
+                    DecodedCanonicalConstValue::Boolean(_) => "bool".to_owned(),
+                    DecodedCanonicalConstValue::Array { type_name, .. }
+                    | DecodedCanonicalConstValue::Record { type_name, .. }
+                    | DecodedCanonicalConstValue::Variant { type_name, .. } => type_name.clone(),
+                    _ => return None,
+                };
+                format!("[{element_type}; {}]", values.len())
+            };
+            Some(DecodedCanonicalConstValue::Array { type_name, values })
+        }
+        _ => None,
+    }
+}
+
+fn decoded_const_display(
+    value: &application_identity::const_value::DecodedCanonicalConstValue,
+) -> String {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    match value {
+        DecodedCanonicalConstValue::Integer { value, .. } => value.to_string(),
+        DecodedCanonicalConstValue::Boolean(value) => value.to_string(),
+        DecodedCanonicalConstValue::Float { format, bits } => match format {
+            numeric_literals::FloatFormat::F32 => format!("{:?}f32", f32::from_bits(*bits as u32)),
+            numeric_literals::FloatFormat::F64 => format!("{:?}f64", f64::from_bits(*bits)),
+        },
+        DecodedCanonicalConstValue::Array { values, .. } => format!(
+            "[{}]",
+            values
+                .iter()
+                .map(decoded_const_display)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        DecodedCanonicalConstValue::Record { type_name, fields } => format!(
+            "{type_name} {{ {} }}",
+            fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", decoded_const_display(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        DecodedCanonicalConstValue::Variant {
+            type_name,
+            case_name,
+            fields,
+        } if fields.is_empty() => format!("{type_name}::{case_name}"),
+        DecodedCanonicalConstValue::Variant {
+            type_name,
+            case_name,
+            fields,
+        } => format!(
+            "{type_name}::{case_name} {{ {} }}",
+            fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", decoded_const_display(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        DecodedCanonicalConstValue::StaticCallable { declaration, .. } => declaration.clone(),
+    }
 }
 
 impl TypedTrees {
@@ -145,6 +300,13 @@ pub fn canonical_const_carrier_is_supported(
             return false;
         }
         let node = program.type_reference_table.type_reference(reference);
+        if let TypeReferenceNode::Constrained { base_type, .. } = node {
+            if program.constant_domain_qualifications(reference).is_none() {
+                return false;
+            }
+            pending.push((*base_type, false));
+            continue;
+        }
         if let TypeReferenceNode::Named { symbol, .. } = node
             && program.symbols.symbols().nodes().is_valid(*symbol)
             && matches!(

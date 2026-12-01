@@ -249,6 +249,10 @@ fn aggregate_declaration<'a>(
         return (declaration.symbol.is_valid() && declaration.name.as_str() == type_name)
             .then_some(declaration);
     }
+    if let Some(declaration) = program.closed_data_definition(carrier) {
+        return (declaration.symbol.is_valid() && declaration.name.as_str() == type_name)
+            .then_some(declaration);
+    }
     let symbol = program.type_reference_node(carrier).as_named_symbol()?;
     let declaration = program.data_definition_by_symbol(symbol)?;
     (symbol.is_valid() && declaration.name.as_str() == type_name).then_some(declaration)

@@ -2,7 +2,7 @@
 
 An executed Build package name survives ordinary value transport, so the product imports that exact package and historical review reuses its recorded description at the verified source pin.
 
-Owner: [TERMINAL-BUILD-SEED](../../../../../TASKS.md). The package directory is
+The package directory is
 `library`, its executed name is `my_library`, and the product imports only that
 declared name. A wrong name cannot be repaired by directory-shaped lookup.
 All nine projects bind all four hosted entries; the product checks the imported

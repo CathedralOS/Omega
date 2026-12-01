@@ -2,7 +2,7 @@
 
 An issued required-output path survives ordinary byte-view transport, so Build seals that exact reserved member and selects the product from its observed bytes.
 
-Owner: [TERMINAL-BUILD-SEED](../../../../../TASKS.md). `RequiredOutput::path` crosses
+`RequiredOutput::path` crosses
 an authenticated host-result boundary. Build carries its read-only view, resolves
 that path under its issued Output facet, writes and closes the file, and completes
 the original linear obligation against that sealed member. Observing the expected

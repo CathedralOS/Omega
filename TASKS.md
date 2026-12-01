@@ -85,14 +85,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **CORE-INDEXING-CONTRACTS.** Implement [contract-gated core indexing](wiki/drafts/designs/core_indexing_contracts.md).
   Acceptance: independent bounds admission is retired.
 
-## Universal interpreter cutover
-
-<a id="early-terminal-jobs"></a>
-
-- **EARLY-TERMINAL-JOBS.** (covers **TERMINAL-LAYOUT-WIRE-EVALUATION**, **TERMINAL-BUILD-SEED**) Run demanded constants, layout and access policies through [ordinary checked evaluation](wiki/spec/language/evaluation.md), using the selected target, source authority and actual inputs. Start at the [source invocation driver](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations.rs).
-
-  - Replace syntax-based predicate approximation in [static argument canonicalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/values.rs) with evidence for the selected operator, substitutions and receiving domain. Preserve literal decoding and primitive normalization.
-
 ## Immediate product closure
 
 - **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.

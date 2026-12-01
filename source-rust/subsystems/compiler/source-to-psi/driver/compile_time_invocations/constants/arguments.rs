@@ -77,59 +77,85 @@ impl Job {
     }
 }
 
+/// Whether a closed data or fixed-array carrier carries data/case `requires`
+/// predicates or nested declared domain qualifications that require ordinary
+/// checked evaluation.
+fn carrier_requires_predicate_check(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    visiting: &mut Vec<SymbolHandle>,
+) -> bool {
+    let types = &program.type_reference_table;
+    if !types.contains_type_reference(reference) {
+        return false;
+    }
+    if program
+        .constant_domain_qualifications(reference)
+        .is_some_and(|domains| !domains.is_empty())
+    {
+        return true;
+    }
+    let base = types.unconstrained_type_reference(reference);
+    match types.type_reference(base) {
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            carrier_requires_predicate_check(program, *element_type, visiting)
+        }
+        TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
+            let Some(data) = program.closed_data_definition(base) else {
+                return false;
+            };
+            if visiting.contains(&data.symbol) {
+                return false;
+            }
+            if !data.requires_facts.is_empty() {
+                return true;
+            }
+            visiting.push(data.symbol);
+            let requires = program
+                .data_members(data)
+                .iter()
+                .any(|member| match member {
+                    crate::source_state::data::DataMember::Field(field) => {
+                        carrier_requires_predicate_check(program, field.type_reference, visiting)
+                    }
+                    crate::source_state::data::DataMember::Variant(variant) => {
+                        !variant.requires_facts.is_empty()
+                            || program.data_payload_fields(variant).iter().any(|field| {
+                                carrier_requires_predicate_check(
+                                    program,
+                                    field.type_reference,
+                                    visiting,
+                                )
+                            })
+                    }
+                });
+            visiting.pop();
+            requires
+        }
+        _ => false,
+    }
+}
+
 /// Checks whether `carrier` (after unwrapping declared domains and substituting
-/// parameters from `substitutions`) names an eligible closed builtin scalar
-/// carrier (integer, or `bool` when `allow_bool` is true). Returns
-/// `Some(has_declared_domains)` if eligible.
-fn resolved_scalar_carrier(
+/// parameters from `substitutions`) names an eligible closed const carrier:
+/// a builtin integer, `bool` (when `allow_aggregate` is true), a closed fixed
+/// array of eligible elements, or a closed copyable structural `data` type.
+///
+/// Returns `Some(requires_checked_evaluation)` where `true` means even a bare
+/// literal written for this carrier must be judged through ordinary checked
+/// evaluation (for declared domain membership or data/case/nested predicates).
+fn resolved_const_carrier(
     program: &TypedTrees,
     carrier: TypeReferenceHandle,
     substitutions: &[(SymbolHandle, CarrierBinding)],
-    allow_bool: bool,
+    allow_aggregate: bool,
 ) -> Option<bool> {
     let types = &program.type_reference_table;
     if !types.contains_type_reference(carrier) {
         return None;
     }
     let domains = program.constant_domain_qualifications(carrier)?;
-    let mut has_declared_domains = !domains.is_empty();
-    let base = types.unconstrained_type_reference(carrier);
-    let TypeReferenceNode::Named { symbol, .. } = types.type_reference(base) else {
-        return None;
-    };
-    let resolved_symbol =
-        if let Some((_, binding)) = substitutions.iter().find(|(param, _)| *param == *symbol) {
-            match *binding {
-                CarrierBinding::TypeRef(actual) => {
-                    if !types.contains_type_reference(actual) {
-                        return None;
-                    }
-                    let actual_domains = program.constant_domain_qualifications(actual)?;
-                    has_declared_domains |= !actual_domains.is_empty();
-                    let actual_base = types.unconstrained_type_reference(actual);
-                    match types.type_reference(actual_base) {
-                        TypeReferenceNode::Named { symbol, .. } => *symbol,
-                        _ => return None,
-                    }
-                }
-                CarrierBinding::NamedSymbol(actual) => {
-                    if !program.symbols.symbols().nodes().is_valid(actual)
-                        || program.symbols.get(actual).kind == symbols::SymbolKind::TypeParameter
-                    {
-                        return None;
-                    }
-                    actual
-                }
-            }
-        } else {
-            *symbol
-        };
-    let carrier_atom = program.symbols.builtin_type_atom(resolved_symbol)?;
-    let eligible = matches!(carrier_atom, symbols::BuiltinTypeAtom::Integer(_))
-        || (allow_bool && carrier_atom == symbols::BuiltinTypeAtom::Bool);
-    if !eligible {
-        return None;
-    }
+    let has_declared_domains = !domains.is_empty();
     if has_declared_domains {
         let type_ref_subs: Vec<(SymbolHandle, TypeReferenceHandle)> = substitutions
             .iter()
@@ -146,7 +172,79 @@ fn resolved_scalar_carrier(
             return None;
         }
     }
-    Some(has_declared_domains)
+    let base = types.unconstrained_type_reference(carrier);
+    match types.type_reference(base) {
+        TypeReferenceNode::Named { symbol, .. } => {
+            if let Some((_, binding)) = substitutions.iter().find(|(param, _)| *param == *symbol) {
+                return match *binding {
+                    CarrierBinding::TypeRef(actual) => {
+                        let inner = resolved_const_carrier(program, actual, &[], allow_aggregate)?;
+                        Some(has_declared_domains || inner)
+                    }
+                    CarrierBinding::NamedSymbol(actual) => {
+                        if !program.symbols.symbols().nodes().is_valid(actual)
+                            || program.symbols.get(actual).kind
+                                == symbols::SymbolKind::TypeParameter
+                        {
+                            return None;
+                        }
+                        if let Some(atom) = program.symbols.builtin_type_atom(actual) {
+                            let eligible = matches!(atom, symbols::BuiltinTypeAtom::Integer(_))
+                                || (allow_aggregate && atom == symbols::BuiltinTypeAtom::Bool);
+                            return eligible.then_some(has_declared_domains);
+                        }
+                        if allow_aggregate
+                            && let Some(named_ref) = types.find_named_type_reference(actual)
+                            && crate::source_state::canonical_const_carrier_is_supported(
+                                program, named_ref,
+                            )
+                        {
+                            return Some(
+                                has_declared_domains
+                                    || carrier_requires_predicate_check(
+                                        program,
+                                        named_ref,
+                                        &mut Vec::new(),
+                                    ),
+                            );
+                        }
+                        None
+                    }
+                };
+            }
+            if let Some(atom) = program.symbols.builtin_type_atom(*symbol) {
+                let eligible = matches!(atom, symbols::BuiltinTypeAtom::Integer(_))
+                    || (allow_aggregate && atom == symbols::BuiltinTypeAtom::Bool);
+                return eligible.then_some(has_declared_domains);
+            }
+            if allow_aggregate
+                && crate::source_state::canonical_const_carrier_is_supported(program, base)
+            {
+                return Some(
+                    has_declared_domains
+                        || carrier_requires_predicate_check(program, base, &mut Vec::new()),
+                );
+            }
+            None
+        }
+        TypeReferenceNode::Generic { .. } if allow_aggregate => {
+            if crate::source_state::canonical_const_carrier_is_supported(program, base) {
+                Some(
+                    has_declared_domains
+                        || carrier_requires_predicate_check(program, base, &mut Vec::new()),
+                )
+            } else {
+                None
+            }
+        }
+        TypeReferenceNode::FixedArray { element_type, .. } if allow_aggregate => {
+            program.closed_fixed_array_length(base)?;
+            let element_requires =
+                resolved_const_carrier(program, *element_type, substitutions, true)?;
+            Some(has_declared_domains || element_requires)
+        }
+        _ => None,
+    }
 }
 
 fn pending_argument(
@@ -161,18 +259,19 @@ fn pending_argument(
     if !types.contains_type_reference(argument) {
         return;
     }
-    let Some(has_declared_domains) =
-        resolved_scalar_carrier(program, carrier, substitutions, application.is_some())
+    let Some(requires_checked_evaluation) =
+        resolved_const_carrier(program, carrier, substitutions, application.is_some())
     else {
         return;
     };
     let expression = match program.unevaluated_const_argument(argument) {
         Some(expression) => expression,
         None => {
-            // A bare literal written for a domain-qualified parameter has not
-            // entered that domain; judge it through the ordinary checker so it
-            // is refused unless it actually carries the declared domain.
-            if has_declared_domains
+            // A bare literal written for a domain-qualified or predicate-bearing
+            // parameter has not been checked against that destination; judge it
+            // through the ordinary checker so it is refused unless it satisfies
+            // the declared domain and predicates.
+            if requires_checked_evaluation
                 && let TypeReferenceNode::ConstExpression(expression) =
                     *types.type_reference(argument)
                 && !program
@@ -820,6 +919,9 @@ impl<'input> Arguments<'input> {
         let literal = program
             .materialize_canonical_const_value(base_carrier, &value)
             .ok_or("the evaluated argument does not have its declared carrier")?;
+        program
+            .expression_table
+            .set_constructed_value_type_reference(job.expression, base_carrier);
         constant_arguments::settle_const_argument(program, job.argument, literal)
     }
 }
