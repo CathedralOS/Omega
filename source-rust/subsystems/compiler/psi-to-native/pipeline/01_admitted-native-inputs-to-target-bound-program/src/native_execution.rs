@@ -52,7 +52,10 @@ pub fn prepare_program(
                 .map(|index| candidates[index].1)
         },
     ) {
-        return Err(vec![Diagnostic::error(failure.to_string())]);
+        return Err(vec![
+            Diagnostic::error(failure.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]);
     }
     Ok(program)
 }

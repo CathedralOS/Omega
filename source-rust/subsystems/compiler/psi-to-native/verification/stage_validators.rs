@@ -81,6 +81,7 @@ impl StageValidator {
                         Diagnostic::error(
                             "component audit requires retained originals (ReplayUnavailable)",
                         )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
                     })
             };
             applicable |= match self {
@@ -152,13 +153,14 @@ impl StageValidatorRequest {
         reason: impl Fn(StageValidator) -> &'static str,
     ) -> Result<Vec<StageValidationRow>, NativeValidationError> {
         if let Some(&validator) = self.named.first() {
-            return Err(NativeValidationError::Unavailable(Diagnostic::error(
-                format!(
+            return Err(NativeValidationError::Unavailable(
+                Diagnostic::error(format!(
                     "stage validator `{}` cannot run in this compilation: {}",
                     validator.name(),
                     reason(validator),
-                ),
-            )));
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed),
+            ));
         }
         let mut rows = Vec::new();
         if self.every {
@@ -212,13 +214,14 @@ impl StageValidatorRequest {
             if self.named.contains(&row.validator)
                 && let StageValidationResult::Inapplicable(reason) = row.result
             {
-                return Err(NativeValidationError::Unavailable(Diagnostic::error(
-                    format!(
+                return Err(NativeValidationError::Unavailable(
+                    Diagnostic::error(format!(
                         "stage validator `{}` cannot run for target {}: {reason}",
                         row.validator.name(),
                         target.target_name()
-                    ),
-                )));
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed),
+                ));
             }
         }
         Ok(rows)
@@ -242,7 +245,10 @@ impl NativeValidationError {
             Self::Failed(rows) => rows
                 .iter()
                 .filter(|row| matches!(row.result, StageValidationResult::Failed(_)))
-                .map(|row| Diagnostic::error(row.to_string()))
+                .map(|row| {
+                    Diagnostic::error(row.to_string())
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::StageValidationFailed)
+                })
                 .collect(),
         }
     }

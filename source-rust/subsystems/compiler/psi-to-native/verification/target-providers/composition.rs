@@ -203,7 +203,7 @@ pub fn validate_provider_composition(
             diagnostics::Diagnostic::error(format!(
                 "selected provider `{}` synchronous invocation admission failed: {reason}",
                 plan.name,
-            ))
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)
         };
         let mut targets = Vec::new();
         let mut direct_entries = Vec::new();

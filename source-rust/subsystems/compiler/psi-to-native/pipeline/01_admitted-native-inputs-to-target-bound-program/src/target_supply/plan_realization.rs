@@ -391,7 +391,7 @@ fn direct_leaves(
                     }
                     [] => Err(vec![diagnostics::Diagnostic::error(
                         "selected native syscall needs its exact evaluated Build receipt and calling application",
-                    )]),
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)]),
                     _ => {
                         return Err(
                             "native syscall has competing or incompatible physical binding rows"

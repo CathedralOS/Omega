@@ -19,10 +19,10 @@ impl DirectBoundaryInput {
         boundary: &terminal_psi::BoundaryMachineDeclaration,
         realization_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     ) -> Result<Self, Diagnostic> {
-        let declaration = boundary
-            .declaration
-            .as_ref()
-            .ok_or_else(|| Diagnostic::error("direct binding lost its source declaration"))?;
+        let declaration = boundary.declaration.as_ref().ok_or_else(|| {
+            Diagnostic::error("direct binding lost its source declaration")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
+        })?;
         let text = |id| {
             module
                 .identities
@@ -31,6 +31,7 @@ impl DirectBoundaryInput {
                 .map(str::to_owned)
                 .ok_or_else(|| {
                     Diagnostic::error("direct binding has an unresolved source identity")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
                 })
         };
         Ok(Self {
@@ -49,7 +50,10 @@ impl DirectBoundaryInput {
         source: &terminal_psi::ExternalProviderConformance,
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, Diagnostic> {
-        source.validate(identities).map_err(Diagnostic::error)?;
+        source.validate(identities).map_err(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
+        })?;
         let text = |identity| {
             identities
                 .text(identity)
@@ -57,6 +61,7 @@ impl DirectBoundaryInput {
                 .map(str::to_owned)
                 .ok_or_else(|| {
                     Diagnostic::error("native leaf lost a complete checked declaration identity")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
                 })
         };
         Ok(Self {
@@ -82,6 +87,7 @@ impl DirectBoundaryInput {
     ) -> Result<direct_boundary_bindings::DirectBoundaryLeaf, Diagnostic> {
         let row = original.rows.first().ok_or_else(|| {
             Diagnostic::error("direct boundary projection lost its original provider row")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
         })?;
         let requirement = original.identities.text(row.declared_requirement_identity);
         let satisfied_schema = original.schema.clone();
@@ -113,7 +119,8 @@ impl DirectBoundaryInput {
         let [method] = declaration.methods.as_mut_slice() else {
             return Err(Diagnostic::error(
                 "boundary leaf does not bind one exact requirement contract",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid));
         };
         // An ABI-selected native instance still implements the original
         // method. A concrete realization without that instance keeps its
@@ -138,7 +145,10 @@ impl DirectBoundaryInput {
             execution,
             target_realization: None,
         };
-        leaf.validate_calling_custody().map_err(Diagnostic::error)?;
+        leaf.validate_calling_custody().map_err(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
+        })?;
         Ok(leaf)
     }
 }
@@ -154,7 +164,12 @@ pub fn direct_compiler_primitive_leaves(
     target: &str,
     requested: impl IntoIterator<Item = semantic_vocabulary::BoundaryMachineId>,
 ) -> Result<Vec<direct_boundary_bindings::DirectBoundaryLeaf>, Vec<Diagnostic>> {
-    let fail = |reason: &str| vec![Diagnostic::error(reason)];
+    let fail = |reason: &str| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+        ]
+    };
     if target.is_empty() {
         return Err(fail("hosted primitive requires one explicit native target"));
     }

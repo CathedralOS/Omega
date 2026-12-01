@@ -30,9 +30,12 @@ fn selected_intrinsic_provenance<'a>(
                     .intrinsic_executions
                     .get(position)
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "native execution lost original intrinsic row custody",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "native execution lost original intrinsic row custody",
+                            )
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+                        ]
                     })?;
                 return Ok(CompilerIntrinsicPlanProvenance {
                     plan,
@@ -46,9 +49,10 @@ fn selected_intrinsic_provenance<'a>(
                 .iter()
                 .find(|leaf| leaf.plan == *plan)
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "native execution has an unowned direct plan",
-                    )]
+                    vec![
+                        Diagnostic::error("native execution has an unowned direct plan")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+                    ]
                 })?;
             let row_executions: &[Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>] =
                 match &leaf.execution {
@@ -97,9 +101,10 @@ pub(super) fn bind(
             .text(boundary.identity)
             .filter(|text| !text.is_empty())
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "native execution boundary has no exact identity",
-                )]
+                vec![
+                    Diagnostic::error("native execution boundary has no exact identity")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+                ]
             })
     };
     let mut demands = BTreeSet::new();
@@ -144,9 +149,12 @@ pub(super) fn bind(
                     (Some(previous), None) if previous == &binding => {}
                     (None, None) => external_bindings.push(binding),
                     _ => {
-                        return Err(vec![Diagnostic::error(
-                            "direct boundary has competing retained external bindings",
-                        )]);
+                        return Err(vec![
+                            Diagnostic::error(
+                                "direct boundary has competing retained external bindings",
+                            )
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+                        ]);
                     }
                 }
             }

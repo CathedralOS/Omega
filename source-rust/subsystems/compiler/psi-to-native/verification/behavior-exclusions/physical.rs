@@ -44,8 +44,11 @@ impl BehaviorExclusions {
         let mut diagnostics = vec![Diagnostic::error(
             "requested behavior exclusions could not be satisfied by the reviewed mechanism closure"
                 .to_owned(),
-        )];
-        diagnostics.extend(violations.into_iter().map(Diagnostic::error));
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)];
+        diagnostics.extend(violations.into_iter().map(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)
+        }));
         Err(diagnostics)
     }
 }
@@ -116,18 +119,25 @@ mod tests {
             .validate_physical_authority_closure(&device_tx)
             .unwrap_err();
         assert!(
-            err.iter().any(|d| d
-                .message
-                .contains("exercises excluded physical authority class OffMachineNetworkTransmit")),
+            err.iter().any(|d| d.refusal_kind
+                == Some(diagnostics::RefusalKind::Native(
+                    diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
+                ))
+                && d.message.contains(
+                    "exercises excluded physical authority class OffMachineNetworkTransmit"
+                )),
             "{err:?}"
         );
         let err = exclude(PortIo)
             .validate_physical_authority_closure(&device_tx)
             .unwrap_err();
         assert!(
-            err.iter().any(|d| d
-                .message
-                .contains("exercises excluded physical authority class PortIo")),
+            err.iter().any(|d| d.refusal_kind
+                == Some(diagnostics::RefusalKind::Native(
+                    diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
+                ))
+                && d.message
+                    .contains("exercises excluded physical authority class PortIo")),
             "{err:?}"
         );
 

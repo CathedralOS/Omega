@@ -73,7 +73,8 @@ impl RetainedPhysicalInputs {
         {
             return Err(diagnostics::Diagnostic::error(
                 "physical audit originals belong to another object",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
         }
         Ok(original)
     }
@@ -81,6 +82,7 @@ impl RetainedPhysicalInputs {
 
 fn missing_originals() -> diagnostics::Diagnostic {
     diagnostics::Diagnostic::error("physical audit requires retained originals (ReplayUnavailable)")
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
 }
 
 /// The compilation report owns the inputs requested for independent verification.
@@ -106,7 +108,8 @@ impl NativeStageReplay {
         if private.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(diagnostics::Diagnostic::error(
                 "duplicate private body in native stage replay",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
         }
         Ok(Self {
             root,
@@ -135,7 +138,8 @@ impl NativeStageReplay {
             {
                 return Err(diagnostics::Diagnostic::error(
                     "duplicate component object in native stage replay",
-                ));
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
             }
         }
         self.components = components;
@@ -203,6 +207,7 @@ pub fn verify_body_fixed_frame(
         diagnostics::Diagnostic::error(
             "fixed-frame audit requires retained originals (ReplayUnavailable)",
         )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     verify_physical_origins(artifact, replay)?;
     let current = replay.fragment_source().frame_application_for_audit();
@@ -210,16 +215,25 @@ pub fn verify_body_fixed_frame(
         replay.fragment_source().source(),
         current,
     )
-    .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+    .map_err(|error| {
+        diagnostics::Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    })?;
     object_file::validate_optimized_relocation_free_object_container(replay.fragment_source())
-        .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+        .map_err(|error| {
+            diagnostics::Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+        })?;
     let layout = current.relaxed_layout();
     let requirements =
         physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {
             diagnostics::Diagnostic::error(format!("fixed-frame original replay failed: {error:?}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
         })?;
-    function_layout::verify_frame_requirements(current, &requirements)
-        .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+    function_layout::verify_frame_requirements(current, &requirements).map_err(|error| {
+        diagnostics::Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    })?;
     let original = retained_target(replay, &originals.target_operations, "fixed-frame")?;
     let expected = original
         .target_for_correspondence()
@@ -238,7 +252,8 @@ pub fn verify_body_fixed_frame(
     {
         return Err(diagnostics::Diagnostic::error(
             "fixed-frame allocation recovery differs from the selection physical planning used",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
     }
     Ok(())
 }
@@ -256,11 +271,15 @@ fn verify_physical_origins(
             diagnostics::Diagnostic::error(
                 "original physical instructions were not retained (ReplayUnavailable)",
             )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
         })?
         .physical;
     let facts = source.emission_facts();
     let physical = &facts.physical;
-    let mismatch = diagnostics::Diagnostic::error;
+    let mismatch = |message: &str| {
+        diagnostics::Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    };
     frame_planning::PhysicalEmissionFactsAudit {
         program,
         layout: &current.program().frame,
@@ -305,6 +324,7 @@ pub fn verify_body_selected_optimization(
     originals.check_object(artifact)?;
     physical::verify_selected_optimization_replay(originals).map_err(|error| {
         diagnostics::Diagnostic::error(format!("selected-instruction replay failed: {error:?}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })
 }
 
@@ -316,6 +336,7 @@ pub fn verify_retained_target_operations(
         diagnostics::Diagnostic::error(
             "target-operation audit requires retained target operations (ReplayUnavailable)",
         )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     archive
         .check_bodies(artifact, root, |object, originals| {
@@ -331,6 +352,7 @@ pub fn verify_body_target_operations(
     originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(|| {
         diagnostics::Diagnostic::error("target-operation audit requires retained target operations")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     let original = retained_target(replay, &originals.target_operations, "target-operation")?;
     let current = original.target_for_correspondence();
@@ -342,6 +364,7 @@ pub fn verify_body_target_operations(
     )
     .map_err(|error| {
         diagnostics::Diagnostic::error(format!("target-operation source audit failed: {error:?}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     // Every access reference native program planning established must land on backing
     // the selected program actually allocates. Ordinary emission builds
@@ -357,7 +380,10 @@ pub fn verify_body_target_operations(
         current.lowering_facts(),
         current.installation(),
     )
-    .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
+    .map_err(|error| {
+        diagnostics::Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    })?;
     let expected = current
         .lowering_facts()
         .replay_borrowed_storage_layouts(current.target())
@@ -365,11 +391,13 @@ pub fn verify_body_target_operations(
             diagnostics::Diagnostic::error(format!(
                 "borrowed storage geometry audit failed: {error}"
             ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
         })?;
     if expected != current.execution_plan().plan().borrowed_storage_layouts {
         return Err(diagnostics::Diagnostic::error(
             "published borrowed storage geometry differs from admitted declarations",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
     }
     Ok(())
 }
@@ -388,6 +416,7 @@ fn verify_access_geometry(
             diagnostics::Diagnostic::error(
                 "original physical instructions were not retained (ReplayUnavailable)",
             )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
         })?
         .physical;
     let abstracted = current.optimized().plan();
@@ -405,6 +434,7 @@ fn verify_access_geometry(
     }
     let graph = backing_geometry::completed_graph(abstracted, targeted).ok_or_else(|| {
         diagnostics::Diagnostic::error("placed formation has no complete reference-origin graph")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
     let mut geometry =
         backing_geometry::BackingGeometry::new(abstracted, selected, targeted, &graph);
@@ -430,6 +460,7 @@ fn verify_access_geometry(
                             "placed backing geometry at {:?}/{psi_operation:?}: {reason}",
                             function.machine
                         ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
                     })?;
             }
         }
@@ -451,7 +482,8 @@ fn verify_function_abis(
         let (Some(lowered), None) = (lowered.next(), lowered.next()) else {
             return Err(diagnostics::Diagnostic::error(
                 "shared function has no unique current source",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
         };
         let graph = &lowered.graph;
         let publishes_parameters = target_operations::function_abi::publishes_parameter_abi(
@@ -473,7 +505,8 @@ fn verify_function_abis(
         {
             return Err(diagnostics::Diagnostic::error(
                 "shared object function differs from retained original",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
         }
     }
     Ok(())
@@ -496,7 +529,8 @@ fn retained_target<'replay>(
     {
         return Err(diagnostics::Diagnostic::error(format!(
             "{audit} audit: retained target operations name another unit, selection or budget"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
     }
     Ok(original)
 }
