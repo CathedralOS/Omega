@@ -512,7 +512,6 @@ impl Calls<'_> {
         elaboration: &terminal_check_tables::program::Elaboration,
         query: CallableValueQuery,
         parameter: &mut dyn FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
-        checked_callee_body: bool,
         reached: &mut Contributions,
     ) -> Checked<()> {
         let values = self.resolve(query)?;
@@ -572,13 +571,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
-                        if !checked_callee_body {
-                            return Err(self.unsupported(
-                                "nested callable invocation needs its exact invocation actual mapping",
-                            ));
-                        }
-                    }
+                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::ProjectedParameter {
+                        parameter: position,
+                        path,
+                    } => parameter(*position, path, reached)?,
                 }
             }
         }
@@ -591,13 +588,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
-                        if !checked_callee_body {
-                            return Err(self.unsupported(
-                                "nested callable invocation needs its exact invocation actual mapping",
-                            ));
-                        }
-                    }
+                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::ProjectedParameter {
+                        parameter: position,
+                        path,
+                    } => parameter(*position, path, reached)?,
                 }
             }
         }
@@ -886,7 +881,6 @@ impl Calls<'_> {
                     ))
                 }
             },
-            checked_callee_body,
             reached,
         )
     }
@@ -1397,7 +1391,6 @@ fn judge_axes(
                             reached,
                         )
                     },
-                    false,
                     &mut reached,
                 )?;
                 if reached.conditional_progress
