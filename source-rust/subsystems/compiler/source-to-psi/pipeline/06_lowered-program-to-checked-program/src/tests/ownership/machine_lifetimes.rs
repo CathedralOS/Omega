@@ -632,18 +632,42 @@ machine Session::keep(session: @mutable Session, view: @'storage [u8]) { session
 
 #[test]
 fn a_data_qualified_machine_is_rejected_at_its_declaration() {
-    let verdict = judge_build(DATA_QUALIFIED_MACHINE);
-    let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
-        panic!("expected a data attachment violation: {verdict:?}");
-    };
-    let [violation] = violations.as_slice() else {
-        panic!("expected one data attachment violation: {violations:?}");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let id = sources
+        .add_checked_instance(
+            std::path::Path::new("package").join("build.omg"),
+            DATA_QUALIFIED_MACHINE,
+            "package".into(),
+            Some(crate::tests::build_purpose::package()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(DATA_QUALIFIED_MACHINE)
+        .tokenize()
+        .unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let mut request = crate::resolution::ResolutionRequest::new(syntax);
+    request.sources = Some(std::sync::Arc::new(sources));
+    let diagnostics = crate::resolution::test_support::resolve_complete(request)
+        .expect_err("data-owned machine syntax must be refused at symbol resolution");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("expected one data attachment diagnostic: {diagnostics:?}");
     };
     assert_eq!(
-        violation.statement,
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Resolution(
+            diagnostics::ResolutionRefusalKind::DataOwnedMachine
+        ))
+    );
+    assert_eq!(
+        diagnostic.message,
         "a data declaration cannot own a machine; declare an ordinary static machine"
     );
-    let site = violation.site.expect("the machine declaration is authored");
+    let site = diagnostic
+        .source_span
+        .expect("the machine declaration is authored");
     assert_eq!(
         &DATA_QUALIFIED_MACHINE[site.span.start..site.span.end],
         "Session::keep"

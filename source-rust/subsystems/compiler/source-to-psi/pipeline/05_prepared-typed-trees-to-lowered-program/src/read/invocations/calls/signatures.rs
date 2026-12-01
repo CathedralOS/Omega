@@ -360,9 +360,9 @@ impl<'t> Program<'t> {
             match &callee {
                 CallTarget::Machine(machine) => {
                     let symbol = self
-                        .symbols
-                        .get(*machine)
-                        .copied()
+                        .machine_context(*machine)
+                        .and_then(|context| context.signature_lifetimes)
+                        .or_else(|| self.symbols.get(*machine).copied())
                         .unwrap_or_else(SymbolHandle::invalid);
                     self.declared_call_regions(id, symbol, source)?
                 }

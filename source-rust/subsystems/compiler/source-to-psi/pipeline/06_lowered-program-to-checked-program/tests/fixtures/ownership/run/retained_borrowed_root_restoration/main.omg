@@ -1,6 +1,6 @@
 data Item { value: u32; }
 machine exchange(owner: @mutable Item, next: Item) -> Item {
-    let local: @mutable Item = @mutable owner;
+    let local: @mutable Item = @mutable $owner;
     let old: Item = move $local;
     $local = next;
     old
@@ -14,5 +14,5 @@ machine main() crashes? Trap {
         true -> consume(old, owner),
         false -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -83,7 +83,7 @@ fn storage_fixture(source: &str) -> crate::lowering::Elaboration {
 fn borrowed_block_places_must_belong_to_their_parameter_position() {
     let original = storage_fixture(
         "data Point { x: u32; }
-         machine entry(point: @Point, again: bool) -> u32 {
+         machine entry(point: @Point, again: bool) -> u32 terminates? {
              transition again { true -> entry(point, false), false -> point.x }
          }",
     );
@@ -658,14 +658,14 @@ fn a_copy_trace_scans_its_blocks_and_preserves_every_arrival() {
     for step in 0..count {
         let next = step + 1;
         source.push_str(&format!(
-            "machine hop{step}(p: Point, choose: bool) -> u32 {{\n\
+            "machine hop{step}(p: Point, choose: bool) -> u32 terminates? {{\n\
              transition choose {{ true -> left{step}(p, choose), false -> right{step}(p, choose) }}\n\
              }}\n\
-             machine left{step}(p: Point, choose: bool) -> u32 {{ hop{next}(p, choose) }}\n\
-             machine right{step}(p: Point, choose: bool) -> u32 {{ hop{next}(p, choose) }}\n"
+             machine left{step}(p: Point, choose: bool) -> u32 terminates? {{ hop{next}(p, choose) }}\n\
+             machine right{step}(p: Point, choose: bool) -> u32 terminates? {{ hop{next}(p, choose) }}\n"
         ));
     }
-    source.push_str(&format!("machine hop{count}(p: Point, choose: bool) -> u32 {{ transition choose {{ true -> p.x, false -> hop0(p, choose) }} }}\n"));
+    source.push_str(&format!("machine hop{count}(p: Point, choose: bool) -> u32 terminates? {{ transition choose {{ true -> p.x, false -> hop0(p, choose) }} }}\n"));
     let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(&source));
     let entry = typed
         .trees()
@@ -900,14 +900,14 @@ fn a_copy_trace_scans_its_blocks_and_preserves_every_arrival() {
 #[test]
 fn a_saved_slice_cannot_use_a_later_iterations_endpoints() {
     let source = r#"
-machine walk<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, first: bool) {
+machine walk<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, first: bool) terminates? {
 let fresh: @'a [u8] = bytes[0..count];
 transition first {
     true -> inspect(bytes, fresh, count, fresh),
     false -> inspect(bytes, saved, count, fresh)
 }
 }
-machine inspect<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, fresh: @'a [u8]) {
+machine inspect<'a>(bytes: @'a [u8], saved: @'a [u8], count: u64, fresh: @'a [u8]) terminates? {
 let current: u64 = fresh.length;
 let previous: u64 = saved.length;
 transition count > 1 {
@@ -916,7 +916,7 @@ transition count > 1 {
 }
 machine done() {}
 }
-machine entry() {
+machine entry() terminates? {
 let bytes: [u8; 3] = [11, 22, 33];
 walk(@bytes[..], @bytes[..], 3, true);
 }
@@ -1216,12 +1216,12 @@ plain.x
     let cyclic = prepare_storage(
         r#"
 data Point requires self.x < 100u32 { x: u32; y: u32; }
-machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 {
+machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 terminates? {
 transition { _ -> blocks? left(choose, v) }
-machine left(choose: bool, v: u32) -> u32 {
+machine left(choose: bool, v: u32) -> u32 terminates? {
     transition { _ -> blocks? step(Point { x: v, y: 0u32 }, choose, v) }
 }
-machine step(p: Point, choose: bool, v: u32) -> u32 {
+machine step(p: Point, choose: bool, v: u32) -> u32 terminates? {
     let found: u32 = p.x;
     transition choose {
         true -> found,

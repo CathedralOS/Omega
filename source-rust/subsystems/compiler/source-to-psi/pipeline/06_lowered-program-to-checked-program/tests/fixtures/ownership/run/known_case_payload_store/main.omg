@@ -9,5 +9,5 @@ machine main() crashes? Trap {
         true -> consume(choice),
         false -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

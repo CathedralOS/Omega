@@ -285,6 +285,7 @@ impl<'t> Program<'t> {
                 const_scope: widths,
                 rigid_carriers,
                 synthetic_width_binders,
+                signature_lifetimes: None,
             },
         })
     }

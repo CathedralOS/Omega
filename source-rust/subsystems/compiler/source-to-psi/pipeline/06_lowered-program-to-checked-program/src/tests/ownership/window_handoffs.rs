@@ -18,13 +18,13 @@ fn walk(restore: &str) -> String {
         r#"
 data State requires self.a == self.b {{ row: [u8; 4]; y: u8; a: u8; b: u8; }}
 machine look(bytes: @[u8]) -> u64 {{ bytes.length }}
-machine walk(s: @mutable State) {{
+machine walk(s: @mutable State) terminates? {{
     transition {{ _ -> blocks? head(s) }}
-    machine head(s: @mutable State) {{
+    machine head(s: @mutable State) terminates? {{
         let length: u64 = look(@s.row[..]);
         transition s.y < 3 {{ true -> blocks? step(s), _ -> done(s) }}
     }}
-    machine step(s: @mutable State) {{
+    machine step(s: @mutable State) terminates? {{
         s.y = s.y + 1;
         s.a = s.y;
         {restore}
@@ -32,7 +32,7 @@ machine walk(s: @mutable State) {{
     }}
     machine done(s: @mutable State) {{ }}
 }}
-machine entry() crashes? Trap {{
+machine entry() terminates? crashes? Trap {{
     let mutable s: State = State {{ row: [1, 2, 3, 4], y: 0, a: 0, b: 0 }};
     walk(@mutable s);
     transition s.y == 3 && s.a == 3 && s.b == 3 {{ true -> ok(), false -> bad() }}

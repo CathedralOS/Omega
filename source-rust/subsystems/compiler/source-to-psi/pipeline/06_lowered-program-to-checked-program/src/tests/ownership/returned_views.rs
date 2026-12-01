@@ -346,11 +346,11 @@ boundary trait Fs { machine path(source: @Token) -> @[u8] reaches none; }
 machine helper(source: @Token) -> @[u8] reaches Fs invokes Fs { Fs::path(source) }
 machine see(bytes: @[u8]) {}
 machine keep(token: @Token) {}
-machine pause() suspends {}
-machine entry() reaches Fs invokes Fs suspends {
+machine pause() suspends? {}
+machine entry() reaches Fs invokes Fs suspends? {
     let source: Token = Token { id: 1 };
     let bytes: @[u8] = helper(@source);
-    suspend pause();
+    suspends? pause();
     see(bytes);
     keep(@source);
 }";
@@ -1334,7 +1334,7 @@ machine entry() crashes? Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(
@@ -1375,7 +1375,7 @@ machine entry() crashes? Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(
