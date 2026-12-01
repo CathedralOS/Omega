@@ -502,6 +502,21 @@ fn replace_static_arguments(
             .iter()
             .find(|operand| operand.parameter == argument.symbol)
         {
+            if matches!(
+                operand.value,
+                StaticMachineBindingValue::RuntimeValue { .. }
+            ) {
+                if let Some((_, applied)) = substitutions
+                    .iter()
+                    .find(|(binder, _)| *binder == operand.parameter)
+                    && let TypeReferenceNode::Named { symbol, .. } =
+                        *program.type_reference_table.type_reference(*applied)
+                {
+                    argument.symbol = symbol;
+                    argument.type_reference = *applied;
+                }
+                continue;
+            }
             *argument = operand.argument.clone();
             if matches!(operand.value, StaticMachineBindingValue::Type(_))
                 && let Some((_, applied)) = substitutions

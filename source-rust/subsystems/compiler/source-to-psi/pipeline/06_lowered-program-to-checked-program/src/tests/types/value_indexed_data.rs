@@ -291,3 +291,181 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         "const binder must reject runtime argument, got: {const_refusal:?}"
     );
 }
+
+#[test]
+fn runtime_value_generic_machines_check_bounds_data_indices_and_const_rejection() {
+    let header = "data Index<Limit: u32> [copy] requires value < Limit {\n\
+                      value: u32;\n\
+                  }\n";
+
+    // Positive: one runtime-value-generic machine accepts both static and
+    // multiple distinct runtime arguments when callers establish its bound.
+    let prefix_count = |extra_req: &str| {
+        format!(
+            "machine prefix_count<Count: u32>(limit: u32) -> u32\n\
+             requires Count <= limit\n\
+             ensures result == Count\n\
+             {{\n\
+                 Count\n\
+             }}\n\
+             machine probe(a: u32, b: u32, limit: u32) -> u32\n\
+             requires a <= limit && b <= limit && limit >= 16{extra_req}\n\
+             ensures result == a\n\
+             {{\n\
+                 let first: u32 = prefix_count::<a>(limit);\n\
+                 _ = prefix_count::<b>(limit);\n\
+                 _ = prefix_count::<16>(limit);\n\
+                 first\n\
+             }}\n\
+             machine main() {{ _ = probe(4u32, 8u32, 16u32); }}\n"
+        )
+    };
+    assert_eq!(verdict(&prefix_count("")), "accepted");
+    crate::tests::build_purpose::execute_unit(&build(&prefix_count("")));
+
+    // Confirm both runtime calls (`a` and `b`) share one generated machine
+    // while the static call (`16`) retains its own static specialization.
+    let typed =
+        crate::tests::build_purpose::frontier_of("machine main() {}", &build(&prefix_count("")));
+    let prepared = crate::prepare_fixture(typed).into_inner();
+    let prefix_specializations = prepared
+        .machine_specializations
+        .iter()
+        .filter(|row| prepared.symbols.name(row.template) == "prefix_count")
+        .count();
+    assert_eq!(
+        prefix_specializations, 2,
+        "two runtime calls (`a` and `b`) must share one runtime body plus one static body for `16`"
+    );
+
+    // Negative twin: omitting `b <= limit` rejects the call precondition.
+    let unproved_bound = "machine prefix_count<Count: u32>(limit: u32) -> u32\n\
+                          requires Count <= limit\n\
+                          ensures result == Count\n\
+                          {\n\
+                              Count\n\
+                          }\n\
+                          machine probe(a: u32, b: u32, limit: u32) -> u32\n\
+                          requires a <= limit\n\
+                          {\n\
+                              _ = prefix_count::<a>(limit);\n\
+                              prefix_count::<b>(limit)\n\
+                          }\n\
+                          machine main() { _ = probe(4u32, 8u32, 16u32); }\n";
+    let unproved_call = judge_build(&build(unproved_bound));
+    assert!(
+        matches!(
+            unproved_call,
+            Ok(RouteVerdict::Rejected { ref unproved, .. })
+                if !unproved.is_empty()
+                    && unproved
+                        .iter()
+                        .all(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+        ),
+        "unproved runtime value generic precondition must reject, got: {unproved_call:?}"
+    );
+
+    // Positive & negative twins: runtime-value-generic machines returning and
+    // consuming value-indexed data (`Index<Limit>`).
+    let indexed_machines = |extra_req: &str, value: u32| {
+        format!(
+            "{header}\
+             machine make_index<Limit: u32>(x: u32) -> Index<Limit> requires x < Limit {{\n\
+                 Index {{ value: x }}\n\
+             }}\n\
+             machine read_index<Limit: u32>(idx: Index<Limit>) -> u32 ensures result < Limit {{\n\
+                 idx.value\n\
+             }}\n\
+             machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
+                 let idx: Index<a> = make_index::<a>({value}u32);\n\
+                 read_index::<b>(idx)\n\
+             }}\n\
+             machine main() {{ _ = check(9u32, 9u32); }}\n"
+        )
+    };
+    assert_eq!(verdict(&indexed_machines(" && a == b", 8)), "accepted");
+    crate::tests::build_purpose::execute_unit(&build(&indexed_machines(" && a == b", 8)));
+
+    let mismatch_index = judge_build(&build(&indexed_machines("", 8)));
+    assert!(
+        matches!(
+            mismatch_index,
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "passing Index<a> to read_index::<b> without a == b must reject, got: {mismatch_index:?}"
+    );
+
+    let out_of_range = judge_build(&build(&indexed_machines(" && a == b", 9)));
+    assert!(
+        matches!(
+            out_of_range,
+            Ok(RouteVerdict::Rejected { ref unproved, .. }) if !unproved.is_empty()
+        ),
+        "calling make_index::<a>(9u32) with only a >= 9 must reject, got: {out_of_range:?}"
+    );
+
+    // Positive: mixed type + runtime value binder.
+    let mixed = "machine tagged_limit<T [copy], Limit: u32>(unused: T, x: u32) -> u32\n\
+                 requires x < Limit\n\
+                 ensures result == Limit\n\
+                 {\n\
+                     Limit\n\
+                 }\n\
+                 machine probe(limit: u32) -> u32 requires limit > 3 {\n\
+                     tagged_limit::<u64, limit>(1u64, 3u32)\n\
+                 }\n\
+                 machine main() { _ = probe(5u32); }\n";
+    assert_eq!(verdict(mixed), "accepted");
+
+    // Negative: `const` machine value binder rejects a runtime argument.
+    let prepare_error = |source: &str| {
+        let typed = crate::tests::build_purpose::frontier_of("machine main() {}", &build(source));
+        crate::preparation::prepare_typed_trees(typed, &[], &[])
+            .expect_err("const binder must reject runtime argument")
+    };
+    let const_machine_runtime = "machine fixed_limit<const Limit: u32>() -> u32 {\n\
+                                     Limit\n\
+                                 }\n\
+                                 machine probe(limit: u32) -> u32 {\n\
+                                     fixed_limit::<limit>()\n\
+                                 }\n\
+                                 machine main() { _ = probe(5u32); }\n";
+    let const_errors = prepare_error(const_machine_runtime);
+    assert!(
+        const_errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Preparation(
+                    diagnostics::PreparationRefusalKind::StaticApplicationRejected,
+                ))
+                && error
+                    .message
+                    .contains("`const` parameter `Limit` needs a static value")
+        }),
+        "expected StaticApplicationRejected for const machine binder, got: {const_errors:?}"
+    );
+
+    // Negative: forwarding a runtime value binder to a `const` binder rejects.
+    let forward_to_const = "machine fixed_limit<const Limit: u32>() -> u32 {\n\
+                                Limit\n\
+                            }\n\
+                            machine dynamic_caller<Limit: u32>() -> u32 {\n\
+                                fixed_limit::<Limit>()\n\
+                            }\n\
+                            machine probe(limit: u32) -> u32 {\n\
+                                dynamic_caller::<limit>()\n\
+                            }\n\
+                            machine main() { _ = probe(5u32); }\n";
+    let forward_errors = prepare_error(forward_to_const);
+    assert!(
+        forward_errors.iter().any(|error| {
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Preparation(
+                    diagnostics::PreparationRefusalKind::StaticApplicationRejected,
+                ))
+                && error
+                    .message
+                    .contains("`const` parameter `Limit` needs a static value")
+        }),
+        "expected StaticApplicationRejected when forwarding runtime binder to const binder, got: {forward_errors:?}"
+    );
+}

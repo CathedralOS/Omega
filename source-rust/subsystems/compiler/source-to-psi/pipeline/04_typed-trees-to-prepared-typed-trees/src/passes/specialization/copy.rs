@@ -476,6 +476,15 @@ fn copy_declarations_with_region_binders(
         SymbolKind::Machine,
         &root_name,
     );
+    let runtime_value_operands = operands
+        .iter()
+        .filter_map(|operand| match operand.value {
+            StaticMachineBindingValue::RuntimeValue { type_reference, .. } => {
+                Some((operand.parameter, type_reference))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let mut renamed = PreparedSymbolRebinding::default();
     record_symbol(&mut renamed, template_symbol, machine_symbol, false)?;
     // Allocate the complete declaration graph before rebinding any body.
@@ -525,17 +534,31 @@ fn copy_declarations_with_region_binders(
                     )
                 }),
         );
-        let mut state_children = program
-            .state_parameters(source_state)
-            .iter()
-            .map(|parameter| {
-                (
-                    parameter.symbol,
+        // Runtime-value generic binders become leading ordinary parameters of
+        // the shared specialized body so later parameter and return types can
+        // reference them directly.
+        let mut state_children = Vec::new();
+        if source.symbol == template_symbol {
+            for &(parameter, _) in &runtime_value_operands {
+                state_children.push((
+                    parameter,
                     SymbolKind::Parameter,
-                    parameter.name.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
+                    Identifier::generated(program.symbols.name(parameter)),
+                ));
+            }
+        }
+        state_children.extend(
+            program
+                .state_parameters(source_state)
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.symbol,
+                        SymbolKind::Parameter,
+                        parameter.name.clone(),
+                    )
+                }),
+        );
         state_children.extend(
             program
                 .body_statement_spans(source_state.statement_nodes)
@@ -569,6 +592,16 @@ fn copy_declarations_with_region_binders(
                 None => *actual,
             },
             StaticMachineBindingValue::Const(actual) => *actual,
+            StaticMachineBindingValue::RuntimeValue { .. } => {
+                let fresh = copied_symbol(&renamed, operand.parameter)?;
+                let name = Identifier::generated(program.symbols.name(fresh));
+                program
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Named {
+                        symbol: fresh,
+                        name,
+                    })
+            }
             StaticMachineBindingValue::Machine(selection)
                 if selection.application.is_some()
                     || selection.evidence_projection.is_some()
@@ -640,6 +673,23 @@ fn copy_declarations_with_region_binders(
         program
             .tables
             .remap_statement_symbols(state.statement_nodes, symbols);
+        if source.symbol == template_symbol {
+            for &(source_parameter, carrier_type) in &runtime_value_operands {
+                let fresh = copied_symbol(&renamed, source_parameter)?;
+                let name = Identifier::generated(program.symbols.name(source_parameter));
+                program.push_state_parameter(
+                    &mut state,
+                    crate::source_state::signature::StateParameter {
+                        symbol: fresh,
+                        name,
+                        type_reference: carrier_type,
+                        is_const: false,
+                        is_mutable: false,
+                        relevance: language_core::BindingRelevance::Relevant,
+                    },
+                );
+            }
+        }
         for mut parameter in program.state_parameters(source_state).to_vec() {
             parameter.symbol = copied_symbol(&renamed, parameter.symbol)?;
             program.push_state_parameter(&mut state, parameter);

@@ -229,6 +229,10 @@ impl TypedTrees {
                         StaticMachineBindingValue::Const(_)
                     )
                     | (
+                        TypeParameterKind::Value { .. },
+                        StaticMachineBindingValue::RuntimeValue { .. }
+                    )
+                    | (
                         TypeParameterKind::Machine { .. },
                         StaticMachineBindingValue::Machine(_)
                     )

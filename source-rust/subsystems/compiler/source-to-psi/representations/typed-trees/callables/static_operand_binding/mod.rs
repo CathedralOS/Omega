@@ -55,6 +55,11 @@ pub enum Identity {
     Scalar(String),
     /// A structural static value, keyed by its complete canonical encoding.
     Value(String),
+    /// A runtime value passed to a non-`const` value binder (`Count: u32`).
+    /// Keyed only by the binder's normalized carrier type so all runtime calls
+    /// share one generated body taking the value as an ordinary parameter
+    /// (generics.md, "Value binders and const requirements").
+    RuntimeValue(crate::source_state::type_identity::TypeIdentityId),
 }
 
 /// Applications are indexed in sorted order by template and operands. The
@@ -91,6 +96,7 @@ impl Ord for Identity {
             (Self::Scalar(left), Self::Scalar(right)) | (Self::Value(left), Self::Value(right)) => {
                 left.cmp(right)
             }
+            (Self::RuntimeValue(left), Self::RuntimeValue(right)) => left.cmp(right),
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -110,6 +116,7 @@ impl Identity {
             Self::BoundCallable { .. } => 2,
             Self::Scalar(_) => 3,
             Self::Value(_) => 4,
+            Self::RuntimeValue(_) => 5,
         }
     }
 }
@@ -285,57 +292,94 @@ impl Operand {
                         StaticMachineBindingValue::Const(reference),
                     )
                 } else {
-                    let mut bare_scalar = None;
-                    let identity = match closed_scalar(program, resolved_type, argument)? {
-                        Scalar::Closed(value) => {
-                            let identity = Identity::Scalar(value.spelled());
-                            let has_domains = program
-                                .constant_domain_qualifications(resolved_type)
-                                .is_some_and(|domains| !domains.is_empty());
-                            bare_scalar = Some(value.clone());
-                            closed_value = Some(if has_domains {
-                                Value::QualifiedScalar {
-                                    carrier: resolved_type,
-                                    scalar: Box::new(value),
+                    match closed_scalar(program, resolved_type, argument) {
+                        Ok(scalar) => {
+                            let mut bare_scalar = None;
+                            let identity = match scalar {
+                                Scalar::Closed(value) => {
+                                    let identity = Identity::Scalar(value.spelled());
+                                    let has_domains = program
+                                        .constant_domain_qualifications(resolved_type)
+                                        .is_some_and(|domains| !domains.is_empty());
+                                    bare_scalar = Some(value.clone());
+                                    closed_value = Some(if has_domains {
+                                        Value::QualifiedScalar {
+                                            carrier: resolved_type,
+                                            scalar: Box::new(value),
+                                        }
+                                    } else {
+                                        value
+                                    });
+                                    identity
                                 }
+                                // A `const` parameter needs a value that is static in
+                                // the caller's own body. A caller's value binder may be
+                                // runtime there, so it does not supply one ("A static-only
+                                // use of a dynamic binder rejects").
+                                Scalar::Parameter(symbol)
+                                    if matches!(kind, TypeParameterKind::Const { .. })
+                                        && program
+                                            .data_type_parameter_by_symbol(symbol)
+                                            .is_some_and(|forwarded| {
+                                                matches!(
+                                                    forwarded.kind,
+                                                    TypeParameterKind::Value { .. }
+                                                )
+                                            }) =>
+                                {
+                                    return Err(Stop::Rejected(format!(
+                                        "`const` parameter `{}` needs a static value, and the value binder \
+                                         `{}` may be a runtime value",
+                                        program.symbols.name(parameter),
+                                        program.symbols.name(symbol),
+                                    )));
+                                }
+                                Scalar::Parameter(symbol) => Identity::Declaration(symbol),
+                            };
+                            let reference = if let Some(value) = &bare_scalar {
+                                let node = value.expression(program)?;
+                                let expression = program.expression_table.insert(node);
+                                program
+                                    .type_reference_table
+                                    .insert(TypeReferenceNode::ConstExpression(expression))
                             } else {
-                                value
-                            });
-                            identity
+                                program
+                                    .static_operand_type_reference(argument)
+                                    .map_err(unserved)?
+                            };
+                            (identity, StaticMachineBindingValue::Const(reference))
                         }
-                        // A `const` parameter needs a value that is static in
-                        // the caller's own body. A caller's value binder may be
-                        // runtime there, so it does not supply one ("A static-only
-                        // use of a dynamic binder rejects").
-                        Scalar::Parameter(symbol)
-                            if matches!(kind, TypeParameterKind::Const { .. })
-                                && program.data_type_parameter_by_symbol(symbol).is_some_and(
-                                    |forwarded| {
-                                        matches!(forwarded.kind, TypeParameterKind::Value { .. })
-                                    },
+                        Err(_stop)
+                            if only_a_name(program, argument)
+                                && argument.const_literal.is_none()
+                                && argument.symbol.is_valid()
+                                && program.symbols.symbols().nodes().is_valid(argument.symbol)
+                                && matches!(
+                                    program.symbols.get(argument.symbol).kind,
+                                    SymbolKind::Parameter | SymbolKind::Local
                                 ) =>
                         {
-                            return Err(Stop::Rejected(format!(
-                                "`const` parameter `{}` needs a static value, and the value binder \
-                                 `{}` may be a runtime value",
-                                program.symbols.name(parameter),
-                                program.symbols.name(symbol),
-                            )));
+                            if matches!(kind, TypeParameterKind::Const { .. }) {
+                                return Err(Stop::Rejected(format!(
+                                    "`const` parameter `{}` needs a static value, and `{}` is a runtime value",
+                                    program.symbols.name(parameter),
+                                    program.symbols.name(argument.symbol),
+                                )));
+                            }
+                            let identity = Identity::RuntimeValue(
+                                program.normalized_type_identity(resolved_type),
+                            );
+                            (
+                                identity,
+                                StaticMachineBindingValue::RuntimeValue {
+                                    type_reference: resolved_type,
+                                    subject: argument.symbol,
+                                    expression: crate::expression::ExpressionHandle::invalid(),
+                                },
+                            )
                         }
-                        Scalar::Parameter(symbol) => Identity::Declaration(symbol),
-                    };
-                    let reference = if let Some(value) = &bare_scalar {
-                        let node = value.expression(program)?;
-                        let expression = program.expression_table.insert(node);
-                        program
-                            .type_reference_table
-                            .insert(TypeReferenceNode::ConstExpression(expression))
-                    } else {
-                        program
-                            .static_operand_type_reference(argument)
-                            .map_err(unserved)?
-                    };
-                    (identity, StaticMachineBindingValue::Const(reference))
+                        Err(stop) => return Err(stop),
+                    }
                 }
             }
             TypeParameterKind::Machine { contract }
@@ -548,12 +592,15 @@ impl Operand {
                 .symbol
                 .is_valid()
                 .then_some(self.argument.symbol),
-            Identity::Scalar(_) | Identity::Type(_) => None,
+            Identity::Scalar(_) | Identity::Type(_) | Identity::RuntimeValue(_) => None,
         }
     }
 
     /// Nested type and callable arguments stay open with their enclosing binders.
     pub fn is_open(&self, program: &TypedTrees) -> bool {
+        if let StaticMachineBindingValue::RuntimeValue { type_reference, .. } = self.value {
+            return !crate::source_state::domain::index_argument_is_closed(program, type_reference);
+        }
         (self.argument.application.is_some()
             && !closed_implementation_application(program, &self.argument))
             || !crate::source_state::domain::static_argument_is_closed(program, &self.argument)
@@ -605,6 +652,10 @@ impl Operand {
             Identity::Scalar(value) => value.clone(),
             Identity::Value(_) => "value".to_owned(),
             Identity::Type(identity) => program.type_identity_text(*identity).unwrap_or_default(),
+            Identity::RuntimeValue(identity) => format!(
+                "runtime_{}",
+                program.type_identity_text(*identity).unwrap_or_default()
+            ),
         }
     }
 }

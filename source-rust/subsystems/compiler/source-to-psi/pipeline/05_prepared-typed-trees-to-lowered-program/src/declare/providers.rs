@@ -386,25 +386,30 @@ pub(super) fn application(
                 (typed.conformance_type_parameters(owner).to_vec(), true)
             }
         };
-    let mut prepared = parameters
-        .iter()
-        .all(|parameter| {
+    let has_runtime_value = bindings.iter().any(|binding| {
+        matches!(
+            binding.value,
+            StaticMachineBindingValue::RuntimeValue { .. }
+        )
+    });
+    let mut prepared = (!has_runtime_value
+        && parameters.iter().all(|parameter| {
             matches!(
                 parameter.kind,
                 TypeParameterKind::Type
                     | TypeParameterKind::Implementation
                     | TypeParameterKind::Machine { .. }
             ) || parameter.kind.is_const_or_value()
-        })
-        .then(|| PreparedApplication {
-            template,
-            enclosing_capture,
-            authored_terminates: false,
-            forwarded_calls: Vec::new(),
-            parameter_kinds: Vec::with_capacity(bindings.len()),
-            telescope: Vec::with_capacity(bindings.len()),
-        });
-    if prepared.is_some()
+        }))
+    .then(|| PreparedApplication {
+        template,
+        enclosing_capture,
+        authored_terminates: false,
+        forwarded_calls: Vec::new(),
+        parameter_kinds: Vec::with_capacity(bindings.len()),
+        telescope: Vec::with_capacity(bindings.len()),
+    });
+    if (prepared.is_some() || has_runtime_value)
         && (parameters.len() != bindings.len()
             || !parameters.iter().zip(bindings).all(|(parameter, binding)| {
                 parameter.symbol == binding.parameter
@@ -413,6 +418,9 @@ pub(super) fn application(
                             matches!(parameter.kind, TypeParameterKind::Type)
                         }
                         StaticMachineBindingValue::Const(_) => parameter.kind.is_const_or_value(),
+                        StaticMachineBindingValue::RuntimeValue { .. } => {
+                            matches!(parameter.kind, TypeParameterKind::Value { .. })
+                        }
                         StaticMachineBindingValue::Conformance(_) => {
                             parameter.kind == TypeParameterKind::Implementation
                         }
@@ -546,8 +554,12 @@ pub(super) fn application_bindings_commitment(
                     });
                 }
             }
-            StaticMachineBindingValue::RuntimeValue { .. } => {
-                return Err("a generated machine's application binds a runtime value");
+            StaticMachineBindingValue::RuntimeValue { type_reference, .. } => {
+                if prepared.is_some() {
+                    return Err("a prepared static application cannot bind a runtime value");
+                }
+                let carrier = type_argument(typed, *type_reference)?;
+                commitment.type_argument(&format!("runtime-value:{carrier}"))?;
             }
             StaticMachineBindingValue::Proof(_) => {
                 return Err("logical evidence is not an executable application commitment");
