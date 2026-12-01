@@ -1,7 +1,7 @@
 # Indirect C floating record result
 
 Parents: **NORMALIZED-ABI-LOWERING**, Build-owned target selection, and
-**BUILD-OWNED-NATIVE-BINDINGS** in [TASKS.md](../../../../../TASKS.md).
+Build-owned native bindings in [TASKS.md](../../../../../TASKS.md).
 
 A copyable indirect C affine record preserves all six floating fields and
 independent earlier-call contents through transport and copying into the

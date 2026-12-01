@@ -1121,3 +1121,83 @@ reaches none invokes |timer|::Registrar crashes? Trap {
         "binding Registrar::register<TimerHandler::call> must not supply OtherHandler::call"
     );
 }
+
+#[test]
+fn ordinary_package_cannot_forge_compiler_intrinsic_backing() {
+    let library_root = support::repository_root().join("source/library");
+    let target = target::TargetProfile::LinuxX64.target_name();
+
+    // 1. Retired `via ForeignBinding::CompilerIntrinsic` syntax is rejected.
+    let via_case = TemporaryDirectory::create("forged-via-compiler-intrinsic", false).unwrap();
+    fs::write(
+        via_case.path().join("main.omg"),
+        r#"public boundary trait FakeIntrinsic {
+    machine exit_process(code: i32) reaches none;
+}
+public FakeProvider satisfies FakeIntrinsic {
+    machine exit_process(code: i32) reaches none via ForeignBinding::CompilerIntrinsic;
+}
+public machine main() {
+    FakeIntrinsic::exit_process(0);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        via_case.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "forged_via" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::FakeIntrinsic, |app|::FakeProvider>(plan, linux_x86_64);
+}
+"#,
+    )
+    .unwrap();
+    let via_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(via_case.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .stdin(std::process::Stdio::null())
+        .args(["--check", "--target", target, "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !via_out.status.success(),
+        "retired `via ForeignBinding::CompilerIntrinsic` must be refused"
+    );
+
+    // 2. Copying a sealed core intrinsic name and bodyless signature in an ordinary
+    //    package grants no compiler backing (neither ProcessExitPrimitive nor
+    //    UefiOsHandoffTermination).
+    let copy_case = TemporaryDirectory::create("forged-copied-intrinsic-name", false).unwrap();
+    fs::write(
+        copy_case.path().join("main.omg"),
+        r#"public machine ProcessExitPrimitive(code: i32) reaches none;
+public machine main() {
+    ProcessExitPrimitive(0);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        copy_case.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "forged_copy" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let copy_out = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(copy_case.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .stdin(std::process::Stdio::null())
+        .args(["--check", "--target", target, "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !copy_out.status.success(),
+        "copying a sealed intrinsic name in an ordinary package must not grant compiler backing"
+    );
+}

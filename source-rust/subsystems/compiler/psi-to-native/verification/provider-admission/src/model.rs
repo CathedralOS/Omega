@@ -10,13 +10,12 @@
 
 use crate::ProviderExecutionEvidence;
 use semantic_vocabulary::BoundaryMachineId;
-use target_vocabulary::{BoundaryRealization, BoundarySettlementRealization};
+use target_vocabulary::BoundarySettlementRealization;
 
 use super::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
 
 #[derive(Debug, Clone, Copy)]
 pub enum NativeBoundaryRealization<'execution> {
-    Builtin(BoundaryRealization),
     NormalizedForeignCall(&'execution provider_stack_contribution::AdmittedSameStackContribution),
     Component {
         call: crate::ComponentCallFacts<'execution>,
@@ -26,29 +25,6 @@ pub enum NativeBoundaryRealization<'execution> {
     },
     SystemCall, // Direct kernel entry with no foreign callee on the receiver stack.
 }
-
-impl<'execution> From<BoundaryRealization> for NativeBoundaryRealization<'execution> {
-    fn from(realization: BoundaryRealization) -> Self {
-        Self::Builtin(realization)
-    }
-}
-
-macro_rules! builtin_native_realization_conversion {
-    ($realization:ty) => {
-        impl<'execution> From<$realization> for NativeBoundaryRealization<'execution> {
-            fn from(realization: $realization) -> Self {
-                Self::Builtin(realization.into())
-            }
-        }
-    };
-}
-
-builtin_native_realization_conversion!(target_vocabulary::MetadataOnlyPortRealization);
-builtin_native_realization_conversion!(target_vocabulary::DirectPortReadU8Realization);
-builtin_native_realization_conversion!(target_vocabulary::LinuxWriteLineRealization);
-builtin_native_realization_conversion!(target_vocabulary::HostedExitProcessI32Realization);
-builtin_native_realization_conversion!(target_vocabulary::HostedReadByteRealization);
-builtin_native_realization_conversion!(target_vocabulary::ClaimCompletionOnlyRealization);
 
 #[derive(Debug, Clone, Copy)]
 pub struct NativeProviderSettlement<'execution> {

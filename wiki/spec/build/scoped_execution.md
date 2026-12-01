@@ -246,8 +246,7 @@ It records package-local intent for resolution against the completed checked
 product, not an ordinary import or a call into product source. Literal locator
 byte lengths are inferred. Product binding never installs a provider in the
 running Build activation. This accepted form replaces source `via` and
-per-symbol forwarding declarations; its implementation and migration remain
-`BUILD-OWNED-NATIVE-BINDINGS` work under
+per-symbol forwarding declarations under
 [foreign bindings](foreign_bindings.md#build-owned-native-binding).
 
 [Test-group registration](testing.md#registration-and-discovery) selects one exact

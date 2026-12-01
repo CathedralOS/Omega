@@ -68,7 +68,7 @@ substitute for an actual C return.
 ## Build-owned selected bindings
 
 The selected-call root and nine places also discharge the scalar-record part of
-[BUILD-OWNED-NATIVE-BINDINGS](../../../../../TASKS.md): each package's Build activation
+[Build-owned native bindings](../../../../../wiki/spec/build/foreign_bindings.md#build-owned-native-binding): each package's Build activation
 binds the exact `IntegerDivision::divide` requirement to the four original native
 locators. Ordinary constructors infer their fixed-byte dimensions. Product source
 keeps the public two-`i64` record and requirement, without per-symbol binding-value

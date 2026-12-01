@@ -211,7 +211,7 @@ handling are retired together.
 
 ### Migration acceptance
 
-`BUILD-OWNED-NATIVE-BINDINGS` carries this decision through the existing table
+Build-owned native bindings carry this decision through the existing table
 fixtures and library callers, preserving existing obligations and repairing
 under-specified customer contracts. Native acceptance covers
 a non-first table parameter, dispatch-only and also-passed tables, a separate

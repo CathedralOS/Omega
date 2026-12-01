@@ -77,7 +77,7 @@ pub fn prepare_source_evaluated_bindings<'input>(
     supplied: &[SourceEvaluatedImportSettlement<'input>],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<PreparedSourceEvaluatedBindings<'input>, Vec<Diagnostic>> {
-    let imports = demanded_imports(plans, demanded);
+    let imports = demanded_imports(plans, demanded)?;
     let mut exact_plans: Vec<_> = imports
         .iter()
         .map(|import| (import.requirement, import.plan))
@@ -202,7 +202,7 @@ struct DemandedImport<'plan> {
 fn demanded_imports<'plan>(
     plans: &'plan [ProviderPlan],
     demanded: &BTreeSet<String>,
-) -> Vec<DemandedImport<'plan>> {
+) -> Result<Vec<DemandedImport<'plan>>, Vec<Diagnostic>> {
     let mut imports = Vec::new();
     for plan in plans {
         for row in &plan.rows {
@@ -212,7 +212,16 @@ fn demanded_imports<'plan>(
             }
             let locator = match &row.binding {
                 ProviderBinding::Import { evaluated } => Some(evaluated.locator()),
-                ProviderBinding::VtableField { .. } | ProviderBinding::TableFunction { .. } => None,
+                ProviderBinding::VtableField { .. }
+                | ProviderBinding::TableFunction { .. }
+                | ProviderBinding::VtableSlot { .. } => {
+                    return Err(diagnostics::error_in_context(
+                        "Terminal native proposal",
+                        format!(
+                            "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
+                        ),
+                    ));
+                }
                 _ => continue,
             };
             imports.push(DemandedImport {
@@ -223,7 +232,7 @@ fn demanded_imports<'plan>(
             });
         }
     }
-    imports
+    Ok(imports)
 }
 
 fn mint_source_evaluated_imports<'plan>(
