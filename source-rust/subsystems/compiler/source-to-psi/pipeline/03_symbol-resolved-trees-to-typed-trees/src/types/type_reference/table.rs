@@ -149,6 +149,17 @@ fn lower_operand_from_table(
                         *arguments,
                         exposure,
                     )?;
+                    let lowered_slice = typed_trees
+                        .type_reference_table
+                        .type_reference_handles(lowered_arguments)
+                        .to_vec();
+                    super::validate_owned_provider_argument(
+                        source_trees,
+                        typed_trees,
+                        *base_symbol,
+                        base_name.source_span(),
+                        &lowered_slice,
+                    )?;
 
                     super::retain_type_reference_selection(
                 source_trees,

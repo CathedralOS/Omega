@@ -35,6 +35,20 @@ pub struct DescriptorLifetime {
 }
 
 impl DescriptorLifetime {
+    /// Retain a loan across `live` positions without inventing descriptor
+    /// carrier authority (for example, a projected callable keeping its
+    /// borrowed provider alive until the callable's last use).
+    pub fn retained_live_only(live: BTreeSet<DescriptorPosition>) -> Self {
+        Self {
+            returned_origin: None,
+            recurring_authority: None,
+            live,
+            demanded: BTreeMap::new(),
+            authorized: BTreeMap::new(),
+            surviving: BTreeMap::new(),
+        }
+    }
+
     /// Every returning path lends the next view its last copy of the previous one.
     pub fn reborrows_previous(&self) -> bool {
         self.recurring_authority.is_some()
