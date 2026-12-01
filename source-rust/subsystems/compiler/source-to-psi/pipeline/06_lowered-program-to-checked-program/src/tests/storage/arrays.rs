@@ -42,10 +42,46 @@ fn array(raw: u64) -> ValueType {
 }
 
 fn index(base: Expression, selector: Expression, result: ValueType) -> Expression {
+    let extent = match base.result {
+        Some(ValueType::Record(row, _, _)) if row == id(2) => 4u64,
+        Some(ValueType::Record(row, _, _)) if row == id(3) || row == id(4) || row == id(6) => 2u64,
+        _ => 4u64,
+    };
+    let selector_scalar = selector
+        .result
+        .and_then(ValueType::scalar)
+        .unwrap_or_else(u32_type);
+    let selector_int = selector_scalar.as_integer().unwrap();
+    let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let zero = match selector_int.sign() {
+        IntegerSign::Signed => ScalarTerm::integer(selector_int, IntegerValue::Signed(0)).unwrap(),
+        IntegerSign::Unsigned => {
+            ScalarTerm::integer(selector_int, IntegerValue::Unsigned(0)).unwrap()
+        }
+    };
+    let upper = match selector_int.sign() {
+        IntegerSign::Signed => {
+            ScalarTerm::integer(selector_int, IntegerValue::Signed(i128::from(extent))).unwrap()
+        }
+        IntegerSign::Unsigned => {
+            ScalarTerm::integer(selector_int, IntegerValue::Unsigned(u128::from(extent))).unwrap()
+        }
+    };
+    let idx_term = ScalarTerm::value(ValueId::new(1).unwrap(), selector_scalar);
+    let contract = crate::lowering::CollectionContract {
+        primitive: language_core::sealed_intrinsics::CollectionPrimitive::ReadArray,
+        requires: vec![Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(zero, idx_term.clone()),
+            Proposition::LessThan(idx_term, upper),
+        ])],
+        ensures: Vec::new(),
+        extent: Some(ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(extent))).unwrap()),
+    };
     of_type(
         ExpressionKind::Index {
             base: Box::new(base),
             index: Box::new(selector),
+            contract: Box::new(contract),
         },
         result,
     )
@@ -78,7 +114,9 @@ fn equal_selectors_do_not_share_bounds_between_different_extents() {
     );
     let mut elaboration = elaborate_over(vec![program], &array_types());
     let result = discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
-    let actual = verdicts(&elaboration, &result, 1, safety);
+    let actual = verdicts(&elaboration, &result, 1, |kind| {
+        matches!(kind, ObligationKind::CollectionRequirement { .. })
+    });
     assert_eq!(actual.len(), 2);
     assert_kernel_checked(&elaboration, 1, actual[0].0, certificate(actual[0].1));
     assert_unproved(actual[1].1);
@@ -119,7 +157,9 @@ fn every_bound_in_a_long_short_circuit_guard_reaches_its_array_read() {
         let mut elaboration = elaborate_over(vec![program], &array_types());
         let result =
             discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
-        let obligations = verdicts(&elaboration, &result, 1, safety);
+        let obligations = verdicts(&elaboration, &result, 1, |kind| {
+            matches!(kind, ObligationKind::CollectionRequirement { .. })
+        });
         assert_eq!(obligations.len(), selector_count);
         for (position, (obligation, verdict)) in obligations.into_iter().enumerate() {
             if last_bound == 5 && position + 1 == selector_count {

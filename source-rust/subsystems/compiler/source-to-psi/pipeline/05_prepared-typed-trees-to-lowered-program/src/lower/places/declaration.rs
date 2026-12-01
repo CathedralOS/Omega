@@ -1079,7 +1079,9 @@ fn expression_homes<'b>(
                 expression_homes(element, slots, homes);
             }
         }
-        ExpressionKind::CollectionSubslice { base, start, end } => {
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
             for operand in std::iter::once(base.as_ref())
                 .chain(start.as_deref())
                 .chain(end.as_deref())
@@ -1087,7 +1089,8 @@ fn expression_homes<'b>(
                 expression_homes(operand, slots, homes);
             }
         }
-        ExpressionKind::Index { base, index } | ExpressionKind::ByteElement { base, index, .. } => {
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. } => {
             expression_homes(base, slots, homes);
             expression_homes(index, slots, homes);
         }

@@ -401,12 +401,15 @@ impl FrameTypeMap {
                 base,
                 index,
                 element,
+                ..
             } => {
                 self.rebind_expression(base);
                 self.rebind_expression(index);
                 *element = self.structural_type(*element);
             }
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 self.rebind_expression(base);
                 if let Some(start) = start {
                     self.rebind_expression(start);
@@ -424,7 +427,7 @@ impl FrameTypeMap {
                     self.rebind_expression(element);
                 }
             }
-            ExpressionKind::Index { base, index } => {
+            ExpressionKind::Index { base, index, .. } => {
                 self.rebind_expression(base);
                 self.rebind_expression(index);
             }

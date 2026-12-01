@@ -317,6 +317,13 @@ pub(crate) fn install(
                 })?
                 .created_at = point;
         }
+        for (_, contract) in machine_tables.collection_contracts.iter_mut() {
+            if let Ok(position) =
+                relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
+            {
+                contract.point = relocated[position].1;
+            }
+        }
         if ends.next().is_some() {
             return Err(refuse(
                 owner,

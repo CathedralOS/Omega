@@ -46,7 +46,7 @@ A disagreement is a defect of the route, not of the program, so it is a
 accepted on it.
 */
 
-use arena::IdTable;
+use arena::{IdTable, NumericId};
 use semantic_vocabulary::{
     BlockId, CrashCause, CycleComponentId, EdgeId, InvocationSite, MachineId, ObligationId,
     ScalarType, StructuralTypeId, ValueId,
@@ -488,6 +488,8 @@ struct Minted<'a> {
     tables: &'a MachineTables,
     /// Whether the lowered form has claimed each obligation row, by position.
     obligations: Vec<bool>,
+    /// Whether the lowered form has claimed each collection contract row, by position.
+    collection_contracts: Vec<bool>,
     /// The exact invocation row and claim state, sorted by source site once.
     invocations: Vec<(InvocationSite, InvocationId, bool)>,
     /// Owed obligation kinds sorted by key, keeping the first row for duplicates.
@@ -582,6 +584,127 @@ impl Minted<'_> {
             })?;
         if std::mem::replace(claimed, true) {
             return Err(self.foreign(concerns, "two constructs owe one obligation row"));
+        }
+        Ok(())
+    }
+
+    /// Claim the unique `CollectionOperationContract` backing one Terminal Psi
+    /// indexing or range obligation (`terminal_obligation == Some(obligation)`),
+    /// and claim every `CollectionRequirement` clause it owes at `point`.
+    /// Refuses with `ForeignIdentity` when no authenticated collection contract
+    /// backs the operation (no independent bounds-only fallback).
+    fn collection_obligation(
+        &mut self,
+        obligation: ObligationId,
+        site: terminal_check_tables::obligations::ExecutionSite,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        let concerns = Construct::Obligation(obligation);
+        let mut matches = self
+            .tables
+            .collection_contracts
+            .iter()
+            .filter(|(_, row)| row.terminal_obligation == Some(obligation));
+        let (Some((contract_id, row)), None) = (matches.next(), matches.next()) else {
+            return Err(self.foreign(
+                concerns,
+                "an indexing or range operation has no unique collection contract row",
+            ));
+        };
+        if row.site != site
+            || row.point != point
+            || row.requires.is_empty()
+            || row.requirement_obligations.len() != row.requires.len()
+            || row.requirement_obligations.first() != Some(&obligation)
+        {
+            return Err(self.foreign(
+                concerns,
+                "a collection contract row disagrees with its operation site, point, or clauses",
+            ));
+        }
+        let machine = self.machine;
+        let claimed = self
+            .collection_contracts
+            .get_mut(index(contract_id.get()))
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    concerns,
+                    "collection contract index out of range",
+                )
+            })?;
+        if std::mem::replace(claimed, true) {
+            return Err(self.foreign(concerns, "two operations claim one collection contract row"));
+        }
+        for (clause, req_obligation) in row.requirement_obligations.iter().enumerate() {
+            let clause = crate::position(clause, self.machine)?;
+            self.claim(
+                *req_obligation,
+                ObligationKind::CollectionRequirement {
+                    contract: contract_id,
+                    clause,
+                },
+                point,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Claim a `WholeCollection` array-view contract (`view` / `view_mut`)
+    /// when one attaches to `operation`.
+    fn collection_view_contract(
+        &mut self,
+        operation: semantic_vocabulary::OperationId,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        let site = terminal_check_tables::obligations::ExecutionSite::Operation(operation);
+        let concerns = Construct::Operation(operation);
+        let mut matches = self
+            .tables
+            .collection_contracts
+            .iter()
+            .filter(|(_, row)| row.site == site && row.terminal_obligation.is_none());
+        let Some((contract_id, row)) = matches.next() else {
+            return Ok(());
+        };
+        if matches.next().is_some() {
+            return Err(self.foreign(
+                concerns,
+                "two collection contract rows attach to one array view formation",
+            ));
+        }
+        if row.point != point || row.requirement_obligations.len() != row.requires.len() {
+            return Err(self.foreign(
+                concerns,
+                "an array view collection contract disagrees with its formation point or clauses",
+            ));
+        }
+        let machine = self.machine;
+        let claimed = self
+            .collection_contracts
+            .get_mut(index(contract_id.get()))
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    concerns,
+                    "collection contract index out of range",
+                )
+            })?;
+        if std::mem::replace(claimed, true) {
+            return Err(self.foreign(concerns, "two operations claim one collection contract row"));
+        }
+        for (clause, req_obligation) in row.requirement_obligations.iter().enumerate() {
+            let clause = crate::position(clause, self.machine)?;
+            self.claim(
+                *req_obligation,
+                ObligationKind::CollectionRequirement {
+                    contract: contract_id,
+                    clause,
+                },
+                point,
+            )?;
         }
         Ok(())
     }
@@ -999,6 +1122,7 @@ pub(crate) fn follow_the_lowered_form(
         claims,
         tables,
         obligations: vec![false; tables.obligations.len()],
+        collection_contracts: vec![false; tables.collection_contracts.len()],
         invocations,
         owed_index,
         normal_guarantees,
@@ -1157,18 +1281,19 @@ pub(crate) fn follow_the_lowered_form(
             {
                 minted.claim(semantics.obligation(), safety, before)?;
             }
+            let op_site = terminal_check_tables::obligations::ExecutionSite::Operation(operation.id);
             for projection in operation.kind.structural_projections() {
                 for segment in projection.path {
                     if let terminal_psi::StructuralPathSegment::RuntimeIndex {
                         obligation, ..
                     } = segment
                     {
-                        minted.claim(*obligation, safety, before)?;
+                        minted.collection_obligation(*obligation, op_site, before)?;
                     }
                 }
             }
-            // A byte read owes its index bound, as an indexed projection
-            // does (byte_views.md, `ByteSequenceRead`).
+            // Core collection indexing and ranging owe every `requires` clause
+            // of their selected `core::indexing` contract (no bounds-only bypass).
             if let terminal_psi::OperationKind::ByteSequenceRead { obligation, .. }
             | terminal_psi::OperationKind::StructuralByteSequenceFieldRead {
                 obligation, ..
@@ -1176,14 +1301,29 @@ pub(crate) fn follow_the_lowered_form(
             | terminal_psi::OperationKind::ByteSequenceWrite { obligation, .. }
             | terminal_psi::OperationKind::ElementViewRead { obligation, .. }
             | terminal_psi::OperationKind::ByteSequenceSubslice { obligation, .. }
-            | terminal_psi::OperationKind::ElementViewSubslice { obligation, .. }
-            | terminal_psi::OperationKind::ElementViewFixedArray { obligation, .. }
+            | terminal_psi::OperationKind::ElementViewSubslice { obligation, .. } = &operation.kind
+            {
+                minted.collection_obligation(*obligation, op_site, before)?;
+            }
+            if let terminal_psi::OperationKind::ElementViewFixedArray { obligation, .. }
             | terminal_psi::OperationKind::EstablishElementView {
                 region: terminal_psi::ElementViewRegion::WholeRepresentation { obligation, .. },
                 ..
             } = &operation.kind
             {
                 minted.claim(*obligation, safety, before)?;
+            }
+            if matches!(
+                operation.kind,
+                terminal_psi::OperationKind::EstablishElementView {
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                } | terminal_psi::OperationKind::EstablishMutableElementView {
+                    region: terminal_psi::ElementViewRegion::WholeCollection,
+                    ..
+                }
+            ) {
+                minted.collection_view_contract(operation.id, before)?;
             }
             // A trapping primitive owes its own Trap coverage independently
             // of the same operation's call-contract processing.
@@ -1214,13 +1354,9 @@ pub(crate) fn follow_the_lowered_form(
                 if let terminal_psi::StructuralPathSegment::RuntimeIndex { obligation, .. } =
                     segment
                 {
-                    minted.claim(
+                    minted.collection_obligation(
                         *obligation,
-                        ObligationKind::OperationSafety {
-                            site: terminal_check_tables::obligations::ExecutionSite::Block(
-                                block.id,
-                            ),
-                        },
+                        terminal_check_tables::obligations::ExecutionSite::Block(block.id),
                         before,
                     )?;
                 }
@@ -1338,6 +1474,7 @@ pub(crate) fn follow_the_lowered_form(
             ObligationKind::OperationSafety { .. }
             | ObligationKind::TheoremRequirement { .. }
             | ObligationKind::CallRequirement { .. }
+            | ObligationKind::CollectionRequirement { .. }
             | ObligationKind::NormalGuarantee { .. }
             | ObligationKind::PublishedGuarantee { .. }
             | ObligationKind::ArrivalInvariant { .. }
@@ -1379,6 +1516,12 @@ pub(crate) fn follow_the_lowered_form(
         return Err(minted.foreign(
             concerns,
             "an invocation row restates no call of this machine",
+        ));
+    }
+    if minted.collection_contracts.iter().any(|claimed| !claimed) {
+        return Err(minted.foreign(
+            Construct::Machine,
+            "a collection contract row restates no indexing, range, or view operation of this machine",
         ));
     }
     Ok(minted.normal_guarantees)

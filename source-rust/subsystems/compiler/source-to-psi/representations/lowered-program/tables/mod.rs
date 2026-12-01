@@ -78,6 +78,10 @@ check_id!(
     "One invocation entry, ordinary or terminal (`edges::InvocationRow`). \
      `InvocationSite` is its coordinate in the lowered form, not a dense identity."
 );
+check_id!(
+    CollectionContractId,
+    "One core collection operation contract occurrence (`contracts::CollectionOperationContract`)."
+);
 
 /// A point in one machine's lowered graph at which a row becomes available.
 ///
@@ -444,6 +448,7 @@ pub struct MachineTables {
     pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
     pub edges: CheckingRows<EdgeId, edges::EdgeRow>,
     pub invocations: CheckingRows<InvocationId, edges::InvocationRow>,
+    pub collection_contracts: CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
     /// Each Identity of two classes this machine's contracts state over a
     /// quotient of data that has storage, with what relates them.

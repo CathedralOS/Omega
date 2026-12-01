@@ -1246,7 +1246,9 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                 expression(element, false, sites);
             }
         }
-        ExpressionKind::CollectionSubslice { base, start, end } => {
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
             for operand in std::iter::once(base.as_ref())
                 .chain(start.as_deref())
                 .chain(end.as_deref())
@@ -1254,7 +1256,8 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                 expression(operand, false, sites);
             }
         }
-        ExpressionKind::Index { base, index } | ExpressionKind::ByteElement { base, index, .. } => {
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. } => {
             expression(base, false, sites);
             expression(index, false, sites);
         }

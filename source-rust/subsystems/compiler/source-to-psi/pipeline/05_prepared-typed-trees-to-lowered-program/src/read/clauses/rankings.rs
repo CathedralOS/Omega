@@ -752,9 +752,14 @@ fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Opt
             base: Box::new(substitute_measure_slot(base, subject)?),
             field: *field,
         },
-        ExpressionKind::Index { base, index } => ExpressionKind::Index {
+        ExpressionKind::Index {
+            base,
+            index,
+            contract,
+        } => ExpressionKind::Index {
             base: Box::new(substitute_measure_slot(base, subject)?),
             index: Box::new(substitute_measure_slot(index, subject)?),
+            contract: contract.clone(),
         },
         ExpressionKind::Call {
             callee: crate::body::CallTarget::Machine(callee),

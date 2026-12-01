@@ -804,7 +804,7 @@ fn a_unit_divisor_can_hit_the_exclusive_end_of_a_slice() {
     assert!(!unproved.is_empty());
     assert!(
         unproved.iter().all(|row| {
-            matches!(row.kind, ObligationKind::OperationSafety { .. })
+            matches!(row.kind, ObligationKind::CollectionRequirement { .. })
                 && row.statement.contains("cannot prove operation safety")
         }),
         "{unproved:?}"

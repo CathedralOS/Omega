@@ -34,7 +34,10 @@ fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
         ObligationKind::TheoremRequirement { .. } => {
             CheckingRefusalKind::UnprovedTheoremRequirement
         }
-        ObligationKind::CallRequirement { .. } => CheckingRefusalKind::UnprovedCallRequirement,
+        ObligationKind::CallRequirement { .. }
+        | ObligationKind::CollectionRequirement { .. } => {
+            CheckingRefusalKind::UnprovedCallRequirement
+        }
         ObligationKind::NormalGuarantee { .. } | ObligationKind::PublishedGuarantee { .. } => {
             CheckingRefusalKind::UnprovedGuarantee
         }
@@ -487,6 +490,12 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
         ObligationKind::CallRequirement { clause, .. } => {
             format!(
                 "requires clause {} of the called machine",
+                u64::from(clause) + 1
+            )
+        }
+        ObligationKind::CollectionRequirement { clause, .. } => {
+            format!(
+                "requires clause {} of the collection operation",
                 u64::from(clause) + 1
             )
         }

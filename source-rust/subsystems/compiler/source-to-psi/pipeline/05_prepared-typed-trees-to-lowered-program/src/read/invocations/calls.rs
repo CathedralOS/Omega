@@ -99,6 +99,7 @@ fn argument_source(argument: &Expression) -> SourceOrigin {
     }
 }
 
+mod collections;
 mod native_borrows;
 
 mod dispatch;

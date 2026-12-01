@@ -647,6 +647,81 @@ pub(crate) fn scalar_actual(
     Ok(ScalarTerm::value(*actual, scalar_type))
 }
 
+/// Bindings for substituting one `CollectionOperationContract`'s `requires`
+/// clauses over the exact scalar actuals and measured/declared collection
+/// extent at its occurrence (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+pub(crate) struct CollectionContractBindings<'a> {
+    pub(crate) contract: &'a terminal_check_tables::contracts::CollectionOperationContract,
+    pub(crate) tables: &'a MachineTables,
+}
+
+impl Bindings for CollectionContractBindings<'_> {
+    type Error = Unbound;
+
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Unbound> {
+        scalar_actual(&self.contract.scalar_actuals, self.tables, id, scalar_type)
+    }
+
+    fn field(
+        &mut self,
+        _version: semantic_vocabulary::ContentPlaceVersion,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Unbound> {
+        Err(Unbound::Unsupported(
+            "core collection contract cannot project arbitrary storage fields",
+        ))
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, Unbound> {
+        if root.get() != 1 || !path.is_empty() {
+            return Err(Unbound::Unsupported(
+                "core collection contract extent must name the collection parameter",
+            ));
+        }
+        let expected = ScalarType::Integer(scalar_type);
+        if let Some(length) = self.contract.collection_length {
+            let row = self.tables.values.get(length).ok_or(Unbound::Unsupported(
+                "collection length value is past the end of this machine's values",
+            ))?;
+            if row.scalar_type != expected {
+                return Err(Unbound::Unsupported(
+                    "collection length carrier differs from contract extent type",
+                ));
+            }
+            return Ok(ScalarTerm::value(length, expected));
+        }
+        if let Some(extent) = &self.contract.extent {
+            if extent.scalar_type() != expected {
+                return Err(Unbound::Unsupported(
+                    "collection extent carrier differs from contract extent type",
+                ));
+            }
+            return Ok(extent.clone());
+        }
+        Err(Unbound::Unsupported(
+            "core collection contract has neither a measured length nor a declared extent",
+        ))
+    }
+
+    fn case(
+        &mut self,
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, Unbound> {
+        Err(Unbound::Unsupported(
+            "core collection contract cannot inspect sum cases",
+        ))
+    }
+}
+
 /// States one of a callee's entry clauses (a `requires` or a published crash
 /// route) over one call with `state`. A scalar formal is the scalar actual in
 /// its lane, an `[erased]` formal is the term the call supplies, and a field

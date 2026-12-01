@@ -296,10 +296,11 @@ pub struct Discharge {
 }
 
 impl Discharge {
-    /// One seal per discharged `OperationSafety` obligation, at an instruction
-    /// or a pre-edge terminator read. Publication saves the seals, with
-    /// their complete certificates, in the artifact's operation evidence
-    /// (`ObligationEvidenceSeal`).
+    /// One seal per discharged `OperationSafety` obligation and per discharged
+    /// `CollectionRequirement` that owns a Terminal Psi indexing/range
+    /// obligation (`terminal_obligation == Some(obligation)`). Publication
+    /// saves the seals, with their complete certificates, in the artifact's
+    /// operation evidence (`ObligationEvidenceSeal`).
     pub fn operation_seals(
         &self,
         elaboration: &Elaboration,
@@ -312,6 +313,11 @@ impl Discharge {
                 machine,
                 Construct::Machine,
             )?;
+            let lowered = terminal_machine(&elaboration.module.machines, machine, machine)?;
+            let mut types = IdTable::default();
+            for (_, value_row) in tables.values.iter() {
+                types.push(value_row.scalar_type);
+            }
             for (obligation, verdict) in result.verdicts.iter() {
                 let Ok(Discharged::Certificate(evidence)) = verdict else {
                     continue;
@@ -322,9 +328,45 @@ impl Discharge {
                     machine,
                     Construct::Obligation(obligation),
                 )?;
-                if !matches!(row.kind, ObligationKind::OperationSafety { .. }) {
-                    continue;
-                }
+                let (sealed_goal, sealed_certificate) = match row.kind {
+                    ObligationKind::OperationSafety { .. } => {
+                        (evidence.goal.clone(), evidence.certificate.clone())
+                    }
+                    ObligationKind::CollectionRequirement { contract, .. } => {
+                        let contract_row = terminal_check_tables::row(
+                            &tables.collection_contracts,
+                            contract,
+                            machine,
+                            Construct::Obligation(obligation),
+                        )?;
+                        if contract_row.terminal_obligation != Some(obligation) {
+                            continue;
+                        }
+                        let canonical = canonical_collection_bound(
+                            &elaboration.module,
+                            lowered,
+                            &types,
+                            machine,
+                            contract_row.site,
+                            obligation,
+                        )?;
+                        let proof =
+                            project_proof(&evidence.certificate.proof, &canonical).ok_or_else(
+                                || {
+                                    refusal(
+                                        RefusalReason::ForeignIdentity,
+                                        machine,
+                                        Construct::Obligation(obligation),
+                                        "collection requirement proof does not cover its terminal bound",
+                                    )
+                                },
+                            )?;
+                        let mut certificate = evidence.certificate.clone();
+                        certificate.proof = proof;
+                        (canonical, certificate)
+                    }
+                    _ => continue,
+                };
                 let resolve = |rows: &[KnowledgeId]| {
                     rows.iter()
                         .map(|row| {
@@ -342,11 +384,11 @@ impl Discharge {
                 let seal = ObligationEvidenceSeal::seal(
                     machine,
                     obligation,
-                    evidence.goal.clone(),
+                    sealed_goal.clone(),
                     resolve(&evidence.assumptions)?,
-                    formed_observation_axioms(&evidence.goal, resolve(&evidence.axioms)?)
+                    formed_observation_axioms(&sealed_goal, resolve(&evidence.axioms)?)
                         .into_owned(),
-                    evidence.certificate.clone(),
+                    sealed_certificate,
                 )
                 .map_err(|error| Refusal {
                     reason: RefusalReason::Unsupported,
@@ -363,6 +405,153 @@ impl Discharge {
         }
         Ok(seals)
     }
+}
+
+/// Derive a kernel-valid proof of `target` from an accepted `node` in O(depth)
+/// without repeating proof search, using direct subproof extraction or
+/// conjunction elimination/introduction.
+fn project_proof(
+    node: &proof_admission::ProofNode,
+    target: &Proposition,
+) -> Option<proof_admission::ProofNode> {
+    use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule};
+    if node.conclusion == *target {
+        return Some(node.clone());
+    }
+    if *target == Proposition::Truth {
+        return Some(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+        });
+    }
+    if let Proposition::Conjunction(parts) = &node.conclusion {
+        if let ProofRule::ConjunctionIntroduction(subproofs) = &node.rule
+            && subproofs.len() == parts.len()
+        {
+            for subproof in subproofs {
+                if let Some(found) = project_proof(subproof, target) {
+                    return Some(found);
+                }
+            }
+        }
+        for (conjunct, part) in parts.iter().enumerate() {
+            let eliminated = ProofNode {
+                conclusion: part.clone(),
+                rule: ProofRule::ConjunctionElimination {
+                    conjunction: std::sync::Arc::new(node.clone()),
+                    conjunct,
+                },
+            };
+            if let Some(found) = project_proof(&eliminated, target) {
+                return Some(found);
+            }
+        }
+    }
+    if let Proposition::Conjunction(needed) = target {
+        let mut proofs = Vec::with_capacity(needed.len());
+        for part in needed {
+            proofs.push(project_proof(node, part)?);
+        }
+        return Some(ProofNode {
+            conclusion: target.clone(),
+            rule: ProofRule::ConjunctionIntroduction(proofs),
+        });
+    }
+    None
+}
+
+/// Reconstruct the canonical Terminal Psi bound goal for a published
+/// `CollectionRequirement` seal.
+fn canonical_collection_bound(
+    module: &TerminalModule,
+    lowered: &TerminalMachine,
+    types: &IdTable<ValueId, semantic_vocabulary::ScalarType>,
+    machine: MachineId,
+    site: terminal_check_tables::obligations::ExecutionSite,
+    obligation: ObligationId,
+) -> Checked<Proposition> {
+    use terminal_check_tables::obligations::ExecutionSite;
+    let concerns = Construct::Obligation(obligation);
+    let foreign = |detail: &str| refusal(RefusalReason::ForeignIdentity, machine, concerns, detail);
+    let (projections, preceding) = match site {
+        ExecutionSite::Operation(id) => {
+            let Some((block, position, operation)) = lowered.blocks.iter().find_map(|block| {
+                block
+                    .operations
+                    .iter()
+                    .enumerate()
+                    .find(|(_, op)| op.id == id)
+                    .map(|(pos, op)| (block, pos, op))
+            }) else {
+                return Err(foreign("collection requirement names no operation"));
+            };
+            if let Some((owned, goal)) = terminal_semantics::operation_safety_goal(operation, types)
+                .map_err(semantics_refusal(machine, id))?
+                && owned == obligation
+            {
+                return Ok(goal);
+            }
+            (
+                operation.kind.structural_projections(),
+                &block.operations[..position],
+            )
+        }
+        ExecutionSite::Block(id) => {
+            let Some(block) = lowered.blocks.iter().find(|block| block.id == id) else {
+                return Err(foreign("collection requirement names no block"));
+            };
+            (
+                block.terminator.storage_uses(),
+                block.operations.as_slice(),
+            )
+        }
+    };
+    let mut found = None;
+    for projection in projections {
+        if !projection.path.iter().any(|step| {
+            step.runtime_index()
+                .is_some_and(|(_, owned)| owned == obligation)
+        }) {
+            continue;
+        }
+        let Some(root) = lowered.structural_place_type(projection.root) else {
+            return Err(foreign("runtime index projection lost its root type"));
+        };
+        terminal_semantics::visit_runtime_index_goals(
+            module.types.structural_types.iter(),
+            |id| module.structural_type(id),
+            root,
+            projection.path,
+            types,
+            |application| {
+                module
+                    .scalars
+                    .scalar_applications
+                    .declaration(application)
+                    .and_then(|declaration| declaration.scalar_type())
+            },
+            |prefix| {
+                terminal_semantics::preceding_collection_length(
+                    preceding,
+                    projection.root,
+                    prefix,
+                    terminal_semantics::runtime_structural_field(
+                        module.types.structural_types.iter(),
+                        root,
+                        prefix,
+                    )
+                    .map(|field| field.id),
+                )
+            },
+            |owned, goal| {
+                if owned == obligation {
+                    found = Some(goal);
+                }
+            },
+        )
+        .map_err(|_| foreign("runtime index seal lost its canonical bound"))?;
+    }
+    found.ok_or_else(|| foreign("collection requirement owns no terminal bound goal"))
 }
 
 /// Decides every obligation of every machine and fills each machine's

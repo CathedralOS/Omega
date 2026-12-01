@@ -92,7 +92,7 @@ impl<'t> Program<'t> {
         // the permission to cross into its backing, whether it came from a
         // binding, a field or another helper call. A shared parameter can
         // also lend an owned place of the declared referent type.
-        let (operand, access, explicit) = match node {
+        let (operand, mut access, mut explicit) = match node {
             ExpressionNode::Borrow(borrow) => {
                 (beneath.unwrap_or(borrow.target), borrow.access, true)
             }
@@ -259,12 +259,33 @@ impl<'t> Program<'t> {
             && !forwards_slot
             && (!explicit || !self.same_type(Some(value_type), expected))
         {
-            place = Expression {
-                call_context: None,
-                source: place.source,
-                kind: ExpressionKind::Referent(Box::new(place)),
-                result: Some(referent),
-            };
+            if matches!(
+                &place.kind,
+                ExpressionKind::Borrow {
+                    access: ref_access,
+                    place: inner,
+                    home: None,
+                } if ref_access.forms(formal.access) && self.same_type(inner.result, referent)
+            ) {
+                let ExpressionKind::Borrow {
+                    access: ref_access,
+                    place: inner,
+                    ..
+                } = place.kind
+                else {
+                    unreachable!();
+                };
+                access = ref_access;
+                explicit = true;
+                place = *inner;
+            } else {
+                place = Expression {
+                    call_context: None,
+                    source: place.source,
+                    kind: ExpressionKind::Referent(Box::new(place)),
+                    result: Some(referent),
+                };
+            }
         }
         if let Some(presentation) = presentation {
             let Some(backing) = place.result else {
@@ -716,7 +737,7 @@ impl Touches<'_> {
         captures: &mut SavedSubjects<'a>,
     ) -> Checked<bool> {
         match &place.kind {
-            ExpressionKind::Index { base, index }
+            ExpressionKind::Index { base, index, .. }
             | ExpressionKind::ByteElement { base, index, .. } => {
                 Ok(self.selectors(base, captures)? || self.expression(index, false, captures)?)
             }
@@ -747,7 +768,7 @@ impl Touches<'_> {
         let mut root = place;
         loop {
             match &root.kind {
-                ExpressionKind::Index { base, index }
+                ExpressionKind::Index { base, index, .. }
                 | ExpressionKind::ByteElement { base, index, .. } => {
                     if self.expression(index, false, captures)? {
                         return Ok(true);
@@ -865,7 +886,9 @@ impl Touches<'_> {
                 }
                 Ok(false)
             }
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 if self.expression(base, changes, captures)? {
                     return Ok(true);
                 }

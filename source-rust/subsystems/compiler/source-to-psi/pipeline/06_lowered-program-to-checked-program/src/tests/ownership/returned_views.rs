@@ -1445,7 +1445,7 @@ machine entry() crashes? Trap {
     let result = crate::judge(elaborate(&beyond)).unwrap();
     assert!(
         matches!(&result, RouteVerdict::Rejected { unproved, .. }
-            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))),
         "{result:?}"
     );
 }
@@ -1472,7 +1472,7 @@ machine entry() {
     let unbounded = crate::judge(elaborate(&beyond));
     assert!(
         matches!(&unbounded, Ok(RouteVerdict::Rejected { unproved, .. })
-            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::OperationSafety { .. }))),
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CollectionRequirement { .. }))),
         "the borrowed element still owes its own live bound: {unbounded:?}"
     );
     let wrong_type = source.replace("value: @u8", "value: @u16");

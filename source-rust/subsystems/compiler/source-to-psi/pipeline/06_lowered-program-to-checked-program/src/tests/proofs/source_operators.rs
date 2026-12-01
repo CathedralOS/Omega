@@ -537,9 +537,7 @@ fn demanded_indexed_bodies_still_need_their_own_bounds_proof() {
     assert_eq!(unproved.len(), 1);
     assert!(matches!(
         unproved[0].kind,
-        ObligationKind::OperationSafety {
-            site: terminal_psi::ExecutionSite::Operation(_)
-        }
+        ObligationKind::CollectionRequirement { .. }
     ));
     assert_eq!(
         unproved[0].statement,

@@ -408,7 +408,11 @@ impl Lowering<'_> {
                     },
                 )?
             }
-            ExpressionKind::Index { base, index } => {
+            ExpressionKind::Index {
+                base,
+                index,
+                contract,
+            } => {
                 let (mut argument, array_record, _) = self.resolve_rank_place(base, inputs)?;
                 if !matches!(
                     self.record_type(array_record)?.shape,
@@ -427,7 +431,21 @@ impl Lowering<'_> {
                 let exact = self.exact_root(argument.place)?;
                 self.name_contents(exact, ValueType::record(root_record))?;
                 let operation = self.operation_identity(expression.source);
-                let obligation = self.safety(operation, expression.source)?;
+                let before = self.here()?;
+                let obligation = self
+                    .collection_requirement(
+                        (**contract).clone(),
+                        terminal_check_tables::obligations::ExecutionSite::Operation(operation),
+                        before,
+                        exact,
+                        None,
+                        vec![index_value],
+                        None,
+                        expression.source,
+                    )?
+                    .ok_or_else(|| {
+                        self.internal("ranking index contract owes no bound requirement")
+                    })?;
                 argument
                     .path
                     .push(terminal_psi::StructuralPathSegment::RuntimeIndex {

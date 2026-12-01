@@ -60,6 +60,7 @@ fn explicit_array_views_retain_backing_and_a_separate_loan() {
                 base: Box::new(of_type(ExpressionKind::Slot(0), array)),
                 access,
                 element: id(1),
+                contract: None,
             },
             view,
         );
@@ -182,14 +183,37 @@ fn direct_array_windows_check_endpoints_against_the_whole_loan() {
             base: Box::new(of_type(ExpressionKind::Slot(0), array)),
             access: ReferenceAccess::Shared,
             element: id(1),
+            contract: None,
         },
         view,
     );
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    let range_contract = crate::body::CollectionContract {
+        primitive: language_core::sealed_intrinsics::CollectionPrimitive::Range,
+        requires: vec![Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(1).unwrap(), u64_scalar),
+                ScalarTerm::value(ValueId::new(2).unwrap(), u64_scalar),
+            ),
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(2).unwrap(), u64_scalar),
+                ScalarTerm::ViewExtent {
+                    root: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    path: Vec::new(),
+                    scalar_type: u64_ty,
+                },
+            ),
+        ])],
+        ensures: Vec::new(),
+        extent: None,
+    };
     let window = of_type(
         ExpressionKind::CollectionSubslice {
             base: Box::new(whole),
             start: Some(endpoint(1)),
             end: Some(endpoint(3)),
+            contract: Box::new(range_contract),
         },
         view,
     );
@@ -260,6 +284,6 @@ fn direct_array_windows_check_endpoints_against_the_whole_loan() {
             .obligations
             .get(obligation)
             .map(|row| row.kind),
-        Some(ObligationKind::OperationSafety { .. })
+        Some(ObligationKind::CollectionRequirement { .. })
     ));
 }

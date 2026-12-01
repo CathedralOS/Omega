@@ -41,7 +41,26 @@ fn try_typed_in_package(
     let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let indexing_text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/library/core/indexing/indexing.omg"
+    ));
+    let indexing_source = sources
+        .add_checked_instance(
+            "core/indexing/indexing.omg".into(),
+            indexing_text,
+            "core".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
+        .tokenize()
+        .unwrap();
+    crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
     let resolved =
         crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
             syntax,
@@ -62,11 +81,13 @@ pub(in crate::tests) fn entry(typed: &crate::source_state::TypedTrees) -> symbol
         .symbol
 }
 
-fn invocation(typed: crate::source_state::TypedTrees) -> Checked<crate::lowering::Elaboration> {
+pub(in crate::tests) fn invocation(
+    typed: crate::source_state::TypedTrees,
+) -> Checked<crate::lowering::Elaboration> {
     lower_boundary(typed, terminal_codec::TerminalPublication::Invocation)
 }
 
-fn lower_boundary(
+pub(in crate::tests) fn lower_boundary(
     typed: crate::source_state::TypedTrees,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<crate::lowering::Elaboration> {

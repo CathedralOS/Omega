@@ -1,7 +1,7 @@
 //! Obligation goal formation, proof/identity/case dispatch and verified arrival reuse.
 
 use super::knowledge_index::{KnowledgeIndex, NarrowedKnowledge, connected, search_certificate};
-use super::substitution::{at_call_actuals, substitute_goal};
+use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
 use super::verification::{Hypotheses, hypotheses, verify, verify_compacted};
 use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
@@ -97,6 +97,26 @@ pub(super) fn concrete(
     Ok(())
 }
 
+/// Whether proving `clause` directly entails `target` by structural identity
+/// or conjunction elimination (including trivial `Truth`), matching
+/// `discharge::project_proof`.
+pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -> bool {
+    if clause == target || *target == Proposition::Truth {
+        return true;
+    }
+    if let Proposition::Conjunction(parts) = clause
+        && parts.iter().any(|part| contract_covers_goal(part, target))
+    {
+        return true;
+    }
+    if let Proposition::Conjunction(needed) = target {
+        return needed
+            .iter()
+            .all(|part| contract_covers_goal(clause, part));
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stated_goal<'a>(
     module: &TerminalModule,
@@ -149,6 +169,52 @@ pub(crate) fn stated_goal<'a>(
             Ok(goal.clone())
         }
         ObligationKind::OperationSafety { site } => storage.safety_goal(site, obligation, types),
+        ObligationKind::CollectionRequirement { contract, clause } => {
+            let row = terminal_check_tables::row(
+                &tables.collection_contracts,
+                contract,
+                id,
+                concerns,
+            )?;
+            let canonical_bound =
+                storage.collection_contract_canonical_goal(row, types, concerns)?;
+            let raw_clause = usize::try_from(clause)
+                .ok()
+                .and_then(|clause| row.requires.get(clause))
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "collection operation contract has no such requires clause",
+                    )
+                })?;
+            let mut bindings = CollectionContractBindings {
+                contract: row,
+                tables,
+            };
+            let goal = substitute_goal(raw_clause, &mut bindings)
+                .map_err(|unbound| unbound.refusal(id, concerns))?;
+            if row.terminal_obligation == Some(obligation) {
+                let Some(bound) = canonical_bound else {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "collection requirement owns a terminal obligation with no canonical bound",
+                    ));
+                };
+                if !contract_covers_goal(&goal, &bound) {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        concerns,
+                        "collection operation requires clause does not cover the terminal index/range bound",
+                    ));
+                }
+            }
+            Ok(goal)
+        }
         ObligationKind::TheoremRequirement { edge, clause } => theorems::goal(
             module,
             id,

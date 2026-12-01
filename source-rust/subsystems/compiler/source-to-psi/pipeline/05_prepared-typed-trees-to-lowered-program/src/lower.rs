@@ -615,6 +615,7 @@ impl<'a> Lowering<'a> {
             demanded_cases: Vec::new(),
             path: Vec::new(),
             tables: MachineTables::default(),
+            pending_collection_contracts: Vec::new(),
             writes: Vec::new(),
             sources: MachineSources::default(),
             designated: Vec::new(),
@@ -942,6 +943,7 @@ struct Lowering<'a> {
     /// `selected`.
     path: Vec<Proposition>,
     tables: MachineTables,
+    pending_collection_contracts: Vec<crate::body::CollectionContract>,
     /// What each operation stored and where, in program order
     /// (`places::WriteRow`). Lowering scratch: no stage after this one
     /// reads it.
@@ -1500,6 +1502,91 @@ impl<'a> Lowering<'a> {
             .push(ObligationRow { kind, created_at });
         self.sources.obligations.push(source.into());
         obligation
+    }
+
+    /// Record one core collection operation contract and mint one
+    /// `CollectionRequirement` obligation per `requires` clause at `point`.
+    /// Returns the first requirement obligation (the Terminal Psi bound
+    /// obligation when `requires` is non-empty).
+    #[allow(clippy::too_many_arguments)]
+    fn collection_requirement(
+        &mut self,
+        contract: crate::body::CollectionContract,
+        site: terminal_check_tables::obligations::ExecutionSite,
+        point: ProgramPoint,
+        collection_place: terminal_check_tables::ExactPlaceId,
+        collection_length: Option<ValueId>,
+        scalar_actuals: Vec<ValueId>,
+        result_place: Option<terminal_check_tables::ExactPlaceId>,
+        source: SourceOrigin,
+    ) -> Checked<Option<ObligationId>> {
+        let clause_count = contract.requires.len();
+        let contract_id = self.tables.collection_contracts.push(
+            terminal_check_tables::contracts::CollectionOperationContract {
+                site,
+                primitive: contract.primitive,
+                terminal_obligation: None,
+                point,
+                collection_place,
+                collection_length,
+                extent: contract.extent,
+                scalar_actuals,
+                result_place,
+                requires: contract.requires,
+                ensures: contract.ensures,
+                requirement_obligations: Vec::with_capacity(clause_count),
+            },
+        );
+        let mut obligations = Vec::with_capacity(clause_count);
+        for clause in 0..clause_count {
+            let clause = self.position(clause)?;
+            let obligation = self.obligation(
+                ObligationKind::CollectionRequirement {
+                    contract: contract_id,
+                    clause,
+                },
+                point,
+                source,
+            );
+            obligations.push(obligation);
+        }
+        let terminal_obligation = obligations.first().copied();
+        if let Some(row) = self.tables.collection_contracts.get_mut(contract_id) {
+            row.terminal_obligation = terminal_obligation;
+            row.requirement_obligations = obligations;
+        }
+        Ok(terminal_obligation)
+    }
+
+    /// Re-anchor one `RuntimeIndex` obligation (and every requirement clause of
+    /// its backing `CollectionOperationContract`) to `point`, used when the
+    /// owning operation or terminator is emitted after later arguments or
+    /// ranking observations advance `self.point`.
+    pub(super) fn reanchor_runtime_index_obligation(
+        &mut self,
+        obligation: ObligationId,
+        point: ProgramPoint,
+    ) -> Checked<()> {
+        let Some(row) = self.tables.obligations.get_mut(obligation) else {
+            return Err(self.internal("a runtime index obligation has no row"));
+        };
+        row.created_at = point;
+        if let ObligationKind::CollectionRequirement { contract, .. } = row.kind {
+            let obligations = {
+                let Some(contract_row) = self.tables.collection_contracts.get_mut(contract) else {
+                    return Err(self.internal("a collection requirement has no contract row"));
+                };
+                contract_row.point = point;
+                contract_row.requirement_obligations.clone()
+            };
+            for req in obligations {
+                let Some(req_row) = self.tables.obligations.get_mut(req) else {
+                    return Err(self.internal("a collection contract requirement has no row"));
+                };
+                req_row.created_at = point;
+            }
+        }
+        Ok(())
     }
 
     /// A scalar or structural argument-passing edge owes `ArrivalInvariant`

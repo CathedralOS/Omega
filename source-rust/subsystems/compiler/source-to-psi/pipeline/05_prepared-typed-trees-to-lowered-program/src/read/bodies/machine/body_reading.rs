@@ -655,7 +655,9 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
                 spans(element, binder, out);
             }
         }
-        ExpressionKind::CollectionSubslice { base, start, end } => {
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
             for operand in std::iter::once(base.as_ref())
                 .chain(start.as_deref())
                 .chain(end.as_deref())
@@ -663,7 +665,8 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
                 spans(operand, binder, out);
             }
         }
-        ExpressionKind::Index { base, index } | ExpressionKind::ByteElement { base, index, .. } => {
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. } => {
             spans(base, binder, out);
             spans(index, binder, out);
         }

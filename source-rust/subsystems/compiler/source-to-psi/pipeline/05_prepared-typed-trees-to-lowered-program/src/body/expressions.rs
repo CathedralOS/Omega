@@ -221,6 +221,17 @@ impl DescriptorControlOperation {
     }
 }
 
+/// The authenticated core collection operation contract read from
+/// `source/library/core/indexing/indexing.omg` and carried from Stage 05
+/// reading into lowering (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionContract {
+    pub primitive: language_core::sealed_intrinsics::CollectionPrimitive,
+    pub requires: Vec<Proposition>,
+    pub ensures: Vec<Proposition>,
+    pub extent: Option<semantic_vocabulary::ScalarTerm>,
+}
+
 /// Resident extent metadata retained from `view_resident_mut` until lowering
 /// resolves the two structural domain IDs (`Granted` and `Resident<P, Source>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +319,7 @@ pub enum ExpressionKind {
         place: Box<Expression>,
         home: Option<String>,
         first_element: Option<StructuralTypeId>,
+        first_element_contract: Option<Box<CollectionContract>>,
     },
     /// The selected builtin observation, after evaluating its actual base.
     /// Even a statically known extent cannot erase that evaluation or its
@@ -343,6 +355,7 @@ pub enum ExpressionKind {
         /// The actual byte carrier, retained for address formation as well
         /// as value reads. A callee cannot choose this storage identity.
         element: StructuralTypeId,
+        contract: Box<CollectionContract>,
     },
     /// A new descriptor over the same shared backing. Missing endpoints
     /// mean zero and the captured descriptor's own length, respectively.
@@ -350,6 +363,7 @@ pub enum ExpressionKind {
         base: Box<Expression>,
         start: Option<Box<Expression>>,
         end: Option<Box<Expression>>,
+        contract: Box<CollectionContract>,
     },
     /// A shared reference to the whole of the view `base` as `[T; extent]`.
     /// The view's length must equal `extent`; the reference borrows the
@@ -365,6 +379,9 @@ pub enum ExpressionKind {
         base: Box<Expression>,
         access: language_core::ReferenceAccess,
         element: StructuralTypeId,
+        /// Present for `core::indexing::view` / `view_mut` formations; `None`
+        /// for representation recasts and internal mutable view reborrows.
+        contract: Option<Box<CollectionContract>>,
     },
     Array {
         elements: Vec<Expression>,
@@ -372,6 +389,7 @@ pub enum ExpressionKind {
     Index {
         base: Box<Expression>,
         index: Box<Expression>,
+        contract: Box<CollectionContract>,
     },
     /// A formal or local. A scalar slot is the value it holds, or for a
     /// local declared without an initializer a fresh read of its home; a

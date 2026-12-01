@@ -71,6 +71,7 @@ impl<'t> Program<'t> {
             _ => false,
         };
         let mut first_element = None;
+        let mut first_element_contract = None;
         if let Some(ty @ ValueType::Record(record, _, _)) = place.result {
             if !reference && let Some((referent, _)) = self.reference_referent(id, ty)? {
                 reference = true;
@@ -82,6 +83,37 @@ impl<'t> Program<'t> {
                 };
             } else if query == StorageLocationQuery::Alignment {
                 first_element = self.alignment_view_element(id, record)?;
+                if let Some(elem) = first_element {
+                    use language_core::sealed_intrinsics::CollectionPrimitive;
+                    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+                    let u64_scalar = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
+                    );
+                    let (primitive, extent) = match self.data_type(id, record)?.shape {
+                        crate::body::StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                        ) => (
+                            CollectionPrimitive::BorrowArray,
+                            self.collection_extent_term(
+                                id,
+                                terminal_semantics::CollectionExtent::Fixed(capacity),
+                            )?,
+                        ),
+                        _ => (CollectionPrimitive::Borrow, None),
+                    };
+                    let target_symbol = self.sealed_collection_declaration(id, primitive)?;
+                    let elem_vt = self.storage_value_type(id, elem, crate::body::Qualification::NONE)?;
+                    first_element_contract = Some(Box::new(self.read_collection_contract(
+                        id,
+                        target_symbol,
+                        primitive,
+                        ty,
+                        Some(u64_scalar),
+                        Some(elem_vt),
+                        None,
+                        extent,
+                    )?));
+                }
             }
         }
         if query == StorageLocationQuery::Address && !reference {
@@ -134,6 +166,7 @@ impl<'t> Program<'t> {
                 place: Box::new(place),
                 home,
                 first_element,
+                first_element_contract,
             },
         })
     }
