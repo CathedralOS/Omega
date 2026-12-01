@@ -228,23 +228,23 @@ machine ram_unit_write() -> u64 {
 }
 
 data Main { }
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    Main::number(main, ram_capture_only() as u64 +Wrapping);
-    Main::number(main, ram_capture_helper() as u64 +Wrapping);
-    Main::number(main, ram_capture_return() as u64 +Wrapping);
-    Main::number(main, ram_borrow() as u64 +Wrapping);
-    Main::number(main, ram_original_backing() as u64 +Wrapping);
-    Main::number(main, ram_descriptor() as u64 +Wrapping);
-    Main::number(main, ram_indexed() as u64 +Wrapping);
-    Main::number(main, ram_stored_return() as u64 +Wrapping);
-    Main::number(main, ram_stored_access() as u64 +Wrapping);
-    Main::number(main, ram_return_access() as u64 +Wrapping);
-    Main::number(main, ram_forwarded() as u64 +Wrapping);
-    Main::number(main, ram_state_access() as u64 +Wrapping);
-    Main::number(main, ram_unit_write() as u64 +Wrapping);
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+    number(main, ram_capture_only() as u64 +Wrapping);
+    number(main, ram_capture_helper() as u64 +Wrapping);
+    number(main, ram_capture_return() as u64 +Wrapping);
+    number(main, ram_borrow() as u64 +Wrapping);
+    number(main, ram_original_backing() as u64 +Wrapping);
+    number(main, ram_descriptor() as u64 +Wrapping);
+    number(main, ram_indexed() as u64 +Wrapping);
+    number(main, ram_stored_return() as u64 +Wrapping);
+    number(main, ram_stored_access() as u64 +Wrapping);
+    number(main, ram_return_access() as u64 +Wrapping);
+    number(main, ram_forwarded() as u64 +Wrapping);
+    number(main, ram_state_access() as u64 +Wrapping);
+    number(main, ram_unit_write() as u64 +Wrapping);
     |process_exit|::ProcessExit::exit_process(0);
 }
-machine Main::number(main: @mutable Main, value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((((value / 1000) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 100) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 10) % 10) as i32) + 48);
@@ -255,5 +255,5 @@ machine Main::number(main: @mutable Main, value: u64 in Wrapping) reaches |proce
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

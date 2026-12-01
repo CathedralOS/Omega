@@ -9,14 +9,14 @@ crashes? Trap
     machine fail() -> bool { crash Trap; }
 }
 public data CheckingAssert { }
-machine CheckingAssert::check(ok: bool)
+machine checking_assert_check(ok: bool)
 satisfies Assert::check
 crashes? Trap
 {
     let verdict: bool = verify(ok);
 }
 public data NoOpAssert { }
-machine NoOpAssert::check(ok: bool)
+machine no_op_assert_check(ok: bool)
 satisfies Assert::check
 {
     let verdict: bool = ok;

@@ -32,7 +32,7 @@ public boundary trait Writer {
 machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
 ensures result in Pending::Retained { pending }
 data Main {}
-machine Main::main(main: @mutable Main) reaches Writer crashes? Trap {
+machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Writer::acquire();
     let second_capacity: Capacity in Capacity::Available = Writer::acquire();
     let mutable first: Buffer in Buffer::Owned = Buffer { value: 37 };
@@ -60,5 +60,5 @@ machine Main::main(main: @mutable Main) reaches Writer crashes? Trap {
 
 machine entry_start() reaches Writer crashes? Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

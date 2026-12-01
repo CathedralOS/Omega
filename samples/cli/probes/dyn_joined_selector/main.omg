@@ -11,7 +11,7 @@ Double satisfies Step<Counter> {
     }
 }
 data Main { counter: Counter; double: bool; }
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.counter.value = 5;
     main.double = true;
     transition main.double {
@@ -32,5 +32,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

@@ -37,6 +37,6 @@ machine store_unbounded(context: @mutable Main, bit: i32) {
     context.grid.board[0] = bit;
 }
 
-machine Main::main(context: @mutable Main) {
+machine main(context: @mutable Main) {
     store_unbounded(context, 1);
 }

@@ -3,7 +3,7 @@
 use {model}/main.omg as model;
 data Main {}
 
-machine Main::main(context: @mutable Main) crashes? Trap
+machine main(context: @mutable Main) crashes? Trap
 requires address::Bound == 18446744073709551616
 {
     let address: address = |model|::physical_address(4096);
@@ -24,5 +24,5 @@ machine entry_start() crashes? Trap
 requires address::Bound == 18446744073709551616
 {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

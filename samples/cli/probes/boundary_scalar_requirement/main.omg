@@ -13,7 +13,7 @@ boundary trait TimedWait {
 
 data TimedWaitPoll {}
 
-machine TimedWaitPoll::poll(descriptors: u64, descriptor_count: u64, timeout_milliseconds: i32) -> i32
+machine timed_wait_poll_poll(descriptors: u64, descriptor_count: u64, timeout_milliseconds: i32) -> i32
 satisfies TimedWait::poll
 {
     transition descriptors == 0 && descriptor_count == 0 && timeout_milliseconds == 20 {
@@ -24,7 +24,7 @@ satisfies TimedWait::poll
 
 data Waiter {}
 
-machine Waiter::wait() -> i32 reaches Clock {
+machine wait() -> i32 reaches Clock {
     transition {
         _ -> at_once()
     }
@@ -34,7 +34,7 @@ machine Waiter::wait() -> i32 reaches Clock {
 }
 
 machine entry_start() reaches Clock crashes? Trap {
-    let matched: i32 = Waiter::wait();
+    let matched: i32 = wait();
     let other: i32 = TimedWait::poll(0, 0, 5);
     transition matched == 0 && other == 1 {
         true -> done(),

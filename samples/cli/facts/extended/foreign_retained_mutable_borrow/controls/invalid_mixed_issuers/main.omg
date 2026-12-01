@@ -46,7 +46,7 @@ machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
 ensures result in Pending::Retained { pending }
 data Envelope<'a> { pending: Pending<'a> in Pending::Retained; }
 data Main {}
-machine Main::main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
+machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
     let shared_capacity: SharedCapacity in SharedCapacity::Available = Reader::acquire();
     let mutable_capacity: Capacity in Capacity::Available = Writer::acquire();
     let shared_buffer: Buffer in Buffer::Owned = Buffer { value: 37 };
@@ -79,5 +79,5 @@ machine Main::main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
 }
 machine entry_start() reaches Reader, Writer crashes? Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

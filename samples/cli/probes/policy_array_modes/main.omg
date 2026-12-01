@@ -4,10 +4,10 @@
 //
 //   * `machine main() crashes Trap` — free entry spelling with a
 //     crash route; `let mutable table: Table;` deferred init.
-//   * `Table::weigh(table, index) -> u64 crashes Trap` — guards the
+//   * `weigh(table, index) -> u64 crashes Trap` — guards the
 //     index against `table.count` before element dispatch;
 //     out-of-range falls to `absent`.
-//   * `Table::weigh(@main.table, 1) as u64` — `as` cast on a call.
+//   * `weigh(@main.table, 1) as u64` — `as` cast on a call.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
@@ -26,7 +26,7 @@ requires
     count: u64;
 }
 
-machine Table::weigh(table: @Table, index: u64 in Trapping) -> u64
+machine weigh(table: @Table, index: u64 in Trapping) -> u64
 crashes? Trap
 {
     transition index < table.count {
@@ -49,13 +49,13 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.hits = 0;
     main.table.count = 3;
     main.table.modes[1] = Mode::Busy;
-    let busy: u64 = Table::weigh(@main.table, 1) as u64;
-    let idle: u64 = Table::weigh(@main.table, 2) as u64;
-    let absent: u64 = Table::weigh(@main.table, 3) as u64;
+    let busy: u64 = weigh(@main.table, 1) as u64;
+    let idle: u64 = weigh(@main.table, 2) as u64;
+    let absent: u64 = weigh(@main.table, 3) as u64;
     transition busy == 2 && idle == 1 && absent == 0 {
         true -> pass(main),
         _ -> fail(main)
@@ -67,5 +67,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

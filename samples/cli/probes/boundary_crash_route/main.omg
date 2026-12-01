@@ -6,7 +6,7 @@
 //     would join the core's primitive family), through the Comparison carrier and declares a conditional crash
 //     route: `crashes Trap !(right >= 0)` — any `==` whose right operand
 //     can't be proven non-negative propagates the Trap route.
-//   * `ComparisonProvider::equal` satisfies the boundary machine — the
+//   * `equal` satisfies the boundary machine — the
 //     provider IS an ordinary machine bound by `satisfies`.
 //   * `safe` discharges the route with its own `requires value >= 0`
 //     (the call's context covers the boundary's `right >= 0` fact);
@@ -23,7 +23,7 @@ crashes? Trap !(right >= 0);
 data Comparison { }
 data ComparisonProvider { }
 
-machine ComparisonProvider::equal(left: i32 in Compared, right: i32 in Compared) -> bool
+machine equal(left: i32 in Compared, right: i32 in Compared) -> bool
     satisfies Comparison::equal
 {
     transition left < right {
