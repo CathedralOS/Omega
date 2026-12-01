@@ -1561,7 +1561,7 @@ impl IntegerMathLiteral {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, record_storage::Record)]
 pub enum IntegerMathTerm {
     IntegerLiteral(IntegerMathLiteral),
     MathValue {

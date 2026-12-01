@@ -202,7 +202,7 @@ impl From<CanonicalStructuralPathSegment> for ScalarReadProjection {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, record_storage::Record)]
 pub enum ScalarTerm {
     /// An erased application, interpreted by the mathematical checker.
     DeclarationApplication {
