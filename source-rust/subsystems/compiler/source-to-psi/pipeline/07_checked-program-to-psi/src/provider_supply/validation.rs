@@ -11,6 +11,7 @@ pub(super) fn refuse(target: &str, demand: &str) -> Diagnostic {
     Diagnostic::error(format!(
         "no product route yet: target preparation for `{target}`: the accepted module demands {demand}, which has no provider or calling plan on this route"
     ))
+    .with_refusal_kind(diagnostics::PublicationRefusalKind::TargetProviderValidationFailed)
 }
 
 /// Exact explicit Build obligations for one deployment. Defaults and unselected
@@ -248,7 +249,12 @@ pub(super) fn require_numeric_support(
 ) -> Result<language_core::float_operations::NumericOperationSupport, Vec<Diagnostic>> {
     use language_core::float_operations::NumericOperationSupport;
 
-    let fail = |reason: &str| vec![Diagnostic::error(reason)];
+    let fail =
+        |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::TargetProviderValidationFailed,
+            )]
+        };
     if boundary.numeric_intrinsic.is_none() {
         return Err(fail("numeric primitive lost its semantic meaning"));
     }
@@ -264,9 +270,14 @@ pub(super) fn require_numeric_support(
         .support_for(requirement)
         .ok_or_else(|| fail("numeric primitive has no canonical target realization entry"))?;
     match support {
-        NumericOperationSupport::Unsupported(constraint) => Err(vec![Diagnostic::error(format!(
-            "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"
-        ))]),
+        NumericOperationSupport::Unsupported(constraint) => Err(vec![
+            Diagnostic::error(format!(
+                "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"
+            ))
+            .with_refusal_kind(
+                diagnostics::PublicationRefusalKind::UnsupportedTargetNumericOperation,
+            ),
+        ]),
         supported => Ok(supported),
     }
 }

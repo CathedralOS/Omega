@@ -45,9 +45,12 @@ impl<T> SourceProviderFacts<T> {
                 .issuer
                 .ptr_eq(&Arc::downgrade(publication.accepted_owner()?))
         {
-            return Err(vec![Diagnostic::error(
-                "closed provider demand belongs to another source judgment or deployment",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "closed provider demand belongs to another source judgment or deployment",
+                )
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::ForeignProviderDemand),
+            ]);
         }
         Ok(())
     }
@@ -112,13 +115,19 @@ impl SourcePublication {
                 if !(self.roster()?.entries.is_empty()
                     && module.interfaces.program_entry_contracts.is_empty()) =>
             {
-                let contract = module
-                    .program_entry_contract(target)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                let contract =
+                    module.program_entry_contract(target).map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::MissingTargetEntry,
+                        )]
+                    })?;
                 module.machine(contract.entry).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "selected target entry has no exact executable machine",
-                    )]
+                    vec![
+                        Diagnostic::error("selected target entry has no exact executable machine")
+                            .with_refusal_kind(
+                                diagnostics::PublicationRefusalKind::MissingTargetEntry,
+                            ),
+                    ]
                 })?;
                 Some(contract.entry)
             }
@@ -138,6 +147,9 @@ impl SourcePublication {
                             "boundary requirement `{}` requires an explicit deployment target",
                             row.name
                         ))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::BoundaryRequiresExplicitTarget,
+                        )
                     })
                     .collect());
             }
@@ -147,9 +159,12 @@ impl SourcePublication {
                 .iter()
                 .map(|symbol| {
                     accepted.machine_of(*symbol).ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "unscoped source lost its actual invocation root",
-                        )]
+                        vec![
+                            Diagnostic::error("unscoped source lost its actual invocation root")
+                                .with_refusal_kind(
+                                    diagnostics::PublicationRefusalKind::MissingTargetEntry,
+                                ),
+                        ]
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;

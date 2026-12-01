@@ -395,7 +395,12 @@ impl<'source> Declarations<'source> {
         let identity = self
             .typed
             .normalized_hermetic_symbol_identity(symbol)
-            .map_err(refused)?;
+            .map_err(|detail| {
+                super::refused_with(
+                    diagnostics::PublicationRefusalKind::DeclarationSelectionMissingProvenance,
+                    detail,
+                )
+            })?;
         self.identities.retain_identity(symbol, &identity, false)?;
         Ok(identity)
     }
@@ -481,7 +486,12 @@ impl<'source> Declarations<'source> {
         let custody = lowered_source_publication::selection_questions::declaration_custody(
             self.typed, symbol,
         )
-        .map_err(refused)?;
+        .map_err(|detail| {
+            super::refused_with(
+                diagnostics::PublicationRefusalKind::DeclarationSelectionMissingProvenance,
+                detail,
+            )
+        })?;
         let purpose = self.purpose(symbol)?;
         let span = self
             .typed
@@ -685,7 +695,10 @@ impl<'source> Declarations<'source> {
                 )
             };
             return Err(selection_context(
-                refused("selected local binding is outside its actual lexical context"),
+                super::refused_with(
+                    diagnostics::PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext,
+                    "selected local binding is outside its actual lexical context",
+                ),
                 format_args!(
                     "lexical owner {:?}; selected binding {:?}; declared owner {:?}; visited lexical scopes {:?}",
                     description(lexical_owner),
