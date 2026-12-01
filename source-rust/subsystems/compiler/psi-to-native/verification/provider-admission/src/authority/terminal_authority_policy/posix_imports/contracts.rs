@@ -8,28 +8,28 @@ use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind};
 
 #[derive(Clone, Copy)]
 pub(in super::super) enum Contract {
-    DescriptorFreePoll,
-    OpenInternetDatagram(CallingPolicy),
+    DescriptorFreePoll(CallingPolicy),
+    OpenInternetDatagram { abi: CallingPolicy, darwin: bool },
 }
 
 impl Contract {
     pub(in super::super) fn for_import(
         import: NormalizedForeignTerminalMechanismIdentity,
     ) -> Option<Self> {
-        use target::TargetProfile::{LinuxArm64, LinuxX64, MacosArm64};
+        use target::TargetProfile::{LinuxArm64, LinuxX64, MacosArm64, MacosX64};
 
         type Reviewed = (
             target::TargetProfile,
             target::ForeignLocatorIdentityDigest,
             Contract,
         );
-        static LOCATORS: std::sync::OnceLock<[Reviewed; 4]> = std::sync::OnceLock::new();
+        static LOCATORS: std::sync::OnceLock<[Reviewed; 6]> = std::sync::OnceLock::new();
         LOCATORS
             .get_or_init(|| {
-                let darwin = |symbol, contract| {
+                let darwin = |target, symbol, contract| {
                     (
-                        MacosArm64,
-                        super::super::host_cohorts::darwin_libsystem_locator(symbol)
+                        target,
+                        super::super::host_cohorts::darwin_libsystem_locator(target, symbol)
                             .expect("reviewed libSystem export"),
                         contract,
                     )
@@ -47,14 +47,35 @@ impl Contract {
                     (
                         target,
                         locator.identity_digest(),
-                        Self::OpenInternetDatagram(abi),
+                        Self::OpenInternetDatagram { abi, darwin: false },
                     )
                 };
                 [
-                    darwin(b"_poll", Self::DescriptorFreePoll),
                     darwin(
+                        MacosArm64,
+                        b"_poll",
+                        Self::DescriptorFreePoll(CallingPolicy::DarwinAapcs64),
+                    ),
+                    darwin(
+                        MacosX64,
+                        b"_poll",
+                        Self::DescriptorFreePoll(CallingPolicy::SystemVAMD64),
+                    ),
+                    darwin(
+                        MacosArm64,
                         b"_socket",
-                        Self::OpenInternetDatagram(CallingPolicy::DarwinAapcs64),
+                        Self::OpenInternetDatagram {
+                            abi: CallingPolicy::DarwinAapcs64,
+                            darwin: true,
+                        },
+                    ),
+                    darwin(
+                        MacosX64,
+                        b"_socket",
+                        Self::OpenInternetDatagram {
+                            abi: CallingPolicy::SystemVAMD64,
+                            darwin: true,
+                        },
                     ),
                     linux(LinuxX64, b"GLIBC_2.2.5", CallingPolicy::SystemVAMD64),
                     linux(LinuxArm64, b"GLIBC_2.17", CallingPolicy::Aapcs64),
@@ -69,11 +90,11 @@ impl Contract {
 
     pub(super) fn domain(self) -> &'static [u8] {
         match self {
-            Self::DescriptorFreePoll => b"omega.macos.poll.zero-descriptor-count.v1\0",
-            Self::OpenInternetDatagram(CallingPolicy::DarwinAapcs64) => {
+            Self::DescriptorFreePoll(_) => b"omega.macos.poll.zero-descriptor-count.v1\0",
+            Self::OpenInternetDatagram { darwin: true, .. } => {
                 b"omega.macos.socket.unconnected-internet-datagram.v1\0"
             }
-            Self::OpenInternetDatagram(_) => {
+            Self::OpenInternetDatagram { darwin: false, .. } => {
                 b"omega.glibc.socket.unconnected-internet-datagram.v1\0"
             }
         }
@@ -81,8 +102,8 @@ impl Contract {
 
     pub(super) fn classes(self) -> &'static [TerminalAuthorityClass] {
         match self {
-            Self::DescriptorFreePoll => &[],
-            Self::OpenInternetDatagram(_) => &[TerminalAuthorityClass::HostNetworkStack],
+            Self::DescriptorFreePoll(_) => &[],
+            Self::OpenInternetDatagram { .. } => &[TerminalAuthorityClass::HostNetworkStack],
         }
     }
 
@@ -102,13 +123,13 @@ impl Contract {
         }
         let integer = |ty: &ScalarType, sign, widths: &[u16]| matches!(ty, ScalarType::Integer(i) if !i.is_address() && i.sign() == sign && i.bits().is_some_and(|width| widths.contains(&width)));
         let shape = match self {
-            Self::DescriptorFreePoll => {
+            Self::DescriptorFreePoll(_) => {
                 integer(a, IntegerSign::Unsigned, &[64])
                     && integer(b, IntegerSign::Unsigned, &[32, 64])
                     && integer(c, IntegerSign::Signed, &[32])
                     && (declaration.result.is_unit() || declaration.result.scalar() == Some(*c))
             }
-            Self::OpenInternetDatagram(_) => {
+            Self::OpenInternetDatagram { .. } => {
                 integer(a, IntegerSign::Signed, &[32])
                     && a == b
                     && b == c
@@ -130,8 +151,8 @@ impl Contract {
         };
         calling_conventions::evaluate_call_plan(
             match self {
-                Self::DescriptorFreePoll => CallingPolicy::DarwinAapcs64,
-                Self::OpenInternetDatagram(abi) => abi,
+                Self::DescriptorFreePoll(abi) => abi,
+                Self::OpenInternetDatagram { abi, .. } => abi,
             },
             &CallSignature { parameters, result },
         )
@@ -153,15 +174,11 @@ impl Contract {
         }
         let value = |id, ty| constant(id).and_then(|(actual, val)| (actual == ty).then_some(val));
         match self {
-            Self::DescriptorFreePoll => value(*b, *tb) == Some(IntegerValue::Unsigned(0)),
-            Self::OpenInternetDatagram(abi) => {
+            Self::DescriptorFreePoll(_) => value(*b, *tb) == Some(IntegerValue::Unsigned(0)),
+            Self::OpenInternetDatagram { darwin, .. } => {
                 // AF_INET6 is 30 on Darwin and 10 on Linux. AF_INET,
                 // SOCK_DGRAM and IPPROTO_UDP share values on these targets.
-                let ipv6 = if abi == CallingPolicy::DarwinAapcs64 {
-                    30
-                } else {
-                    10
-                };
+                let ipv6 = if darwin { 30 } else { 10 };
                 // Creating this unconnected socket supplies neither a destination nor payload.
                 matches!(value(*a, *ta), Some(IntegerValue::Signed(family)) if family == 2 || family == ipv6)
                     && value(*b, *tb) == Some(IntegerValue::Signed(2))
@@ -185,27 +202,20 @@ mod tests {
             ValueId::new(3).unwrap(),
         ];
         let known_zero = |value| (value == args[1]).then_some((word, IntegerValue::Unsigned(0)));
-        assert!(
-            Contract::DescriptorFreePoll.admits_arguments(&args, &args, &[word; 3], known_zero)
-        );
-        assert!(!Contract::DescriptorFreePoll.admits_arguments(&args, &args, &[word; 3], |_| None));
-        assert!(!Contract::DescriptorFreePoll.admits_arguments(
-            &args,
-            &args,
-            &[word; 3],
-            |value| (value == args[0]).then_some((word, IntegerValue::Unsigned(0)))
-        ));
-        assert!(!Contract::DescriptorFreePoll.admits_arguments(
+        let poll = Contract::DescriptorFreePoll(CallingPolicy::DarwinAapcs64);
+        assert!(poll.admits_arguments(&args, &args, &[word; 3], known_zero));
+        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |_| None));
+        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |value| {
+            (value == args[0]).then_some((word, IntegerValue::Unsigned(0)))
+        }));
+        assert!(!poll.admits_arguments(
             &args,
             &[args[1], args[0], args[2]],
             &[word; 3],
             known_zero
         ));
-        assert!(!Contract::DescriptorFreePoll.admits_arguments(
-            &args,
-            &args,
-            &[word; 3],
-            |_| Some((word, IntegerValue::Unsigned(1)))
-        ));
+        assert!(!poll.admits_arguments(&args, &args, &[word; 3], |_| {
+            Some((word, IntegerValue::Unsigned(1)))
+        }));
     }
 }

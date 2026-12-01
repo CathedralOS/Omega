@@ -47,6 +47,7 @@ case "${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}" in
   Linux-X64|Linux-x86_64) target=x86_64-unknown-linux-gnu; asset=706569239 ;;
   Linux-ARM64|Linux-aarch64) target=aarch64-unknown-linux-gnu; asset=706569160 ;;
   macOS-ARM64|Darwin-arm64|Darwin-aarch64) target=aarch64-apple-darwin; asset=706569159 ;;
+  macOS-X64|Darwin-x86_64) target=x86_64-apple-darwin; asset= ;;
   Windows-X64|MINGW*-x86_64) target=x86_64-pc-windows-msvc; asset=706569216 ;;
   *) echo 'unsupported mbx executor' >&2; exit 1 ;;
 esac
@@ -106,23 +107,27 @@ if ! valid_artifact; then
     [ "$(for name in "${patches[@]}"; do hash_file "$scratch/$name"; done |
       "${hash[@]}" | awk '{print $1}')" = "$patch_digest" ]
     recipe_unchanged
-    release="https://github.com/jdx/mr-boxington/releases/download/v$upstream_version"
-    if [ -n "$exe" ]; then archive="mbx-$target.zip"; else archive="mbx-$target.tar.gz"; fi
-    download() {
-      local filename=$1 asset_id=$2
-      if ! curl --retry 3 --retry-delay 2 --retry-max-time 120 -fsSL -o "$scratch/$filename" "$release/$filename"; then
-        echo 'release download failed; retrying the same pinned asset through the GitHub API' >&2
-        curl --retry 3 --retry-delay 2 --retry-max-time 120 -fsSL \
-          -H 'Accept: application/octet-stream' -o "$scratch/$filename" \
-          "https://api.github.com/repos/jdx/mr-boxington/releases/assets/$asset_id"
-      fi
-    }
-    download "$archive" "$asset"
-    download SHA256SUMS 706569161
-    (cd "$scratch" && grep " $archive\$" SHA256SUMS | "${hash[@]}" --check -)
-    if [ -n "$exe" ]; then (cd "$scratch" && unzip -oq "$archive"); else tar -xzf "$scratch/$archive" -C "$scratch"; fi
-    bootstrap="$scratch/$binary"
-    [ "$("$bootstrap" --version)" = "mbx $upstream_version" ]
+    if [ -n "$asset" ]; then
+      release="https://github.com/jdx/mr-boxington/releases/download/v$upstream_version"
+      if [ -n "$exe" ]; then archive="mbx-$target.zip"; else archive="mbx-$target.tar.gz"; fi
+      download() {
+        local filename=$1 asset_id=$2
+        if ! curl --retry 3 --retry-delay 2 --retry-max-time 120 -fsSL -o "$scratch/$filename" "$release/$filename"; then
+          echo 'release download failed; retrying the same pinned asset through the GitHub API' >&2
+          curl --retry 3 --retry-delay 2 --retry-max-time 120 -fsSL \
+            -H 'Accept: application/octet-stream' -o "$scratch/$filename" \
+            "https://api.github.com/repos/jdx/mr-boxington/releases/assets/$asset_id"
+        fi
+      }
+      download "$archive" "$asset"
+      download SHA256SUMS 706569161
+      (cd "$scratch" && grep " $archive\$" SHA256SUMS | "${hash[@]}" --check -)
+      if [ -n "$exe" ]; then (cd "$scratch" && unzip -oq "$archive"); else tar -xzf "$scratch/$archive" -C "$scratch"; fi
+      bootstrap="$scratch/$binary"
+      [ "$("$bootstrap" --version)" = "mbx $upstream_version" ]
+    else
+      bootstrap=cargo
+    fi
     work="$cache/work/$work_key"
     source="$work/source"
     build_target="$work/target"

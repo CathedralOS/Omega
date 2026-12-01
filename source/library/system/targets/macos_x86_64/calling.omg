@@ -1,0 +1,11 @@
+use calling.omg as abi;
+use targets/linux_x86_64/calling.omg as sysv;
+
+// Fixed, nonvariadic Darwin x86-64 C calls follow the System V AMD64 ABI.
+// Shares the System V classifier and placer with `targets/linux_x86_64/calling.omg`.
+
+public MacosX86_64CCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |sysv|::sysv_amd64_c_plan(signature)
+    }
+}

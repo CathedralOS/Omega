@@ -346,10 +346,11 @@ impl FilesystemContext {
             locator.target(),
             target::TargetProfile::LinuxX64 | target::TargetProfile::LinuxArm64
         ) && Some(locator.target()) == target::TargetProfile::host_if_supported();
-        if !linux
-            && (!matches!(locator.target(), target::TargetProfile::MacosArm64)
-                || !cfg!(all(target_os = "macos", target_arch = "aarch64")))
-        {
+        let darwin = matches!(
+            locator.target(),
+            target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64
+        ) && Some(locator.target()) == target::TargetProfile::host_if_supported();
+        if !linux && !darwin {
             return Ok(None);
         }
         use DescriptorEffect::{Acquire, Close, Duplicate, None as NoDescriptor, OpenAt, Use};
@@ -431,7 +432,25 @@ impl FilesystemContext {
                 },
             ),
             (
+                b"fstatat$INODE64",
+                &[Signed(32), path, metadata, Signed(32)],
+                Signed(32),
+                Use {
+                    scalar: 0,
+                    current_directory: true,
+                },
+            ),
+            (
                 b"fstat",
+                &[Signed(32), metadata],
+                Signed(32),
+                Use {
+                    scalar: 0,
+                    current_directory: false,
+                },
+            ),
+            (
+                b"fstat$INODE64",
                 &[Signed(32), metadata],
                 Signed(32),
                 Use {

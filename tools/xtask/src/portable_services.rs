@@ -41,10 +41,11 @@ use std::time::Instant;
 mod family;
 use family::Family;
 
-pub const HOSTED_TARGETS: [&str; 5] = [
+pub const HOSTED_TARGETS: [&str; 6] = [
     "linux_x86_64",
     "linux_arm64",
     "macos_arm64",
+    "macos_x86_64",
     "windows_x86_64",
     "windows_arm64",
 ];

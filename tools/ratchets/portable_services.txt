@@ -10,43 +10,46 @@
 #   known    a real divergence; the note is the exact OWNER_CODE_CONCERNS.md
 #            heading that queues it. Fixing it removes the heading and the rows.
 # Spec: wiki/spec/build/platform_services.md#three-layers
-Clock.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
+Clock.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | const sleep(..2147483647..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | const sleep(..2147483648..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit == 4294967295 | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
-Clock.sleep | limit > 2147483647 | linux_x86_64,macos_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
+Clock.sleep | limit > 2147483647 | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 TimeHost.monotonic_ticks | clamp narrow_i64_to_u64_saturating | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.monotonic_ticks_per_second | clamp narrow_i64_to_u64_saturating | windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
-TimeHost.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
+TimeHost.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 TimeHost.sleep | const sleep(..2147483647..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 TimeHost.sleep | const sleep(..2147483648..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 TimeHost.sleep | limit == 4294967295 | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
-TimeHost.sleep | limit > 2147483647 | linux_x86_64,macos_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
+TimeHost.sleep | limit > 2147483647 | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 TimeHost.wall_clock_raw | clamp narrow_i64_to_u64_saturating | linux_x86_64,linux_arm64 | noise | converting the OS clock record into raw platform units
 Filesystem.append | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.append | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.append | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
-Filesystem.canonicalize | limit < 4096 | linux_x86_64,linux_arm64,macos_arm64 | noise | bounds of the POSIX realpath buffer and its terminating NUL
-Filesystem.canonicalize | limit < out.length | linux_x86_64,linux_arm64,macos_arm64 | noise | bounds of the POSIX NUL-terminated path copy
-Filesystem.close | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.canonicalize | const count(..4096..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX realpath buffer and its terminating NUL
+Filesystem.canonicalize | limit < 4096 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX realpath buffer and its terminating NUL
+Filesystem.canonicalize | limit <= 4096 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX realpath buffer and its terminating NUL
+Filesystem.canonicalize | limit == 4096 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX realpath buffer and its terminating NUL
+Filesystem.canonicalize | limit < out.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX NUL-terminated path copy
+Filesystem.close | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.close | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.copy | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.copy | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
 Filesystem.copy | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.copy | const create_file(..1073741952..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.copy | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX open mode 0666, filtered by the umask
+Filesystem.copy | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.copy | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.copy | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
-Filesystem.copy | limit == -4 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX retries EINTR; Windows has no interrupted writes
+Filesystem.copy | limit == -4 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX retries EINTR; Windows has no interrupted writes
 Filesystem.copy | limit > 4294967295 | windows_x86_64,windows_arm64 | noise | Windows writes in 4 GiB chunks and POSIX loops on short writes; both write everything
 Filesystem.copy | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.copy | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.create | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.create | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX open mode 0666, filtered by the umask
+Filesystem.create | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.create | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.create | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
-Filesystem.create_dir_all | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.create_dir_all | limit == 17 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX reads EEXIST from mkdir, then checks the existing kind as Windows does
-Filesystem.create_dir_all | limit == 47 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX splits components at '/'
+Filesystem.create_dir_all | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.create_dir_all | limit == 17 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX reads EEXIST from mkdir, then checks the existing kind as Windows does
+Filesystem.create_dir_all | limit == 47 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX splits components at '/'
 Filesystem.create_dir_all | limit == 58 | windows_x86_64,windows_arm64 | noise | Windows parses drive letters and \\?\ and UNC roots before walking components
 Filesystem.create_dir_all | limit == 63 | windows_x86_64,windows_arm64 | noise | Windows parses drive letters and \\?\ and UNC roots before walking components
 Filesystem.create_dir_all | limit >= 2 | windows_x86_64,windows_arm64 | noise | Windows parses drive letters and \\?\ and UNC roots before walking components
@@ -54,136 +57,136 @@ Filesystem.create_dir_all | limit >= 3 | windows_x86_64,windows_arm64 | noise | 
 Filesystem.create_dir_all | limit >= 4 | windows_x86_64,windows_arm64 | noise | Windows parses drive letters and \\?\ and UNC roots before walking components
 Filesystem.create_dir_all | limit >= 8 | windows_x86_64,windows_arm64 | noise | Windows parses drive letters and \\?\ and UNC roots before walking components
 Filesystem.create_dir_all | refuse AlreadyExists | windows_x86_64,windows_arm64 | noise | Windows checks a bare drive or UNC root itself; POSIX mkdir('/') gives EEXIST, then the same kind check
-Filesystem.create_dir_all | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
+Filesystem.create_dir_all | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.create_dir_all | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.create_dir_all | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.create_new | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.create_new | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX open mode 0666, filtered by the umask
+Filesystem.create_new | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.create_new | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.create_new | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
 Filesystem.exists | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.exists | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows metadata reports POSIX details as Unsupported, which Metadata.posix allows
-Filesystem.lock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
-Filesystem.lock_shared | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
-Filesystem.metadata | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.metadata | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.lock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.lock_shared | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.metadata | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.metadata | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.metadata | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
+Filesystem.metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.metadata | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.metadata | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
-Filesystem.metadata_path | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.metadata_path | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
+Filesystem.metadata_path | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.metadata_path | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.metadata_path | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.metadata_path | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
 Filesystem.open | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.open | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.open | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
 Filesystem.open_with | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.open_with | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX open mode 0666, filtered by the umask
+Filesystem.open_with | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.open_with | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.read | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.read | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.read | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.read | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.read_all | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.read_all | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.read_all | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.read_all | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.read_at | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.read_at | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.read_at | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.read_at | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.read_dir_count | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_count | limit < 495 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit < 512 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | limit < 256 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
-Filesystem.read_dir_nth | limit < 512 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_count | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_count | limit < 495 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_is_empty | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | limit < 256 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
+Filesystem.read_dir_nth | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit <= 765 | windows_x86_64,windows_arm64 | noise | UTF-8 output fits the shared 765-byte component storage; every valid Windows component of at most 255 UTF-16 units fits without truncation
-Filesystem.read_dir_nth | limit == 8 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | const posix_filesystem_release_directory_stack(..4096..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX 4096-level directory stack; Windows has 4096 handle frames as an array length (#3864)
-Filesystem.remove_dir_all | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit < 256 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
-Filesystem.remove_dir_all | limit < 512 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit <= 255 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
-Filesystem.remove_dir_all | limit <= 4095 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX 4096-level directory stack; Windows has 4096 handle frames as an array length (#3864)
-Filesystem.remove_dir_all | limit == 4 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit == 8 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.remove_dir_all | refuse Other | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX guard against a malformed dirent record
-Filesystem.set_file_owner | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.read_dir_nth | limit == 8 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_nth | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | const posix_filesystem_release_directory_stack(..4096..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX 4096-level directory stack; Windows has 4096 handle frames as an array length (#3864)
+Filesystem.remove_dir_all | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit < 256 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
+Filesystem.remove_dir_all | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit <= 255 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
+Filesystem.remove_dir_all | limit <= 4095 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX 4096-level directory stack; Windows has 4096 handle frames as an array length (#3864)
+Filesystem.remove_dir_all | limit == 4 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit == 8 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.remove_dir_all | refuse Other | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed dirent record
+Filesystem.set_file_owner | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.set_file_owner | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
-Filesystem.set_file_permissions | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.set_file_permissions | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.set_file_permissions | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.set_file_permissions | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
-Filesystem.set_len | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.set_len | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.set_len | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.set_len | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | Windows refuses a negative length itself; POSIX ftruncate gives EINVAL, also InvalidInput
 Filesystem.set_owner | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
 Filesystem.set_owner_no_follow | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
 Filesystem.set_permissions | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
-Filesystem.set_times | clamp narrow_i64_to_u8_wrapping | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX dirent and timespec decoders narrow fields of fixed width
+Filesystem.set_times | clamp narrow_i64_to_u8_wrapping | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX dirent and timespec decoders narrow fields of fixed width
 Filesystem.set_times | limit <= 1833029933770 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
-Filesystem.set_times | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.set_times | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.set_times | limit == -11644473600 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.set_times | limit > -11644473600 | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.set_times | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.set_times | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | signed Unix times unrepresentable as a Windows FILETIME update return Unsupported; platform_services.md#filesystem-values-and-partial-results
 Filesystem.symlink | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows has no POSIX owners, modes or symlink creation here; the contract allows Unsupported
-Filesystem.symlink_metadata | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.symlink_metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
+Filesystem.symlink_metadata | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.symlink_metadata | refuse InvalidInput | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX guard against a malformed stat record (negative block counts); the OS never returns one
 Filesystem.symlink_metadata | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.symlink_metadata | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
-Filesystem.sync | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.sync | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.sync | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.sync_data | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.sync_data | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.sync_data | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.try_clone | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.try_clone | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.try_clone | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.try_exists | limit == 2 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX maps ENOENT to false; Windows maps its not-found codes the same way
+Filesystem.try_exists | limit == 2 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX maps ENOENT to false; Windows maps its not-found codes the same way
 Filesystem.try_exists | refuse Other | windows_x86_64,windows_arm64 | noise | Windows guard against a malformed OS reply (count above request, negative length)
 Filesystem.try_exists | refuse Unsupported | windows_x86_64,windows_arm64 | allowed | Windows metadata reports POSIX details as Unsupported, which Metadata.posix allows
-Filesystem.try_lock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
-Filesystem.try_lock_shared | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
-Filesystem.unlock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
-Filesystem.write | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.try_lock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.try_lock_shared | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.unlock | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.write | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.write | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.write | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.write_all | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.write_all | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX open mode 0666, filtered by the umask
+Filesystem.write_all | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.write_all | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.write_all | limit == -4 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX retries EINTR; Windows has no interrupted writes
+Filesystem.write_all | limit == -4 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX retries EINTR; Windows has no interrupted writes
 Filesystem.write_all | limit > 4294967295 | windows_x86_64,windows_arm64 | noise | Windows writes in 4 GiB chunks and POSIX loops on short writes; both write everything
 Filesystem.write_all | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.write_all | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
-Filesystem.write_at | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
+Filesystem.write_at | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.write_at | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.write_at | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.write_at | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | Windows validates a negative positioned offset before native acquisition; POSIX reports EINVAL for the same malformed request
 
 # Differences reached through the selected raw providers. Braces name the exact
 # portable members reviewed together. Each is checked independently.
-Filesystem.{copy,read,read_all,read_at,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove_dir_all} | clamp min_u64 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX caps a syscall count at its scratch or caller buffer after the shared count check
-Filesystem.{copy,create,create_dir,create_dir_all,create_new,open_with,write_all} | clamp narrow_i32_to_u16_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.{set_file_owner,set_owner,set_owner_no_follow} | clamp narrow_i32_to_u32_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.{append,create,create_new,open,open_with,set_file_owner,set_owner,set_owner_no_follow,symlink,try_clone} | clamp narrow_i64_to_i32_wrapping | macos_arm64 | noise | Darwin returns the negated native i32 errno through its shared i64 decoder; the final narrowing retains that status, not a caller byte count
-Filesystem.{close,copy,create_dir,create_dir_all,exists,hard_link,lock,lock_shared,metadata,metadata_path,read_all,remove,remove_dir,rename,set_file_permissions,set_len,set_permissions,set_times,symlink_metadata,sync,sync_data,try_exists,try_lock,try_lock_shared,unlock,write_all} | clamp narrow_i64_to_i32_wrapping | macos_arm64,windows_x86_64,windows_arm64 | noise | the native adapters narrow host status to the signed error representation after checking its range
+Filesystem.{copy,read,read_all,read_at,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove_dir_all} | clamp min_u64 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX caps a syscall count at its scratch or caller buffer after the shared count check
+Filesystem.{copy,create,create_dir,create_dir_all,create_new,open_with,write_all} | clamp narrow_i32_to_u16_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.{set_file_owner,set_owner,set_owner_no_follow} | clamp narrow_i32_to_u32_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.{append,create,create_new,open,open_with,set_file_owner,set_owner,set_owner_no_follow,symlink,try_clone} | clamp narrow_i64_to_i32_wrapping | macos_arm64,macos_x86_64 | noise | Darwin returns the negated native i32 errno through its shared i64 decoder; the final narrowing retains that status, not a caller byte count
+Filesystem.{close,copy,create_dir,create_dir_all,exists,hard_link,lock,lock_shared,metadata,metadata_path,read_all,remove,remove_dir,rename,set_file_permissions,set_len,set_permissions,set_times,symlink_metadata,sync,sync_data,try_exists,try_lock,try_lock_shared,unlock,write_all} | clamp narrow_i64_to_i32_wrapping | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | the native adapters narrow host status to the signed error representation after checking its range
 Filesystem.{canonicalize,read,read_at,read_link,write,write_at} | clamp narrow_i64_to_i32_wrapping | windows_x86_64,windows_arm64 | noise | the native adapters narrow host status to the signed error representation after checking its range
 Filesystem.{append,canonicalize,copy,create,create_dir_all,create_new,exists,lock,lock_shared,metadata,metadata_path,open,open_with,read,read_all,read_at,read_link,set_file_permissions,set_len,set_permissions,symlink_metadata,try_clone,try_exists,try_lock,try_lock_shared,unlock,write,write_all,write_at} | clamp narrow_i64_to_u64_wrapping | windows_x86_64,windows_arm64 | noise | Windows reinterprets the native handle bits or converts a successful native result for the portable return
-Filesystem.set_file_permissions | clamp narrow_u32_to_u16_wrapping | macos_arm64 | noise | macOS record decoders narrow fields of fixed width
-Filesystem.{copy,set_permissions} | clamp narrow_u32_to_u16_wrapping | macos_arm64,windows_x86_64,windows_arm64 | noise | Windows writes UTF-16 code units and Darwin decodes fixed-width native fields
+Filesystem.set_file_permissions | clamp narrow_u32_to_u16_wrapping | macos_arm64,macos_x86_64 | noise | macOS record decoders narrow fields of fixed width
+Filesystem.{copy,set_permissions} | clamp narrow_u32_to_u16_wrapping | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | Windows writes UTF-16 code units and Darwin decodes fixed-width native fields
 Filesystem.{append,canonicalize,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,symlink_metadata,try_exists,write_all} | clamp narrow_u32_to_u16_wrapping | windows_x86_64,windows_arm64 | noise | Windows writes UTF-16 code units and Darwin decodes fixed-width native fields
-Filesystem.set_times | clamp narrow_u64_to_i64_wrapping | macos_arm64,windows_x86_64,windows_arm64 | noise | Windows passes the original handle bits in the signed raw ABI carrier
+Filesystem.set_times | clamp narrow_u64_to_i64_wrapping | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | Windows passes the original handle bits in the signed raw ABI carrier
 Filesystem.{append,canonicalize,close,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,lock,lock_shared,metadata,metadata_path,open,open_with,read,read_all,read_at,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_file_permissions,set_len,set_permissions,symlink_metadata,sync,sync_data,try_clone,try_exists,try_lock,try_lock_shared,unlock,write,write_all,write_at} | clamp narrow_u64_to_i64_wrapping | windows_x86_64,windows_arm64 | noise | Windows passes the original handle bits in the signed raw ABI carrier
 Filesystem.set_times | clamp narrow_u64_to_u32_wrapping | windows_x86_64,windows_arm64 | noise | Windows splits checked FILETIME ticks into low and high DWORDs
 Filesystem.{lock,lock_shared,try_lock,try_lock_shared} | const acquire(..4294967295..) | windows_x86_64,windows_arm64 | noise | LockFileEx covers the full 64-bit lock interval with two all-ones length words
@@ -225,9 +228,9 @@ Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit < 55296 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit < 65536 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
 Filesystem.read_link | limit < 8192 | windows_x86_64,windows_arm64 | noise | UTF-16 reparse target must fit its native staging buffer including the terminator
-Filesystem.{append,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_owner,set_owner_no_follow,set_permissions,symlink,symlink_metadata,try_exists,write_all} | limit < out.length | linux_x86_64,linux_arm64,macos_arm64 | noise | bounds of the POSIX NUL-terminated path copy
+Filesystem.{append,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_owner,set_owner_no_follow,set_permissions,symlink,symlink_metadata,try_exists,write_all} | limit < out.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX NUL-terminated path copy
 Filesystem.{append,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit < output.length | windows_x86_64,windows_arm64 | noise | the pathname encoder checks space before writing each UTF-16 unit
-Filesystem.{set_owner,set_owner_no_follow,symlink} | limit < path.length | linux_x86_64,linux_arm64,macos_arm64 | noise | bounds of the POSIX NUL-terminated path copy
+Filesystem.{set_owner,set_owner_no_follow,symlink} | limit < path.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX NUL-terminated path copy
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit <= 1114111 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
 Filesystem.read_link | limit <= 12 | windows_x86_64,windows_arm64 | noise | the reparse decoder checks the native header and payload extent
 Filesystem.canonicalize | limit <= source.length | windows_x86_64,windows_arm64 | noise | the complete converted path and terminator must fit their source before copying to the caller
@@ -238,6 +241,10 @@ Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new
 Filesystem.read_link | limit <= 24576 | windows_x86_64,windows_arm64 | noise | the reparse conversion checks the initialized extent of its UTF-8 staging buffer
 Filesystem.{lock,lock_shared,try_lock,try_lock_shared} | limit <= 3 | windows_x86_64,windows_arm64 | noise | LockFileEx accepts the supported immediate and exclusive flag combination
 Filesystem.write_all | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | each native write submits a DWORD-sized prefix of the remaining bytes
+Filesystem.{copy,write_all} | limit == bytes.length | windows_x86_64,windows_arm64 | noise | Windows write-all loop exits when the written count reaches the full slice length
+Filesystem.create_dir_all | limit <= path.length | windows_x86_64,windows_arm64 | noise | Windows directory creation walks path prefixes up to the full path length
+Filesystem.create_dir_all | limit == path.length | windows_x86_64,windows_arm64 | noise | Windows directory creation stops at the end of the path
+Filesystem.remove_dir_all | limit < 18446744073709551615 | windows_x86_64,windows_arm64 | noise | Windows traversal bounds depth increment against u64::MAX
 Filesystem.read_link | limit <= 65535 | windows_x86_64,windows_arm64 | noise | the reparse decoder checks native 16-bit length fields
 Filesystem.read_link | limit <= 8184 | windows_x86_64,windows_arm64 | noise | the decoded reparse names fit the payload after the fixed header
 Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= 8192 | windows_x86_64,windows_arm64 | noise | the Windows enumeration name length is checked against the native name storage
@@ -257,11 +264,11 @@ Filesystem.remove_dir_all | limit == 47 | windows_x86_64,windows_arm64 | noise |
 Filesystem.{read_at,write_at} | limit == 56 | windows_x86_64,windows_arm64 | noise | NtQueryObject must return the complete 56-byte ObjectBasicInformation record before the positioned handle grants access
 Filesystem.remove_dir_all | limit == 58 | windows_x86_64,windows_arm64 | noise | validate the drive separator in a Windows path or a relative removal name
 Filesystem.read_link | limit == 63 | windows_x86_64,windows_arm64 | noise | recognize the NT namespace prefix in a reparse target
-Filesystem.set_times | limit == 8 | macos_arm64 | noise | macOS timespec encoder writes 8-byte fields
+Filesystem.set_times | limit == 8 | macos_arm64,macos_x86_64 | noise | macOS timespec encoder writes 8-byte fields
 Filesystem.{read_link,remove_dir_all} | limit == 92 | windows_x86_64,windows_arm64 | noise | recognize a Windows path separator in a relative name or NT namespace prefix
 Filesystem.read_link | limit > 4 | windows_x86_64,windows_arm64 | noise | the NT absolute link prefix must have a following path
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit > 57343 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit >= 1024 | macos_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit >= 1024 | macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.{read_dir_count,read_dir_is_empty,read_link} | limit >= 12 | windows_x86_64,windows_arm64 | noise | validate the names-information or reparse header before reading its fields
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit >= 128 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit >= 194 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
@@ -269,16 +276,16 @@ Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new
 Filesystem.{read_dir_nth,remove_dir_all} | limit >= 64 | windows_x86_64,windows_arm64 | noise | validate the native directory record header before reading its name
 Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new,exists,hard_link,metadata_path,open,open_with,read_all,read_dir_count,read_dir_is_empty,read_dir_nth,read_link,remove,remove_dir,remove_dir_all,rename,set_permissions,symlink_metadata,try_exists,write_all} | limit >= 65536 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
 Filesystem.read_link | limit >= 8 | windows_x86_64,windows_arm64 | noise | validate the reparse header before reading its length and tag
-Filesystem.read_dir_count | refuse Other | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX reports malformed native directory records directly; Windows maps native enumeration failures through its error translator
+Filesystem.read_dir_count | refuse Other | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX reports malformed native directory records directly; Windows maps native enumeration failures through its error translator
 Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | clamp narrow_i64_to_u64_wrapping | windows_x86_64,windows_arm64 | noise | Windows converts the successful signed native count or native handle bits to the portable unsigned representation
-Filesystem.{read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < 495 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.read_dir_count | limit < 512 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < bytes.length | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth} | limit <= 2 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX skips names made of one or two literal dot bytes
-Filesystem.read_dir_count | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.read_dir_count | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= 512 | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= bytes.length | linux_x86_64,linux_arm64,macos_arm64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.{read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < 495 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.read_dir_count | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth} | limit <= 2 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX skips names made of one or two literal dot bytes
+Filesystem.read_dir_count | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.read_dir_count | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
 Filesystem.read_dir_is_empty | limit == 4 | windows_x86_64,windows_arm64 | noise | Windows dot-dot uses four bytes of UTF-16 in the native record
-Filesystem.read_dir_count | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.read_dir_count | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.read_dir_count | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.read_dir_count | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record

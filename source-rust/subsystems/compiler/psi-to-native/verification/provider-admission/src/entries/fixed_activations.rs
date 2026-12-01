@@ -63,6 +63,7 @@ pub(crate) fn settle<'a>(
             target::TargetProfile::LinuxX64
                 | target::TargetProfile::LinuxArm64
                 | target::TargetProfile::MacosArm64
+                | target::TargetProfile::MacosX64
                 | target::TargetProfile::WindowsX64
                 | target::TargetProfile::WindowsArm64
         ) {

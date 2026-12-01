@@ -15,11 +15,12 @@ use crate::{execution, repo_root};
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// The five hosted targets Omega must ship on (`rust_compiler_completion.md`).
+/// The six hosted targets Omega must ship on (`rust_compiler_completion.md`).
 const HOSTED_TARGETS: &[&str] = &[
     "linux_x86_64",
     "linux_arm64",
     "macos_arm64",
+    "macos_x86_64",
     "windows_x86_64",
     "windows_arm64",
 ];

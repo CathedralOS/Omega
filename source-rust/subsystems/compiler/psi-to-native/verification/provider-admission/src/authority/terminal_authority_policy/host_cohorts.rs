@@ -155,6 +155,7 @@ fn reviewed_darwin_clock_symbol(
 }
 
 pub(super) fn darwin_libsystem_locator(
+    target: target::TargetProfile,
     symbol: &[u8],
 ) -> Option<target::ForeignLocatorIdentityDigest> {
     let locator = target::normalize_foreign_locator(
@@ -162,7 +163,7 @@ pub(super) fn darwin_libsystem_locator(
             install_name: LIBSYSTEM_INSTALL_NAME.to_vec(),
             symbol: symbol.to_vec(),
         },
-        target::TargetProfile::MacosArm64,
+        target,
     )
     .ok()?;
     Some(locator.identity_digest())
@@ -172,9 +173,11 @@ fn is_reviewed_darwin_clock_import(mechanism: TerminalMechanismIdentity, symbol:
     let TerminalMechanismIdentity::NormalizedForeign(foreign) = mechanism else {
         return false;
     };
-    foreign.target() == target::TargetProfile::MacosArm64
-        && foreign.argument_contract() == NormalizedForeignArgumentContract::AdmittedPlan
-        && darwin_libsystem_locator(symbol) == Some(foreign.locator_identity())
+    matches!(
+        foreign.target(),
+        target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64
+    ) && foreign.argument_contract() == NormalizedForeignArgumentContract::AdmittedPlan
+        && darwin_libsystem_locator(foreign.target(), symbol) == Some(foreign.locator_identity())
 }
 
 pub(crate) fn darwin_clock_mechanism_row(

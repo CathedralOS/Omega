@@ -22,7 +22,6 @@ occurrence of the release boundary is independently proved to close a handle tha
 */
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::OnceLock;
 
 use calling_conventions::{
     BoundaryEntryPlan, CallSignature, CallingPolicy, terminal_layout::scalar_shape,
@@ -59,6 +58,7 @@ enum ReleaseKind {
         raw: SyscallTerminalMechanismIdentity,
     },
     DarwinLibSystemClose {
+        target: TargetProfile,
         raw: NormalizedForeignTerminalMechanismIdentity,
     },
     WindowsCloseHandle {
@@ -71,7 +71,7 @@ impl ReleaseKind {
     fn target(self) -> TargetProfile {
         match self {
             Self::LinuxSyscallClose { target, .. } => target,
-            Self::DarwinLibSystemClose { .. } => TargetProfile::MacosArm64,
+            Self::DarwinLibSystemClose { target, .. } => target,
             Self::WindowsCloseHandle { target, .. } => target,
         }
     }
@@ -79,7 +79,7 @@ impl ReleaseKind {
     fn raw_mechanism(self) -> TerminalMechanismIdentity {
         match self {
             Self::LinuxSyscallClose { raw, .. } => raw.into(),
-            Self::DarwinLibSystemClose { raw } => raw.into(),
+            Self::DarwinLibSystemClose { raw, .. } => raw.into(),
             Self::WindowsCloseHandle { raw, .. } => raw.into(),
         }
     }
@@ -106,7 +106,7 @@ impl ReleaseKind {
             Self::LinuxSyscallClose { raw, .. } => {
                 SyscallTerminalMechanismIdentity::new(raw.target(), raw.number(), contract).into()
             }
-            Self::DarwinLibSystemClose { raw } | Self::WindowsCloseHandle { raw, .. } => {
+            Self::DarwinLibSystemClose { raw, .. } | Self::WindowsCloseHandle { raw, .. } => {
                 raw.with_checked_argument_contract(contract).into()
             }
         }
@@ -135,19 +135,14 @@ impl ReleaseKind {
                             .scalar()
                             .is_some_and(|r| is_integer(&r, Some(IntegerSign::Signed), &[32])))
             }
-            Self::DarwinLibSystemClose { raw } => {
+            Self::DarwinLibSystemClose { target, raw } => {
                 is_integer(handle_ty, Some(IntegerSign::Signed), &[32])
                     && (declaration.result.is_unit()
                         || declaration
                             .result
                             .scalar()
                             .is_some_and(|r| is_integer(&r, Some(IntegerSign::Signed), &[32])))
-                    && admits_foreign_plan(
-                        declaration,
-                        raw,
-                        settlement,
-                        CallingPolicy::DarwinAapcs64,
-                    )
+                    && admits_foreign_plan(declaration, raw, settlement, darwin_abi(target))
             }
             Self::WindowsCloseHandle { target, raw } => {
                 is_integer(handle_ty, None, &[64])
@@ -170,6 +165,14 @@ fn is_integer(ty: &ScalarType, sign: Option<IntegerSign>, widths: &[u16]) -> boo
                 && sign.is_none_or(|expected| integer.sign() == expected)
                 && integer.bits().is_some_and(|width| widths.contains(&width))
     )
+}
+
+const fn darwin_abi(target: TargetProfile) -> CallingPolicy {
+    match target {
+        TargetProfile::MacosArm64 => CallingPolicy::DarwinAapcs64,
+        TargetProfile::MacosX64 => CallingPolicy::SystemVAMD64,
+        _ => CallingPolicy::DarwinAapcs64,
+    }
 }
 
 const fn windows_abi(target: TargetProfile) -> CallingPolicy {
@@ -261,11 +264,11 @@ fn release_kind(mechanism: TerminalMechanismIdentity) -> Option<ReleaseKind> {
                 return None;
             }
             match raw.target() {
-                TargetProfile::MacosArm64 => {
-                    if super::host_cohorts::darwin_libsystem_locator(b"_close")
+                target @ (TargetProfile::MacosArm64 | TargetProfile::MacosX64) => {
+                    if super::host_cohorts::darwin_libsystem_locator(target, b"_close")
                         == Some(raw.locator_identity())
                     {
-                        Some(ReleaseKind::DarwinLibSystemClose { raw })
+                        Some(ReleaseKind::DarwinLibSystemClose { target, raw })
                     } else {
                         None
                     }
@@ -378,23 +381,26 @@ fn dense_set<T>(table: &mut Vec<Option<T>>, id: u64, value: T) {
     }
 }
 
-fn darwin_locators(symbols: &[&[u8]]) -> Vec<target::ForeignLocatorIdentityDigest> {
+fn darwin_locators(
+    target: TargetProfile,
+    symbols: &[&[u8]],
+) -> Vec<target::ForeignLocatorIdentityDigest> {
     symbols
         .iter()
-        .filter_map(|sym| super::host_cohorts::darwin_libsystem_locator(sym))
+        .filter_map(|sym| super::host_cohorts::darwin_libsystem_locator(target, sym))
         .collect()
 }
 
-fn darwin_open_locators() -> &'static [target::ForeignLocatorIdentityDigest] {
-    static LOCATORS: OnceLock<Vec<target::ForeignLocatorIdentityDigest>> = OnceLock::new();
-    LOCATORS.get_or_init(|| darwin_locators(&[b"_open", b"___open", b"_openat"]))
+fn darwin_open_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
+    darwin_locators(target, &[b"_open", b"___open", b"_openat"])
 }
 
-fn darwin_preserving_locators() -> &'static [target::ForeignLocatorIdentityDigest] {
-    static LOCATORS: OnceLock<Vec<target::ForeignLocatorIdentityDigest>> = OnceLock::new();
-    LOCATORS.get_or_init(|| {
-        darwin_locators(&[
+fn darwin_preserving_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
+    darwin_locators(
+        target,
+        &[
             b"_fstat",
+            b"_fstat$INODE64",
             b"_lseek",
             b"_fsync",
             b"_fdatasync",
@@ -407,8 +413,8 @@ fn darwin_preserving_locators() -> &'static [target::ForeignLocatorIdentityDiges
             b"_pwrite",
             b"_read",
             b"_write",
-        ])
-    })
+        ],
+    )
 }
 
 fn windows_preserving_locators(target: TargetProfile) -> Vec<target::ForeignLocatorIdentityDigest> {
@@ -501,11 +507,11 @@ fn collect_target_mechanisms(
                     ));
                 }
             }
-            (TargetProfile::MacosArm64, TerminalMechanismIdentity::NormalizedForeign(foreign))
-                if foreign.target() == TargetProfile::MacosArm64
-                    && !foreign.implementation_contract().is_zero() =>
-            {
-                if darwin_open_locators().contains(&foreign.locator_identity())
+            (
+                TargetProfile::MacosArm64 | TargetProfile::MacosX64,
+                TerminalMechanismIdentity::NormalizedForeign(foreign),
+            ) if foreign.target() == target && !foreign.implementation_contract().is_zero() => {
+                if darwin_open_locators(target).contains(&foreign.locator_identity())
                     && decl
                         .result
                         .scalar()
@@ -519,7 +525,7 @@ fn collect_target_mechanisms(
                             mechanism_bytes: terminal_mechanism_identity_bytes(leaf.mechanism),
                         },
                     ));
-                } else if darwin_preserving_locators().contains(&foreign.locator_identity()) {
+                } else if darwin_preserving_locators(target).contains(&foreign.locator_identity()) {
                     preservings.push((
                         leaf.boundary,
                         terminal_mechanism_identity_bytes(leaf.mechanism),
@@ -2309,24 +2315,28 @@ mod tests {
             .is_none()
         );
 
-        let darwin_close = target::normalize_foreign_locator(
-            target::ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                symbol: b"_close".to_vec(),
-            },
-            TargetProfile::MacosArm64,
-        )
-        .unwrap();
-        let darwin_raw = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
-            &darwin_close,
-            BoundaryCallingPlanCommitment::from_digest([4; 32]),
-        );
-        assert!(matches!(
-            release_kind(darwin_raw.into()),
-            Some(ReleaseKind::DarwinLibSystemClose { .. })
-        ));
-        // Already-checked foreign contract is distinct and not re-matched as unconstrained.
-        assert!(release_kind(darwin_raw.with_checked_argument_contract(checked).into()).is_none());
+        for target in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
+            let darwin_close = target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: b"_close".to_vec(),
+                },
+                target,
+            )
+            .unwrap();
+            let darwin_raw = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                &darwin_close,
+                BoundaryCallingPlanCommitment::from_digest([4; 32]),
+            );
+            assert!(matches!(
+                release_kind(darwin_raw.into()),
+                Some(ReleaseKind::DarwinLibSystemClose { target: t, .. }) if t == target
+            ));
+            // Already-checked foreign contract is distinct and not re-matched as unconstrained.
+            assert!(
+                release_kind(darwin_raw.with_checked_argument_contract(checked).into()).is_none()
+            );
+        }
 
         for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
             let win_close = target::normalize_foreign_locator(
@@ -2369,11 +2379,20 @@ mod tests {
         assert!(is_linux_preserving_syscall(TargetProfile::LinuxX64, 5)); // fstat
         assert!(is_linux_preserving_syscall(TargetProfile::LinuxArm64, 80)); // fstat
 
-        // macOS _dup is NOT preserving, _fstat IS preserving.
-        let darwin_dup = super::super::host_cohorts::darwin_libsystem_locator(b"_dup").unwrap();
-        let darwin_fstat = super::super::host_cohorts::darwin_libsystem_locator(b"_fstat").unwrap();
-        assert!(!darwin_preserving_locators().contains(&darwin_dup));
-        assert!(darwin_preserving_locators().contains(&darwin_fstat));
+        // macOS _dup is NOT preserving, _fstat / _fstat$INODE64 ARE preserving.
+        for target in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
+            let darwin_dup =
+                super::super::host_cohorts::darwin_libsystem_locator(target, b"_dup").unwrap();
+            let darwin_fstat =
+                super::super::host_cohorts::darwin_libsystem_locator(target, b"_fstat").unwrap();
+            let darwin_fstat_inode64 =
+                super::super::host_cohorts::darwin_libsystem_locator(target, b"_fstat$INODE64")
+                    .unwrap();
+            let pres = darwin_preserving_locators(target);
+            assert!(!pres.contains(&darwin_dup));
+            assert!(pres.contains(&darwin_fstat));
+            assert!(pres.contains(&darwin_fstat_inode64));
+        }
 
         // Windows DuplicateHandle and SetFileInformationByHandle are NOT preserving.
         for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
