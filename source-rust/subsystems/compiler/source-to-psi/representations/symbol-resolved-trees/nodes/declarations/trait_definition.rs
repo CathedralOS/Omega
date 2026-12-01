@@ -21,6 +21,8 @@ pub struct TraitStorage {
     pub requires: HandleSpan<TraitRequirement>,
     pub machines: HandleSpan<StateSignature>,
     pub fields: HandleSpan<crate::source_resolved::data::DataField>,
+    pub predicate_subject_symbol: SymbolHandle,
+    pub requires_facts: HandleSpan<crate::source_resolved::domain::ProofFact>,
     pub refines: Option<TraitRequirement>,
     pub refinement_clauses: Vec<TraitRefinementClause>,
 }

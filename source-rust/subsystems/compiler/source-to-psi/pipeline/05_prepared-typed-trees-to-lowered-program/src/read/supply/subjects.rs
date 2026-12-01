@@ -1512,8 +1512,17 @@ pub(in crate::read) fn served_trait_header(
     declared: &crate::source_state::trait_definition::TraitDefinition,
 ) -> Result<(), &'static str> {
     served_trait_parameters(typed, declared)?;
-    if declared.refines.is_some() || !declared.refinement_clauses.is_empty() {
-        return Err("trait with a transparent refinement");
+    if let Some(base) = &declared.refines {
+        if !base.symbol.is_valid()
+            || !base.lifetime_arguments.is_empty()
+            || !base.arguments.is_empty()
+        {
+            return Err("trait with a parameterized transparent refinement");
+        }
+        let Some(base_trait) = typed.trait_definition_by_symbol(base.symbol) else {
+            return Err("trait refinement lost its base trait");
+        };
+        served_trait_header(typed, base_trait)?;
     }
     let parents =
         crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(declared)

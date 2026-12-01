@@ -764,6 +764,31 @@ fn lower_nonbinary_expression_node_into_table(
                 .append(type_reference);
             Ok(expression_table(lowerer).insert(ExpressionNode::ZeroValue(type_reference)))
         }
+        syntax::expression::ExpressionNode::RequirementBinding(binding) => {
+            let machine = lower_expression_into_table(lowerer, syntax_trees, binding.machine)?;
+            let trait_name = crate::lowering::name::lower_name(syntax_trees, &binding.trait_name);
+            let trait_lifetime_arguments =
+                crate::lowering::name::lower_names(syntax_trees, &binding.trait_lifetime_arguments);
+            let trait_arguments = crate::lowering::type_reference::lower_child_type_references(
+                lowerer,
+                syntax_trees,
+                binding.trait_arguments,
+            )?;
+            let requirement = crate::lowering::name::lower_name(syntax_trees, &binding.requirement);
+            Ok(
+                expression_table(lowerer).insert(ExpressionNode::RequirementBinding(
+                    crate::source_resolved::expression::TableRequirementBinding {
+                        machine,
+                        trait_name,
+                        trait_symbol: SymbolHandle::invalid(),
+                        trait_lifetime_arguments,
+                        trait_arguments,
+                        requirement,
+                        requirement_symbol: SymbolHandle::invalid(),
+                    },
+                )),
+            )
+        }
         syntax::expression::ExpressionNode::StructLiteral(struct_literal) => {
             let application_type = if struct_literal.application_type.is_valid() {
                 let reference = lower_type_reference_handle(

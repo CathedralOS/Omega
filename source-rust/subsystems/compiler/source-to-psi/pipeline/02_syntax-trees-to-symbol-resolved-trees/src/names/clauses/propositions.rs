@@ -547,6 +547,14 @@ fn assign_expression_symbols_in_role(
             }
             assign_struct_literal_symbols(symbols, expressions, expression);
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            recurse!(binding.machine);
+            crate::names::expressions::assign_requirement_binding_symbols(
+                symbols,
+                expressions,
+                expression,
+            );
+        }
         ExpressionNode::Unary(unary) => recurse!(unary.operand),
         ExpressionNode::TypeExpression(type_reference)
         | ExpressionNode::ZeroValue(type_reference) => {

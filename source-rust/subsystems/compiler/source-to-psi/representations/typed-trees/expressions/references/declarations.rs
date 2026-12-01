@@ -495,6 +495,7 @@ pub(super) fn visit_trait(
             visit_mathematical_type(program, retained, math_type);
         }
     }
+    visit_proof_facts(program, retained, definition.requires_facts);
     if include_derived {
         for contract in program.applied_trait_contracts(definition.symbol) {
             if let Some(scope) = contract.trait_scope {

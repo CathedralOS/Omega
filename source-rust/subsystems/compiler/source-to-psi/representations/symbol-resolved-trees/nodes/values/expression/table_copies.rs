@@ -309,6 +309,20 @@ impl ExpressionTable {
                     end_inclusive: range.end_inclusive,
                 }))
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                let machine = self.copy_graph(source, binding.machine, copies);
+                self.insert(ExpressionNode::RequirementBinding(
+                    crate::expression::TableRequirementBinding {
+                        machine,
+                        trait_name: binding.trait_name,
+                        trait_symbol: binding.trait_symbol,
+                        trait_lifetime_arguments: binding.trait_lifetime_arguments,
+                        trait_arguments: binding.trait_arguments,
+                        requirement: binding.requirement,
+                        requirement_symbol: binding.requirement_symbol,
+                    },
+                ))
+            }
             ExpressionNode::StructLiteral(literal) => {
                 let fields = self.copy_struct_literal_fields(source, literal.fields, copies);
                 self.insert(ExpressionNode::StructLiteral(TableStructLiteral {

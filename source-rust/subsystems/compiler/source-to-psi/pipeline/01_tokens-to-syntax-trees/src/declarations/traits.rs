@@ -1,3 +1,4 @@
+use crate::contracts::facts::parse_required_logical_proof_facts_until;
 use crate::contracts::signatures::parse_signature_clauses;
 use crate::declarations::data::parse_field_type;
 use crate::declarations::machine_bodies::parse_body;
@@ -60,6 +61,20 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
     let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
     validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
     input = next;
+    let mut requires_facts = arena::HandleSpan::empty();
+    if refines.is_none() {
+        while input.at_contextual("requires") {
+            input = input.take_contextual("requires")?;
+            let (facts, rest) =
+                parse_required_logical_proof_facts_until(syntax_trees, input, |input, _| {
+                    input.at_contextual("requires")
+                        || input.at_punctuation(PunctuationKind::LeftBrace)
+                        || input.tokens.is_empty()
+                })?;
+            requires_facts.extend_contiguous(facts);
+            input = rest;
+        }
+    }
     let conformance_bounds = generic_parameters.conformance_bounds;
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut requires = arena::HandleSpan::empty();
@@ -97,6 +112,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 requires: HandleSpan::empty(),
                 machines: HandleSpan::empty(),
                 fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
                 refines,
                 refinement_clauses,
             },
@@ -234,6 +250,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
             requires,
             machines,
             fields,
+            requires_facts,
             refines,
             refinement_clauses,
         },

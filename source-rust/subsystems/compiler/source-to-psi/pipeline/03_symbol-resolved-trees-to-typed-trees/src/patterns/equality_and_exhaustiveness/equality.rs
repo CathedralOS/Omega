@@ -239,6 +239,7 @@ fn scan_expression(
             }
             Ok(())
         }
+        ExpressionNode::RequirementBinding(binding) => scan_expression(program, binding.machine),
         ExpressionNode::Unary(unary) => scan_expression(program, unary.operand),
         ExpressionNode::Boolean(_)
         | ExpressionNode::Float(_)

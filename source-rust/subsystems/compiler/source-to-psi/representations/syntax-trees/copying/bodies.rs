@@ -1099,6 +1099,17 @@ impl SyntaxCopy<'_> {
                 end: self.copy_expression_handle(other, range.end),
                 end_inclusive: range.end_inclusive,
             }),
+            ExpressionNode::RequirementBinding(binding) => {
+                let machine = self.copy_expression_handle(other, binding.machine);
+                ExpressionNode::RequirementBinding(crate::expression::TableRequirementBinding {
+                    machine,
+                    trait_name: binding.trait_name.clone(),
+                    trait_lifetime_arguments: binding.trait_lifetime_arguments.clone(),
+                    trait_arguments: self
+                        .copy_type_reference_handle_span(other, binding.trait_arguments),
+                    requirement: binding.requirement.clone(),
+                })
+            }
             ExpressionNode::StructLiteral(struct_literal) => {
                 ExpressionNode::StructLiteral(TableStructLiteral {
                     zero_omitted_fields: struct_literal.zero_omitted_fields,

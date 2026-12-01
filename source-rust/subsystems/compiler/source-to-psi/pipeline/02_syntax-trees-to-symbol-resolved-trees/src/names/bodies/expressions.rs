@@ -28,8 +28,8 @@ mod traversal;
 
 pub(in crate::names) use references::{
     NameRole, assign_member_symbol, assign_membership_symbol, assign_name_symbol,
-    assign_struct_literal_symbols, lexical_value_head, normalize_qualified_case_value,
-    retain_unresolved_call, unresolved_call_name,
+    assign_requirement_binding_symbols, assign_struct_literal_symbols, lexical_value_head,
+    normalize_qualified_case_value, retain_unresolved_call, unresolved_call_name,
 };
 pub(in crate::names) use traversal::{
     assign_expression_span_symbols, assign_expression_table_symbols,

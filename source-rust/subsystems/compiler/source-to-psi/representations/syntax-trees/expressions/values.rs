@@ -375,6 +375,7 @@ pub enum ExpressionNode {
         application: Option<Box<StaticSymbolApplication>>,
     },
     Range(TableRangeExpression),
+    RequirementBinding(TableRequirementBinding),
     StructLiteral(TableStructLiteral),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
@@ -395,6 +396,21 @@ pub enum ExpressionNode {
 pub struct TableBorrowExpression {
     pub target: ExpressionHandle,
     pub access: language_core::ReferenceAccess,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    syntax_trees_derive::SyntaxEquivalent,
+    syntax_trees_derive::SyntaxRelocate,
+    record_storage::Record,
+)]
+pub struct TableRequirementBinding {
+    pub machine: ExpressionHandle,
+    pub trait_name: Identifier,
+    pub trait_lifetime_arguments: Vec<Identifier>,
+    pub trait_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
+    pub requirement: Identifier,
 }
 
 #[derive(

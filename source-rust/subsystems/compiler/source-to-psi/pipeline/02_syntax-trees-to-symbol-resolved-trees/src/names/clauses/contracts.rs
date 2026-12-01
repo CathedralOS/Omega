@@ -686,6 +686,14 @@ fn assign_contract_call_symbols(
             }
             assign_struct_literal_symbols(symbols, expression_table, expression);
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            assign_calls!(binding.machine);
+            crate::names::expressions::assign_requirement_binding_symbols(
+                symbols,
+                expression_table,
+                expression,
+            );
+        }
         ExpressionNode::Unary(unary) => assign_calls!(unary.operand),
         ExpressionNode::TypeExpression(type_reference)
         | ExpressionNode::ZeroValue(type_reference) => {

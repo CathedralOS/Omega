@@ -98,6 +98,10 @@ impl Solver<'_, '_> {
                             .body(caller)?
                             .package_sites
                             .admits_descriptor(invocation, descriptor.contract)
+                        && !self
+                            .program
+                            .catalog
+                            .structural_widens_from(contract, descriptor.contract)
                     {
                         return Err("callable selection descriptor changes its contract");
                     }

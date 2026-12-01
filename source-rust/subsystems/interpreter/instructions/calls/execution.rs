@@ -100,6 +100,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                 return Err(malformed());
             }
             actual
+        } else if let crate::boundary::values::TerminalScalarValue::Callable {
+            contract: actual,
+            ..
+        } = descriptor
+            && catalog.structural_widens_from(contract, actual)
+        {
+            actual
         } else {
             contract
         };

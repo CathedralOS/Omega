@@ -156,7 +156,15 @@ impl<'a> Storage<'a> {
             );
         };
         if held_type != result.scalar_type {
-            if terminal_semantics::packages::projects_stored_callable(
+            if matches!(
+                (result.scalar_type, held_type),
+                (ScalarType::Callable(dst), ScalarType::Callable(src))
+                    if self
+                        .module
+                        .execution
+                        .callables
+                        .structural_widens_from(dst, src)
+            ) || terminal_semantics::packages::projects_stored_callable(
                 self.module,
                 self.lowered,
                 operation,

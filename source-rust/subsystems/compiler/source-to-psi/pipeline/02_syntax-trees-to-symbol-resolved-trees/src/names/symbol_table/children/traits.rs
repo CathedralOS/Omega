@@ -65,6 +65,10 @@ pub(in crate::names::symbol_table) fn insert_trait_symbol_children(
                     .iter()
                     .map(|field| symbol_seed(SymbolKind::Field, &field.name, has_sources)),
             )
+            .chain((!trait_definition.requires_facts.is_empty()).then_some((
+                SymbolKind::Parameter,
+                symbols::SymbolNameRef::Borrowed("$predicate_subject"),
+            )))
             .chain(field_arrow_seeds),
     );
 

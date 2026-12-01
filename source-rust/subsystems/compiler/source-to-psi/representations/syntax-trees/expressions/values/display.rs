@@ -159,6 +159,7 @@ impl ExpressionNode {
             Self::Unary(unary) => unary.display_name(table),
             Self::ZeroValue(_) => "zero_value::<type>()".to_owned(),
             Self::TypeExpression(_) => "<type expression>".to_owned(),
+            Self::RequirementBinding(_) => "<requirement binding>".to_owned(),
         }
     }
 }

@@ -568,6 +568,9 @@ fn collect_trait_operation_requirements(
             out.push((trait_symbol, field.symbol, field.name.as_str().to_owned()));
         }
     }
+    if let Some(base) = &owner.refines {
+        collect_trait_operation_requirements(program, base.symbol, visited, out);
+    }
     let parents = program
         .tables
         .declarations

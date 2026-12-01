@@ -820,6 +820,7 @@ fn syntax_trees_extend_from_preserves_trait_and_data_visibility() {
         requires: HandleSpan::empty(),
         machines: HandleSpan::empty(),
         fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
         refines: None,
         refinement_clauses: Vec::new(),
     }));

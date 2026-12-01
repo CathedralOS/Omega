@@ -175,6 +175,11 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 );
             }
         }
+        trait_definition.predicate_subject_symbol = if trait_definition.requires_facts.is_empty() {
+            SymbolHandle::invalid()
+        } else {
+            next_child_of_kind(&mut trait_children, symbols, SymbolKind::Parameter)
+        };
         for field in trait_fields.span_or_empty(trait_definition.fields) {
             if let Some(root) = field.mathematical_type {
                 for handle in crate::names::mathematical::local_arrow_binders_in_type(
