@@ -98,8 +98,10 @@ public const ARITH_TRAP: u64 = 3;  // Trapping (runtime `ud2` + CRASH_TRAP site)
 public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
 
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
-public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspend`.
-public const INST_ACK_BLOCK: u8 = 4;   // Call site written with `block`.
+public const INST_ACK_SUSPEND: u8 = 2;      // Call site written with `suspends` / `suspends?`.
+public const INST_ACK_BLOCK: u8 = 4;        // Call site written with `blocks` / `blocks?`.
+public const INST_ACK_SUSPEND_MUST: u8 = 8; // Call site written with bare `suspends` (Must).
+public const INST_ACK_BLOCK_MUST: u8 = 16;  // Call site written with bare `blocks` (Must).
 
 public machine is_data_type(ty: u16) -> bool terminates? {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE

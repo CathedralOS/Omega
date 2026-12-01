@@ -126,7 +126,7 @@ machine test_pe64_nested_tail_loop_and_match(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Nested `machine walk` + value `match` (cmovne) + O(1)-stack tail-call `transition` loop!
-    let src: [u8; 217] = "machine main() -> u8 { let base: u8 = match 3 < 5 { true -> 10, _ -> 20 }; walk(0, base) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 100 { transition i < 5 { true -> walk(i + 1, acc), _ -> acc + i } } }";
+    let src: [u8; 241] = "machine main() -> u8 terminates? { let base: u8 = match 3 < 5 { true -> 10, _ -> 20 }; walk(0, base) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 100 terminates? { transition i < 5 { true -> walk(i + 1, acc), _ -> acc + i } } }";
     |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img)
         && prog.decl_count == 2
         && prog.decls[2].parent_decl == 1
@@ -231,7 +231,7 @@ machine test_pe64_win32_io_intrinsics(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive twin: read in.omg -> copy to out.exe -> write out.exe -> return nwritten & 255.
-    let pos: [u8; 413] = "machine finish(n: u64) -> u8 requires n <= 32768 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 32768, n <= 32768 { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 32768 { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 { let n: u64 = __io_read_in(); copy(0, n) }";
+    let pos: [u8; 449] = "machine finish(n: u64) -> u8 requires n <= 32768 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 32768, n <= 32768 terminates? { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 32768 terminates? { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 terminates? { let n: u64 = __io_read_in(); copy(0, n) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -498,7 +498,7 @@ machine test_pe64_never_type(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive: `Never` arm unification + dead continuation -> PE32+.
-    let pos: [u8; 115] = "machine diverge() -> Never { diverge() } machine main() -> u8 { let x: u8 = 7; match x { 0 -> diverge(), _ -> x } }";
+    let pos: [u8; 139] = "machine diverge() -> Never terminates? { diverge() } machine main() -> u8 terminates? { let x: u8 = 7; match x { 0 -> diverge(), _ -> x } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -540,12 +540,12 @@ machine test_pe64_loop_invariants(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive: nested 2-state `walk -> step -> walk` loop invariants preserved across tail-call back-edge -> PE32+.
-    let pos: [u8; 287] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let pos: [u8; 323] = "machine main() -> u8 terminates? { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 terminates? { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 terminates? { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
     // Negative: back-edge violates `acc <= 50` -> MUST REJECT!
-    let neg: [u8; 162] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let neg: [u8; 186] = "machine main() -> u8 terminates? { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 terminates? { transition i < 5 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_n
@@ -840,7 +840,7 @@ machine test_pe64_m8_effects_crash_and_process_exit(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let pos: [u8; 398] = "data Tok [linear]{id:u64;} machine wait_op()->u64 suspends blocks{1} public machine may_trap()->Never crashes Trap{crash(Trap);} machine helper(t:Tok,bail:bool)->u64 reaches ProcessExit crashes none{transition bail{true->ProcessExit::exit_process(7),_->move t.id}} machine main()->u8 reaches ProcessExit suspends blocks{suspend block wait_op();let t:Tok=Tok{id:42};(helper(move t,false)&255) as u8}";
+    let pos: [u8; 393] = "data Tok [linear]{id:u64;} machine wait_op()->u64 suspends? blocks?{1} public machine may_trap()->Never crashes Trap{crash(Trap);} machine helper(t:Tok,bail:bool)->u64 reaches ProcessExit{transition bail{true->ProcessExit::exit_process(7),_->move t.id}} machine main()->u8 reaches ProcessExit suspends? blocks?{suspends? blocks? wait_op();let t:Tok=Tok{id:42};(helper(move t,false)&255) as u8}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -871,7 +871,7 @@ machine test_pe64_m9_domains_policies_and_cleanup(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let pos: [u8; 433] = "domain i32::P requires self>0; domain i32::P::S requires self<100; data G [linear] dropped by rel{id:u64;} machine rel(g:G){let G{id}=g;} public machine f(a:u8 in Trapping,b:u8)->u8 in Trapping crashes Trap{a+b} machine main()->u8 crashes Trap{let g:G=G{id:7};let s:i32 in P::S=7 as +P::S;let p:i32 in P=s as =P -P::S;let w:u8=250u8 +% 10;let sat:u8=250u8 +| 10;let t:u8 in Trapping=f(10u8 as +Trapping,5u8);(w^sat^(t as -Trapping))}";
+    let pos: [u8; 435] = "domain i32::P requires self>0; domain i32::P::S requires self<100; data G [linear] dropped by rel{id:u64;} machine rel(g:G){let G{id}=g;} public machine f(a:u8 in Trapping,b:u8)->u8 in Trapping crashes? Trap{a+b} machine main()->u8 crashes? Trap{let g:G=G{id:7};let s:i32 in P::S=7 as +P::S;let p:i32 in P=s as =P -P::S;let w:u8=250u8 +% 10;let sat:u8=250u8 +| 10;let t:u8 in Trapping=f(10u8 as +Trapping,5u8);(w^sat^(t as -Trapping))}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
@@ -902,13 +902,13 @@ machine test_pe64_m10_termination_and_zero_overhead(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
-    let pos: [u8; 113] = "machine cd(n:u64)->u64 terminates by n{transition n==0{true->0,_->cd(n-1)}} machine main()->u64 terminates{cd(4)}";
+    let pos: [u8; 102] = "machine cd(n:u64)->u64 terminates by n{transition n==0{true->0,_->cd(n-1)}} machine main()->u64{cd(4)}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
     let len_w: u64 = out.len;
 
     // Verify 0 emitted bytes for OP_RANK_CAPTURE / OP_RANK_CHECK (INST_ERASED):
-    let no_rk: [u8; 86] = "machine cd(n:u64)->u64{transition n==0{true->0,_->cd(n-1)}} machine main()->u64{cd(4)}";
+    let no_rk: [u8; 110] = "machine cd(n:u64)->u64 terminates?{transition n==0{true->0,_->cd(n-1)}} machine main()->u64 terminates?{cd(4)}";
     let ok_no: bool = |pe64|::compile_program_to_pe64_mono(@no_rk[..], ts, prog, mono, ir, cs, out, img) && img.ok;
     let len_no: u64 = out.len;
     let ok_zero_bytes: bool = ok_p && ok_no && len_w > 0 && len_w == len_no;

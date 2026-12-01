@@ -1575,7 +1575,7 @@ machine emit_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @muta
     let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
     let rsz: u64 = type_byte_size(prog, rty);
     transition {
-        ret_v == 0 -> emit_epilogue(out),
+        ret_v == 0 -> (push_u8(out, 49) && push_u8(out, 192) && emit_epilogue(out)),
         vb <= 8192 && ret_v <= 512 && |fir|::is_data_type(rty) -> emit_agg_return(out, vb, ret_v, abi, rsz, sret_save_off),
         vb <= 8192 && ret_v <= 512 -> (emit_rbp_byte(out, 139, val_off(vb, ret_v)) && emit_epilogue(out)),
         _ -> false
@@ -3460,7 +3460,7 @@ machine emit_return_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan:
     let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
     let is_fp: bool = |ra|::is_scalar_float_type(rty);
     transition {
-        ret_v == 0 -> emit_epilogue_plan(plan, cs_base_off, out),
+        ret_v == 0 -> (push_u8(out, 49) && push_u8(out, 192) && emit_epilogue_plan(plan, cs_base_off, out)),
         |fir|::is_data_type(rty) -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
         is_fp && |ra|::get_val_reg(plan, ret_v) != |ra|::REG_NONE -> (x64_movq_gpr_xmm(out, 0, |ra|::get_val_reg(plan, ret_v)) && emit_epilogue_plan(plan, cs_base_off, out)),
         _ -> (x64_load_val_gpr(ir, plan, out, vb, ret_v, 0) && emit_epilogue_plan(plan, cs_base_off, out))

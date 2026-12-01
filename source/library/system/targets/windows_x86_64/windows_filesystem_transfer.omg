@@ -23,13 +23,13 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // constructor can classify a number from caller-supplied mode bits. The OS
 // meaning of FILE_SYNCHRONOUS_IO_* is a reviewed native premise, not an
 // arithmetic theorem; the qualified result is never returned by the raw API.
-machine windows_synchronous_duplicate(handle: u64) -> i64 in |transfer_io|::WindowsSynchronousFileOrAbsent {
+machine windows_synchronous_duplicate(handle: u64) -> i64 in |transfer_io|::WindowsSynchronousFileOrAbsent blocks? {
     let pinned: i64 = blocks? windows_query_synchronous_duplicate(handle);
     pinned as + |transfer_io|::WindowsSynchronousFileOrAbsent
 }
 
 machine windows_query_synchronous_duplicate(handle: u64) -> i64
-ensures result != -1 {
+ensures result != -1 blocks? {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition duplicate != 0 {
         true -> blocks? query(duplicate),
@@ -78,7 +78,7 @@ ensures result != -1 {
 }
 
 machine windows_filesystem_native_write_file(handle: u64, bytes: @[u8]) -> i64
-reaches |authority|::FilesystemContentWrite {
+reaches |authority|::FilesystemContentWrite blocks? {
     transition bytes.length <= 4294967295 { true -> blocks? pin(handle, bytes), _ -> (-87) }
     machine pin(handle: u64, bytes: @[u8]) -> i64 blocks? {
         let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? windows_synchronous_duplicate(handle);
@@ -96,7 +96,7 @@ reaches |authority|::FilesystemContentWrite {
 }
 
 machine windows_filesystem_native_read_file(handle: u64, buffer: @mutable [u8], count: u64) -> i64
-reaches |authority|::FilesystemContentRead {
+reaches |authority|::FilesystemContentRead blocks? {
     transition count <= buffer.length && count <= 4294967295 {
         true -> blocks? pin(handle, buffer, count),
         _ -> (-87)
@@ -128,7 +128,7 @@ machine windows_transfer_completion(result: i64, closed: i32) -> i64 {
 machine windows_write_pinned(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, bytes: @[u8]) -> i64
 requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
 reaches |authority|::FilesystemContentWrite
-{
+blocks? {
     transition bytes.length <= 4294967295 {
         true -> blocks? sized(handle, bytes),
         _ -> (-87)
@@ -152,7 +152,7 @@ reaches |authority|::FilesystemContentWrite
 
 machine windows_read_pinned(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, buffer: @mutable [u8], count: u64) -> i64
 requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-reaches |authority|::FilesystemContentRead {
+reaches |authority|::FilesystemContentRead blocks? {
     transition count <= buffer.length && count <= 4294967295 {
         true -> blocks? bounded(handle, buffer, count),
         _ -> (-87)
@@ -165,7 +165,7 @@ reaches |authority|::FilesystemContentRead {
 
 machine windows_read_window(handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, bytes: @mutable [u8]) -> i64
 requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295
-reaches |authority|::FilesystemContentRead {
+reaches |authority|::FilesystemContentRead blocks? {
         let mutable read_count: u32 = 0;
         let succeeded: i32 = blocks? |transfer_io|::WindowsFilesystemTransfer::read_file(handle, bytes, @mutable read_count, 0);
         transition succeeded == 0 { true -> failed(), _ -> read(read_count) }

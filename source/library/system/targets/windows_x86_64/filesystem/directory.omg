@@ -8,6 +8,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // or query metadata. In particular an unrepresentable name still counts.
 
 machine windows_filesystem_read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 {
     let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_count(path);
@@ -18,6 +19,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 }
 
 machine windows_filesystem_read_dir_is_empty(path: @[u8] in |paths|::Path) -> |filesystem|::EmptyResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 {
     let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_has_entry(path);
@@ -38,6 +40,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 // are neither ordinary files nor directories here, including directory links;
 // querying a child path afterward could classify a replacement object instead.
 machine windows_filesystem_read_dir_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |filesystem|::DirEntryResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
     let result: |win_fs|::WindowsDirectoryEntryResult = blocks? |win_fs|::WindowsFilesystemHost::directory_nth(path, ordinal);

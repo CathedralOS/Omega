@@ -1,0 +1,660 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-01)
+
+Live OS CLI batch runner for the Omega-written compiler (`source/application/cli_live.omg`).
+Reads line-oriented commands from `StandardInput` (`check <path>`, `run <path>`,
+`build <path> <out.exe>`), loads source files via `{system}/filesystem.omg`
+(`cli_host_read_file`), runs the MARK III compiler passes / Psi interpreter /
+PE64 emitter, and prints structured single-line verdicts to `StandardOutput`.
+
+Stack discipline (Windows 1 MiB stack limit):
+  - `run_cli_loop` holds only the shared compiler arenas (`TokenStream`,
+    `ProgramArena`, `FlatIR`, `CheckState`) and the 64 KiB `src_buf`.
+  - `DiagBuffer` (check), `PsiModule` + `PsiBuffer` + `PsiExecState` (run),
+    and `OutputBuffer` + `Pe64Image` (build) live exclusively in leaf frames
+    that never coexist on the stack.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/pe64.omg as pe64;
+use {omega_interpreter}/psi_wire.omg as psi;
+use cli.omg as cli;
+use diagnostics.omg as diag;
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+
+const CLI_SRC_CAP: u64 = 65536;
+
+// --- Leaf Console Number Printers ---
+
+machine write_u64(v: u64) reaches |process_authority|::StandardOutput terminates? {
+    let mutable buf: [u8; 24];
+    transition v == 0 {
+        true -> |console|::Console::write("0"),
+        _ -> fill(@mutable buf, v, 24)
+    }
+    machine fill(buf: @mutable [u8; 24], rem: u64, pos: u64)
+    requires pos <= 24
+    reaches |process_authority|::StandardOutput terminates? {
+        transition rem > 0 && pos > 0 {
+            true -> step(buf, rem, pos),
+            _ -> emit_digits(buf, pos)
+        }
+    }
+    machine step(buf: @mutable [u8; 24], rem: u64, pos: u64)
+    requires pos > 0 && pos <= 24
+    reaches |process_authority|::StandardOutput terminates? {
+        let p: u64 = pos - 1;
+        let d: u64 = rem % 10;
+        buf[p] = (48 + d) as u8;
+        transition { _ -> fill(buf, rem / 10, p) }
+    }
+    machine emit_digits(buf: @[u8; 24], start: u64)
+    requires start <= 24
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write(@buf[start..24]);
+    }
+}
+
+// --- Slice Helpers ---
+
+machine is_ws(b: u8) -> bool terminates? {
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+machine trim_end(line: @[u8], len: u64) -> u64
+requires len <= line.length terminates? {
+    walk(line, len)
+    machine walk(line: @[u8], n: u64) -> u64
+    requires n <= line.length terminates? {
+        transition n > 0 {
+            true -> check_last(line, n),
+            _ -> 0
+        }
+    }
+    machine check_last(line: @[u8], n: u64) -> u64
+    requires n > 0 && n <= line.length terminates? {
+        transition is_ws(line[n - 1]) {
+            true -> walk(line, n - 1),
+            _ -> n
+        }
+    }
+}
+
+machine skip_ws(line: @[u8], pos: u64, end_pos: u64) -> u64
+requires pos <= end_pos && end_pos <= line.length terminates? {
+    transition pos < end_pos {
+        true -> step(line, pos, end_pos),
+        _ -> pos
+    }
+    machine step(line: @[u8], pos: u64, end_pos: u64) -> u64
+    requires pos < end_pos && end_pos <= line.length terminates? {
+        transition is_ws(line[pos]) {
+            true -> skip_ws(line, pos + 1, end_pos),
+            _ -> pos
+        }
+    }
+}
+
+machine scan_tok_end(line: @[u8], pos: u64, end_pos: u64) -> u64
+requires pos <= end_pos && end_pos <= line.length terminates? {
+    transition pos < end_pos {
+        true -> step(line, pos, end_pos),
+        _ -> pos
+    }
+    machine step(line: @[u8], pos: u64, end_pos: u64) -> u64
+    requires pos < end_pos && end_pos <= line.length terminates? {
+        transition is_ws(line[pos]) {
+            true -> pos,
+            _ -> scan_tok_end(line, pos + 1, end_pos)
+        }
+    }
+}
+
+machine slice_eq(a: @[u8], b: @[u8]) -> bool terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length terminates? {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i < a.length terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// --- Error State Reset & Reporting ---
+
+machine reset_err_state(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) terminates? {
+    ts.ok = true;
+    ts.err_pos = 0;
+    prog.ok = true;
+    prog.err_kind = 0;
+    prog.err_pos = 0;
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+}
+
+machine report_compiler_fail(
+    cmd_name: @[u8],
+    path: @[u8],
+    fallback_stage: @[u8],
+    ts: @|lex|::TokenStream,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState
+) reaches |process_authority|::StandardOutput terminates? {
+    let code: u8 = match cs.err_kind != 0 {
+        true -> cs.err_kind,
+        _ -> match ir.err_kind != 0 {
+            true -> ir.err_kind,
+            _ -> match prog.err_kind != 0 {
+                true -> prog.err_kind,
+                _ -> match !ts.ok { true -> 6, _ -> 0 }
+            }
+        }
+    };
+    let pos: u64 = match cs.err_kind != 0 {
+        true -> cs.err_pos,
+        _ -> match !ir.ok || ir.err_kind != 0 {
+            true -> ir.err_pos,
+            _ -> match !prog.ok || prog.err_kind != 0 {
+                true -> prog.err_pos,
+                _ -> match !ts.ok { true -> ts.err_pos, _ -> 0 }
+            }
+        }
+    };
+    |console|::Console::write("FAIL ");
+    |console|::Console::write(cmd_name);
+    |console|::Console::write(" ");
+    |console|::Console::write(path);
+    |console|::Console::write(" err=");
+    write_u64(code as u64);
+    |console|::Console::write(" stage=");
+    write_stage(ts, prog, ir, cs, fallback_stage);
+    |console|::Console::write(" pos=");
+    write_u64(pos);
+    |console|::Console::write(" msg=");
+    write_msg(code, fallback_stage);
+
+    machine write_stage(
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        fallback_stage: @[u8]
+    ) reaches |process_authority|::StandardOutput terminates? {
+        transition {
+            cs.err_kind != 0 || !cs.ok -> |console|::Console::write("check"),
+            ir.err_kind != 0 || !ir.ok -> |console|::Console::write("lower"),
+            prog.err_kind != 0 || !prog.ok -> |console|::Console::write("index"),
+            !ts.ok -> |console|::Console::write("lex"),
+            _ -> |console|::Console::write(fallback_stage)
+        }
+    }
+
+    machine write_msg(code: u8, fallback_stage: @[u8])
+    reaches |process_authority|::StandardOutput terminates? {
+        transition code != 0 {
+            true -> |console|::Console::write_line(|diag|::chk_message(code)),
+            _ -> |console|::Console::write_line(fallback_stage)
+        }
+    }
+}
+
+machine report_simple_fail(
+    cmd_name: @[u8],
+    path: @[u8],
+    stage: @[u8],
+    msg: @[u8]
+) reaches |process_authority|::StandardOutput terminates? {
+    |console|::Console::write("FAIL ");
+    |console|::Console::write(cmd_name);
+    |console|::Console::write(" ");
+    |console|::Console::write(path);
+    |console|::Console::write(" err=0 stage=");
+    |console|::Console::write(stage);
+    |console|::Console::write(" pos=0 msg=");
+    |console|::Console::write_line(msg);
+}
+
+// --- Leaf Command Handlers ---
+
+machine handle_check(
+    path: @[u8],
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) reaches |process_authority|::StandardOutput terminates? {
+    let mutable diag_buf: |diag|::DiagBuffer;
+    reset_err_state(ts, prog, ir, cs);
+    let ok: bool = |cli|::cli_check_source_diag(path, src, ts, prog, ir, cs, @mutable diag_buf);
+    transition ok {
+        true -> ok_out(path),
+        _ -> report_compiler_fail("check", path, "check", ts, prog, ir, cs)
+    }
+    machine ok_out(path: @[u8]) reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("OK check ");
+        |console|::Console::write_line(path);
+    }
+}
+
+machine handle_run(
+    path: @[u8],
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) reaches |process_authority|::StandardOutput terminates? {
+    let mutable pm: |psi|::PsiModule;
+    let mutable psi_buf: |psi|::PsiBuffer;
+    let mutable exec_st: |psi|::PsiExecState;
+    reset_err_state(ts, prog, ir, cs);
+    let res: |psi|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
+    transition res.outcome {
+        1 -> ok_out(path, res.exit_code),
+        2 -> report_simple_fail("run", path, "psi_paused", "psi work budget exhausted"),
+        _ -> report_compiler_fail("run", path, "psi", ts, prog, ir, cs)
+    }
+    machine ok_out(path: @[u8], exit_code: u64) reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("OK run ");
+        |console|::Console::write(path);
+        |console|::Console::write(" exit=");
+        write_u64(exit_code);
+        |console|::Console::write_line("");
+    }
+}
+
+machine handle_build(
+    path: @[u8],
+    out_path: @[u8],
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) blocks?
+reaches |process_authority|::StandardOutput
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable out: |emit|::OutputBuffer;
+    let mutable img: |pe64|::Pe64Image;
+    reset_err_state(ts, prog, ir, cs);
+    let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
+    transition main_id > 0 {
+        true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
+        _ -> report_compiler_fail("build", path, "emit", ts, prog, ir, cs)
+    }
+    machine emit_img(
+        path: @[u8],
+        out_path: @[u8],
+        main_id: u64,
+        out: @|emit|::OutputBuffer,
+        img: @mutable |pe64|::Pe64Image
+    ) blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+        transition pe_ok && img.ok && img.len <= 66560 {
+            true -> blocks? check_out_path(path, out_path, img),
+            _ -> report_simple_fail("build", path, "pe64", "pe64 emission failed")
+        }
+    }
+    machine check_out_path(
+        path: @[u8],
+        out_path: @[u8],
+        img: @|pe64|::Pe64Image
+    ) requires img.len <= 66560
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(out_path) {
+            true -> blocks? write_out(path, out_path, img),
+            _ -> report_simple_fail("build", path, "io_path", "output path contains NUL")
+        }
+    }
+    machine write_out(
+        path: @[u8],
+        out_path: @[u8],
+        img: @|pe64|::Pe64Image
+    ) requires img.len <= 66560 && |bytes|::no_nul(out_path)
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, @img.bytes[0..img.len]);
+        transition wr {
+            |fs|::UnitResult::Ok -> ok_out(path, out_path),
+            _ -> report_simple_fail("build", path, "io_write", "cannot write output file")
+        }
+    }
+    machine ok_out(path: @[u8], out_path: @[u8]) reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("OK build ");
+        |console|::Console::write(path);
+        |console|::Console::write(" -> ");
+        |console|::Console::write_line(out_path);
+    }
+}
+
+// --- Line Dispatch ---
+
+machine read_and_exec(
+    cmd: u8,
+    cmd_name: @[u8],
+    path: @[u8],
+    out_path: @[u8],
+    src_buf: @mutable [u8; 65536],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) blocks?
+reaches |process_authority|::StandardOutput
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    transition |bytes|::no_nul(path) {
+        true -> blocks? do_read(cmd, cmd_name, path, out_path, src_buf, ts, prog, ir, cs),
+        _ -> report_simple_fail(cmd_name, path, "io_path", "path contains NUL")
+    }
+    machine do_read(
+        cmd: u8,
+        cmd_name: @[u8],
+        path: @[u8],
+        out_path: @[u8],
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) requires |bytes|::no_nul(path)
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable src_buf[..], CLI_SRC_CAP);
+        transition io_res {
+            |fs|::IoResult::Ok { count } -> blocks? dispatch_len(cmd, cmd_name, path, out_path, src_buf, count, ts, prog, ir, cs),
+            _ -> report_simple_fail(cmd_name, path, "io_read", "cannot read source file")
+        }
+    }
+    machine dispatch_len(
+        cmd: u8,
+        cmd_name: @[u8],
+        path: @[u8],
+        out_path: @[u8],
+        src_buf: @[u8; 65536],
+        count: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition count <= 65536 {
+            true -> blocks? run_cmd(cmd, path, out_path, @src_buf[0..count], ts, prog, ir, cs),
+            _ -> report_simple_fail(cmd_name, path, "io_read", "source exceeds 64 KiB buffer")
+        }
+    }
+    machine run_cmd(
+        cmd: u8,
+        path: @[u8],
+        out_path: @[u8],
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition cmd {
+            1 -> handle_check(path, src, ts, prog, ir, cs),
+            2 -> handle_run(path, src, ts, prog, ir, cs),
+            3 -> blocks? handle_build(path, out_path, src, ts, prog, ir, cs),
+            _ -> {}
+        }
+    }
+}
+
+machine process_line(
+    line: @[u8],
+    raw_len: u64,
+    src_buf: @mutable [u8; 65536],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) requires raw_len <= line.length
+blocks?
+reaches |process_authority|::StandardOutput
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let raw_end: u64 = trim_end(line, raw_len);
+    let end_pos: u64 = match raw_end <= line.length { true -> raw_end, _ -> line.length };
+    let raw_s0: u64 = skip_ws(line, 0, end_pos);
+    let s0: u64 = match raw_s0 <= end_pos { true -> raw_s0, _ -> end_pos };
+    transition s0 < end_pos {
+        true -> blocks? parse_cmd(line, s0, end_pos, src_buf, ts, prog, ir, cs),
+        _ -> {}
+    }
+    machine parse_cmd(
+        line: @[u8],
+        s0: u64,
+        end_pos: u64,
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) requires s0 < end_pos && end_pos <= line.length
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        // Ignore comment lines starting with '#'.
+        transition line[s0] == 35 {
+            true -> {},
+            _ -> blocks? parse_args(line, s0, end_pos, src_buf, ts, prog, ir, cs)
+        }
+    }
+    machine parse_args(
+        line: @[u8],
+        s0: u64,
+        end_pos: u64,
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) requires s0 < end_pos && end_pos <= line.length
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let raw_e0: u64 = scan_tok_end(line, s0, end_pos);
+        let e0: u64 = match raw_e0 >= s0 && raw_e0 <= end_pos { true -> raw_e0, _ -> end_pos };
+        let cmd_slice: @[u8] = @line[s0..e0];
+        let raw_s1: u64 = skip_ws(line, e0, end_pos);
+        let s1: u64 = match raw_s1 >= e0 && raw_s1 <= end_pos { true -> raw_s1, _ -> end_pos };
+        let raw_e1: u64 = scan_tok_end(line, s1, end_pos);
+        let e1: u64 = match raw_e1 >= s1 && raw_e1 <= end_pos { true -> raw_e1, _ -> end_pos };
+        let raw_s2: u64 = skip_ws(line, e1, end_pos);
+        let s2: u64 = match raw_s2 >= e1 && raw_s2 <= end_pos { true -> raw_s2, _ -> end_pos };
+        let raw_e2: u64 = scan_tok_end(line, s2, end_pos);
+        let e2: u64 = match raw_e2 >= s2 && raw_e2 <= end_pos { true -> raw_e2, _ -> end_pos };
+        transition {
+            slice_eq(cmd_slice, "check") && s1 < e1 -> blocks? read_and_exec(1, "check", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
+            slice_eq(cmd_slice, "run") && s1 < e1 -> blocks? read_and_exec(2, "run", @line[s1..e1], "", src_buf, ts, prog, ir, cs),
+            slice_eq(cmd_slice, "build") && s1 < e1 && s2 < e2 -> blocks? read_and_exec(3, "build", @line[s1..e1], @line[s2..e2], src_buf, ts, prog, ir, cs),
+            _ -> bad_usage()
+        }
+    }
+    machine bad_usage() reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write_line("FAIL usage: check <path> | run <path> | build <path> <out.exe>");
+    }
+}
+
+// --- Public Batch Entry Point ---
+
+public machine run_cli_loop(
+    first_line: @[u8],
+    first_len: u64,
+    first_eof: bool
+) requires first_len <= first_line.length
+blocks?
+terminates?
+reaches |process_exit|::ProcessExit
+      + |process_authority|::StandardInput
+      + |process_authority|::StandardOutput
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation {
+    let mutable ts: |lex|::TokenStream;
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable src_buf: [u8; 65536];
+    let mutable line_buf: [u8; 512];
+
+    blocks? process_line(first_line, first_len, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+    transition first_eof {
+        true -> done(),
+        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs)
+    }
+
+    machine next_line(
+        line_buf: @mutable [u8; 512],
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardInput
+          + |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
+        transition rr {
+            |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
+            |console|::LineReadResult::Full { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? handle_eof(line_buf, count, src_buf, ts, prog, ir, cs),
+            _ -> done()
+        }
+    }
+
+    machine handle_more(
+        line_buf: @mutable [u8; 512],
+        count: u64,
+        is_eof: bool,
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardInput
+          + |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        let len: u64 = match count <= 512 { true -> count, _ -> 512 };
+        blocks? process_line(@line_buf[..], len, src_buf, ts, prog, ir, cs);
+        transition is_eof {
+            true -> done(),
+            _ -> blocks? next_line(line_buf, src_buf, ts, prog, ir, cs)
+        }
+    }
+
+    machine handle_eof(
+        line_buf: @mutable [u8; 512],
+        count: u64,
+        src_buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState
+    ) blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardInput
+          + |process_authority|::StandardOutput
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        transition count > 0 {
+            true -> blocks? handle_more(line_buf, count, true, src_buf, ts, prog, ir, cs),
+            _ -> done()
+        }
+    }
+
+    machine done() reaches |process_exit|::ProcessExit terminates? {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+}

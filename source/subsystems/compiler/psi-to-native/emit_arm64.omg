@@ -1243,7 +1243,7 @@ machine emit_a64_inst(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u6
                 true -> emit_word(out, enc_fmov_d_to_x(REG_X0, vr as u32)),
                 _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X0, out)
             },
-            _ -> true
+            _ -> emit_word(out, enc_movz(REG_X0, 0, 0))
         };
         ok_v && match plan.is_leaf_frameless != 0 {
             true -> emit_word(out, enc_ret()), // 4-byte frameless leaf ret!

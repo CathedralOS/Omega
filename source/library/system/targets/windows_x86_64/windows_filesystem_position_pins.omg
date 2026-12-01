@@ -20,7 +20,7 @@ machine windows_positioned_error(code: u32) -> i64 {
     transition code == 0 { true -> (-31), false -> (0 - |numeric|::widen_u32_to_i64(code)) }
 }
 
-machine windows_positioned_pin(handle: u64) -> WindowsPinnedAccessResult {
+machine windows_positioned_pin(handle: u64) -> WindowsPinnedAccessResult blocks? {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition duplicate != 0 { true -> blocks? query(duplicate), false -> failed() }
     machine failed() -> WindowsPinnedAccessResult {
@@ -52,7 +52,7 @@ machine windows_positioned_pin(handle: u64) -> WindowsPinnedAccessResult {
     }
 }
 
-machine windows_positioned_reopened(pin: u64, raw: i64) -> WindowsPositionedFile {
+machine windows_positioned_reopened(pin: u64, raw: i64) -> WindowsPositionedFile blocks? {
     let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
     transition handle != 0 { true -> blocks? release_pin(pin, handle), false -> blocks? failed_open(pin) }
     machine failed_open(pin: u64) -> WindowsPositionedFile blocks? {
@@ -74,7 +74,7 @@ machine windows_positioned_reopened(pin: u64, raw: i64) -> WindowsPositionedFile
     }
 }
 
-machine windows_positioned_seek_failed(handle: u64, position: i64) -> i64 {
+machine windows_positioned_seek_failed(handle: u64, position: i64) -> i64 blocks? {
     let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
     transition position < 0 { true -> (position), false -> (-31) }
 }

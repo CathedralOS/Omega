@@ -544,9 +544,20 @@ public machine cli_check_source(
             _ -> true
         }
     }
+    machine is_generic_template(prog: @|arena|::ProgramArena, did: u64) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0;
+        let par: u64 = d.parent_decl;
+        let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0 && prog.decls[par].mono_origin_decl == 0;
+        self_gen || par_gen
+    }
     machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
     requires did < 512 terminates? {
-        let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+            && !is_generic_template(prog, did);
         let ok: bool = match is_m {
             true -> |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs),
             _ -> true
@@ -1259,7 +1270,7 @@ public machine cli_check_source_diag(
         };
         let pos: u64 = match cs.err_kind != 0 {
             true -> cs.err_pos,
-            _ -> match ir.err_kind != 0 {
+            _ -> match !ir.ok || ir.err_kind != 0 {
                 true -> ir.err_pos,
                 _ -> match !prog.ok {
                     true -> prog.err_pos,

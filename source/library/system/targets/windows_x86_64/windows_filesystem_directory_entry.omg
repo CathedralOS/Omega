@@ -14,11 +14,12 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // which could select a replacement child. No ordering or snapshot is promised.
 
 machine windows_filesystem_native_directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? |directory|::windows_directory_open(path);
     transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 { true -> blocks? query(handle, ordinal), false -> (windows_directory_entry_error()) }
     machine query(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         let result: |win_fs|::WindowsDirectoryEntryResult = blocks? windows_directory_select(handle, ordinal);
         let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
         transition released == 0 { true -> (result), false -> failed_close(result) }
@@ -41,12 +42,13 @@ machine windows_directory_entry_error() -> |win_fs|::WindowsDirectoryEntryResult
 
 machine windows_directory_select(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
+blocks? terminates?
 reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     let mutable output: |directory_io|::WindowsNativeDirectoryEntryInfo;
     transition { _ -> blocks? next(handle, ordinal, @mutable output, 0) }
     machine next(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? terminates? {
         let step: |directory|::WindowsDirectoryStep = blocks? windows_directory_next_entry(handle, output, 0);
         transition step {
             |directory|::WindowsDirectoryStep::Error { code } -> (|win_fs|::WindowsDirectoryEntryResult::Error { code: code }),
@@ -56,7 +58,7 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     }
     machine name(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64, length: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? terminates? {
         transition windows_directory_entry_dot(output, length) {
             true -> blocks? next(handle, ordinal, output, position),
             false -> blocks? selected(handle, ordinal, output, position, length)
@@ -64,7 +66,7 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     }
     machine selected(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64, length: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? terminates? {
         transition position < ordinal {
             true -> blocks? next(handle, ordinal, output, position + 1),
             false -> (windows_directory_encode_entry(output, length))
@@ -75,7 +77,7 @@ reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 machine windows_directory_next_entry(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
     output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, restart: u8) -> |directory|::WindowsDirectoryStep
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && restart <= 1
-reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? {
     let mutable completion: |win_io|::WindowsFilesystemIoStatus;
     let status: i32 = blocks? |directory_io|::WindowsFilesystemDirectoryIo::next_entry(handle, 0, 0, 0, @mutable completion, output, 8256, 1, 1, 0, restart);
     transition status == 0 {
@@ -156,15 +158,17 @@ requires count <= 765 {
 
 machine windows_directory_copy_name(source: @[u8; 765], count: u64, name: @mutable [u8; 765])
 requires count <= 765 {
-    transition { _ -> copy(source, count, name, 0) }
-    machine copy(source: @[u8; 765], count: u64, name: @mutable [u8; 765], position: u64)
-    requires count <= 765 {
-        transition position < count { true -> store(source, count, name, position), false -> complete() }
+    transition { _ -> copy(source, count, name, 0, count) }
+    machine copy(source: @[u8; 765], count: u64, name: @mutable [u8; 765], position: u64, rem: u64)
+    requires count <= 765 && position <= count && rem == count - position
+    terminates by rem {
+        transition position < count && rem > 0 { true -> store(source, count, name, position, rem), false -> complete() }
     }
-    machine store(source: @[u8; 765], count: u64, name: @mutable [u8; 765], position: u64)
-    requires count <= 765 && position < count {
+    machine store(source: @[u8; 765], count: u64, name: @mutable [u8; 765], position: u64, rem: u64)
+    requires count <= 765 && position < count && rem > 0 && rem == count - position
+    terminates by rem {
         name[position] = source[position];
-        transition { _ -> copy(source, count, name, position + 1) }
+        transition { _ -> copy(source, count, name, position + 1, rem - 1) }
     }
     machine complete() {}
 }

@@ -251,8 +251,8 @@ machine test_g4_domains_policies(
     let src_fin: [u8; 122] = "machine ok_fin(x: f64) -> f64 in Finite { transition |float|::is_finite(x) { true -> x as +Finite, _ -> 1.0 as +Finite } }";
     let fin_ok: bool = compile_and_check(@src_fin[..], ts, prog, mono, ir, cs, 1);
 
-    // Positive B: `Trapping` with `crashes Trap` succeeds
-    let src_trp: [u8; 97] = "machine ok_trap(a: f64 in Trapping, b: f64 in Trapping) -> f64 in Trapping crashes Trap { a + b }";
+    // Positive B: `Trapping` with `crashes? Trap` succeeds
+    let src_trp: [u8; 98] = "machine ok_trap(a: f64 in Trapping, b: f64 in Trapping) -> f64 in Trapping crashes? Trap { a + b }";
     let trp_ok: bool = compile_and_check(@src_trp[..], ts, prog, mono, ir, cs, 1);
 
     // Negative twin A: `f32 in Wrapping` refused with CHK_FLOAT_WRAP_FORBIDDEN

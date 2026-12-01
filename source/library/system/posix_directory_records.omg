@@ -33,24 +33,27 @@ public machine directory_record(bytes: @[u8], offset: u64, type_offset: u64, nam
         let next: u64 = offset + size;
         let start: u64 = offset + name_offset;
         let kind: u64 = offset + type_offset;
-        transition next <= bytes.length && kind < bytes.length {
-            true -> scan(bytes, next, start, start, bytes[kind], true),
+        transition next <= bytes.length && kind < bytes.length && start <= 512 {
+            true -> scan(bytes, next, start, start, 512 - start, bytes[kind], true),
             false -> DirectoryRecord::Malformed
         }
     }
-    machine scan(bytes: @[u8], next: u64, start: u64, at: u64, dtype: u8, dots: bool) -> DirectoryRecord {
-        transition at < next && at < bytes.length && at < 512 {
-            true -> inspect(bytes, next, start, at, dtype, dots),
+    machine scan(bytes: @[u8], next: u64, start: u64, at: u64, remaining: u64, dtype: u8, dots: bool) -> DirectoryRecord
+    terminates by remaining
+    {
+        transition at < next && at < bytes.length && at < 512 && remaining > 0 {
+            true -> inspect(bytes, next, start, at, remaining, dtype, dots),
             false -> DirectoryRecord::Malformed
         }
     }
-    machine inspect(bytes: @[u8], next: u64, start: u64, at: u64, dtype: u8, dots: bool) -> DirectoryRecord
-    requires at < bytes.length && at < 512
+    machine inspect(bytes: @[u8], next: u64, start: u64, at: u64, remaining: u64, dtype: u8, dots: bool) -> DirectoryRecord
+    requires at < bytes.length && at < 512 && remaining > 0
+    terminates by remaining
     {
         let byte: u8 = bytes[at];
         transition byte == 0 {
             true -> finish(next, start, at, dtype, dots),
-            false -> scan(bytes, next, start, at + 1, dtype, dots && byte == 46)
+            false -> scan(bytes, next, start, at + 1, remaining - 1, dtype, dots && byte == 46)
         }
     }
     machine finish(next: u64, start: u64, at: u64, dtype: u8, dots: bool) -> DirectoryRecord {
