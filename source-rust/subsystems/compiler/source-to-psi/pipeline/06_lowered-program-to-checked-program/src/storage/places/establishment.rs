@@ -122,6 +122,28 @@ impl<'a> Storage<'a> {
         ))
     }
 
+    pub(crate) fn deferred_recast_establishment(&self, operation: OperationId) -> Checked<bool> {
+        let op = self.operation(operation, Construct::Operation(operation))?;
+        let OperationKind::EstablishReference {
+            storage: Some(_), ..
+        } = &op.kind
+        else {
+            return Ok(false);
+        };
+        let Some(produced) = op.result.structural() else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.declaration(produced.structural_type, Construct::Operation(operation))?
+                .shape,
+            StructuralTypeShape::Reference {
+                access: terminal_psi::StructuralAccess::MutableBorrow
+                    | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                ..
+            }
+        ))
+    }
+
     /// The `requires` clauses a structural type's declaration states, in
     /// authored order. These are the goals of every `DataDomain` obligation,
     /// read from the module itself rather than from a table beside it.

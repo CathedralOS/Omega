@@ -675,6 +675,28 @@ impl<'a> DefaultRequirements<'a> {
                 )?;
                 return Ok(result);
             }
+            OperationKind::EstablishReference {
+                storage: Some(_), ..
+            } => {
+                let produced = operation
+                    .result
+                    .structural()
+                    .ok_or_else(|| self.error("a storage view produces no reference"))?;
+                if let StructuralTypeShape::Reference {
+                    referent,
+                    access:
+                        terminal_psi::StructuralAccess::MutableBorrow
+                        | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                } = self.declaration(produced.structural_type)?.shape
+                {
+                    return self.at(
+                        produced.place,
+                        &[StructuralPathSegment::Referent],
+                        referent,
+                        DefaultDemand::Restoration,
+                    );
+                }
+            }
             _ => {}
         }
         for (root, path) in self.displayed_containers(operation) {
