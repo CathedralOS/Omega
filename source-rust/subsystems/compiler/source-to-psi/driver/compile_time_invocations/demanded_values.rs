@@ -19,7 +19,7 @@ use rayon::prelude::*;
 use std::sync::Arc;
 
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::ValueInputs;
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
@@ -268,7 +268,12 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         demand.layout_scopes,
         &dependencies,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    })?;
     let mut layouts = super::fixed_layouts::Layouts::demanded(
         program,
         demand.layout_scopes,
@@ -568,9 +573,10 @@ fn no_first_step(
         kinds[kind].source_span(program, value)
     };
     let Some((&first, rest)) = circle.split_first() else {
-        return vec![Diagnostic::error(
-            "compile-time evaluation has no first step",
-        )];
+        return vec![
+            Diagnostic::error("compile-time evaluation has no first step")
+                .with_refusal_kind(DriverRefusalKind::CompileTimeEvaluationCycle),
+        ];
     };
     let name = describe(first);
     let message = if rest.is_empty() {
@@ -585,7 +591,8 @@ fn no_first_step(
         message.push_str(": none of them can be evaluated first");
         message
     };
-    let mut error = Diagnostic::error(message);
+    let mut error =
+        Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::CompileTimeEvaluationCycle);
     if let Some(span) = span(first) {
         error = error.with_source_span(span);
     }

@@ -88,9 +88,11 @@ fn an_empty_layout_scope_preserves_the_unrequested_application() {
     let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
     let errors = evaluate(&mut source, &[foreign], &mut accounting)
         .expect_err("empty roots do not authenticate another target's facts");
-    assert!(
-        diagnostics::join_messages(&errors)
-            .contains("layout scope and immutable target facts disagree")
+    assert_eq!(
+        errors[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            DriverRefusalKind::FixedLayoutScopeInvalid
+        ))
     );
     assert!(accounting.receipts().is_empty());
     evaluate(&mut source, &[scope], &mut accounting)

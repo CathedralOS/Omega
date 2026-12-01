@@ -3,7 +3,7 @@
 //! declaration-selection authority when they are reopened.
 
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use typed_trees::source_state::TypedTrees;
 use typed_trees::source_state::deferred_refusals::DeferredRequest;
@@ -13,7 +13,10 @@ use typed_trees::source_state::deferred_refusals::DeferredRequest;
 type SourceJob = (symbols::SymbolHandle, DeferredRequest);
 
 fn unsupported(job: &str) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!("no product route yet: {job}"))]
+    vec![
+        Diagnostic::error(format!("no product route yet: {job}"))
+            .with_refusal_kind(DriverRefusalKind::DeferredEvaluationUnsupported),
+    ]
 }
 
 /// Records every evaluation request written inside a declaration on that
@@ -321,7 +324,8 @@ fn require_no_unevaluated_constant_use(typed: &TypedTrees) -> Result<(), Vec<Dia
     let mut refusal = Diagnostic::error(format!(
         "no product route yet: source constant evaluation: `{name}` is used but no stage has \
          evaluated it"
-    ));
+    ))
+    .with_refusal_kind(DriverRefusalKind::DeferredEvaluationUnsupported);
     if expression.is_valid() {
         refusal = refusal.with_source_span(typed.expression_table.source_span(expression));
     }
@@ -411,9 +415,10 @@ impl PreCheckEvaluation {
             .iter()
             .any(|pending| pending.needs_scope_check)
         {
-            return Err(vec![Diagnostic::error(
-                "source normalization authority has not been rejoined",
-            )]);
+            return Err(vec![
+                Diagnostic::error("source normalization authority has not been rejoined")
+                    .with_refusal_kind(DriverRefusalKind::SourceAuthorityNotRejoined),
+            ]);
         }
         Ok(())
     }
@@ -456,8 +461,10 @@ mod tests {
             PreCheckEvaluation::require_rejoined_authorities(&[current.clone(), lost.clone()])
                 .unwrap_err();
         assert_eq!(
-            error[0].message,
-            "source normalization authority has not been rejoined"
+            error[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::SourceAuthorityNotRejoined
+            ))
         );
 
         lost.rejoin_source_authority(&retained, scope(&[(root, helper)]))

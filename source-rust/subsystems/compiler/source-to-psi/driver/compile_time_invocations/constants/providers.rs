@@ -8,7 +8,7 @@ use crate::compile_time_invocations::{
 use checked_program_to_psi::{
     AcceptedTerminalSource, PreparedTargetSupply, SupplyPurpose, TargetSupplyRequest,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
 use std::collections::BTreeMap;
 
@@ -22,9 +22,10 @@ fn choices(
         .boundary_requirements_declared()
         .map_err(|reason| vec![reason])?;
     let root = accepted.entry().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "constant evaluation has no checked entry",
-        )]
+        vec![
+            Diagnostic::error("constant evaluation has no checked entry")
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+        ]
     })?;
     let mut targets = Vec::new();
     let mut boundaries = BTreeMap::new();
@@ -55,10 +56,13 @@ fn choices(
             if provider.composition_mode
                 == semantic_vocabulary::source_selections::CompositionMode::Independent
             {
-                return Err(vec![Diagnostic::error(format!(
-                    "{subject} requires an admitted checked implementation; provider `{}` on `{target}` requires independent component admission",
-                    provider.provider_type.authored_path,
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "{subject} requires an admitted checked implementation; provider `{}` on `{target}` requires independent component admission",
+                        provider.provider_type.authored_path,
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+                ]);
             }
             selected.insert(requirement.reached.boundary, provider.provider_type.clone());
             if !selections.contains(provider) {
@@ -80,23 +84,29 @@ fn choices(
                     && left.application_identity == right.application_identity
             }) || (first.is_none() && choice.is_none());
             if !agrees {
-                return Err(vec![Diagnostic::error(format!(
-                    "{subject} requires one checked provider for `{requirement}`: `{}` selects `{}` and `{}` selects `{}`",
-                    anchor,
-                    first.map_or("<no unique checked provider>", |provider| provider
-                        .authored_path
-                        .as_str()),
-                    target,
-                    choice.map_or("<no unique checked provider>", |provider| provider
-                        .authored_path
-                        .as_str()),
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "{subject} requires one checked provider for `{requirement}`: `{}` selects `{}` and `{}` selects `{}`",
+                        anchor,
+                        first.map_or("<no unique checked provider>", |provider| provider
+                            .authored_path
+                            .as_str()),
+                        target,
+                        choice.map_or("<no unique checked provider>", |provider| provider
+                            .authored_path
+                            .as_str()),
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+                ]);
             }
         }
         if first.is_none() {
-            return Err(vec![Diagnostic::error(format!(
-                "{subject} requires a checked provider for `{requirement}`; `{anchor}` has no unique checked implementation",
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "{subject} requires a checked provider for `{requirement}`; `{anchor}` has no unique checked implementation",
+                ))
+                .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),
+            ]);
         }
     }
     Ok(selections)
