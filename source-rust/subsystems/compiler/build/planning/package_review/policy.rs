@@ -158,7 +158,17 @@ fn declaration_policy(
         ));
     }
     let module = declarations.accepted().module();
-    if !module.interfaces.external_providers.is_empty()
+    // Stage 05 publishes toolchain sealed fixed-image realizations whenever a
+    // checked body demands their boundary trait (such as `ProgramImage` inside
+    // an unselected UEFI adapter). Those compiler intrinsics belong to the
+    // toolchain rather than this package's `external_supplies`; package-owned
+    // or non-intrinsic external providers still refuse until retained.
+    let has_unretained_external_providers = module
+        .interfaces
+        .external_providers
+        .iter()
+        .any(|provider| !is_unowned_toolchain_sealed_intrinsic(provider));
+    if has_unretained_external_providers
         || !module.interfaces.provider_instance_requirements.is_empty()
         || !module.interfaces.boundary_application_candidates.is_empty()
         || !module.interfaces.boundary_application_demands.is_empty()
@@ -223,6 +233,19 @@ fn declaration_policy(
         restricted_build_requests,
         audits,
     })
+}
+
+fn is_unowned_toolchain_sealed_intrinsic(
+    provider: &terminal_psi::ExternalProviderConformance,
+) -> bool {
+    provider.sealed_intrinsic.is_some()
+        && provider.binding == semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+        && provider.requirement_package.is_none()
+        && provider.realization_package.is_none()
+        && provider
+            .provider
+            .as_ref()
+            .is_some_and(|owner| owner.package.is_none())
 }
 
 fn check_declaration_inventory(
@@ -394,4 +417,78 @@ pub(super) fn representation_target(
         pointer_alignment: u16::try_from(native.pointer_alignment)
             .map_err(|_| unavailable("target pointer alignment"))?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_unowned_toolchain_sealed_intrinsic;
+    use language_core::sealed_intrinsics::FixedImageOperation;
+    use semantic_vocabulary::{ExternalBindingIdentity, PackageKeyIdentity};
+    use terminal_psi::{
+        CheckedMachineDeclaration, ExternalProviderConformance, ExternalProviderOwner,
+        NominalDeclarationIdentity, TerminalIdentityIndex, TerminalSealedNativeIntrinsic,
+    };
+
+    fn sample_toolchain_fixed_image() -> ExternalProviderConformance {
+        ExternalProviderConformance {
+            requirement: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
+            requirement_identity: TerminalIdentityIndex(2),
+            requirement_package: None,
+            numeric_intrinsic: None,
+            sealed_intrinsic: Some(TerminalSealedNativeIntrinsic::FixedImage(
+                FixedImageOperation::ProgramImageRetainedSuffixStart,
+            )),
+            requirement_schema: None,
+            target: Some("uefi_x86_64".to_owned()),
+            realization: CheckedMachineDeclaration {
+                machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(3)),
+                state: NominalDeclarationIdentity::new(TerminalIdentityIndex(4)),
+                semantic_declaration: TerminalIdentityIndex(5),
+                parameter_types: Vec::new(),
+                callable: TerminalIdentityIndex(6),
+                result_type: TerminalIdentityIndex(7),
+                contract: [1; 32],
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            },
+            realization_package: None,
+            provider: Some(ExternalProviderOwner {
+                declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(8)),
+                identity: TerminalIdentityIndex(9),
+                package: None,
+            }),
+            binding: ExternalBindingIdentity::CompilerIntrinsic,
+        }
+    }
+
+    #[test]
+    fn unowned_toolchain_sealed_intrinsic_rejects_package_or_non_intrinsic_rows() {
+        let base = sample_toolchain_fixed_image();
+        assert!(is_unowned_toolchain_sealed_intrinsic(&base));
+
+        let pkg = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+
+        let mut owned_realization = base.clone();
+        owned_realization.realization_package = Some(pkg);
+        assert!(!is_unowned_toolchain_sealed_intrinsic(&owned_realization));
+
+        let mut owned_requirement = base.clone();
+        owned_requirement.requirement_package = Some(pkg);
+        assert!(!is_unowned_toolchain_sealed_intrinsic(&owned_requirement));
+
+        let mut owned_provider = base.clone();
+        owned_provider.provider.as_mut().unwrap().package = Some(pkg);
+        assert!(!is_unowned_toolchain_sealed_intrinsic(&owned_provider));
+
+        let mut no_sealed = base.clone();
+        no_sealed.sealed_intrinsic = None;
+        assert!(!is_unowned_toolchain_sealed_intrinsic(&no_sealed));
+
+        let mut non_intrinsic_binding = base;
+        non_intrinsic_binding.binding = ExternalBindingIdentity::Syscall { number: 1 };
+        assert!(!is_unowned_toolchain_sealed_intrinsic(
+            &non_intrinsic_binding
+        ));
+    }
 }
