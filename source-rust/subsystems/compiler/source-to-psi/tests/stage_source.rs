@@ -2903,3 +2903,151 @@ fn a_bounded_addend_extends_a_scaled_count() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn issued_by_supports_boundary_crossing_direct_conformer_and_lifetime_callable_issuers() {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+
+    // 1. Boundary provider crossing under IssuedByAny (positive + negative twin).
+    let boundary_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data Folder {}
+public domain Folder::Writable
+access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>;
+public boundary trait Desktop {
+    machine choose_folder() -> Folder
+    ensures result in Folder::Writable
+    reaches Desktop;
+}
+machine provider_choose() -> Folder
+satisfies Desktop::choose_folder
+ensures result in Folder::Writable {
+    Folder {}
+}
+machine main() {}
+"#;
+    compile(core_product(package, boundary_source), None)
+        .expect("boundary provider crossing should establish IssuedByAny boundary route");
+    let unrouted_boundary = boundary_source.replace(
+        "IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>",
+        "IssuedBy<|reflect|::callable(provider_choose)>",
+    );
+    let errors = compile(core_product(package, &unrouted_boundary), None)
+        .expect_err("boundary provider without boundary route must not establish on crossing");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("normal completion")),
+        "{errors:?}"
+    );
+
+    // 2. Direct machine conformer (`satisfies Trait::req`) under IssuedBy (positive + negative twin).
+    let conformer_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Token { value: u64; }
+domain Token::Issued
+access |layout|::IssuedBy<|reflect|::callable(TokenIssuer::issue)>;
+trait TokenIssuer {
+    machine issue(value: u64) -> Token in Issued
+    ensures result in Token::Issued;
+}
+machine issue(value: u64) -> Token in Issued
+satisfies TokenIssuer::issue
+ensures result in Token::Issued {
+    Token { value: value } as +Issued
+}
+machine main() -> u64 {
+    let token: Token in Issued = issue(41);
+    token.value
+}
+"#;
+    compile(core_product(package, conformer_source), None)
+        .expect("standalone satisfies conformer should authorize CheckedRequirement issuance");
+    let non_conformer = conformer_source.replace("satisfies TokenIssuer::issue\n", "");
+    let errors = compile(core_product(package, &non_conformer), None)
+        .expect_err("non-conformer machine must be refused on CheckedRequirement issuance");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("establishment routes")),
+        "{errors:?}"
+    );
+
+    // 3. Bare lifetime-parameterized callable in IssuedBy (positive + negative twin).
+    let lifetime_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Handle { value: u64; }
+data HandleView<'owner> { value: @'owner u64; }
+domain HandleView::OpenView
+access |layout|::IssuedBy<|reflect|::callable(borrow_handle)>;
+machine borrow_handle<'owner>(handle: @'owner Handle) -> HandleView<'owner> in OpenView {
+    HandleView { value: @handle.value } as +OpenView
+}
+machine observe(view: HandleView in OpenView) -> u64 { $view.value }
+machine main() -> u64 {
+    let handle: Handle = Handle { value: 41 };
+    observe(borrow_handle(@handle))
+}
+"#;
+    compile(core_product(package, lifetime_source), None)
+        .expect("bare lifetime-parameterized callable should authorize IssuedBy");
+    let forged_view = lifetime_source.replace(
+        "observe(borrow_handle(@handle))",
+        "let forged: HandleView in OpenView = HandleView { value: @handle.value } as +OpenView; observe(forged)",
+    );
+    let errors = compile(core_product(package, &forged_view), None)
+        .expect_err("non-issuer forging a lifetime-parameterized IssuedBy domain must fail");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("establishment routes")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn migrated_issued_by_probes_compile_cleanly() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .expect("workspace root");
+    for (index, probe) in [
+        "samples/cli/probes/established_by_domains/main.omg",
+        "samples/cli/probes/domain_erasure_established/main.omg",
+        "samples/cli/probes/domain_grant_erasure/main.omg",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let package = PackageKeyIdentity::from_digest([0x80 + index as u8; 32]).unwrap();
+        let source = std::fs::read_to_string(root.join(probe))
+            .unwrap_or_else(|error| panic!("read {probe}: {error}"));
+        compile(core_product(package, &source), None)
+            .unwrap_or_else(|errors| panic!("probe {probe} failed: {errors:?}"));
+    }
+    for (index, probe) in [
+        "samples/cli/probes/borrowed_handle/main.omg",
+        "samples/cli/probes/borrowed_stream_window/main.omg",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let package = PackageKeyIdentity::from_digest([0x90 + index as u8; 32]).unwrap();
+        let source = std::fs::read_to_string(root.join(probe))
+            .unwrap_or_else(|error| panic!("read {probe}: {error}"));
+        if let Err(errors) = compile(core_product(package, &source), None) {
+            assert!(
+                !errors.iter().any(|error| {
+                    error.message.contains("access policy")
+                        || error.message.contains("callable description")
+                        || error.message.contains("authorized issuer")
+                        || error.message.contains("access caller")
+                }),
+                "probe {probe} still hit an issuance/access-policy error: {errors:?}"
+            );
+        }
+    }
+}

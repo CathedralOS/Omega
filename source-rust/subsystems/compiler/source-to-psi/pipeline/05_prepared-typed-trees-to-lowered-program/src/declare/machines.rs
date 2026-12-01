@@ -471,6 +471,7 @@ pub(crate) fn declare(
             .declaration_contracts
             .is_empty()
             && program.applied_operations.is_empty()
+            && !selected::has_direct_machine_conformers(typed, program, &elaboration.module)
         {
             return Ok(());
         }

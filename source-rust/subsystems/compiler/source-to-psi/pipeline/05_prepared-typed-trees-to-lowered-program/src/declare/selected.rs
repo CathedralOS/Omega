@@ -482,6 +482,16 @@ pub(super) fn publish(
                     ClosedConformanceCallableResult::Structural(result.structural_type)
                 }
             };
+            if schema.kind == ClosedConformanceSchemaKind::Nongeneric
+                && let Some(row) = application.rows.iter_mut().find(|row| {
+                    row.declaring_trait_identity == schema.declaring_trait_identity
+                        && row.public_requirement_identity == schema.public_requirement_identity
+                        && row.requirement_identity == schema.requirement_identity
+                        && row.requirement_declaration == schema.requirement_declaration
+                })
+            {
+                row.realization_callable_identity = Some(callable);
+            }
             application
                 .realization_callables
                 .push(ClosedConformanceRealizationCallable {
@@ -580,5 +590,222 @@ pub(super) fn publish(
             .push(application);
         start = end;
     }
+    publish_direct_machine_conformers(typed, program, sources, module, identities)?;
     Ok(links)
+}
+
+pub(super) fn has_direct_machine_conformers(
+    typed: &TypedTrees,
+    program: &Program<'_>,
+    module: &TerminalModule,
+) -> bool {
+    module.machines.iter().any(|machine| {
+        let Some(&symbol) = program.symbols.get(machine.id) else {
+            return false;
+        };
+        let Some(src_machine) = typed.machine_by_symbol(symbol) else {
+            return false;
+        };
+        if typed.owned_conformance_realization(symbol).is_some() {
+            return false;
+        }
+        let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
+            return false;
+        };
+        if edge.external_binding.is_some()
+            || edge.external_binding_source_span.is_some()
+            || edge.via_expression.is_valid()
+            || edge.alias.is_some()
+        {
+            return false;
+        }
+        machine.declaration.is_some()
+            && typed
+                .trait_machine_signature(edge.requirement_symbol)
+                .is_some_and(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
+    })
+}
+
+/// Standalone `machine M(...) satisfies Trait::req` conformers have no
+/// surrounding `conformance` block, yet every invocation of their name routes
+/// through that requirement (conformances.md, "A conformer's name is its
+/// routed entry"). Publish their checked conformance witness so Terminal Psi
+/// domain issuance (`CheckedRequirement`) can verify their authority.
+fn publish_direct_machine_conformers(
+    typed: &TypedTrees,
+    program: &Program<'_>,
+    sources: &[(source_text::SourceId, [u8; 32])],
+    module: &mut TerminalModule,
+    identities: &mut TerminalIdentityTableBuilder,
+) -> Result<(), &'static str> {
+    let mut applications = Vec::new();
+    for machine in &module.machines {
+        let Some(&symbol) = program.symbols.get(machine.id) else {
+            continue;
+        };
+        let Some(src_machine) = typed.machine_by_symbol(symbol) else {
+            continue;
+        };
+        if typed.owned_conformance_realization(symbol).is_some() {
+            continue;
+        }
+        let Some([edge]) = typed.machine_trait_conformances(src_machine).as_array() else {
+            continue;
+        };
+        if edge.external_binding.is_some()
+            || edge.external_binding_source_span.is_some()
+            || edge.via_expression.is_valid()
+            || edge.alias.is_some()
+        {
+            continue;
+        }
+        let Some((declaring, required)) = typed
+            .trait_machine_signature(edge.requirement_symbol)
+            .filter(|(owner, _)| owner.symbol == edge.symbol && !owner.is_boundary)
+        else {
+            continue;
+        };
+        let Some(declared) = machine.declaration.as_ref() else {
+            continue;
+        };
+        let Some(scope) =
+            crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
+                typed,
+                src_machine,
+                edge,
+            )
+        else {
+            continue;
+        };
+        let applied = if scope.keeps_declared_signatures(typed) {
+            required
+        } else {
+            let Some(applied) = typed.closed_requirement_in_scope(&scope, required.symbol) else {
+                continue;
+            };
+            applied
+        };
+        let (definition, parameter_kinds) =
+            typed.requirement_schema_definition(declaring, required)?;
+        if !required.lifetime_parameters.is_empty() || !parameter_kinds.is_empty() {
+            continue;
+        }
+        let Some(trait_lifetime_arguments) =
+            scope
+                .portable_lifetime_arguments(typed)
+                .and_then(|arguments| {
+                    arguments
+                        .into_iter()
+                        .map(|identity| {
+                            typed
+                                .type_identity_text(identity)
+                                .filter(|identity| !identity.is_empty())
+                        })
+                        .collect::<Option<Vec<_>>>()
+                })
+        else {
+            continue;
+        };
+        let Some(trait_arguments) = typed
+            .trait_type_parameters(scope.declaration)
+            .iter()
+            .map(|parameter| {
+                scope
+                    .portable_parameter_identity(typed, parameter.symbol)
+                    .and_then(|identity| typed.type_identity_text(identity))
+                    .filter(|identity| !identity.is_empty())
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let required_identity = typed.trait_requirement_callable_identity_text(declaring, applied);
+        let public_identity = typed.trait_requirement_callable_identity_text(declaring, required);
+        if required_identity.is_empty() || public_identity.is_empty() {
+            continue;
+        }
+        let Some(callable_text) = identities
+            .text(declared.callable)
+            .filter(|identity| !identity.is_empty())
+        else {
+            continue;
+        };
+        let callable_text = terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
+            callable_text,
+            declared
+                .specialization
+                .as_ref()
+                .map(|specialization| &specialization.commitment),
+        );
+        let callable = identities.intern(&callable_text);
+        let result = match &machine.result {
+            TerminalMachineResult::Unit => ClosedConformanceCallableResult::Unit,
+            TerminalMachineResult::Scalar(result) => {
+                ClosedConformanceCallableResult::Scalar(result.scalar_type)
+            }
+            TerminalMachineResult::Structural(result) => {
+                ClosedConformanceCallableResult::Structural(result.structural_type)
+            }
+        };
+        let declaration_identity = nominal(typed, sources, src_machine.symbol, identities)?;
+        let trait_identity = nominal(typed, sources, declaring.symbol, identities)?;
+        let requirement_declaration =
+            NominalDeclarationIdentity::new(nominal(typed, sources, required.symbol, identities)?);
+        let public_requirement_identity = identities.intern(&public_identity);
+        let requirement_identity = identities.intern(&required_identity);
+        let schema = ClosedConformanceSchema {
+            requirement_declaration: requirement_declaration.clone(),
+            declaring_trait_identity: trait_identity,
+            public_requirement_identity,
+            requirement_identity,
+            realization_identity: declaration_identity,
+            definition,
+            kind: ClosedConformanceSchemaKind::Nongeneric,
+            lifetime_parameter_count: 0,
+            parameter_kinds,
+            finite_tuples: None,
+        };
+        let row = ClosedConformanceRow {
+            requirement_declaration,
+            declaring_trait_identity: trait_identity,
+            public_requirement_identity,
+            family_tuple: Vec::new(),
+            requirement_identity,
+            realization_identity: declaration_identity,
+            realization_callable_identity: Some(callable),
+        };
+        let mut application = ClosedConformanceApplication {
+            owner: machine.id,
+            declaration_identity,
+            telescope: Vec::new(),
+            trait_identity,
+            trait_lifetime_arguments,
+            trait_arguments,
+            realization_callables: vec![ClosedConformanceRealizationCallable {
+                source_callable_identity: callable,
+                callable: TargetMachineCallable::Machine(machine.id),
+                result,
+            }],
+            schemas: vec![schema],
+            static_applications: Vec::new(),
+            rows: vec![row],
+            report_fingerprint: 0,
+            commitment: Default::default(),
+        };
+        application.commitment = terminal_psi::closed_conformance_application_commitment(
+            identities.as_table(),
+            &application,
+        );
+        application.report_fingerprint =
+            terminal_psi::closed_conformance_application_report_fingerprint(
+                identities.as_table(),
+                &application,
+            );
+        applications.push(application);
+    }
+    module
+        .proofs
+        .closed_conformance_applications
+        .extend(applications);
+    Ok(())
 }

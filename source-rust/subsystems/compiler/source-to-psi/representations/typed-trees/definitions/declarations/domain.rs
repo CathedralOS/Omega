@@ -159,7 +159,10 @@ impl DomainDefinition {
                     .map(|_| semantic_id),
                 arithmetic_policy: self.semantic_roles.arithmetic_policy.map(|_| semantic_id),
             },
-            establishment_routes: self.establishment_routes.clone(),
+            establishment_routes: match self.issuance() {
+                DomainIssuance::Only(routes) => routes.to_vec(),
+                DomainIssuance::Unrestricted | DomainIssuance::Planned(_) => Vec::new(),
+            },
             source_selection: None,
             product_input: None,
             names_no_visible_domain: false,

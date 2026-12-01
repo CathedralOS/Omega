@@ -625,7 +625,10 @@ pub fn callable_description_identity(
         }
         // A bare generic name describes the family. All other
         // selections must have the exact prepared application.
-        if !(selected.is_bare_declaration() && !typed.machine_type_parameters(machine).is_empty()) {
+        if !(selected.is_bare_declaration()
+            && (!typed.machine_type_parameters(machine).is_empty()
+                || !machine.lifetime_parameters.is_empty()))
+        {
             if !selected.type_reference.is_valid()
                 || !typed
                     .type_reference_table
