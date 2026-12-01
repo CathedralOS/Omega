@@ -51,11 +51,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Implement `i`/`u`, exact math `/`, quotient/remainder and checked bridges; migrate existing integer-proof fixtures under the design's controls.
   - Remove the root `operator` declaration from the [Rust parser](source-rust/subsystems/compiler/source-to-psi/pipeline/01_tokens-to-syntax-trees/src/declarations/items.rs) and its dependent representation once its source customers use machines. Lower `f64 in D` and `i32 in D` through their declared operators.
 
-## Pipeline route
-
-- **PIPELINE-ARCHITECTURE-ENFORCEMENT.** (covers **LOC-VALUE-CUSTODY**, **IMAGE-SELF-REPLAY-DELETED**) Check the [source and native pipelines](source-rust/subsystems/compiler/README.md) through the shipped compiler entry for multiple targets, multiple callable roots and independently produced components.
-  - Bound recursive term processing by available storage and retire the [large worker stack](source-rust/subsystems/compiler/foundation/worker-budget). Exercise deeply nested accepted source and diagnostics at ordinary stack sizes. [Depth requirement](wiki/spec/build/compiler_request.md)
-
 ## Lowering, checker, and data-flow
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
