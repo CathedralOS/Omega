@@ -7,7 +7,7 @@ The program then observes the returned capacity as 2. Array element values do
 not choose a type or an index.
 
 The owning tasks are **STRUCTURAL-GENERIC-MATCHING** and
-**BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md). The
+Build-owned target selection in [TASKS.md](../../../../../TASKS.md). The
 canonical nine places below carry this fact.
 
 ## Places

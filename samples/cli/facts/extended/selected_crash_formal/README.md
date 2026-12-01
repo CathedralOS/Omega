@@ -15,7 +15,7 @@ published conditions. The final equality check observes the returned value;
 it does not prove that the call is safe.
 
 Owning tasks: **CRASH-CONTRACT**, checking the chosen interface's crash conditions
-against the actual input; and **BUILD-OWNED-TARGET-SELECTION**, choosing a
+against the actual input; and Build-owned target selection, choosing a
 platform implementation in Build configuration while preserving those conditions.
 
 Fact: a generic selected Reader<Zero>::read call preserves the entry i32 >= 0
@@ -137,7 +137,7 @@ call. Private forwarding helpers use that public signature too. When lowering
 the call, the retained call record connects the public requirement to the
 implementation that will execute. These repairs enforce the existing crash
 rule; they do not change which crashes an interface permits.
-[Provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+[Provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 [explicit evidence selection](../../../../../wiki/spec/language/conformances.md#declaration-and-selection),
 and [boundary crash contracts](../../../../../wiki/spec/terminal-psi/boundary_calls.md#boundary-crash-contracts)
 govern the preserved selection and call obligations.

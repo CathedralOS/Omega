@@ -155,7 +155,7 @@ the ordinary target filter. The filter merges the kept base selection
 into a combined selection, then settles selected origins and target-owned
 `provider_defaults` against the final typed continuation. Only extension
 declarations may change. This is temporary migration code, not accepted syntax.
-`BUILD-OWNED-TARGET-SELECTION` in [the task board](../../../../../TASKS.md#pipeline-route)
+[Build-owned target selection](../../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection)
 replaces target prefixes and family selection with ordinary named implementations
 and explicit target-keyed Build provider rows.
 Units share one immutable package selection for this continuation; sharing

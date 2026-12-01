@@ -12,7 +12,7 @@ their layouts and valid representations match in both directions. The recast
 does not copy the record or grant readable access.
 
 This row supports `DOMAIN-ACCESS-AUTHORITY` and the remaining source migration in
-`BUILD-OWNED-TARGET-SELECTION` in `TASKS.md`. The target-body example uses one
+Build-owned target selection in `TASKS.md`. The target-body example uses one
 `SelectedOverwrite` requirement and four ordinary checked implementations.
 Explicit Build rows choose an implementation for each target. The selected body
 performs the same recast and store as before; selection grants no extra access.
@@ -54,7 +54,7 @@ or original-record check. The store and its bound remain the same in both branch
 The governing rules are [representation-compatible recasts](../../../../../wiki/spec/layouts/recasts.md),
 [write-only authority](../../../../../wiki/spec/terminal-psi/structural_access.md#write-only-authority),
 [checked providers](../../../../../wiki/spec/terminal-psi/boundary_calls.md#checked-providers),
-and [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+and [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 - Establishment: both ordinary records have the same geometry and unrestricted
   `u32` contents. Writable compatibility holds in both directions without a

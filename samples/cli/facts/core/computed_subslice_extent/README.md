@@ -6,7 +6,7 @@ The predicate checks that the backing has four bytes and `low <= 2`. Each positi
 
 ## Repair and owning requirement
 
-This milestone advances **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md). Four identical target-prefixed bodies become one ordinary `ComputedWindowRead` implementation with four typed Build selections. Its public requirement retains the whole `can_window(items, low) == true` contract and an empty service ceiling (`reaches`). Private implementation facts cannot strengthen the caller’s contract.
+This milestone advances Build-owned target selection in [TASKS.md](../../../../../TASKS.md). Four identical target-prefixed bodies become one ordinary `ComputedWindowRead` implementation with four typed Build selections. Its public requirement retains the whole `can_window(items, low) == true` contract and an empty service ceiling (`reaches`). Private implementation facts cannot strengthen the caller’s contract.
 
 The frozen baseline also exposed a compiler defect: every valid place rejected the pure predicate merely because its input was a shared slice. The classifier now distinguishes observing that input’s checked element sequence from treating a reference descriptor as a proof value. Only the outer shared input is interpreted this way. Nested references, linear elements, returned references, exclusive inputs, routed qualifications and other resource authority retain their existing fences. A second public-signature check now uses the same shared-versus-exclusive distinction, while preserving empty reach, invocation and crash ceilings and unconditional termination. Range formation and exact storage-version checks remain separate.
 

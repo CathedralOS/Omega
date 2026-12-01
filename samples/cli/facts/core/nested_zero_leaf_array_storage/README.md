@@ -1,6 +1,6 @@
 # Nested zero-leaf array storage
 
-Owning tasks: `NORMALIZED-ABI-LOWERING`, bounded native codec preparation and ordinary storage materialization for nested empty scalar arrays; `BUILD-OWNED-TARGET-SELECTION` and `BUILD-OWNED-NATIVE-BINDINGS`, migration of this complete row to explicit Build-owned supply.
+Owning tasks: `NORMALIZED-ABI-LOWERING`, bounded native codec preparation and ordinary storage materialization for nested empty scalar arrays; Build-owned target selection and `BUILD-OWNED-NATIVE-BINDINGS`, migration of this complete row to explicit Build-owned supply.
 
 Fact: an owned record with 512-by-512 zero-leaf array elements preserves its two stored sentinels and its last empty row through transport and copying with sixteen bytes of value storage.
 

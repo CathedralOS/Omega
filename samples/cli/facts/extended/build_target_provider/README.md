@@ -3,14 +3,14 @@
 A target-keyed provider call establishes `total >= 1000`, so exact subtraction
 `total - 1000` preserves the selected provider result.
 
-Owner: [BUILD-OWNED-TARGET-SELECTION](../../../../../TASKS.md). This row establishes
+Owner: Build-owned target selection. This row establishes
 that a dependency’s executed target keys select its private ordinary named
 implementations, while the application imports only the public boundary and
 retains its contract. Each private implementation has a complete type/const application: its private `[Holder<u64>; 2]` or `[Holder<u32>; 2]` type actual remains distinct while an ordinary Build helper forwards const tag 17. Dependency defaults remain below explicit root overrides.
 The same complete Build handoff carries generated source and these choices; it does not close the
 remaining target-family retirement or native-binding migration.
 
-The governing contracts are [provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+The governing contracts are [provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 [multi-target compilation](../../../../../wiki/spec/build/configuration.md#multi-target-compilation),
 and [proof contracts](../../../../../wiki/spec/proofs/contracts.md).
 

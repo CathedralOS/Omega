@@ -54,7 +54,7 @@ the native/Psi comparison. All nine twins reject. Windows, macOS, and QEMU were 
 ## Build-owned target-body migration
 
 The `target_body` place and its twin carry no source target prefix.
-`BUILD-OWNED-TARGET-SELECTION` replaces the prefixed family with ordinary named
+Build-owned target selection replaces the prefixed family with ordinary named
 implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
 by explicit target-keyed Build rows. The operation, inputs, contracts and exit
 oracle are unchanged. The entry wrapper and each implementation check a tag

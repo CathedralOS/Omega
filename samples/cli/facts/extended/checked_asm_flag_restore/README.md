@@ -16,7 +16,7 @@ The `target_body` place carries no source target prefix. Its three x86-64
 prefixed `restore` bodies became the requirement `SelectedRestore::restore`
 with one ordinary implementation, `X86Restore`, selected for `linux_x86_64`,
 `windows_x86_64` and `macos_x86_64` by explicit `Build::select_provider` rows
-(`BUILD-OWNED-TARGET-SELECTION`). The assembly, its `MachineControl` reach,
+(Build-owned target selection). The assembly, its `MachineControl` reach,
 the crash route and the exit oracle are unchanged; no AArch64 body exists, so
 no tag check is needed. Observed with the optimized producer at `11bdd2fe41f`
 on macOS x86-64: the positive exits 0 under the native/Psi comparison (native and

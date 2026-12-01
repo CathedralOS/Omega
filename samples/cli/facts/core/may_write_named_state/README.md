@@ -8,9 +8,9 @@ The array read now precedes the runtime marker and written-slot comparisons. Tho
 
 ## Owning requirement and source migration
 
-This row advances **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md). Four identical target-prefixed `probe` declarations become one ordinary `NestedStateProbe` implementation of `SelectedProbe`. Each target has an explicit typed `Build::select_provider` row. The requirement and implementation both retain `chosen < 4 && other < 4` and an empty service ceiling (`reaches`). The public call returns a byte; it exposes no private returned-reference or write guarantee to the caller.
+This row advances Build-owned target selection in [TASKS.md](../../../../../TASKS.md). Four identical target-prefixed `probe` declarations become one ordinary `NestedStateProbe` implementation of `SelectedProbe`. Each target has an explicit typed `Build::select_provider` row. The requirement and implementation both retain `chosen < 4 && other < 4` and an empty service ceiling (`reaches`). The public call returns a byte; it exposes no private returned-reference or write guarantee to the caller.
 
-The nested `relay → hand → choose` calls retain explicit runtime arguments and their original storage lifetime. Ordinary helpers remain free or lexically nested machines. This source migration follows [Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection), [nested machines](../../../../../wiki/spec/language/machines.md), and [mutation and subject identity](../../../../../wiki/spec/language/state_contracts.md#mutation-and-subject-identity).
+The nested `relay → hand → choose` calls retain explicit runtime arguments and their original storage lifetime. Ordinary helpers remain free or lexically nested machines. This source migration follows [Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection), [nested machines](../../../../../wiki/spec/language/machines.md), and [mutation and subject identity](../../../../../wiki/spec/language/state_contracts.md#mutation-and-subject-identity).
 
 | Place | Positive | Reject twin | Transport |
 | --- | --- | --- | --- |

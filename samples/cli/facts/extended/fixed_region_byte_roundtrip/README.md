@@ -43,7 +43,7 @@ Recast checking and place lowering read that endpoint through one
 lowering places. The match-join program calls its copy with both subject values.
 The selected implementations return the end rather than take `@mutable` storage,
 because exclusive-loan arguments behind a selected implementation remain open
-under **BUILD-OWNED-TARGET-SELECTION**.
+under Build-owned target selection.
 
 Each of these twins changes only the end from 6 to 5. Four reject for
 representation incompatibility; the match-join twin keeps one arm at 6, so the

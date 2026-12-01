@@ -87,13 +87,13 @@ checked.
 
 ## Requirements and remaining acceptance
 
-This row advances `BUILD-OWNED-TARGET-SELECTION` in [TASKS.md](../../../../../TASKS.md).
+This row advances Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 The four target providers share one behavior and forward explicit arguments to
 one ordinary `apply`; they do not establish distinct operating-system behavior.
 The public `ComputedRootWrite::write` requirement and every provider member
 require `visits == 0`, which supplies `compute`'s required input condition. Build
 selects a named implementation for each target, as required by
-[provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+[provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 - **Establishment:** `compute` requires `counter == 0`, so adding 1 fits in `u64`.
   Every actual caller must establish that condition. No post-hoc caller guard supplies it. See

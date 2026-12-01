@@ -1,6 +1,6 @@
 # Explicitly installed entry storage
 
-Owning task: **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+Owning task: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 This row tests the entry-memory and lifetime obligations of [entry roots](../../../../../wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge).
 
 The frozen programs bind a hosted `ProgramEntry` and declare a placed argument.

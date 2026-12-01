@@ -541,6 +541,11 @@ pub fn encode_argument(writer: &mut Writer, argument: &ClosedReachArgument) {
             writer.u32(identity.0);
             writer.bytes(contract_commitment);
         }
+        ClosedReachArgument::Conformance { identity, value } => {
+            writer.u8(4);
+            writer.u32(identity.0);
+            writer.u32(value.0);
+        }
     }
 }
 pub fn decode_argument(reader: &mut Reader<'_>) -> Result<ClosedReachArgument, CodecError> {
@@ -551,6 +556,10 @@ pub fn decode_argument(reader: &mut Reader<'_>) -> Result<ClosedReachArgument, C
         3 => ClosedReachArgument::Machine {
             identity: TerminalIdentityIndex(reader.u32()?),
             contract_commitment: reader.array()?,
+        },
+        4 => ClosedReachArgument::Conformance {
+            identity: TerminalIdentityIndex(reader.u32()?),
+            value: TerminalIdentityIndex(reader.u32()?),
         },
         tag => return Err(CodecError::InvalidTag("ClosedReachArgument", tag)),
     })

@@ -9,6 +9,7 @@ enum RequirementArgumentSource {
     Type(String),
     Const(String),
     Machine(SymbolHandle, Option<super::CallbackBounds>),
+    Conformance { identity: String, value: String },
 }
 
 /// Normalize an application once while its typed source is available. The
@@ -118,6 +119,7 @@ impl RequirementApplicationSource {
 
     pub(super) fn read(
         typed: &TypedTrees,
+        sources: &[(source_text::SourceId, [u8; 32])],
         closed: &crate::source_state::ClosedRequirementApplication<'_>,
     ) -> Result<Self, &'static str> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
@@ -185,8 +187,31 @@ impl RequirementApplicationSource {
                     selected.push(MachineOperandSelectionIdentity::Machine(identity));
                     arguments.push(RequirementArgumentSource::Machine(machine.symbol, None));
                 }
-                StaticMachineBindingValue::Conformance(_)
-                | StaticMachineBindingValue::RuntimeValue { .. }
+                StaticMachineBindingValue::Conformance(argument) => {
+                    if argument.application.is_some()
+                        || argument.authored_machine_application.is_valid()
+                    {
+                        return Err(
+                            "an applied requirement implementation needs one closed named implementation",
+                        );
+                    }
+                    let selected_conformance = typed
+                        .conformance_by_symbol(argument.symbol)
+                        .ok_or("an applied requirement implementation names no implementation")?;
+                    let value = typed
+                        .canonical_operation_record_value(selected_conformance.symbol, sources)?
+                        .index_identity()
+                        .filter(|identity| !identity.is_empty())
+                        .ok_or(
+                            "an applied requirement implementation has no canonical record identity",
+                        )?;
+                    selected.push(MachineOperandSelectionIdentity::Conformance(text.clone()));
+                    arguments.push(RequirementArgumentSource::Conformance {
+                        identity: text,
+                        value,
+                    });
+                }
+                StaticMachineBindingValue::RuntimeValue { .. }
                 | StaticMachineBindingValue::Proof(_) => {
                     return Err("a closed requirement binds an unsupported static operand");
                 }
@@ -236,6 +261,12 @@ impl RequirementApplicationSource {
                         terminal_psi::ClosedReachArgument::Machine {
                             identity,
                             contract_commitment,
+                        }
+                    }
+                    RequirementArgumentSource::Conformance { identity, value } => {
+                        terminal_psi::ClosedReachArgument::Conformance {
+                            identity: identities.intern(identity),
+                            value: identities.intern(value),
                         }
                     }
                 })

@@ -679,6 +679,13 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                                 }
                                 *identity
                             }
+                            ClosedReachArgument::Conformance {
+                                identity: coordinate,
+                                value,
+                            } => {
+                                identity(*value)?;
+                                *coordinate
+                            }
                         };
                         identity(coordinate)?;
                         if !crate::calls::closed_conformances::argument_matches(

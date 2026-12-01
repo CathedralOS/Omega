@@ -6,7 +6,7 @@ An outer helper that calls an inner helper to pick one of two mutable inputs and
 
 This witnesses nested-helper mutation summaries under
 [invocation contracts](../../../../../wiki/spec/language/state_contracts.md).
-`BUILD-OWNED-TARGET-SELECTION` in `TASKS.md` owns this example's migration
+Build-owned target selection in `TASKS.md` owns this example's migration
 to an ordinary implementation selected by Build.
 That migration must preserve both input bounds and the same write/index operation;
 it does not close the wider mutation-summary requirements.
@@ -63,7 +63,7 @@ source and host.
 
 ## Requirements and evidence
 
-Parent outcome: `BUILD-OWNED-TARGET-SELECTION` (`TASKS.md`). The owned
+Parent outcome: Build-owned target selection (`TASKS.md`). The owned
 requirement is the target-body source migration with its full public input
 contract, while retaining this nine-place mutation-summary fact.
 

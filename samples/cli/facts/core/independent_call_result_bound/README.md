@@ -5,7 +5,7 @@ Every place uses that fact and operation. This row guards the contract checking
 prerequisite discovered while advancing **CML4**; it does not close residual
 cleanup acceptance.
 
-Owning outcome: **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+Owning outcome: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 The supplier is one boundary requirement, `IndependentSource`, with five ordinary
 named implementations. `WindowsSource`, `LinuxSource`, `MacosSource` and
 `LinuxArmSource` are selected by Build rows for their hosted targets;

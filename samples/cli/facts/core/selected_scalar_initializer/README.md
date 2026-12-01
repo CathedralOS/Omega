@@ -85,7 +85,7 @@ Producer: the checkout's `omega` at opt-level 1 (`omega --build-profile` reports
 
 ## Build-owned target-body migration
 
-`BUILD-OWNED-TARGET-SELECTION` replaces this existing target-prefixed family
+Build-owned target selection replaces this existing target-prefixed family
 with ordinary named implementations and explicit target-keyed Build provider
 rows. The original operation, inputs, contracts and exit oracle are retained,
 including any different invalid body in an unselected implementation. The

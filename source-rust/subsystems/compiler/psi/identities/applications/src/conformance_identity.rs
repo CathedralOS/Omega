@@ -248,9 +248,12 @@ pub fn requirement_application_commitment(
             MachineOperandSelectionIdentity::Machine(identity) => {
                 commitment.machine_argument(identity)?
             }
+            MachineOperandSelectionIdentity::Conformance(identity) if !identity.is_empty() => {
+                ("conformance", identity.as_str()).hash(&mut commitment);
+            }
             _ => {
                 return Err(
-                    "applied requirement needs complete type, value or machine argument identity",
+                    "applied requirement needs complete type, value, machine or conformance argument identity",
                 );
             }
         }

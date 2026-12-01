@@ -47,7 +47,10 @@ impl SelectedMethods {
             for row in &provider.rows {
                 if program
                     .machine_by_symbol(row.realization_machine)
-                    .is_some_and(|machine| !machine.type_parameters.is_empty())
+                    .is_some_and(|machine| {
+                        !machine.type_parameters.is_empty()
+                            || !machine.conformance_bounds.is_empty()
+                    })
                 {
                     providers.push((row.requirement, symbol, row.realization_machine));
                 }
@@ -97,7 +100,7 @@ impl SelectedMethods {
             let declaration = program
                 .machine_by_symbol(member)
                 .expect("the selection retained its member");
-            let parameters = program.machine_type_parameters(declaration).to_vec();
+            let parameters = program.machine_callable_parameters(declaration);
             let name = declaration.name.clone();
             let mut arguments = program
                 .expression_table

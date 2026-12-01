@@ -311,19 +311,31 @@ impl Program<'_> {
                 None => AppliedTraitScope::abstract_scope(owner),
             };
             for requirement in supply.requirements(typed) {
-                let machine = match supply.realization(typed, requirement) {
+                let requested = typed
+                    .closed_requirement_application(requirement)
+                    .map(|closed| (requirement, closed.template));
+                let template = requested.map_or(requirement, |(_, template)| template);
+                let machine = match supply.realization(typed, template) {
                     Ok(machine) => machine,
                     Err(reason) => return unserved(reason),
                 };
-                let (_, header) = typed.trait_machine_signature(requirement).ok_or_else(|| {
+                let (_, header) = typed.trait_machine_signature(template).ok_or_else(|| {
                     refuse_at(
                         entry,
                         Unserved::Declaration("supply lost its required header"),
                     )
                 })?;
-                for (header, machine) in
-                    self.conformance_method_bodies(entry, &application, header, machine)?
-                {
+                let mut members =
+                    self.conformance_method_bodies(entry, &application, header, machine)?;
+                if let Some((closed, _)) = requested {
+                    members.retain(|(header, _)| header.symbol == closed);
+                    if members.is_empty() {
+                        return unserved(
+                            "provider does not give the closed requirement a prepared specialized body",
+                        );
+                    }
+                }
+                for (header, machine) in members {
                     let requirement = header.symbol;
                     let witness = crate::ConformanceWitness {
                         declaring_trait: owner.symbol,
@@ -1568,6 +1580,82 @@ fn served_trait_parameters(
         return Err("trait with a conformance bound on no implementation parameter");
     }
     Ok(())
+}
+
+/// Every conformance bound on a requirement must bind one exact implementation
+/// parameter of that requirement to a plain declared trait. When the signature
+/// is a closed requirement application, every bound must be supplied by a
+/// closed conformance that satisfies that trait.
+pub(in crate::read) fn served_requirement_conformance_bounds(
+    typed: &crate::source_state::TypedTrees,
+    signature: &crate::source_state::signature::StateSignature,
+) -> bool {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::static_applications::StaticMachineBindingValue;
+    use crate::source_state::trait_definition::AppliedTraitScope;
+
+    if let Some(closed) = typed.closed_requirement_application(signature.symbol) {
+        let Some((_, template)) = typed
+            .trait_machine_signature(closed.template)
+            .filter(|(owner, _)| owner.symbol == closed.declaring_trait)
+        else {
+            return false;
+        };
+        if !served_requirement_conformance_bounds(typed, template) {
+            return false;
+        }
+        let bindings = typed
+            .expression_table
+            .static_machine_application_bindings(closed.application);
+        return template.conformance_bounds.iter().all(|bound| {
+            let mut matching = bindings
+                .iter()
+                .filter(|binding| binding.parameter == bound.binder);
+            let (Some(binding), None) = (matching.next(), matching.next()) else {
+                return false;
+            };
+            let StaticMachineBindingValue::Conformance(actual) = &binding.value else {
+                return false;
+            };
+            if actual.application.is_some() || actual.authored_machine_application.is_valid() {
+                return false;
+            }
+            let Some(conformance) = typed.conformance_by_symbol(actual.symbol) else {
+                return false;
+            };
+            if !conformance.type_parameters.is_empty()
+                || !conformance.lifetime_parameters.is_empty()
+            {
+                return false;
+            }
+            AppliedTraitScope::from_conformance(typed, conformance)
+                .and_then(|scope| scope.declaring_scope(typed, bound.trait_symbol))
+                .is_some()
+        });
+    }
+    let mut implementations = 0usize;
+    for parameter in typed.state_signature_type_parameters(signature) {
+        if parameter.kind != TypeParameterKind::Implementation {
+            continue;
+        }
+        implementations += 1;
+        let mut bounds = signature
+            .conformance_bounds
+            .iter()
+            .filter(|bound| bound.binder == parameter.symbol);
+        let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+            return false;
+        };
+        if !bound.arguments.is_empty()
+            || !bound.lifetime_arguments.is_empty()
+            || typed
+                .trait_definition_by_symbol(bound.trait_symbol)
+                .is_none()
+        {
+            return false;
+        }
+    }
+    signature.conformance_bounds.len() == implementations
 }
 
 /// One parent application of a trait header. conformances.md, "Complete row

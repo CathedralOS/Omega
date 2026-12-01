@@ -1,6 +1,6 @@
 # Compound index guard
 
-Owning task: BUILD-OWNED-TARGET-SELECTION, retiring this row's remaining Source
+Owning task: Build-owned target selection, retiring this row's remaining Source
 target family while preserving its compound-index requirement. This row preserves one fact and operation:
 `0 <= b * 20 + a < 200` permits storing `7` at `grid[b * 20 + a]`.
 The index remains a two-variable `i32 in Wrapping` computation and the grid retains

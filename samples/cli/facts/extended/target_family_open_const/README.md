@@ -1,6 +1,6 @@
 # Open const through selected implementations
 
-Owning outcome: **BUILD-OWNED-TARGET-SELECTION** in `TASKS.md`.
+Owning outcome: Build-owned target selection in `TASKS.md`.
 
 Fact: an alpha-renamed const bound survives an ordinary Build-selected implementation, permitting subtraction from 64u64.
 
@@ -30,7 +30,7 @@ Those observations supply no arithmetic premise.
 retain exact static carriers and substituted results.
 [Named implementations](../../../../../wiki/spec/language/conformances.md#declaration-and-selection)
 own their inline members and independent telescopes.
-[Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection)
+[Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection)
 replaces target-prefixed declarations with ordinary checked implementations.
 [Invocation contracts](../../../../../wiki/spec/language/state_contracts.md#returns-and-proof-use)
 require exact actual-argument substitution and independently proved returns.

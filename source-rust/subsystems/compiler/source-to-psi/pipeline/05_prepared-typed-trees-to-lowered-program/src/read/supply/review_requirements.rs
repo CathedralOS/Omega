@@ -89,7 +89,10 @@ impl Program<'_> {
     ) -> Result<RequirementReviewMetadata, String> {
         let (owner, source) = definition;
         if !owner.lifetime_parameters.is_empty()
-            || !source.conformance_bounds.is_empty()
+            || (!source.conformance_bounds.is_empty()
+                && !crate::read::subjects::served_requirement_conformance_bounds(
+                    self.typed, source,
+                ))
             || !source.native_callback_parameters.is_empty()
             || source.is_default
         {

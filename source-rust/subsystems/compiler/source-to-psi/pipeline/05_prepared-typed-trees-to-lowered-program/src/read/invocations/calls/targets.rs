@@ -229,11 +229,18 @@ impl<'t> Program<'t> {
                     .symbols
                     .get(id)
                     .and_then(|symbol| self.typed.machine_by_symbol(*symbol))
-                    .and_then(|machine| self.generic_parameters(id, machine).ok())
-                    .is_some_and(|parameters| {
-                        parameters
-                            .iter()
-                            .any(|parameter| self.generic_binders.contains(&parameter.symbol))
+                    .is_some_and(|machine| {
+                        self.generic_parameters(id, machine)
+                            .ok()
+                            .is_some_and(|parameters| {
+                                parameters.iter().any(|parameter| {
+                                    self.generic_binders.contains(&parameter.symbol)
+                                })
+                            })
+                            || machine
+                                .conformance_bounds
+                                .iter()
+                                .any(|bound| self.generic_binders.contains(&bound.binder))
                     })))
             || self.applied.binary_search_by_key(&id, |row| row.0).is_ok()
     }

@@ -70,7 +70,7 @@ Every twin strictly rejects during proof checking with `may overflow `u64``.
 
 ## Build-owned target selection migration
 
-This authored-source migration belongs to `BUILD-OWNED-TARGET-SELECTION`.
+This authored-source migration belongs to Build-owned target selection.
 The original fact, domains, write-only operation, result contract and main exit
 oracle remain unchanged. Ordinary X86/ARM implementations supply `SelectedProbe`
 through explicit Build rows; separately selected entry/body checks distinguish

@@ -132,7 +132,7 @@ productions do not close all of TPR6 or `TERMINATION-RANKING-CHECKS`.
 The target-body place replaces the four target-prefixed `select` declarations
 with the `SelectedProgress` boundary requirement and ordinary named
 implementations chosen by explicit Build rows. This is the remaining
-**BUILD-OWNED-TARGET-SELECTION** transport for this existing fact. The other
+Build-owned target selection transport for this existing fact. The other
 eight places keep their original programs.
 
 The requirement retains both exact `Token::Fair` input subjects, `index < 2`,
@@ -180,5 +180,5 @@ The earlier passing target-declaration baseline and failed migration are retaine
 at runs [42199181794](https://github.com/CathedralOS/Omega/actions/runs/42199181794)
 and [42200336267](https://github.com/CathedralOS/Omega/actions/runs/42200336267).
 They keep their original programs and compiler identities. This migration does
-not close broader BUILD-OWNED-TARGET-SELECTION or termination acceptance, and
+not close broader Build-owned target selection or termination acceptance, and
 does not restamp the separate owned-arrival productions above.

@@ -1,6 +1,6 @@
 # Inline member helper
 
-Owning tasks: **STATIC-MACHINE-MIGRATION** and **BUILD-OWNED-TARGET-SELECTION** in
+Owning tasks: **STATIC-MACHINE-MIGRATION** and Build-owned target selection in
 [TASKS.md](../../../../../TASKS.md). The requirement exercised here is an inline
 member that calls a shared helper. The member and helper retain separate
 callable identities; reuse is an ordinary checked call inside the member.

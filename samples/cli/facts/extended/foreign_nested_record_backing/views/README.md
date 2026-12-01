@@ -1,6 +1,6 @@
 # Retained borrowed fixed-array views
 
-Parents: **BUILD-OWNED-TARGET-SELECTION**, **BUILD-OWNED-NATIVE-BINDINGS**, and
+Parents: Build-owned target selection, **BUILD-OWNED-NATIVE-BINDINGS**, and
 [NORMALIZED-ABI-LOWERING](../../../../../../TASKS.md). This extends
 [retained nested backing](../README.md) to an explicitly borrowed array.
 

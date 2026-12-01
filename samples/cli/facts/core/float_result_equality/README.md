@@ -7,7 +7,7 @@ is both `item.kept` and `7.0`. The caller passes that value and the same live
 field to `agree`, which requires both equalities. The consuming call occurs
 before the runtime comparison; the later comparison supplies no proof premise.
 
-This migration belongs to `BUILD-OWNED-TARGET-SELECTION` in
+This migration belongs to Build-owned target selection in
 [TASKS.md](../../../../../TASKS.md). It replaces four identical target-prefixed
 `observe` bodies with one ordinary `SelectedFloatObservation` implementation.
 Four explicit Build rows select it through `FloatObservation`. The borrowed
@@ -65,7 +65,7 @@ requirement. Those obligations stay on the owning task board.
 Governing contracts are [invocation contracts](../../../../../wiki/spec/language/state_contracts.md),
 [fact validity](../../../../../wiki/spec/terminal-psi/fact_validity.md),
 [numeric values](../../../../../wiki/spec/language/numeric_values.md) and
-[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 Every positive and [the root](main.omg) bind all four hosted targets and declare
 exit zero. Run a place with `mbx xtask sample-gate --filter samples/cli/facts/float_result_equality/<place>`.

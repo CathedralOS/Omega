@@ -84,7 +84,7 @@ exact arithmetic in machine ... may overflow `u64`: the operands are not provabl
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission)**: Native image emission links entry symbols and branch displacements into complete PE/ELF/Mach-O binaries that execute natively and agree with Terminal Psi on exit 0 across all four hosted platforms.
 ## Build-owned target selection migration
 
-This authored-source migration belongs to `BUILD-OWNED-TARGET-SELECTION`.
+This authored-source migration belongs to Build-owned target selection.
 The original fact, domains, write-only operation, result contract and main exit
 oracle remain unchanged. Ordinary X86/ARM implementations supply `SelectedProbe`
 through explicit Build rows; separately selected entry/body checks distinguish

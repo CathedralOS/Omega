@@ -65,7 +65,15 @@ impl<'t> Program<'t> {
         abstract_schema: bool,
     ) -> Checked<Signature> {
         if (!abstract_schema && !signature.type_parameters.is_empty())
-            || !signature.conformance_bounds.is_empty()
+            || (!signature.conformance_bounds.is_empty()
+                && (!(abstract_schema
+                    || self
+                        .typed
+                        .closed_requirement_application(signature.symbol)
+                        .is_some())
+                    || !crate::read::subjects::served_requirement_conformance_bounds(
+                        self.typed, signature,
+                    )))
             || (is_boundary && signature.is_default)
         {
             return Err(refuse_at(
@@ -299,7 +307,17 @@ impl<'t> Program<'t> {
         // do. The shared contract reader retains their regions; each call
         // instantiates them and signature refinement checks their relations.
         // Reading that relation supplies neither backing nor a result loan.
-        if !requirement.conformance_bounds.is_empty() {
+        if !requirement.conformance_bounds.is_empty()
+            && (!(matches!(arguments, RequirementValues::Rigid)
+                || self
+                    .typed
+                    .closed_requirement_application(requirement.symbol)
+                    .is_some())
+                || !crate::read::subjects::served_requirement_conformance_bounds(
+                    self.typed,
+                    requirement,
+                ))
+        {
             return Err(refuse_parameters(
                 id,
                 "requirement with conformance bounds",

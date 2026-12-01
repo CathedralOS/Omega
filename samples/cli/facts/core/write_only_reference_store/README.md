@@ -11,7 +11,7 @@ referent's 11 and the sibling stamp's 17 stay untouched.
 
 The governing areas are write-only borrows, for replacing stored references
 without reading old contents or losing their borrow obligations, and
-**BUILD-OWNED-TARGET-SELECTION**, for choosing the implementation that performs the store
+Build-owned target selection, for choosing the implementation that performs the store
 through explicit Build configuration.
 
 `Held` contains `target: @Cell` and a neighboring `stamp: i64`. Each positive
@@ -112,4 +112,4 @@ This row establishes replacement of a stored reference through write-only
 access. It does not establish whole-record replacement, readable widening,
 loan splitting, opaque foreign outputs, or preservation of every routed domain
 constraint. Those remaining requirements stay on write-only borrows; broader
-source and library target migration stays on **BUILD-OWNED-TARGET-SELECTION**.
+source and library target migration stays on Build-owned target selection.

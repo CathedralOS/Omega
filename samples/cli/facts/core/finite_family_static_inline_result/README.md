@@ -5,7 +5,7 @@ runtime. Each result must keep its exact array size and the input's first and
 last bytes. Each nested function that supplies an input must run once.
 
 Owning tasks: **MODULE-NAMESPACE-RESOLUTION** (including
-**FINITE-GENERIC-DISPATCH**) and **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+**FINITE-GENERIC-DISPATCH**) and Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 
 A literal finite-family call preserves its selected inline result shape and the first and last bytes of its input while evaluating each nested input producer once.
 
@@ -75,7 +75,7 @@ result through a const binding.
 The target-body place selects an x86-64 or ARM64 pair producer through explicit
 Build rows. Each provider checks tag 17 or 29 through `SelectedBodyCheck`, so
 swapping providers traps. These declarations follow
-[provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+[provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 [multi-target compilation](../../../../../wiki/spec/build/configuration.md#multi-target-compilation)
 and [service reach](../../../../../wiki/spec/language/effects.md).
 

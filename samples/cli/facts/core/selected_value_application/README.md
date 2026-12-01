@@ -1,6 +1,6 @@
 # Selected runtime Value application
 
-Owning tasks: **BUILD-OWNED-TARGET-SELECTION** and
+Owning tasks: Build-owned target selection and
 **RUNTIME-VALUE-GENERICS** in [TASKS.md](../../../../../TASKS.md).
 Requirement: an implementation's captured type telescope and its member's
 independent Value and explicit evidence telescopes compose without treating

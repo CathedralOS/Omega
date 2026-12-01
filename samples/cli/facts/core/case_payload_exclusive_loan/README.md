@@ -112,7 +112,7 @@ still refuses.
 ## Build-owned target-body migration
 
 The `target_body` place and its twin carry no source target prefix.
-`BUILD-OWNED-TARGET-SELECTION` replaces the prefixed `apply` family with
+Build-owned target selection replaces the prefixed `apply` family with
 ordinary named implementations (`X86Apply`, `ArmApply`) of a boundary-trait
 requirement `SelectedApply`, selected by explicit target-keyed Build rows. The
 operation, inputs, contracts and exit oracle are unchanged; the requirement

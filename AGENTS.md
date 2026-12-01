@@ -293,8 +293,7 @@ beside that test.
    - First, unassigned items in `TASKS.md`'s `## Priority (human-set only)` section.
    - Second, wide-blast-radius ratified surface migrations (`NESTED-MACHINE-UNIFICATION`,
      `CANONICALIZE-SCALAR-RANGE-CONTRACTS`, `STATIC-MACHINE-MIGRATION`,
-     `BUILD-OWNED-TARGET-SELECTION`, `BUILD-OWNED-NATIVE-BINDINGS`,
-     `TOP-LEVEL-BOUNDARY-REQUIREMENTS`).
+     `BUILD-OWNED-NATIVE-BINDINGS`, `TOP-LEVEL-BOUNDARY-REQUIREMENTS`).
    - Third, remaining `TASKS.md` items and failing `samples/` programs.
 2. **Keep the assigned outcome on the warm worktree:** Reproduce the failure,
    repair its cause, and test and review the change before merge. After merge,

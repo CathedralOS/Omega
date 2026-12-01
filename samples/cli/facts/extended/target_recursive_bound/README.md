@@ -3,7 +3,7 @@
 Exercised by the Windows recursive directory
 creation exposed this shared compiler defect. This row is a compiler prerequisite,
 not acceptance of the Windows filesystem provider. The current source migration
-also belongs to **BUILD-OWNED-TARGET-SELECTION**: remove this row's retired
+also belongs to Build-owned target selection: remove this row's retired
 target prefixes without changing the bound, operation, or false-input control.
 
 An acknowledged selected tail-recursive countdown carries its result bound
@@ -46,7 +46,7 @@ checked and executed at native and Terminal exit 0 at that historical revision.
 ## Contracts and evidence
 
 The governing contracts are [terminal calls](../../../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms),
-[Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+[Build-owned selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 [runtime recursion](../../../../../wiki/spec/language/termination.md#calls-and-productive-loops)
 and [call markers](../../../../../wiki/spec/language/effects.md#call-site-acknowledgements).
 

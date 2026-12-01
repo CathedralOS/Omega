@@ -1,6 +1,6 @@
 # Generic calling-policy capture
 
-Owning task: **BUILD-OWNED-TARGET-SELECTION** in
+Owning task: Build-owned target selection in
 [TASKS.md](../../../../../TASKS.md). Preserve exact generic named-policy selection,
 inline member closure and target-dependent calling geometry while moving helper
 selection to explicit Build rows. **PROVIDER-SELECTION-AFTER-TERMINAL** owns
@@ -53,7 +53,7 @@ recorded separately.
 - [Named conformances](../../../../../wiki/spec/language/conformances.md#declaration-and-selection): independent explicit implementation telescopes and inline members, with exact package-scoped identities.
 - [Calling-plan authorship](../../../../../wiki/spec/build/calling_plans.md#authorship-and-evaluation): deterministic admitted plan evaluation; an ordinary helper may construct the plan, and each closed policy application has its own contract.
 - [Plan validation](../../../../../wiki/spec/build/calling_plans.md#validation): every result byte is placed once and compatibly; registers, regime, shadow space and target applicability remain compiler obligations.
-- [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection): explicit target-keyed Build rows select ordinary named implementations; every implementation remains source checked.
+- [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection): explicit target-keyed Build rows select ordinary named implementations; every implementation remains source checked.
 - [Loan resources](../../../../../wiki/spec/terminal-psi/loans.md): shape or logical facts cannot invent reference custody or extend access.
 
 ## Requirements and evidence

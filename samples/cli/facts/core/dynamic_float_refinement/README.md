@@ -5,7 +5,7 @@ from `0.0` through `0.5`. The implementation proves the narrower exact value;
 callers use the public contract. Every program checks the observed result and
 traps if it differs from `0.25`.
 
-This row belongs to `BUILD-OWNED-TARGET-SELECTION` in [TASKS.md](../../../../../TASKS.md).
+This row belongs to Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 Four explicit Build rows select `SelectedFloatInvocation`, an ordinary named
 implementation of `FloatInvocation`, in place of the former target-prefixed
 `invoke` bodies. The dynamic selector
@@ -59,7 +59,7 @@ The applicable requirements are:
 The governing contracts are [dynamic dispatch](../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md),
 [named implementations](../../../../../wiki/spec/language/conformances.md),
 [numeric values](../../../../../wiki/spec/language/numeric_values.md) and
-[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 Every positive, including [the root program](main.omg), binds all four hosted targets
 and declares exit zero. Run a place with `mbx xtask sample-gate --filter samples/cli/facts/dynamic_float_refinement/<place>`.
