@@ -11,6 +11,7 @@ use crate::declare::provider_selections::{
     ProviderSelections, ProviderUse, SourceProviderSelection, SourceProviderSelections,
 };
 use crate::read::Program;
+use lowered_source_publication::provider_selections::ProviderSchemaInput;
 
 impl<'source> Program<'source> {
     pub(crate) fn prepare_provider_selections(
@@ -52,12 +53,6 @@ impl<'source> Program<'source> {
                     "provider choice has a missing target or stale declaration",
                 ));
             }
-            let scope = selected.schema.scope(typed).ok_or_else(|| {
-                crate::read::unavailable(
-                    context,
-                    "provider choice lost its complete schema application",
-                )
-            })?;
             let provider = typed.implementation_value_head(selected.provider);
             let declaration = typed.conformance_by_symbol(provider).ok_or_else(|| {
                 crate::read::unavailable(
@@ -134,6 +129,118 @@ impl<'source> Program<'source> {
                         None,
                     )
                 };
+            let scope = match &selected.schema {
+                ProviderSchemaInput::BoundaryTrait(schema) => {
+                    schema.scope(typed).ok_or_else(|| {
+                        crate::read::unavailable(
+                            context,
+                            "provider choice lost its complete schema application",
+                        )
+                    })?
+                }
+                ProviderSchemaInput::BoundaryOperator(slot_symbol)
+                | ProviderSchemaInput::BoundaryRequirement(slot_symbol) => {
+                    let slot_symbol = *slot_symbol;
+                    let is_operator =
+                        matches!(&selected.schema, ProviderSchemaInput::BoundaryOperator(_));
+                    let projected = if is_operator {
+                        let operator = typed
+                            .operator_definition_by_symbol(slot_symbol)
+                            .ok_or_else(|| {
+                                crate::read::unavailable(
+                                    context,
+                                    "provider choice lost its boundary operator declaration",
+                                )
+                            })?;
+                        projection::from_typed_operator(
+                            ProviderPlanningContext::new(typed, self.purpose),
+                            operator,
+                        )
+                        .map_err(|diagnostic| {
+                            crate::read::unavailable(context, diagnostic.message)
+                        })?
+                    } else {
+                        let requirement =
+                            typed.machine_by_symbol(slot_symbol).ok_or_else(|| {
+                                crate::read::unavailable(
+                                    context,
+                                    "provider choice lost its standalone boundary requirement",
+                                )
+                            })?;
+                        projection::from_typed_boundary_requirement(
+                            ProviderPlanningContext::new(typed, self.purpose),
+                            requirement,
+                        )
+                        .map_err(|diagnostic| {
+                            crate::read::unavailable(context, diagnostic.message)
+                        })?
+                    };
+                    projected.validate_correspondence().map_err(|diagnostic| {
+                        crate::read::unavailable(context, diagnostic.message)
+                    })?;
+                    let application = projected
+                        .declaration
+                        .root_application_identity()
+                        .ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "provider schema has no canonical complete application identity",
+                            )
+                        })?
+                        .to_owned();
+                    let supply = crate::source_state::trait_definition::Supply {
+                        slot: slot_symbol,
+                        provider,
+                    };
+                    let realization = supply
+                        .realization(typed, slot_symbol)
+                        .map_err(|reason| crate::read::unavailable(context, reason))?;
+                    let machine = self.provider(realization.symbol, slot_symbol, slot_symbol)?;
+                    if !self
+                        .fixed_contracts
+                        .contains(&crate::read::FixedContract::Interface(machine))
+                    {
+                        self.fixed_contracts
+                            .push(crate::read::FixedContract::Interface(machine));
+                    }
+                    let row = crate::SuppliedRequirement {
+                        provider,
+                        requirement: slot_symbol,
+                        machine,
+                    };
+                    if supplied_keys.insert(supply_key(&row)) {
+                        self.supplied.push(row);
+                    }
+                    prepared.rows.push(SourceProviderSelection {
+                        use_as: selected.use_as.clone(),
+                        members: Vec::new(),
+                        schema_declaration: typed
+                            .normalized_hermetic_symbol_identity(slot_symbol)
+                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                        schema_application: application,
+                        surface: projected.declaration,
+                        provider_declaration: provider,
+                        provider_identity: match &provider_application {
+                            Some(identity) => identity.clone(),
+                            None => typed
+                                .normalized_hermetic_symbol_identity(provider)
+                                .map_err(|reason| crate::read::unavailable(context, reason))?,
+                        },
+                        provider_application,
+                        provider_package: typed.symbols.symbol_package_identity(provider),
+                        provider_custody:
+                            crate::publication::selection_questions::declaration_custody(
+                                typed, provider,
+                            )
+                            .map_err(|reason| {
+                                crate::read::unavailable(context, reason.to_string())
+                            })?,
+                    });
+                    self.admitted_declarations.include(provider);
+                    self.admitted_declarations.include(slot_symbol);
+                    continue;
+                }
+            };
             let supplied = provider_scope
                 .declaring_scope(typed, scope.declaration.symbol)
                 .ok_or_else(|| {
