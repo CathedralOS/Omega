@@ -2,8 +2,10 @@
 // Expected exit: 0
 
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Claim [linear] dropped by drop_claim { value: u64; }
-domain Claim::Issued established by issue;
+domain Claim::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
 domain Claim::Label;
 domain Claim::Tagged = Claim::Issued & Claim::Label;
 machine drop_claim(mutable claim: Claim) { claim.value = 0; let Claim { value as _ } = move claim; }

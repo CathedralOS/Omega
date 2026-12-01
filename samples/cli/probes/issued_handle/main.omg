@@ -1,7 +1,9 @@
 // Expected exit: 0.
 // An issued affine handle may be observed through a borrow and consumed once.
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Handle { value: u64; }
-domain Handle::Open established by issue_handle;
+domain Handle::Open access |layout|::IssuedBy<|reflect|::callable(issue_handle)>;
 machine issue_handle(value: u64) -> Handle in Open { (Handle { value: value }) as +Open }
 machine read_handle(handle: @Handle in Open) -> u64 { handle.value }
 machine close_handle(handle: Handle in Open) {}

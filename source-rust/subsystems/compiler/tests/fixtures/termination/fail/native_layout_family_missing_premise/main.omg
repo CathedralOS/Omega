@@ -1,5 +1,7 @@
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 public data Token [copy] { identity: u64; }
-public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
+public domain Token::Fair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
 public boundary trait Grants { machine grant() -> Token in Fair reaches none; }
 data Holder [copy] { token: Token; }
 boundary trait SelectedFamily {

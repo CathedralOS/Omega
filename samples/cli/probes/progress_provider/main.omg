@@ -8,11 +8,13 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 public data SchedulerHandle [copy] { identity: u64; }
 
 public domain SchedulerHandle::WeakFair
 satisfies ProgressProfile
-established by Scheduler::grant;
+access |layout|::IssuedBy<|reflect|::callable(Scheduler::grant)>;
 
 public boundary trait Scheduler {
     machine notify(provider: @SchedulerProvider, value: i32)

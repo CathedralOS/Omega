@@ -1,8 +1,10 @@
 // Expected exit: 0. Qualified owned payloads survive generic outcomes,
 // provider states, nested records, calls and caller-side case selection.
 
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 public data Token { value: u64; }
-public domain Token::Issued established by Issuer::issue, Issuer::nested, mint;
+public domain Token::Issued access |layout|::IssuedByAny<3, [|reflect|::callable(Issuer::issue), |reflect|::callable(Issuer::nested), |reflect|::callable(mint)]>;
 public data Outcome<T> {
     case Ready(value: T);
     case Empty;

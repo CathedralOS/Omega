@@ -1,12 +1,14 @@
 // Expected exit: 0.
 // Exact declaration authority survives generic invocation. Domain indices and
 // actual value identity survive forwarding, field storage and state transfer.
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Ticket { value: u64; }
 data First {}
 data Second {}
 data Envelope { ticket: Ticket in Issued<First>; }
 data Factory<P> { tag: P; }
-domain<P> Ticket::Issued<P> established by issue, issue_ensured, factory_issue;
+domain<P> Ticket::Issued<P> access |layout|::IssuedByAny<3, [|reflect|::callable(issue), |reflect|::callable(issue_ensured), |reflect|::callable(factory_issue)]>;
 
 machine issue<P>(value: u64) -> Ticket in Issued<P> {
     Ticket { value: value }
