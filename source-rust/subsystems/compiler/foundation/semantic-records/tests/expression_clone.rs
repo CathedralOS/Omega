@@ -1,6 +1,7 @@
 use semantic_vocabulary::{
-    IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, PlaceId, Proposition,
-    ScalarReadProjection, ScalarTerm, ScalarType,
+    ContentAlgebra, ContentAlgebraKind, ContentProjectionExpression, ContentProjectionScalar,
+    IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, PlaceId, ProofTerm, ProofTermField,
+    Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
 };
 
 const DEPTH: u64 = 32_768;
@@ -296,5 +297,118 @@ fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
         dismantle_implications(p1);
         dismantle_implications(p2);
         dismantle_implications(p3);
+    });
+}
+
+fn dismantle_proof_term(mut term: ProofTerm) {
+    loop {
+        match term {
+            ProofTerm::Construction { mut fields, .. } => match fields.pop() {
+                Some(field) => term = field.term,
+                None => break,
+            },
+            ProofTerm::Array { mut elements, .. } => match elements.pop() {
+                Some(element) => term = element,
+                None => break,
+            },
+            _ => break,
+        }
+    }
+}
+
+fn dismantle_content_scalar(mut scalar: ContentProjectionScalar) {
+    loop {
+        match scalar {
+            ContentProjectionScalar::Successor(inner) => scalar = *inner,
+            ContentProjectionScalar::Add(_, right) => scalar = *right,
+            _ => break,
+        }
+    }
+}
+
+#[test]
+fn deep_proof_terms_clone_compare_order_and_hash_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let build_term = |seed: u32| {
+            let mut term = ProofTerm::Formal { position: seed };
+            for i in 0..DEPTH {
+                if i % 2 == 0 {
+                    term = ProofTerm::Array {
+                        type_identity: "A".into(),
+                        elements: vec![term],
+                    };
+                } else {
+                    term = ProofTerm::Construction {
+                        type_identity: "Box".into(),
+                        case_identity: None,
+                        fields: vec![ProofTermField {
+                            field_identity: "v".into(),
+                            term,
+                        }],
+                    };
+                }
+            }
+            term
+        };
+        let t1 = build_term(1);
+        let t2 = t1.clone();
+        let t3 = build_term(2);
+        assert_eq!(t1, t2);
+        assert_ne!(t1, t3);
+        assert_eq!(t1.cmp(&t2), std::cmp::Ordering::Equal);
+        assert_eq!(t1.cmp(&t3), std::cmp::Ordering::Less);
+        assert_eq!(t3.cmp(&t1), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&t1), hash_of(&t2));
+        dismantle_proof_term(t1);
+        dismantle_proof_term(t2);
+        dismantle_proof_term(t3);
+    });
+}
+
+#[test]
+fn deep_content_scalars_clone_compare_order_hash_and_fingerprint_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let build_scalar = |seed: &str| {
+            let mut scalar = ContentProjectionScalar::Natural(seed.into());
+            for i in 0..DEPTH {
+                if i % 2 == 0 {
+                    scalar = ContentProjectionScalar::Successor(Box::new(scalar));
+                } else {
+                    scalar = ContentProjectionScalar::Add(
+                        Box::new(ContentProjectionScalar::Natural("1".into())),
+                        Box::new(scalar),
+                    );
+                }
+            }
+            scalar
+        };
+        let s1 = build_scalar("1");
+        let s2 = s1.clone();
+        let s3 = build_scalar("2");
+        assert_eq!(s1, s2);
+        assert_ne!(s1, s3);
+        assert_eq!(s1.cmp(&s2), std::cmp::Ordering::Equal);
+        assert_eq!(s1.cmp(&s3), std::cmp::Ordering::Less);
+        assert_eq!(s3.cmp(&s1), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&s1), hash_of(&s2));
+        let algebra = ContentAlgebra {
+            kind: ContentAlgebraKind::CountedQuantity,
+            parameter: "Byte".into(),
+        };
+        let e1 = ContentProjectionExpression::CountedQuantity(s1);
+        let e2 = ContentProjectionExpression::CountedQuantity(s2);
+        assert_eq!(
+            e1.report_fingerprint(&algebra),
+            e2.report_fingerprint(&algebra)
+        );
+        let ContentProjectionExpression::CountedQuantity(s1) = e1 else {
+            unreachable!()
+        };
+        let ContentProjectionExpression::CountedQuantity(s2) = e2 else {
+            unreachable!()
+        };
+        dismantle_content_scalar(s1);
+        dismantle_content_scalar(s2);
+        dismantle_content_scalar(s3);
     });
 }
