@@ -45,7 +45,7 @@ public boundary trait UefiApplicationEntry {
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
         console_output: @EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
-      crashes Trap crashes Abort;
+      crashes? Trap crashes? Abort;
 }
 
 public data UefiConsoleApplicationCallback = machine(
@@ -54,7 +54,7 @@ public data UefiConsoleApplicationCallback = machine(
     console_output: @EfiTextOutputProtocol
 ) reaches |process|::StandardOutput + UefiApplicationEntry
   invokes UefiApplicationEntry
-  crashes Trap crashes Abort;
+  crashes? Trap crashes? Abort;
 
 // Scoped firmware bootstrap operations invoked while Boot Services are live.
 // Every operation publishes `UefiBootServices` reach.
@@ -63,21 +63,18 @@ public boundary trait UefiFirmwareBootstrap {
         image_handle: EfiImageHandle,
         system_table: @EfiSystemTable
     ) -> EfiImageMapping
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine allocate_initial_storage(
         system_table: @EfiSystemTable,
         pages: u64
     ) -> EfiStorageAllocation
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine release_initial_storage(
         system_table: @EfiSystemTable,
         base: address,
         pages: u64
     ) -> u64
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine with_console_output(
         system_table: @EfiSystemTable,
         image: |storage|::Extent in |storage|::Extent::Granted,
@@ -86,7 +83,7 @@ public boundary trait UefiFirmwareBootstrap {
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + UefiApplicationEntry
       invokes UefiApplicationEntry
       invokes body
-      crashes Trap crashes Abort;
+      crashes? Trap crashes? Abort;
 }
 
 public boundary trait UefiPhysicalEntry {

@@ -69,7 +69,7 @@ use linux_arguments.omg as linux_args;
 use filesystem_host.omg as paths;
 
 public boundary trait CliEntry {{
-    machine start(args: @|linux_args|::Arguments) -> i32 reaches none crashes none;
+    machine start(args: @|linux_args|::Arguments) -> i32 reaches none;
 }}
 
 public CliEntryImpl satisfies CliEntry {{
