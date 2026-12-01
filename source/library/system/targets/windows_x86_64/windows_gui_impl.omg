@@ -95,6 +95,14 @@ boundary trait WindowsGuiIo {
             |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
             |authority|::FilesystemNamespaceMutation
 ;
+    machine stretch_dibits_4096(device: u64, destination_x: i32, destination_y: i32,
+        destination_width: i32, destination_height: i32, source_x: i32, source_y: i32,
+        source_width: i32, source_height: i32, pixels: @[i32; 4096], info: @[i32; 11],
+        usage: u32, raster_operation: u32) -> i32 reaches
+            |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
+            |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
+            |authority|::FilesystemNamespaceMutation
+;
 }
 
 machine windows_gui_native_key_state(virtual_key: u32) -> u64
@@ -295,6 +303,15 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
             |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
             |authority|::FilesystemNamespaceMutation {
         windows_gui_native_stretch_dibits(device, destination_x, destination_y, destination_width, destination_height, source_x, source_y, source_width, source_height, pixels, info, usage, raster_operation)
+    }
+    machine stretch_dibits_4096(device: u64, destination_x: i32, destination_y: i32,
+        destination_width: i32, destination_height: i32, source_x: i32, source_y: i32,
+        source_width: i32, source_height: i32, pixels: @[i32; 4096], info: @[i32; 11],
+        usage: u32, raster_operation: u32) -> i32 reaches
+            |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
+            |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
+            |authority|::FilesystemNamespaceMutation {
+        WindowsGuiIo::stretch_dibits_4096(device, destination_x, destination_y, destination_width, destination_height, source_x, source_y, source_width, source_height, pixels, info, usage, raster_operation)
     }
     machine window_create_client(class_name: @[u8], title: @[u8], style: u32,
         x: i32, y: i32, width: i32, height: i32) -> u64 reaches

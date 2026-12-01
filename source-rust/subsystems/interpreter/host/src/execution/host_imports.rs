@@ -55,6 +55,7 @@ mod native_provider;
 mod numerics;
 mod process;
 mod storage;
+mod windows_gui;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
@@ -652,6 +653,12 @@ pub(super) fn bind<'host>(
                 bind_admitted!(process::LinuxProcessIdentityImport::admit(
                     declaration,
                     binding
+                ));
+                bind_admitted!(windows_gui::WindowsGuiImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
                 ));
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,
