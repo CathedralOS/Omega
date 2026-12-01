@@ -1,10 +1,11 @@
 use {omega}/build/filesystem.omg as fs;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
-    blocks? copy("main.omg", "main.omg");
-    blocks? copy("asset.txt", "generated.omg");
-    blocks? copy("finish.template", "finish.omg");
-    let output: BuildPath = Build::output_path(plan, "");
+    _ = blocks? |fs|::create_dir("out");
+    blocks? copy("main.omg", "out/main.omg");
+    blocks? copy("asset.txt", "out/generated.omg");
+    blocks? copy("finish.template", "out/finish.omg");
+    let output: BuildPath = Build::output_path(plan, "out");
     plan.package_root = BuildPackageRoot::Directory { path: output };
     plan.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
 }

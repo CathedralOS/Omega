@@ -262,9 +262,9 @@ machine build(builder: @mutable BuildPlan) blocks? {
         transition r { |program|::RunResult::TimedOut -> true, _ -> false }
     }
     machine seal(builder: @mutable BuildPlan) {
-        let needed: RequiredOutput = BuildOutput::require(@mutable builder.output, "receipt.txt");
-        let receipt_file: BuildPath = BuildOutput::resolve(@builder.output, "receipt.txt");
-        let done: OutputCompletion = BuildOutput::complete(@mutable builder.output, needed, receipt_file);
+        let needed: RequiredOutput = Build::require_artifact(builder, "receipt.txt");
+        let receipt_file: BuildPath = Build::output_path(builder, "receipt.txt");
+        let done: OutputCompletion = Build::complete_artifact(builder, needed, receipt_file);
         transition done {
             OutputCompletion::Sealed { receipt } -> ok(builder),
             OutputCompletion::Retry { obligation, file } -> fail_out(builder, obligation)
@@ -277,7 +277,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
         builder.product = BuildProduct::Package { name: "wrong_outcome" };
     }
     machine fail_out(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "missing receipt");
+        Build::fail_artifact(builder, obligation, "missing receipt");
     }
 }
 "#,

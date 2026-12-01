@@ -1,3 +1,4 @@
+use {omega}/build/filesystem.omg as fs;
 // An artifact-only application publishes companion files and binds no
 // executable route, so a ProgramEntry binding names a row the mode never
 // requests. The declaration must be rejected even though the required
@@ -5,16 +6,14 @@
 
 use main.omg as app;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "invalid_artifact_only_root_binding" };
     Build::artifact_only(builder);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "companion.txt");
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "companion.txt");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "omega artifact\n");
-    _ = BuildOutput::close(@mutable builder.output, writer);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, path);
+    let obligation: RequiredOutput = Build::require_artifact(builder, "companion.txt");
+    let path: BuildPath = Build::output_path(builder, "companion.txt");
+    _ = blocks? |fs|::write_all("companion.txt", "omega artifact\n");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, path);
     settle(builder, settled);
 }
 
@@ -26,6 +25,6 @@ machine settle(builder: @mutable BuildPlan, settled: OutputCompletion) {
     machine sealed(builder: @mutable BuildPlan) {
     }
     machine unsealed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "staged output never sealed");
+        Build::fail_artifact(builder, obligation, "staged output never sealed");
     }
 }

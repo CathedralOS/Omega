@@ -1,10 +1,9 @@
-machine build(builder: @mutable BuildPlan) {
+use {omega}/build/filesystem.omg as fs;
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "invalid_nested_output" };
     Build::artifact_only(builder);
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "bin/app");
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "bin/app");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "x");
-    _ = BuildOutput::close(@mutable builder.output, writer);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, path);
+    let obligation: RequiredOutput = Build::require_artifact(builder, "bin/app");
+    let path: BuildPath = Build::output_path(builder, "bin/app");
+    _ = blocks? |fs|::write_all("bin/app", "x");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, path);
 }

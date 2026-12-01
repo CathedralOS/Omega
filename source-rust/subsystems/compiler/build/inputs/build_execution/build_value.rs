@@ -22,7 +22,6 @@ pub struct BuildValueAdmission {
     elf_interpreter: bool,
     tests: bool,
     proof: bool,
-    filesystem_roots: bool,
 }
 
 impl BuildValueAdmission {
@@ -39,7 +38,6 @@ impl BuildValueAdmission {
             elf_interpreter: has("ElfInterpreterSelection"),
             tests: has("BuildTests"),
             proof: has("ProofWorkPolicy"),
-            filesystem_roots: has("BuildSource") && has("BuildOutput"),
         })
     }
 

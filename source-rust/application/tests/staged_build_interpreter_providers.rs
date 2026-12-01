@@ -651,7 +651,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     machine check_imported(plan: @mutable BuildPlan, count: u64, byte: u8, imported_loaded: |fs|::IoResult, imported_byte: u8) {
         transition imported_loaded {
             |fs|::IoResult::Ok { count: imported_count } -> finish(plan, count, byte, imported_count, imported_byte),
-            |fs|::IoResult::Error { kind } -> fail(plan)
+            _ -> fail(plan)
         }
     }
     machine finish(plan: @mutable BuildPlan, count: u64, byte: u8, imported_count: u64, imported_byte: u8) {

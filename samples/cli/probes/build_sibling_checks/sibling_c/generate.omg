@@ -1,6 +1,7 @@
+use {omega}/build/filesystem.omg as fs;
 use {shared}/main.omg as seed;
 
-machine build(plan: @mutable BuildPlan) crashes? Trap {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     transition |seed|::shared_seed() == 3 {
         true -> publish(plan),
         false -> failed()
@@ -11,49 +12,45 @@ machine failed() { crash Trap; }
 
 // The receiver needs its Build entry, the generated declaration, and its authored seed.
 machine publish(plan: @mutable BuildPlan) crashes? Trap {
-    let expected: RequiredOutput = BuildOutput::require(@mutable plan.output, "generated.omg");
-    let generated: BuildPath = copy_file(plan, "template.txt", "generated.omg");
-    let result: OutputCompletion = BuildOutput::complete(@mutable plan.output, expected, generated);
+    let expected: RequiredOutput = Build::require_artifact(plan, "generated.omg");
+    let generated: BuildPath = blocks? copy_file(plan, "template.txt", "generated.omg");
+    let result: OutputCompletion = Build::complete_artifact(plan, expected, generated);
     transition result {
-        OutputCompletion::Sealed { receipt } -> finish(plan),
-        OutputCompletion::Retry { obligation, file } -> BuildOutput::fail(@mutable plan.output, obligation, "generated.omg did not seal")
+        OutputCompletion::Sealed { receipt } -> blocks? finish(plan),
+        OutputCompletion::Retry { obligation, file } -> Build::fail_artifact(plan, obligation, "generated.omg did not seal")
     }
 }
 
-machine finish(plan: @mutable BuildPlan) crashes? Trap {
-    _ = copy_file(plan, "main.omg", "main.omg");
-    _ = copy_file(plan, "finish.omg", "finish.omg");
-    let directory: BuildPath = BuildOutput::resolve(@plan.output, "");
+machine finish(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    _ = blocks? copy_file(plan, "main.omg", "main.omg");
+    _ = blocks? copy_file(plan, "finish.omg", "finish.omg");
+    let directory: BuildPath = Build::output_path(plan, "");
     plan.package_root = BuildPackageRoot::Directory { path: directory };
     plan.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
 }
 
-machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath crashes? Trap {
-    let source: BuildPath = BuildSource::resolve(@plan.source, from);
-    let reader: i32 = BuildSource::open(@plan.source, source, 0);
-    let output: BuildPath = BuildOutput::resolve(@plan.output, to);
-    let writer: i32 = BuildOutput::create(@mutable plan.output, output, 0);
-    transfer(plan, reader, writer);
-    _ = BuildSource::close(@plan.source, reader);
-    _ = BuildOutput::close(@mutable plan.output, writer);
-    output
-}
-
-machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes? Trap {
-    let mutable byte: [u8; 1];
-    let count: i64 = BuildSource::read(@plan.source, reader, @mutable byte[..], 1u64);
-    transition count {
-        0i64 -> done(),
-        1i64 -> write_byte(plan, reader, writer, byte),
-        _ -> failed()
+machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath blocks? crashes? Trap {
+    let mutable buf: [u8; 4096];
+    let read: |fs|::IoResult = blocks? |fs|::read_all(from, @mutable buf[..], 4096u64);
+    transition read {
+        |fs|::IoResult::Ok { count } -> blocks? write_copy(to, @buf, count),
+        |fs|::IoResult::Error { kind } -> failed()
     }
-    machine write_byte(plan: @mutable BuildPlan, reader: i32, writer: i32, byte: [u8; 1]) {
-        let written: i64 = BuildOutput::write(@mutable plan.output, writer, @byte[..]);
-        transition written == 1i64 {
-            true -> transfer(plan, reader, writer),
+    Build::output_path(plan, to)
+
+    machine failed() crashes Trap { crash Trap; }
+    machine write_copy(destination_name: @[u8], buf: @[u8; 4096], count: u64) blocks? crashes? Trap {
+        transition count <= 4096u64 {
+            true -> blocks? do_write(destination_name, @buf[..count]),
             false -> failed()
         }
     }
+    machine do_write(destination_name: @[u8], bytes: @[u8]) blocks? crashes? Trap {
+        let written: |fs|::UnitResult = blocks? |fs|::write_all(destination_name, bytes);
+        transition written {
+            |fs|::UnitResult::Ok -> done(),
+            |fs|::UnitResult::Error { kind } -> failed()
+        }
+    }
+    machine done() {}
 }
-
-machine done() {}

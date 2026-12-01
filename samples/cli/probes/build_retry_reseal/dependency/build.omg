@@ -29,11 +29,13 @@ machine settle_second(builder: @mutable BuildPlan, completion: OutputCompletion)
         OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
     }
     machine sealed(builder: @mutable BuildPlan) blocks? crashes? Trap {
-        blocks? copy("main.omg", "main.omg");
-        blocks? copy("seed.omg", "seed.omg");
-        _ = blocks? |fs|::write_all("next.omg",
+        _ = blocks? |fs|::create_dir("out");
+        blocks? copy("main.omg", "out/main.omg");
+        blocks? copy("seed.omg", "out/seed.omg");
+        blocks? copy("template.txt", "out/generated.omg");
+        _ = blocks? |fs|::write_all("out/next.omg",
             "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"retry_kernel\" }; }");
-        let directory: BuildPath = Build::output_path(builder, "");
+        let directory: BuildPath = Build::output_path(builder, "out");
         builder.package_root = BuildPackageRoot::Directory { path: directory };
         builder.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
     }

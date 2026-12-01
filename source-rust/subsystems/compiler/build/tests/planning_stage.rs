@@ -494,7 +494,7 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
         r#"machine build(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Application { name: "artifacts" };
         Build::artifact_only(builder);
-        _ = BuildSource::resolve(@builder.source, "main.omg");
+        _ = Build::source_path(builder, "main.omg");
     }"#,
     )
     .unwrap();

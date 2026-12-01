@@ -89,10 +89,11 @@ machine build(plan: @mutable BuildPlan) {{
 use main.omg as shared;
 machine build(plan: @mutable BuildPlan) blocks? {{
     _ = |shared|::preparing();
-    blocks? copy::<{main_length}>("main.omg", "main.omg");
-    blocks? copy::<{asset_length}>("asset.txt", "generated.omg");
-    blocks? copy::<{entry_length}>("next.template", "next.omg");
-    let directory: BuildPath = Build::output_path(plan, "");
+    _ = blocks? |fs|::create_dir("out");
+    blocks? copy::<{main_length}>("main.omg", "out/main.omg");
+    blocks? copy::<{asset_length}>("asset.txt", "out/generated.omg");
+    blocks? copy::<{entry_length}>("next.template", "out/next.omg");
+    let directory: BuildPath = Build::output_path(plan, "out");
     plan.package_root = BuildPackageRoot::Directory {{ path: directory }};
     plan.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
 }}
