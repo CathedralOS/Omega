@@ -53,6 +53,7 @@ mod filesystem;
 mod io;
 mod native_provider;
 mod numerics;
+mod process;
 mod storage;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
@@ -645,6 +646,10 @@ pub(super) fn bind<'host>(
                     std::sync::Arc::clone(addresses),
                 ));
                 bind_admitted!(descriptor_mode::DescriptorModeImport::admit(
+                    declaration,
+                    binding
+                ));
+                bind_admitted!(process::LinuxProcessIdentityImport::admit(
                     declaration,
                     binding
                 ));

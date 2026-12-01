@@ -118,9 +118,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Carry checked generic layout-policy results, target facts and reflected field geometry through plan-laid storage. Exercise a C layout and a constant domain fact end to end. [Layout evaluator](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations/fixed_layouts)
   - Replace syntax-based predicate approximation in [static argument canonicalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/values.rs) with evidence for the selected operator, substitutions and receiving domain. Preserve literal decoding and primitive normalization.
 
-- **UNIVERSAL-INTERPRETER-CLOSURE.** Complete standalone [Psi execution](wiki/spec/build/embedding.md#standalone-interpretation) with the admitted, target-specific host services.
-  - Exercise the Linux kernel-import result chain through the [host adapters](source-rust/subsystems/interpreter/host) and process exit. Validate the selected syscall plan, propagate its result to the next operation and refuse an unavailable adapter before issuing it.
-
 ## Immediate product closure
 
 - **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.
