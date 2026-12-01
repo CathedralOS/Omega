@@ -185,21 +185,17 @@ impl<'a> DescriptorAnalysis<'a> {
                     "captured residence requires the storage on the far side of a reference",
                 );
             }
-            let fixed = machine.export_input_projection(projection);
+            let root_type = *machine
+                .place_types
+                .get(source)
+                .ok_or("captured residence has no local storage type")?;
+            let fixed =
+                machine.export_input_projection(projection, Some((self.replay.types, root_type)));
             let path = fixed
                 .captured_storage_path()
                 .ok_or("captured residence has no fixed inline address")?;
-            let location = descriptor_location(
-                self.replay.types,
-                *source,
-                *machine
-                    .place_types
-                    .get(source)
-                    .ok_or("captured residence has no local storage type")?,
-                &path,
-                None,
-            )
-            .ok_or("captured residence does not name storage in its input")?;
+            let location = descriptor_location(self.replay.types, *source, root_type, &path, None)
+                .ok_or("captured residence does not name storage in its input")?;
             residences.push(location);
         }
         Ok(residences)
@@ -267,7 +263,13 @@ impl<'a> DescriptorAnalysis<'a> {
                     source,
                     projection,
                 }) => {
-                    let fixed = machine.export_input_projection(&projection);
+                    let fixed = machine.export_input_projection(
+                        &projection,
+                        machine
+                            .place_types
+                            .get(&source)
+                            .map(|ty| (self.replay.types, *ty)),
+                    );
                     let path = match fixed.validate_captured_storage_address(|_| true) {
                         Ok(Some(path)) => {
                             if path.contains(&StructuralPathSegment::Referent) {

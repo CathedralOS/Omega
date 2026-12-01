@@ -431,8 +431,12 @@ impl DescriptorMachine {
 
     /// Resolve only indices captured from this machine's input storage. Other
     /// origins can carry coordinates formed in a different machine.
-    pub(super) fn export_input_projection(&self, projection: &Projection) -> Projection {
-        projection.clone().without_runtime_coordinates_with(
+    pub(super) fn export_input_projection(
+        &self,
+        projection: &Projection,
+        bounds: Option<(&[StructuralTypeDeclaration], StructuralTypeId)>,
+    ) -> Projection {
+        projection.clone().without_runtime_coordinates_in_type(
             |index| {
                 self.unsigned_index_literals
                     .binary_search_by_key(&index, |&(id, _)| id)
@@ -440,6 +444,7 @@ impl DescriptorMachine {
                     .map(|row| self.unsigned_index_literals[row].1)
             },
             |at| self.flow.contains_key(&at),
+            bounds,
         )
     }
 

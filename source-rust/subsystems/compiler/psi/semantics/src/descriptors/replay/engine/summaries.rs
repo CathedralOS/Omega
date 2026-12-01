@@ -415,11 +415,12 @@ impl<'a> Replay<'a> {
             }
             Origin::IncomingContents(query, projection) => {
                 let (position, _, root_type) = self.parameter(machine, query.root)?;
-                query.validate(self.types, root_type)?;
+                let tip = query.selected_type(self.types, root_type)?;
                 Some(DescriptorStoredOrigin::IncomingContents {
                     position,
                     steps: query.steps.clone(),
-                    projection: machine.export_input_projection(projection),
+                    projection: machine
+                        .export_input_projection(projection, tip.map(|ty| (self.types, ty))),
                 })
             }
             Origin::Backing(DescriptorCallOrigin::Literal { machine, place }) => {
@@ -441,7 +442,8 @@ impl<'a> Replay<'a> {
                 }
                 Some(DescriptorStoredOrigin::Parameter {
                     position,
-                    projection: machine.export_input_projection(projection),
+                    projection: machine
+                        .export_input_projection(projection, Some((self.types, structural_type))),
                 })
             }
         }

@@ -355,3 +355,152 @@ fn a_slice_keeps_its_input_field_but_not_a_later_field_or_index() {
         );
     }
 }
+
+fn structural_decl(
+    id: u64,
+    shape: terminal_psi::StructuralTypeShape,
+) -> terminal_psi::StructuralTypeDeclaration {
+    terminal_psi::StructuralTypeDeclaration {
+        id: semantic_vocabulary::StructuralTypeId::new(id).unwrap(),
+        identity: TerminalIdentityIndex::ABSENT,
+        declaration_identity: TerminalIdentityIndex::ABSENT,
+        shape,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        quotient_carrier: None,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    }
+}
+
+#[test]
+fn without_runtime_coordinates_in_type_refuses_out_of_extent_fixed_indices() {
+    let elem = structural_decl(
+        1,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(
+            semantic_vocabulary::ScalarType::Boolean,
+        ),
+    );
+    let array = structural_decl(
+        2,
+        terminal_psi::StructuralTypeShape::FixedArray {
+            element: elem.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+    );
+    let bounded = structural_decl(
+        3,
+        terminal_psi::StructuralTypeShape::ByteSequence(
+            terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity: 2 },
+        ),
+    );
+    let types = [elem, array.clone(), bounded.clone()];
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let index_value = ValueId::new(3).unwrap();
+    let selector = Projection::new(&[StructuralPathSegment::RuntimeIndex {
+        index: index_value,
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    }])
+    .at(at);
+
+    for root in [array.id, bounded.id] {
+        // Positive twin: index 1 is within extent 2.
+        let in_bounds = selector.clone().without_runtime_coordinates_in_type(
+            |id| (id == index_value).then_some(1),
+            |_| true,
+            Some((&types, root)),
+        );
+        assert!(in_bounds.exact);
+        assert_eq!(
+            in_bounds.captured_address_path(),
+            Ok(vec![StructuralPathSegment::FixedIndex(1)])
+        );
+
+        // Negative twin: index 2 is out of extent 2 and must stay erased.
+        let out_of_bounds = selector.clone().without_runtime_coordinates_in_type(
+            |id| (id == index_value).then_some(2),
+            |_| true,
+            Some((&types, root)),
+        );
+        assert!(!out_of_bounds.exact);
+        assert!(out_of_bounds.captured_address_path().is_err());
+    }
+}
+
+#[test]
+fn without_runtime_coordinates_in_type_enforces_window_and_dynamic_slice_bounds() {
+    let elem = structural_decl(
+        1,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(
+            semantic_vocabulary::ScalarType::Boolean,
+        ),
+    );
+    let array = structural_decl(
+        2,
+        terminal_psi::StructuralTypeShape::FixedArray {
+            element: elem.id,
+            length: terminal_psi::ArrayExtent::Literal(8),
+        },
+    );
+    let types = [elem, array.clone()];
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let start = ValueId::new(1).unwrap();
+    let end = ValueId::new(2).unwrap();
+    let index = ValueId::new(3).unwrap();
+    let within_window = Projection::new(&[]).with_window(start, end, at).then(
+        &Projection::new(&[StructuralPathSegment::RuntimeIndex {
+            index,
+            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+        }])
+        .at(at),
+    );
+
+    // Positive twin: slice [2..4] indexed at 1 resolves to FixedIndex(3).
+    let in_window = within_window.clone().without_runtime_coordinates_in_type(
+        |id| match id.get() {
+            1 => Some(2),
+            2 => Some(4),
+            3 => Some(1),
+            _ => None,
+        },
+        |_| true,
+        Some((&types, array.id)),
+    );
+    assert!(in_window.exact);
+    assert_eq!(
+        in_window.captured_storage_path(),
+        Some(vec![StructuralPathSegment::FixedIndex(3)])
+    );
+
+    // Negative twin: slice [2..4] indexed at 5 is out of window bounds even
+    // though 2 + 5 < 8.
+    let past_window = within_window.clone().without_runtime_coordinates_in_type(
+        |id| match id.get() {
+            1 => Some(2),
+            2 => Some(4),
+            3 => Some(5),
+            _ => None,
+        },
+        |_| true,
+        Some((&types, array.id)),
+    );
+    assert!(!past_window.exact);
+    assert!(past_window.captured_address_path().is_err());
+
+    // Negative twin: dynamic-start slice indexed at literal 0 cannot resolve
+    // to FixedIndex(0) of the backing array.
+    let dynamic_start = within_window.without_runtime_coordinates_in_type(
+        |id| match id.get() {
+            2 => Some(4),
+            3 => Some(0),
+            _ => None,
+        },
+        |_| true,
+        Some((&types, array.id)),
+    );
+    assert!(!dynamic_start.exact);
+    assert!(dynamic_start.captured_address_path().is_err());
+}

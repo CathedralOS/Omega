@@ -31,7 +31,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let machine = self.replay.machine(identity)?;
         let root_type = *machine.place_types.get(source)?;
         machine
-            .export_input_projection(projection)
+            .export_input_projection(projection, Some((self.replay.types, root_type)))
             .fixed_byte_view_extent(self.replay.types, root_type)
     }
 
@@ -450,21 +450,25 @@ impl<'a> DescriptorAnalysis<'a> {
             }
             DescriptorSourceOrigin::IncomingContents { query, projection } => {
                 let (position, _, root_type) = self.replay.parameter(callee, query.root)?;
-                query.validate(self.replay.types, root_type)?;
+                let tip = query.selected_type(self.replay.types, root_type)?;
                 DescriptorStoredOrigin::IncomingContents {
                     position,
                     steps: query.steps.clone(),
-                    projection: callee.export_input_projection(projection),
+                    projection: callee
+                        .export_input_projection(projection, tip.map(|ty| (self.replay.types, ty))),
                 }
             }
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                 source,
                 projection,
             }) => {
-                let (position, _, _) = self.replay.parameter(callee, *source)?;
+                let (position, _, structural_type) = self.replay.parameter(callee, *source)?;
                 DescriptorStoredOrigin::Parameter {
                     position,
-                    projection: callee.export_input_projection(projection),
+                    projection: callee.export_input_projection(
+                        projection,
+                        Some((self.replay.types, structural_type)),
+                    ),
                 }
             }
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {
