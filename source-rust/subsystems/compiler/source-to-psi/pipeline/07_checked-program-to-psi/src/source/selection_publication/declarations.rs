@@ -667,6 +667,10 @@ impl<'source> Declarations<'source> {
                         .flatten()
                 {
                     template
+                } else if !follow_copied_parents
+                    && let Some(closed) = self.typed.closed_requirement_application(scope)
+                {
+                    closed.template
                 } else {
                     self.typed.symbols.get(scope).parent
                 };

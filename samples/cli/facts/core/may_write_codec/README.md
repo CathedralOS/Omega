@@ -7,7 +7,7 @@ input stays at `1`, below the array bound `4`, so indexing `[4, 7, 8, 9]` reads
 `7`. Every positive exits with `0`. Each twin points the cursor at that index
 instead; its earlier bound is stale and the index operation must reject.
 
-`BUILD-OWNED-TARGET-SELECTION` in `TASKS.md` owns this row’s source migration.
+Build-owned target selection in `TASKS.md` owns this row’s source migration.
 One ordinary `StoredCursorProbe` implementation replaces four identical
 platform-prefixed bodies. Four explicit Build rows select it. The public
 requirement retains both original input bounds; the caller receives a byte,

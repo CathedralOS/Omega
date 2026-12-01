@@ -1,6 +1,6 @@
 # Retained mutable foreign backing
 
-Parents: **NORMALIZED-ABI-LOWERING**, **BUILD-OWNED-TARGET-SELECTION**, and
+Parents: **NORMALIZED-ABI-LOWERING**, Build-owned target selection, and
 **BUILD-OWNED-NATIVE-BINDINGS** in [TASKS.md](../../../../../TASKS.md).
 
 A mutable foreign registration retains exclusive access to the exact original Buffer backing until completion consumes Pending; completion writes 73 while an earlier copied value remains 37.

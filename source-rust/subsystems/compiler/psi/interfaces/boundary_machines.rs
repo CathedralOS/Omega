@@ -366,6 +366,10 @@ impl CheckedBoundaryCallable {
                     | (
                         crate::ClosedReachArgument::Const(index),
                         CallingOperandKind::Const | CallingOperandKind::Value,
+                    )
+                    | (
+                        crate::ClosedReachArgument::Conformance { identity: index, .. },
+                        CallingOperandKind::Implementation,
                     ) => identities.text(*index) == Some(operand.identity.as_str()),
                     (
                         crate::ClosedReachArgument::Machine { identity, .. },
@@ -409,8 +413,12 @@ impl CheckedBoundaryCallable {
                     crate::ClosedReachArgument::Machine { identity, .. } => Ok(
                         MachineOperandSelectionIdentity::Machine(text(*identity)?.to_owned()),
                     ),
+                    crate::ClosedReachArgument::Conformance { identity, .. } => Ok(
+                        MachineOperandSelectionIdentity::Conformance(text(*identity)?.to_owned()),
+                    ),
                     _ => Err(
-                        "boundary calling needs a complete type, value or machine tuple".to_owned(),
+                        "boundary calling needs a complete type, value, machine or conformance tuple"
+                            .to_owned(),
                     ),
                 }
             })

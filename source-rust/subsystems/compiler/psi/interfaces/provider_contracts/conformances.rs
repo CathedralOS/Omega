@@ -326,6 +326,11 @@ fn schema_application_bytes(
                     text(&mut bytes, identities, *identity);
                     bytes.extend(contract_commitment);
                 }
+                crate::ClosedReachArgument::Conformance { identity, value } => {
+                    bytes.push(5);
+                    text(&mut bytes, identities, *identity);
+                    text(&mut bytes, identities, *value);
+                }
             }
         }
     }

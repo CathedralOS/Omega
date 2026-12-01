@@ -230,3 +230,62 @@ fn an_uncalled_requirement_keeps_its_receivers_argument_in_its_input_and_result(
         }
     }
 }
+
+#[test]
+fn selected_provider_generic_evidence_method_is_specialized() {
+    use typed_trees_to_prepared_typed_trees::{
+        SelectedDeclaration, SelectedProvider, prepare_typed_trees,
+    };
+
+    let source = r#"
+trait Step {
+    machine next(x: u64) -> u64 reaches none crashes none;
+}
+AddOne satisfies Step {
+    machine next(x: u64) -> u64 reaches none crashes none { x }
+}
+boundary trait Runner {
+    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none;
+}
+TwiceRunner satisfies Runner {
+    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none {
+        S::next(S::next(x))
+    }
+}
+machine entry() reaches Runner invokes Runner crashes none {
+    let c: u64 = Runner::twice::<AddOne>(5u64);
+}
+"#;
+    let typed = package::typed(&[("main.omg", source)]);
+    let provider = typed
+        .conformances()
+        .iter()
+        .find(|conformance| typed.symbols.name(conformance.symbol) == "TwiceRunner")
+        .expect("TwiceRunner")
+        .symbol;
+    let prepared = prepare_typed_trees(
+        typed,
+        &[],
+        &[SelectedDeclaration::Provider(SelectedProvider {
+            declaration: provider,
+            application: None,
+        })],
+    )
+    .unwrap();
+    let program = prepared.trees();
+    let closed_count = program.closed_requirement_applications().count();
+    let spec_count = program.machine_specializations.len();
+    let row = program
+        .conformance_by_symbol(provider)
+        .unwrap()
+        .rows
+        .first()
+        .unwrap();
+    let member = program.machine_by_symbol(row.realization_machine).unwrap();
+    assert!(
+        spec_count > 0,
+        "closed_count={closed_count}, spec_count={spec_count}, member_type_params={}, member_conformance_bounds={}",
+        member.type_parameters.count(),
+        member.conformance_bounds.len(),
+    );
+}

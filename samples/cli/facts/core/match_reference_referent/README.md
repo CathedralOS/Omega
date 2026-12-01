@@ -16,7 +16,7 @@ the same `apply` helper. The public requirement and each provider require
 This proves Build selection and reference transport;
 it does not claim different operating-system behavior.
 
-This row contributes to `BUILD-OWNED-TARGET-SELECTION` and the reference-result
+This row contributes to Build-owned target selection and the reference-result
 part of `STATE-LOCAL-VALUE-FRONTIER` in [TASKS.md](../../../../../TASKS.md).
 Neither parent task is closed by this row.
 

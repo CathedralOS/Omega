@@ -77,7 +77,7 @@ The requirement established is that a record window / subview computed at runtim
 The `target_body` place carries no source target prefix. Its four prefixed
 `window` bodies became the requirement `SelectedWindow::window`, implemented by
 ordinary `X86...` and `Arm...` implementations and selected by explicit
-target-keyed `Build::select_provider` rows (`BUILD-OWNED-TARGET-SELECTION`).
+target-keyed `Build::select_provider` rows (Build-owned target selection).
 The operation, inputs, contracts and exit oracle are unchanged. The entry
 wrapper and each implementation check a target tag through a second selected
 requirement (17 for x86-64, 29 for AArch64), so a wrong Build row traps.

@@ -2,7 +2,7 @@
 
 The checked seed-2 mov/sub/jnz CFG falls through with eax == 0 and stores output == 0.
 
-Owning requirements: **BUILD-OWNED-TARGET-SELECTION**, ordinary named ISA
+Owning requirements: Build-owned target selection, ordinary named ISA
 implementations with explicit target-keyed Build rows, and
 checked assembly, AArch64 countdown and register-view parity. Every place copies that sentence, keeps seed 2 and output
 0, and transports the countdown's result into the same consuming obligation.
@@ -135,7 +135,7 @@ receipts are distinct from the original baseline and producer-1273 records.
   the exit-0 oracle. Target compilation and interpreted target installations are
   reported separately from matching-host native execution.
 
-This row does not close **BUILD-OWNED-TARGET-SELECTION**: remaining library,
+This row does not close Build-owned target selection: remaining library,
 layout-policy and product migrations, prefix rejection, and removal of implicit
 family parser/IR/codec/dispatch/install machinery stay open. It also does not
 close checked assembly. Other flag families,

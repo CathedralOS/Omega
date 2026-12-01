@@ -21,7 +21,7 @@ belong to the earlier Build-owned source migration and its recorded revisions;
 they are not observations of this explicit-identity source.
 
 The earlier row migration discharged `generic_content_transfer` under
-**BUILD-OWNED-TARGET-SELECTION**. It also retains the applied conservation-contract
+Build-owned target selection. It also retains the applied conservation-contract
 prerequisite of **BUMP-ALLOCATOR-CANARY**: copied contracts keep their own proof
 context and formal parameters. This counted model does not grant access to
 storage, establish vacancy or implement initialization.

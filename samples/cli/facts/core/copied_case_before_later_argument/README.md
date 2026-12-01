@@ -2,7 +2,7 @@
 
 A copied Present payload of 7 stays readable after a later argument replaces its source with Absent.
 
-This row advances **BUILD-OWNED-TARGET-SELECTION** and the existing **STATE-LOCAL-VALUE-FRONTIER** prerequisite found during **CML4**. Their broader acceptance remains open.
+This row advances Build-owned target selection and the existing **STATE-LOCAL-VALUE-FRONTIER** prerequisite found during **CML4**. Their broader acceptance remains open.
 
 Every place preserves `read_payload(chosen, set_to_absent(@mutable chosen))` on `Slot [copy]` (the field place uses `holder.chosen`). The first argument completes its independent copy of `Present { value: 7 }` before the second replaces the source with `Absent`. The caller establishes `read_payload`'s declared `before in Slot::Present` requirement for that exact completed copy. The generic reader proves its payload access from the declared premise.
 

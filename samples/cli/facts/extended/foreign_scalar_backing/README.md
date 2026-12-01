@@ -1,6 +1,6 @@
 # Original scalar backing at a thin foreign boundary
 
-Parents: **NORMALIZED-ABI-LOWERING**, **BUILD-OWNED-TARGET-SELECTION**, and
+Parents: **NORMALIZED-ABI-LOWERING**, Build-owned target selection, and
 **BUILD-OWNED-NATIVE-BINDINGS** in [TASKS.md](../../../../../TASKS.md).
 
 Fact: a shared inline scalar-field loan exports its original backing through the

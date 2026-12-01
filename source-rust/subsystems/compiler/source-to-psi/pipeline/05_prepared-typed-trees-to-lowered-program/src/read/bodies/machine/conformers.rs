@@ -461,6 +461,15 @@ impl<'t> Program<'t> {
             {
                 continue;
             }
+            if parameter.kind == crate::source_state::data::TypeParameterKind::Implementation
+                && (self.rigid || self.reading_schema)
+                && crate::read::subjects::served_requirement_conformance_bounds(
+                    self.typed,
+                    requirement,
+                )
+            {
+                continue;
+            }
             if parameter.bounds != crate::source_state::data::DataProperties::default() {
                 return unserved("requirement value parameter eligibility");
             }

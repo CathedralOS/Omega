@@ -17,7 +17,7 @@ impl<'program> Program<'program> {
         supplied: &'program Machine,
     ) -> Checked<Vec<(&'program StateSignature, &'program Machine)>> {
         let typed = self.typed;
-        if required.type_parameters.is_empty() {
+        if required.type_parameters.is_empty() && required.conformance_bounds.is_empty() {
             let header = typed
                 .applied_callable_signature(application, required.symbol)
                 .or_else(|| {
@@ -87,12 +87,15 @@ impl<'program> Program<'program> {
         if !parameters.iter().any(|parameter| {
             matches!(
                 parameter.kind,
-                TypeParameterKind::Type | TypeParameterKind::Machine { .. }
+                TypeParameterKind::Type
+                    | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Implementation
             )
         }) {
             return read(self);
         }
-        let member_parameters = typed.machine_type_parameters(member);
+        let member_type_parameters = typed.machine_type_parameters(member);
+        let member_parameters = typed.machine_callable_parameters(member);
         if parameters.len() != member_parameters.len() {
             return Err(crate::read::unavailable(
                 context,
@@ -139,10 +142,20 @@ impl<'program> Program<'program> {
                 match (&public.kind, &private.kind) {
                     (
                         TypeParameterKind::Machine { contract: required },
-                        TypeParameterKind::Machine {
-                            contract: implementation,
-                        },
+                        TypeParameterKind::Machine { .. },
                     ) => {
+                        let Some(TypeParameterKind::Machine {
+                            contract: implementation,
+                        }) = member_type_parameters
+                            .iter()
+                            .find(|parameter| parameter.symbol == private.symbol)
+                            .map(|parameter| &parameter.kind)
+                        else {
+                            return Err(crate::read::unavailable(
+                                context,
+                                "the implementation callback lost its declared contract",
+                            ));
+                        };
                         self.match_method_callback(
                             context,
                             public.symbol,
@@ -157,8 +170,65 @@ impl<'program> Program<'program> {
                             "the method and its requirement disagree on a callable parameter",
                         ));
                     }
+                    (TypeParameterKind::Implementation, TypeParameterKind::Implementation) => {
+                        let mut public_bounds = required
+                            .conformance_bounds
+                            .iter()
+                            .filter(|bound| bound.binder == public.symbol);
+                        let mut private_bounds = member
+                            .conformance_bounds
+                            .iter()
+                            .filter(|bound| bound.binder == private.symbol);
+                        let ((Some(public_bound), None), (Some(private_bound), None)) = (
+                            (public_bounds.next(), public_bounds.next()),
+                            (private_bounds.next(), private_bounds.next()),
+                        ) else {
+                            return Err(crate::read::unavailable(
+                                context,
+                                "the method and its requirement need one exact bound per implementation parameter",
+                            ));
+                        };
+                        let mut arguments_match = public_bound.trait_symbol
+                            == private_bound.trait_symbol
+                            && public_bound.lifetime_arguments == private_bound.lifetime_arguments
+                            && public_bound.arguments.len() == private_bound.arguments.len();
+                        if arguments_match {
+                            for (left, right) in public_bound
+                                .arguments
+                                .iter()
+                                .zip(private_bound.arguments.iter())
+                            {
+                                if *left != *right
+                                    && self.value_type(context, *left)?
+                                        != self.value_type(context, *right)?
+                                {
+                                    arguments_match = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if !arguments_match {
+                            return Err(crate::read::unavailable(
+                                context,
+                                "the method and its requirement disagree on an implementation evidence bound",
+                            ));
+                        }
+                    }
+                    (TypeParameterKind::Implementation, _)
+                    | (_, TypeParameterKind::Implementation) => {
+                        return Err(crate::read::unavailable(
+                            context,
+                            "the method and its requirement disagree on an implementation parameter",
+                        ));
+                    }
                     _ => {}
                 }
+            }
+            if required.conformance_bounds.len() != member.conformance_bounds.len() {
+                return Err(crate::read::unavailable(
+                    context,
+                    "the method and its requirement declare different conformance bounds",
+                ));
             }
             read(self)
         })();
@@ -353,9 +423,14 @@ impl<'program> Program<'program> {
                 "the selected method and its public requirement take different numbers of arguments",
             ));
         }
+        let template_machine = typed
+            .machine_by_symbol(receipt.template)
+            .ok_or_else(|| unavailable("the selected method lost its template declaration"))?;
+        let template_parameters = typed.machine_callable_parameters(template_machine);
         for (binding, argument) in bindings.iter().zip(arguments) {
-            let parameter = typed
-                .data_type_parameter_by_symbol(binding.parameter)
+            let parameter = template_parameters
+                .iter()
+                .find(|parameter| parameter.symbol == binding.parameter)
                 .ok_or_else(|| unavailable("the selected method lost its declared parameter"))?;
             if !typed.static_binding_matches_argument(
                 &parameter.kind,
@@ -386,9 +461,9 @@ impl<'program> Program<'program> {
         requirement: SymbolHandle,
     ) -> Checked<SymbolHandle> {
         let typed = self.typed;
-        let generic = typed
-            .machine_by_symbol(member)
-            .is_some_and(|machine| !machine.type_parameters.is_empty());
+        let generic = typed.machine_by_symbol(member).is_some_and(|machine| {
+            !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
+        });
         let target = match call {
             crate::source_state::references::StaticArgumentCall::Expression(_, call) => {
                 call.target_symbol

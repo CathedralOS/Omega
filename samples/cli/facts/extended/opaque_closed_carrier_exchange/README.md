@@ -1,6 +1,6 @@
 # Closed opaque carrier exchange
 
-Build-owned source migration is owned by **BUILD-OWNED-TARGET-SELECTION** and
+Build-owned source migration is owned by Build-owned target selection and
 **BUILD-OWNED-NATIVE-BINDINGS**. Every raw `AddressParts` binding belongs to the
 package that declares it. Its Build records the exact requirement, target and
 original libc or Windows shim locator, with byte lengths inferred from the

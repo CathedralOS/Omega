@@ -383,6 +383,13 @@ pub fn validate_boundary_callable(
                 }
                 *identity
             }
+            ClosedReachArgument::Conformance {
+                identity: coordinate,
+                value,
+            } => {
+                identity(module, *value)?;
+                *coordinate
+            }
         };
         identity(module, coordinate)?;
     }
@@ -602,9 +609,13 @@ pub(crate) fn argument_matches(
             ClosedReachArgument::Proposition(identity),
             ClosedReachParameter::Proposition { argument },
         ) => module.identities.text(*identity) == Some(argument.as_str()),
-        (ClosedReachArgument::Const(identity), ClosedReachParameter::Const { argument }) => {
-            argument.index_identity().as_deref() == module.identities.text(*identity)
-        }
+        (ClosedReachArgument::Const(identity), ClosedReachParameter::Const { argument })
+        | (
+            ClosedReachArgument::Conformance {
+                value: identity, ..
+            },
+            ClosedReachParameter::Const { argument },
+        ) => argument.index_identity().as_deref() == module.identities.text(*identity),
         (
             ClosedReachArgument::Machine {
                 identity,
@@ -1099,6 +1110,13 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                     ClosedReachArgument::Const(identity) => (2, *identity),
                     ClosedReachArgument::Proposition(identity) => (6, *identity),
                     ClosedReachArgument::Machine { identity, .. } => (4, *identity),
+                    ClosedReachArgument::Conformance {
+                        identity: coordinate,
+                        value,
+                    } => {
+                        identity(module, *value)?;
+                        (5, *coordinate)
+                    }
                 };
                 identity(module, argument_identity)?;
                 if actual != *kind && !(actual == 2 && *kind == 3) {
@@ -1335,7 +1353,12 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                             ClosedReachArgument::Const(index) => {
                                 Ok(MachineOperandSelectionIdentity::Const(identity(module, *index)?.to_owned()))
                             }
-                            _ => Err("selected public member needs a complete type or value tuple"),
+                            ClosedReachArgument::Conformance { identity: index, .. } => {
+                                Ok(MachineOperandSelectionIdentity::Conformance(
+                                    identity(module, *index)?.to_owned(),
+                                ))
+                            }
+                            _ => Err("selected public member needs a complete type, value or conformance tuple"),
                         }
                     }).collect::<Result<Vec<_>, _>>()?;
                     let commitment = application_identity::conformance_identity::requirement_application_commitment(
@@ -1378,6 +1401,7 @@ enum MethodArgumentOrderKey<'a> {
     Const(&'a str),
     Proposition(&'a str),
     Machine(&'a str, [u8; 32]),
+    Conformance(&'a str, &'a str),
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1417,6 +1441,9 @@ pub fn static_application_order_key<'a>(
                     identity,
                     contract_commitment,
                 } => MethodArgumentOrderKey::Machine(text(*identity)?, *contract_commitment),
+                ClosedReachArgument::Conformance { identity, value } => {
+                    MethodArgumentOrderKey::Conformance(text(*identity)?, text(*value)?)
+                }
             })
         })
         .collect::<Result<Vec<_>, &'static str>>()?;

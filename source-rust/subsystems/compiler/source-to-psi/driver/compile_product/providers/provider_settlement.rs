@@ -284,6 +284,9 @@ fn scan_provider_work(
             }
             // A named provider may mix source bodies and external members. The
             // exact external member already has a header for Stage 06 to check.
+            let template_slot = source
+                .closed_requirement_application(requirement.reached.requirement)
+                .map_or(requirement.reached.requirement, |closed| closed.template);
             let chosen = crate::source_state::trait_definition::Supply {
                 slot: requirement.reached.requirement,
                 provider: selection.provider_type.symbol,
@@ -291,7 +294,7 @@ fn scan_provider_work(
             if external.iter().any(|candidate| {
                 candidate.requirement == requirement.reached.boundary
                     && chosen
-                        .realization(source, chosen.slot)
+                        .realization(source, template_slot)
                         .is_ok_and(|machine| machine.symbol == candidate.source)
             }) {
                 continue;

@@ -530,7 +530,7 @@ pub(super) fn requirement_application(
     ),
     &'static str,
 > {
-    let application = RequirementApplicationSource::read(typed, closed)?;
+    let application = RequirementApplicationSource::read(typed, sources, closed)?;
     // Keep the existing invocation-local owner when this is a private call.
     let semantic = match invocation_local(typed, closed.template, identities)? {
         Some(identity) => identity,

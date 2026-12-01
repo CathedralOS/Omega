@@ -1,6 +1,6 @@
 # Derived target-layout constants
 
-Owning migration: **BUILD-OWNED-TARGET-SELECTION**. The underlying target-semantic
+Owning migration: Build-owned target selection. The underlying target-semantic
 requirement remains in **PROVIDER-SELECTION-AFTER-TERMINAL**. The fact is: a target-selected
 layout query contributes to a derived constant whose result discharges exact
 subtraction and agrees with execution.

@@ -2325,6 +2325,7 @@ the bound was omitted and the exact service identities of a finite bound.
 | 1 | Const | identity index |
 | 2 | Proposition | identity index |
 | 3 | Machine | identity index + 32-byte contract commitment |
+| 4 | Conformance | identity index + canonical value identity index |
 
 ### Deferred static reach summaries
 

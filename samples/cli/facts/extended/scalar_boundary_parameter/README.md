@@ -6,7 +6,7 @@ exact `issue` route and `Consume::subtract` operation. Positives use
 `START = 100`; each reject twin changes only that input to 99, violating the
 same bound before it can be issued. No caller guard reconstructs the fact.
 
-Owning migration: **BUILD-OWNED-TARGET-SELECTION**, alongside the filesystem
+Owning migration: Build-owned target selection, alongside the filesystem
 prerequisite below. The four identical issuer bodies now share one ordinary
 `issue` machine with the same signature, `value >= 100` precondition, `{ value }`
 body, and concrete issuer route selected by the domain's access policy through

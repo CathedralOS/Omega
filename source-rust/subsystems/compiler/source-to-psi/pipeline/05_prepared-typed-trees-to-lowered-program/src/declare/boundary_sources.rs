@@ -165,7 +165,7 @@ pub(crate) fn boundary_source(
                         .map_err(
                             |_| "a closed requirement's requirement has no hermetic identity",
                         )?,
-                    application: RequirementApplicationSource::read(typed, &closed)?,
+                    application: RequirementApplicationSource::read(typed, &sources, &closed)?,
                 })
             })
             .transpose()?,

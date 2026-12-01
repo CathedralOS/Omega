@@ -2,7 +2,7 @@
 
 Case Point(lo, hi) where lo == hi makes hi - lo exact in u64, without a guard or Wrapping.
 
-This row advances [BUILD-OWNED-TARGET-SELECTION](../../../../../TASKS.md): its target body is an ordinary `SelectedPointWidth` implementation of the `PointWidth` requirement, selected by four explicit Build rows. `ProgramEntry` still binds the ordinary entry for Windows x86-64, Linux x86-64, macOS ARM64, and Linux ARM64. Broader library/product migration and removal of the compiler's retired target-family paths remain open.
+This row advances Build-owned target selection: its target body is an ordinary `SelectedPointWidth` implementation of the `PointWidth` requirement, selected by four explicit Build rows. `ProgramEntry` still binds the ordinary entry for Windows x86-64, Linux x86-64, macOS ARM64, and Linux ARM64. Broader library/product migration and removal of the compiler's retired target-family paths remain open.
 
 The complete `Interval` default domain admits Empty or Point with `lo == hi`. Construction and call admission establish that domain independently; a selected tag alone does not establish its predicate. Every place retains the exact `main.width = hi - lo` operation. Setup runs in an ordinary wrapper before an independently checked body, so literal 17/17 setup cannot supply the body's general proof. The const place retains its original 4/4 named constant and declared `const INTERVAL: Interval` header.
 

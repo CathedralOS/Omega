@@ -88,7 +88,7 @@ and native execution on the other hosts remain parent acceptance.
 
 ## Other-target place
 
-Parent: `BUILD-OWNED-TARGET-SELECTION` in [TASKS.md](../../../../../TASKS.md).
+Parent: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 The former `target_body` place spelled four target-prefixed `invoke` machines,
 the retired same-path family form. [`other_target`](other_target/main.omg)
 carries the same fact, operand, bound and oracle through ordinary named

@@ -5,7 +5,7 @@ result bound that makes later arithmetic safe. These examples call two lawful
 implementations, check their distinct results, and use the same public
 `result <= 88u64` guarantee to prove `88u64 - result` safe.
 
-Owning tasks: **BUILD-OWNED-TARGET-SELECTION**, replacing the remaining target
+Owning tasks: Build-owned target selection, replacing the remaining target
 prefixes with ordinary named implementations chosen in Build; and
 **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**, preserving dynamic selection
 and the complete callable table through compilation and execution.
@@ -60,7 +60,7 @@ retains the same dynamic call followed by `88 - result`. The helper and both
 target entries declare empty service reach with bare `reaches`, and name the
 synchronous call separately with `invokes SelectedCompute`.
 
-Ordinary named implementations and Build rows follow [provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection)
+Ordinary named implementations and Build rows follow [provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection)
 and [multi-target compilation](../../../../../wiki/spec/build/configuration.md#multi-target-compilation).
 This follows [service reach and direct invocation](../../../../../wiki/spec/language/effects.md).
 The caller's selector remains independent of Build's target choice, under

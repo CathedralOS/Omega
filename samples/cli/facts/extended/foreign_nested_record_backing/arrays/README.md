@@ -1,6 +1,6 @@
 # Retained array fields in original nested backing
 
-Parents: **BUILD-OWNED-TARGET-SELECTION**, **BUILD-OWNED-NATIVE-BINDINGS**,
+Parents: Build-owned target selection, **BUILD-OWNED-NATIVE-BINDINGS**,
 and [NORMALIZED-ABI-LOWERING](../../../../../../TASKS.md); continuation of
 [the nested record fact](../README.md).
 

@@ -6,7 +6,7 @@ that choice passes through every place below.
 
 Fact: Calling a selected conformance member through a machine value preserves its guarantee of 100u64 for exact subtraction of 100u64.
 
-**BUILD-OWNED-TARGET-SELECTION** owns replacing the remaining platform-prefixed
+Build-owned target selection owns replacing the remaining platform-prefixed
 functions with ordinary named implementations chosen in Build.
 **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY** owns preserving the chosen
 implementation, explicit arguments and public contract through both engines.
@@ -74,7 +74,7 @@ numbers and the output reference to `invoke_selected`, which calls the
 function it received. From the target example's directory, run
 `mbx xtask sample-gate --filter samples/cli/facts/dynamic_trait_dispatch` to exercise this selection.
 
-This follows [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection)
+This follows [Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection)
 and [multi-target compilation](../../../../../wiki/spec/build/configuration.md#multi-target-compilation).
 The public requirement declares no crashes or service use. The entry records its
 direct synchronous call with `invokes SelectedCombine`, preserving that empty

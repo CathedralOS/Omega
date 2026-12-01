@@ -1,6 +1,6 @@
 # Selected-implementation invocation lifetimes
 
-Owning task: **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+Owning task: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 This row tracks exact requirement/implementation lifetime identity and
 captured-operand transport under ordinary target-keyed Build selections.
 

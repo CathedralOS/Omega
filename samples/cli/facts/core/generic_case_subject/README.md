@@ -3,7 +3,7 @@
 Matching `Choice<u64>` retains its exact payload type beside `Choice<bool>`, so
 the selected payload returns as `u64`.
 
-Parent: **BUILD-OWNED-TARGET-SELECTION**, preserving the existing
+Parent: Build-owned target selection, preserving the existing
 **BUMP-ALLOCATOR-CANARY** prerequisite for Cathedral's aligned real-backing
 placement path. This row lets distinct word/page placement results coexist;
 it does not close allocator cleanup, return, reset or the broader Build migration.

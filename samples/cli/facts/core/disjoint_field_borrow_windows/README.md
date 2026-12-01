@@ -6,7 +6,7 @@ Each place copies that fact and operation. The call-result and match-join
 places establish the bound through a producer's published return contract;
 the nested-machine place transports an explicit exclusive argument.
 
-Parent: **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+Parent: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 Its remaining migration must preserve this existing fact while replacing its
 last target-prefixed machine family with ordinary implementations and explicit
 Build provider rows. The wider migration remains open.

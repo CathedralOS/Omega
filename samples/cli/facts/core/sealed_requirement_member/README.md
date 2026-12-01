@@ -6,7 +6,7 @@ Both require each input to be between 0 and 50 and promise a result between
 The inline member and `add` keep distinct machine identities.
 
 Owning tasks: **STATIC-MACHINE-MIGRATION**, replacing old member-to-machine
-assignments with ordinary inline calls; and **BUILD-OWNED-TARGET-SELECTION**,
+assignments with ordinary inline calls; and Build-owned target selection,
 replacing target prefixes with explicit Build selections, in
 [TASKS.md](../../../../../TASKS.md).
 
@@ -41,7 +41,7 @@ operation for all four platforms. Four explicit Build rows select it. Its
 published contract retains both input bounds, the result range, empty service
 reach and permission to block. The caller acknowledges blocking and names
 `CombineProbe` in its direct-call ceiling. Shared code follows
-[provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+[provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 [inline members](../../../../../wiki/spec/language/conformances.md#declaration-and-selection)
 and [call effects](../../../../../wiki/spec/language/effects.md).
 

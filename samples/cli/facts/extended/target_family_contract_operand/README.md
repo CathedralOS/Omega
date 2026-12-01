@@ -1,6 +1,6 @@
 # Generic callback contract operands
 
-Parent: **BUILD-OWNED-TARGET-SELECTION** in [TASKS.md](../../../../../TASKS.md).
+Parent: Build-owned target selection in [TASKS.md](../../../../../TASKS.md).
 
 Generic callback operands retain exact declaration identities through explicit requirements and selected implementations; a call with 42 satisfies the common <=64 contract and preserves Item callback behavior.
 
@@ -96,7 +96,7 @@ demands callback capability through 1024 and must reject against the published
 The governing contracts are [substitution](../../../../../wiki/spec/language/machines.md#substitution),
 [nested callable families](../../../../../wiki/spec/language/generics.md#nested-contracts-and-proof-families),
 [named implementations](../../../../../wiki/spec/language/conformances.md), and
-[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+[Build-owned target selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 ## Preserved baseline
 

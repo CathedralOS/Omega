@@ -4,7 +4,7 @@ These programs select a function at runtime, then pass its result through calls,
 storage and state transitions. The result must retain the captured value of the
 ordinary `limit` argument. Its payload remains 7.
 
-Owning tasks: **BUILD-OWNED-TARGET-SELECTION** and **FINITE-GENERIC-DISPATCH**
+Owning tasks: Build-owned target selection and **FINITE-GENERIC-DISPATCH**
 in [TASKS.md](../../../../../TASKS.md).
 
 A finite-family result retains the captured ordinary input index through selection, forwarding and storage, and its payload remains 7.
@@ -118,7 +118,7 @@ The governing contracts are [runtime index identity](../../../../../wiki/spec/la
 [finite specialization](../../../../../wiki/spec/language/generics.md#finite-specialization-boundary),
 [finite dynamic families](../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md#finite-generic-method-families),
 [dependent values](../../../../../wiki/spec/language/dependent_values.md),
-[provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection)
+[provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection)
 and [service reach and invocation](../../../../../wiki/spec/language/effects.md).
 
 Establishment comes from the public family and exact ordinary argument.

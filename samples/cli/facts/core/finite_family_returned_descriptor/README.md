@@ -7,7 +7,7 @@ nine places below.
 
 Owning task: **FINITE-GENERIC-DISPATCH** in [TASKS.md](../../../../../TASKS.md).
 The explicit target selections also contribute evidence for
-**BUILD-OWNED-TARGET-SELECTION**.
+Build-owned target selection.
 
 Fact: A finite-family method on a borrowed record returns a descriptor of the original backing, and reading its first byte yields 11.
 

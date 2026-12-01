@@ -252,6 +252,10 @@ pub enum ClosedReachArgument {
         identity: TerminalIdentityIndex,
         contract_commitment: [u8; 32],
     },
+    Conformance {
+        identity: TerminalIdentityIndex,
+        value: TerminalIdentityIndex,
+    },
 }
 
 impl ClosedReachArgument {
@@ -296,6 +300,25 @@ impl ClosedReachArgument {
                     contract_commitment: right_contract,
                 },
             ) if left_contract == right_contract => (*left, *right),
+            (
+                Self::Conformance {
+                    identity: left,
+                    value: left_value,
+                },
+                Self::Conformance {
+                    identity: right,
+                    value: right_value,
+                },
+            ) => {
+                return identities
+                    .text(*left)
+                    .zip(other_identities.text(*right))
+                    .is_some_and(|(left, right)| !left.is_empty() && left == right)
+                    && identities
+                        .text(*left_value)
+                        .zip(other_identities.text(*right_value))
+                        .is_some_and(|(left, right)| !left.is_empty() && left == right);
+            }
             _ => return false,
         };
         identities

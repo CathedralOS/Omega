@@ -115,7 +115,7 @@ Completing the nine-place row exposed and fixed three checking gaps in `omega-ru
 
 ## Requirements and Evidence
 
-- **Parent outcomes:** Cathedral backing-lifecycle prerequisite and `BUILD-OWNED-TARGET-SELECTION` in [`TASKS.md`](../../../../../TASKS.md). The former owns exact applied type-index contracts across the row; the latter owns replacing the target-body place's retired source prefixes with ordinary implementations and explicit Build selection.
+- **Parent outcomes:** Cathedral backing-lifecycle prerequisite and Build-owned target selection in [`TASKS.md`](../../../../../TASKS.md). The former owns exact applied type-index contracts across the row; the latter owns replacing the target-body place's retired source prefixes with ordinary implementations and explicit Build selection.
 
 ### Specification and Lowering Layers
 

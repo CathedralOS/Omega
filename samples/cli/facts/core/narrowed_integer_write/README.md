@@ -42,7 +42,7 @@ physical store. Matching fixtures pin this snapshot boundary. The target-body pl
 calls the `SelectedPerform` requirement; Build selects `X86Perform` or `ArmPerform`
 per target. A requirement has no body, so Psi judges the narrowing store through every
 satisfier's checked body against the caller's captured operands (owner:
-**BUILD-OWNED-TARGET-SELECTION**, "carry the facts that still refuse behind a selected
+Build-owned target selection, "carry the facts that still refuse behind a selected
 implementation"). Before that repair the positive refused with `effectful invocation
 has no complete performed-write body`. The [unselected-implementation
 control](controls/nonhost_body/invalid/main.omg) adds `SparePerform`, which stores 200

@@ -3,7 +3,7 @@
 Fact: explicit non-owning reference erasure writes 73 to the original record
 without minting routed membership.
 
-Parents: `BUILD-OWNED-TARGET-SELECTION` and `DOMAIN-ACCESS-AUTHORITY` in
+Parents: Build-owned target selection and `DOMAIN-ACCESS-AUTHORITY` in
 [TASKS.md](../../../../../TASKS.md).
 
 The [root](main.omg) and nine places carry an issued record through an explicit

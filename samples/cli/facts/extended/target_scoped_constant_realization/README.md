@@ -1,6 +1,6 @@
 # Target-scoped constant realization
 
-Owning tasks: BUILD-OWNED-TARGET-SELECTION (retiring this row's remaining Source
+Owning tasks: Build-owned target selection (retiring this row's remaining Source
 target families/default selection) and PROVIDER-SELECTION-AFTER-TERMINAL /
 TARGET-SEMANTIC-APPLICATIONS (its wider accepted application requirements).
 

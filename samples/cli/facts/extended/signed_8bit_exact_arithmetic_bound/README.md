@@ -88,7 +88,7 @@ or `const RHS: i8 = 25` to `90`), which is the fact's own domain.
 
 ## Build-owned target-body migration
 
-`BUILD-OWNED-TARGET-SELECTION` migrates this existing target-body witness to
+Build-owned target selection migrates this existing target-body witness to
 ordinary named implementations selected by explicit target-keyed Build rows.
 Its original numeric/body tokens, input and result contracts, helper parameter
 count and main exit oracle are preserved. A separately selected tag check

@@ -1,6 +1,6 @@
 # Selected callback guarantee
 
-Owning outcome: **BUILD-OWNED-TARGET-SELECTION** in `TASKS.md`.
+Owning outcome: Build-owned target selection in `TASKS.md`.
 
 Fact: a selected callback satisfies the public callable guarantee, and its bounded result permits subtraction from 64u64.
 
@@ -46,7 +46,7 @@ formation control is checking-only.
 
 The accepted contracts are [static callback applications](../../../../../wiki/spec/language/generics.md#static-machine-binder-categories),
 [named implementations](../../../../../wiki/spec/language/conformances.md),
-[Build selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection),
+[Build selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection),
 and [requirement scopes](../../../../../wiki/spec/language/state_contracts.md#requirement-clauses).
 Each nested requires-machine declaration owns its complete contract and one
 declaration-ending semicolon; individual clauses have none. The parser stages an owner's clauses before publishing contiguous

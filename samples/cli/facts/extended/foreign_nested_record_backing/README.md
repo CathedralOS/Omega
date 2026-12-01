@@ -78,7 +78,7 @@ This repairs checking of the existing retained-storage contract. The finite nest
 
 ## Build-owned native bindings
 
-Owning migrations: **BUILD-OWNED-TARGET-SELECTION** and **BUILD-OWNED-NATIVE-BINDINGS** in `TASKS.md`, under [native binding](../../../../../wiki/spec/build/foreign_bindings.md#build-owned-native-binding) and [ordinary provider selection](../../../../../wiki/spec/build/provider_selection.md#build-owned-target-selection).
+Owning migrations: Build-owned target selection and **BUILD-OWNED-NATIVE-BINDINGS** in `TASKS.md`, under [native binding](../../../../../wiki/spec/build/foreign_bindings.md#build-owned-native-binding) and [ordinary provider selection](../../../../../wiki/spec/build/provider_selection.md#Build-owned target selection).
 
 Each project binds the original `Writer` requirements directly to the same sixteen target/locator associations in `build.omg`. Locator lengths are inferred from ordinary fixed-byte values. The target-body place transports the exact qualified `Pending` through an ordinary private `PendingTransferCode` implementation selected by four Build rows. Public contracts, content issuers, lifetimes, access, C ABI and the 73/91/37 operation are unchanged. All twenty sample projects and their Source pins have matching main/build inputs; no target-prefixed native helper or `via` forwarding declaration remains in this finite cohort.
 

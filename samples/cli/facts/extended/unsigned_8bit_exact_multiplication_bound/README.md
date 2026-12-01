@@ -99,7 +99,7 @@ entry wrappers check the corresponding expected tag. Selecting the wrong whole
 provider or only the wrong probe body must therefore trap even when the numeric
 bodies compute the same result. All nine places bind the five hosted target
 profiles and their corpus pins request unchanged-artifact target installations.
-The source-prefix migration belongs to `BUILD-OWNED-TARGET-SELECTION`; it does
+The source-prefix migration belongs to Build-owned target selection; it does
 not close that task or the numeric capability's other remaining acceptance.
 
 This migration establishes target selection and preserves the existing numeric
