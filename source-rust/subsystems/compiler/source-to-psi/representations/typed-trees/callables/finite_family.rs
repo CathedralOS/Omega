@@ -251,7 +251,7 @@ impl TypedTrees {
     pub fn remap_finite_family_dispatch_signature(
         &mut self,
         contract: RuntimeCallableContractHandle,
-        entry_symbol: SymbolHandle,
+        _entry_symbol: SymbolHandle,
         symbol_pairs: Vec<(SymbolHandle, SymbolHandle)>,
     ) -> Result<crate::source_state::signature::StateSignature, &'static str> {
         let declared = self.runtime_callable_contracts.get(contract).clone();
@@ -261,7 +261,6 @@ impl TypedTrees {
                 std::iter::empty(),
                 None,
             );
-        application.owned_signature = entry_symbol;
         application.extend_symbol_remapping(symbol_pairs);
         let mut applied = application.signature(self, &declared.signature)?;
         applied.type_parameters = arena::HandleSpan::empty();
