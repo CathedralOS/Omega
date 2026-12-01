@@ -80,11 +80,8 @@ pub fn capture_source_publication(
             call_targets,
         });
     }
-    let catalogs = target_vocabulary::NativeCodeCatalogs::seal(
-        plan.dynamic_dispatch.clone(),
-        plan.callables.clone(),
-    )
-    .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
+    let catalogs = target_vocabulary::NativeCodeCatalogs::seal(plan.callables.clone())
+        .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
     NativePublicationFacts::seal(functions, catalogs).map_err(str::to_owned)
 }
 
@@ -92,9 +89,7 @@ pub(crate) fn verify_source_publication(
     plan: &AbstractOperationPlan,
     facts: &NativePublicationFacts,
 ) -> Result<(), &'static str> {
-    if facts.code_catalogs().dynamic_dispatch() != &plan.dynamic_dispatch
-        || facts.code_catalogs().callables() != &plan.callables
-    {
+    if facts.code_catalogs().callables() != &plan.callables {
         return Err("publication code catalogs differ from their source");
     }
     if plan.functions.len() != facts.functions().len() {
@@ -207,7 +202,6 @@ mod tests {
             boundary_machines: Vec::new(),
             provider_candidates: Vec::new(),
             callables: Default::default(),
-            dynamic_dispatch: Default::default(),
             identities: terminal_psi::TerminalIdentityTableBuilder::default().build(),
             functions: vec![AbstractFunction {
                 machine,
@@ -284,11 +278,7 @@ mod tests {
             .blocks = true;
         let changed = NativePublicationFacts::seal(
             original.functions().to_vec(),
-            target_vocabulary::NativeCodeCatalogs::seal(
-                source.dynamic_dispatch.clone(),
-                changed_catalog,
-            )
-            .unwrap(),
+            target_vocabulary::NativeCodeCatalogs::seal(changed_catalog).unwrap(),
         )
         .unwrap();
         assert_ne!(original.identity_bytes(), changed.identity_bytes());

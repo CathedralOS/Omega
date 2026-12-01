@@ -29,17 +29,6 @@ pub(super) fn lower(
                 descriptor,
             }
         }
-        OperationKind::SelectImplementation { table } => {
-            let result = operation.result.scalar()
-    .filter(|result| matches!(result.scalar_type, semantic_vocabulary::ScalarType::Integer(integer)
-        if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == Some(64)))
-    .ok_or(LoweringError::UnsupportedDynamicDispatch(operation.id))?;
-            AbstractOperation::SelectImplementation {
-                psi_operation: operation.id,
-                result: result.into(),
-                table,
-            }
-        }
         OperationKind::CallMachine {
             callee,
             contract,
@@ -72,43 +61,6 @@ pub(super) fn lower(
             psi_operation: operation.id,
             suspension_crossing: operation.suspension_crossing,
             callee: AbstractCallTarget::Callable { callee, contract },
-            arguments,
-            structural_arguments,
-            claim_transfers,
-            requirement_obligations,
-            crash_continuations,
-            result: match &operation.result {
-                terminal_psi::OperationResult::Unit => AbstractStructuralCallResult::Unit,
-                terminal_psi::OperationResult::Scalar(result) => {
-                    AbstractStructuralCallResult::Scalar((*result).into())
-                }
-                terminal_psi::OperationResult::Structural(result) => {
-                    AbstractStructuralCallResult::Structural {
-                        result: result.clone(),
-                        selected_evidence: Vec::new(),
-                    }
-                }
-            },
-        },
-        OperationKind::CallDynamic {
-            selector,
-            interface,
-            slot,
-            arguments,
-            structural_arguments,
-            claim_transfers,
-            requirement_obligations,
-            crash_continuations,
-            ..
-        } => AbstractOperation::CallStructural {
-            opening: None,
-            psi_operation: operation.id,
-            suspension_crossing: operation.suspension_crossing,
-            callee: AbstractCallTarget::Dynamic {
-                selector,
-                interface,
-                slot,
-            },
             arguments,
             structural_arguments,
             claim_transfers,

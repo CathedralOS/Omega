@@ -19,7 +19,7 @@ use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
 use semantic_vocabulary::MachineId;
 use std::sync::{Arc, OnceLock};
 use terminal_psi::generic_calls::NominalCallType;
-use terminal_psi::{OperationKind, StructuralTypeDeclaration, TerminalModule};
+use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 
 /// Completed borrowed-storage summaries of one module's machines, shared by
 /// the analyses that check its machines, including those on other workers.
@@ -70,22 +70,11 @@ impl<'m> ModuleSummaries<'m> {
         module: &'m TerminalModule,
         nominal_calls: &'m [NominalCallType],
     ) -> Self {
-        let mut dynamic = module
-            .machines
-            .iter()
-            .filter(|machine| {
-                machine
-                    .operations()
-                    .any(|operation| matches!(operation.kind, OperationKind::CallDynamic { .. }))
-            })
-            .map(|machine| machine.id)
-            .collect::<Vec<_>>();
-        dynamic.sort_unstable();
         Self::over(
             &module.types.structural_types,
             nominal_calls,
             module.machines.iter().map(|machine| machine.id),
-            dynamic,
+            Vec::new(),
         )
     }
 
@@ -144,18 +133,6 @@ impl<'m> ModuleSummaries<'m> {
             for &slot in mutated_slots {
                 if let Some(machine) = module.machines.get(slot) {
                     let id = machine.id;
-                    let has_dynamic = machine
-                        .operations()
-                        .any(|op| matches!(op.kind, OperationKind::CallDynamic { .. }));
-                    match carried.dynamic.binary_search(&id) {
-                        Ok(pos) if !has_dynamic => {
-                            carried.dynamic.remove(pos);
-                        }
-                        Err(pos) if has_dynamic => {
-                            carried.dynamic.insert(pos, id);
-                        }
-                        _ => {}
-                    }
                     if let Ok(rank) = carried.machines.binary_search(&id)
                         && !invalidated[rank]
                     {

@@ -504,8 +504,7 @@ pub(crate) fn select_function(
             } else {
                 match &operation.kind {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
-                    | LegalizedScalarInstructionKind::SelectMachine { .. }
-                    | LegalizedScalarInstructionKind::SelectImplementation { .. } => {
+                    | LegalizedScalarInstructionKind::SelectMachine { .. } => {
                         let (reference, expected_type) = match &operation.kind {
                             LegalizedScalarInstructionKind::ProgramImageAddress { .. } => (
                                 selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
@@ -518,10 +517,6 @@ pub(crate) fn select_function(
                                 }
                                 (selected_instructions::SelectedImageAddressReference::MachineDescriptor { descriptor: *descriptor }, scalar_type.as_checking())
                             }
-                            LegalizedScalarInstructionKind::SelectImplementation { table } => (
-                                selected_instructions::SelectedImageAddressReference::ImplementationTable { table: *table },
-                                target_vocabulary::selector_carrier_type(),
-                            ),
                             _ => return Err(invalid()),
                         };
                         if scalar_type.as_checking() != expected_type {

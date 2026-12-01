@@ -17,7 +17,6 @@ pub use call_results::{
     bind_reference_call_results,
 };
 pub use descriptor_regions::{reference_result_contents, validate_descriptor_result_regions};
-pub use result_regions::validate_dynamic_reference_regions;
 pub(crate) use result_regions::{
     ReferenceInventory, ReferenceLeaf, reference_inventory, reference_leaves,
 };

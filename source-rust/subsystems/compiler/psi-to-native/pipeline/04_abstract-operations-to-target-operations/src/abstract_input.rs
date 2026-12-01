@@ -170,15 +170,10 @@ fn product_obligation_census(
                     (machine.id, operation.id),
                     terminal_semantics::OperationSemanticTag::for_operation(&operation.kind).name(),
                 ));
-                carried_requires += match &operation.kind {
-                    terminal_psi::OperationKind::CallDynamic {
-                        requirement_obligations,
-                        ..
-                    } => requirement_obligations.len(),
-                    kind => kind
-                        .module_invocation()
-                        .map_or(0, |call| call.requirement_obligations.len()),
-                };
+                carried_requires += operation
+                    .kind
+                    .module_invocation()
+                    .map_or(0, |call| call.requirement_obligations.len());
             }
         }
     }

@@ -269,9 +269,6 @@ impl ClaimsPlan {
                     }
                     | Op::CallMachine {
                         claim_transfers, ..
-                    }
-                    | Op::CallDynamic {
-                        claim_transfers, ..
                     } => {
                         *claim_transfers =
                             self.call_transfers.get(&site).cloned().unwrap_or_default()
@@ -702,7 +699,6 @@ impl<'types> Flow<'types> {
                     | Op::CallStructuralWithScalarArguments { .. }
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
-                    | Op::CallDynamic { .. }
             ) {
                 validate_bindings(expected, &rows)?;
             }
@@ -732,8 +728,7 @@ impl<'types> Flow<'types> {
                     Op::CallStructural { .. }
                     | Op::CallStructuralWithScalarArguments { .. }
                     | Op::CallMachine { .. }
-                    | Op::BoundaryCall { .. }
-                    | Op::CallDynamic { .. } => {
+                    | Op::BoundaryCall { .. } => {
                         assigned.extend(result.claims.iter().map(|binding| binding.claim));
                     }
                     Op::MoveStructuralField { source, .. }
@@ -916,7 +911,6 @@ impl<'types> Flow<'types> {
                 | Op::CallStructuralWithScalarArguments { .. }
                 | Op::CallMachine { .. }
                 | Op::BoundaryCall { .. }
-                | Op::CallDynamic { .. }
         );
         if is_call {
             self.snapshot(site, state, settled);
@@ -1402,7 +1396,6 @@ impl<'types> Flow<'types> {
                     | Op::CallStructuralWithScalarArguments { .. }
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
-                    | Op::CallDynamic { .. }
             ) {
                 self.plan
                     .unreachable

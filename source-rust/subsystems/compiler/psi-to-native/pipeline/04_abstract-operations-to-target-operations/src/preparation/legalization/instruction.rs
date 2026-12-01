@@ -217,9 +217,6 @@ pub(crate) fn project(
                 descriptor: *descriptor,
             }
         }
-        Operation::SelectImplementation { table, .. } => {
-            Kind::SelectImplementation { table: *table }
-        }
         Operation::AtomicFence { ordering, .. } => Kind::AtomicFence {
             ordering: *ordering,
         },

@@ -511,11 +511,6 @@ define_abstract_operations! {
         requirement_obligations: Vec<semantic_vocabulary::ObligationId>,
         crash_continuations: Vec<CrashRouteBucket>,
     },
-    SelectImplementation {
-        psi_operation: OperationId,
-        result: AbstractResult,
-        table: u32,
-    },
     SelectMachine {
         psi_operation: OperationId,
         result: AbstractResult,
@@ -1340,7 +1335,6 @@ impl AbstractOperation {
             | Self::ReleaseReference { psi_operation, .. }
             | Self::AtomicEvent { psi_operation, .. }
             | Self::CallStructural { psi_operation, .. }
-            | Self::SelectImplementation { psi_operation, .. }
             | Self::SelectMachine { psi_operation, .. }
             | Self::BoundaryCall { psi_operation, .. }
             | Self::PortWrite { psi_operation, .. }

@@ -246,7 +246,6 @@ pub(crate) fn catalog(
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     types: &StructuralTypeLookup<'_>,
-    dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     settlements: &DenseIdMap<BoundaryMachineId, target_operations::BoundarySettlementBinding>,
@@ -337,8 +336,7 @@ pub(crate) fn catalog(
         functions.values().copied(),
         boundaries,
         types.catalog(),
-    dynamic_dispatch,
-    callables,
+        callables,
         |function, node| {
             if let AbstractOperation::BoundaryCall { psi_operation, boundary, .. } = &node.operation
                 && let Some(selected) = selected_calls.get(&(function.machine, (*psi_operation).into(), *boundary))

@@ -395,7 +395,7 @@ fn check_reach(
     }
     let bound = select_implementations(values, &implementations)?;
     let callable_values = bound.view();
-    let mut callable_roots = BTreeSet::from([entry]);
+    let callable_roots = BTreeSet::from([entry]);
     let mut callable_invocations = None;
     let mut pending = vec![entry];
     // Filled only while collecting witnesses. Each pending callee receives
@@ -718,31 +718,6 @@ fn check_reach(
                                 .descriptor(*descriptor)
                                 .ok_or_else(malformed)?;
                             pending.push(selected.machine);
-                        }
-                        None
-                    }
-                    OperationKind::CallDynamic {
-                        interface, slot, ..
-                    } => {
-                        let catalog = &program.catalogs.execution.dynamic_dispatch;
-                        let slot_index = usize::try_from(*slot).map_err(|_| malformed())?;
-                        if catalog
-                            .interface(*interface)
-                            .and_then(|interface| interface.slots.get(slot_index))
-                            .is_none()
-                        {
-                            return Err(malformed());
-                        }
-                        for table in &catalog.tables {
-                            if table.interface == *interface {
-                                let row = table.rows.get(slot_index).ok_or_else(malformed)?;
-                                if let Some(target) = row {
-                                    if callable_roots.insert(*target) {
-                                        callable_invocations = None;
-                                    }
-                                    pending.push(*target);
-                                }
-                            }
                         }
                         None
                     }

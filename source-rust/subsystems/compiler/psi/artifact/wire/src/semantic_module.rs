@@ -1,6 +1,6 @@
 /*
 Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 318`), canonical
+`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 319`), canonical
 ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
 wire sections.
 */
@@ -19,7 +19,6 @@ pub(crate) use crate::term_wire::{
 pub(crate) use crate::wire_fields::{self, wire};
 
 pub(crate) mod canonical_order;
-pub(crate) mod dynamic_result_admission;
 pub(crate) mod external_provider_wire;
 pub(crate) mod machine_wire;
 pub(crate) mod provider_candidate_wire;
@@ -38,6 +37,9 @@ pub(crate) use wire::{Reader, Writer, decode_canonical};
 
 pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 
+// Marker 319 retires legacy whole-trait dynamic dispatch: section 25
+// (`dynamic_dispatch`) and operation tags 109 (`SelectImplementation`) and
+// 110 (`CallDynamic`) are removed in favor of machine values and `some` packages.
 // Marker 318 appends optional `access_policy` to each `ScalarDomainDeclaration`
 // row in the scalar qualification catalog so whole-subject scalar reader and
 // writer rules survive portable encoding and ingress checking.
@@ -68,7 +70,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 318;
+pub(crate) const FORMAT_MARKER: u16 = 319;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 
@@ -228,8 +230,7 @@ fn replay_execution_judgments(module: &TerminalModule) -> Result<(), CodecError>
         CodecError::MalformedStructuralFoundation(
             "a provider of an external completion does not pass on its own arguments",
         )
-    })?;
-    dynamic_result_admission::validate_dynamic_descriptor_results(module)
+    })
 }
 
 pub use psi_declaration_encoding::crash_routes::{

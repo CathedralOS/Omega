@@ -192,18 +192,11 @@ fn changed(
     selected
 }
 
-fn indirect_targets() -> [NativeCallTarget; 2] {
-    [
-        NativeCallTarget::Callable {
-            callee: ValueId::new(1).unwrap(),
-            contract: CallableContractId::new(1).unwrap(),
-        },
-        NativeCallTarget::Dynamic {
-            selector: ValueId::new(1).unwrap(),
-            interface: 1,
-            slot: 2,
-        },
-    ]
+fn indirect_targets() -> [NativeCallTarget; 1] {
+    [NativeCallTarget::Callable {
+        callee: ValueId::new(1).unwrap(),
+        contract: CallableContractId::new(1).unwrap(),
+    }]
 }
 
 #[test]

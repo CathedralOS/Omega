@@ -516,11 +516,6 @@ fn summarize_callable_machine(
                         arguments,
                         structural_arguments,
                         ..
-                    }
-                    | OperationKind::CallDynamic {
-                        arguments,
-                        structural_arguments,
-                        ..
                     } => {
                         if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
                             for arg in arguments {
@@ -709,11 +704,6 @@ fn operation_used_scalars_and_places(op: &Operation) -> (Vec<ValueId>, Vec<Place
             ..
         }
         | OperationKind::BoundaryCall {
-            arguments,
-            structural_arguments,
-            ..
-        }
-        | OperationKind::CallDynamic {
             arguments,
             structural_arguments,
             ..
@@ -1155,11 +1145,6 @@ impl<'a> super::super::Storage<'a> {
                             ..
                         }
                         | OperationKind::CallMachine {
-                            arguments,
-                            structural_arguments,
-                            ..
-                        }
-                        | OperationKind::CallDynamic {
                             arguments,
                             structural_arguments,
                             ..

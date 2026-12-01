@@ -24,10 +24,6 @@ macro_rules! static_call_structural_argument_variants {
 macro_rules! call_structural_argument_variants {
     ($arguments:ident) => {
         $crate::static_call_structural_argument_variants!($arguments)
-            | $crate::OperationKind::CallDynamic {
-                structural_arguments: $arguments,
-                ..
-            }
             | $crate::OperationKind::CallMachine {
                 structural_arguments: $arguments,
                 ..

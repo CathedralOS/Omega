@@ -26,7 +26,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     BoundaryMachineDeclaration, StructuralAccess, StructuralArgument, StructuralPathSegment,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicDispatchCatalog,
+    StructuralTypeDeclaration, StructuralTypeShape,
 };
 use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_lifetimes::{
@@ -52,14 +52,12 @@ pub fn abstract_reference_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function AbstractFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
 ) -> Option<Vec<DescriptorMachine>> {
     abstract_graph_with_slots(
         functions,
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         kernel::DescriptorSlotKind::References,
     )
@@ -69,7 +67,6 @@ fn abstract_graph_with_slots<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function AbstractFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     slot_kind: kernel::DescriptorSlotKind,
 ) -> Option<Vec<DescriptorMachine>> {
@@ -92,7 +89,6 @@ fn abstract_graph_with_slots<'function, 'boundary>(
         functions.iter(),
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         |_, node| Some(Cow::Borrowed(&node.operation)),
         slot_kind,
@@ -104,7 +100,6 @@ pub fn abstract_reference_catalog_graph_with_boundary_preservation<'function, 'b
     functions: impl IntoIterator<Item = &'function AbstractFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -132,7 +127,6 @@ pub fn abstract_reference_catalog_graph_with_boundary_preservation<'function, 'b
         functions.iter(),
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         operation,
         preserves_boundary,
@@ -143,7 +137,6 @@ pub fn optimized_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -155,7 +148,6 @@ pub fn optimized_catalog_graph<'function, 'boundary>(
         functions,
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         operation,
         kernel::DescriptorSlotKind::Views,
@@ -167,7 +159,6 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -179,7 +170,6 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
         functions,
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         operation,
         |_, _| false,
@@ -190,7 +180,6 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, '
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -203,7 +192,6 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation<'function, '
         functions,
         boundaries,
         types,
-        dynamic_dispatch,
         callables,
         operation,
         kernel::DescriptorSlotKind::References,
@@ -216,7 +204,6 @@ fn catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
     types: &[StructuralTypeDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -248,14 +235,12 @@ fn catalog_graph<'function, 'boundary>(
                 adapt(
                     types,
                     &boundaries,
-                    dynamic_dispatch,
                     callables,
                     &functions,
                     function,
                     &operation,
                     slot_kind,
                     &preserves_boundary,
-                    None,
                     track_native_address_effects,
                 )
             })
@@ -267,100 +252,29 @@ fn catalog_graph<'function, 'boundary>(
                 adapt(
                     types,
                     &boundaries,
-                    dynamic_dispatch,
                     callables,
                     &functions,
                     function,
                     &operation,
                     slot_kind,
                     &preserves_boundary,
-                    None,
                     track_native_address_effects,
                 )
             })
             .collect::<Option<Vec<_>>>()?
     };
-    let dynamic_indices: Vec<usize> = functions
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, function)| {
-            function
-                .block_nodes()
-                .any(|node| {
-                    operation(function, node).is_some_and(|op| {
-                        matches!(
-                            op.as_ref(),
-                            O::CallStructural {
-                                callee: abstract_operations::AbstractCallTarget::Dynamic { .. },
-                                ..
-                            }
-                        )
-                    })
-                })
-                .then_some(idx)
-        })
-        .collect();
-    if dynamic_indices.is_empty() {
-        return Some(initial);
-    }
-    let updated = if parallel && dynamic_indices.len() >= 2 {
-        use rayon::prelude::*;
-        dynamic_indices
-            .par_iter()
-            .map(|&idx| {
-                adapt(
-                    types,
-                    &boundaries,
-                    dynamic_dispatch,
-                    callables,
-                    &functions,
-                    functions[idx],
-                    &operation,
-                    slot_kind,
-                    &preserves_boundary,
-                    Some(&initial),
-                    track_native_address_effects,
-                )
-            })
-            .collect::<Option<Vec<_>>>()?
-    } else {
-        dynamic_indices
-            .iter()
-            .map(|&idx| {
-                adapt(
-                    types,
-                    &boundaries,
-                    dynamic_dispatch,
-                    callables,
-                    &functions,
-                    functions[idx],
-                    &operation,
-                    slot_kind,
-                    &preserves_boundary,
-                    Some(&initial),
-                    track_native_address_effects,
-                )
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    let mut result = initial;
-    for (idx, machine) in dynamic_indices.into_iter().zip(updated) {
-        result[idx] = machine;
-    }
-    Some(result)
+    Some(initial)
 }
 
 struct UnitFlowAdapter<'a, F, P> {
     types: &'a [StructuralTypeDeclaration],
     boundaries: &'a [&'a BoundaryMachineDeclaration],
-    dynamic_dispatch: &'a TerminalDynamicDispatchCatalog,
     callables: &'a terminal_psi::TerminalCallableCatalog,
     functions: &'a [&'a PsiOptimizationFunction],
     function: &'a PsiOptimizationFunction,
     operation_projection: &'a F,
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &'a P,
-    selector_graph: Option<&'a [DescriptorMachine]>,
     track_native_address_effects: bool,
     scalar_expressions: ScalarExpressions<'a>,
     graph: DescriptorMachine,
@@ -393,7 +307,6 @@ impl<F, P> UnitFlowAdapter<'_, F, P> {
 fn adapt(
     types: &[StructuralTypeDeclaration],
     boundaries: &[&BoundaryMachineDeclaration],
-    dynamic_dispatch: &TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     functions: &[&PsiOptimizationFunction],
     function: &PsiOptimizationFunction,
@@ -403,7 +316,6 @@ fn adapt(
     ) -> Option<Cow<'node, O>>,
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
-    selector_graph: Option<&[DescriptorMachine]>,
     track_native_address_effects: bool,
 ) -> Option<DescriptorMachine> {
     let scalar_expressions = ScalarExpressions::new(function);
@@ -593,14 +505,12 @@ fn adapt(
     let mut adapter = UnitFlowAdapter {
         types,
         boundaries,
-        dynamic_dispatch,
         callables,
         functions,
         function,
         operation_projection,
         slot_kind,
         preserves_boundary,
-        selector_graph,
         track_native_address_effects,
         scalar_expressions,
         graph,

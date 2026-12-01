@@ -235,22 +235,7 @@ impl OperationKind {
                     *argument = map(*argument);
                 }
             }
-            Self::CallDynamic {
-                selector,
-                arguments,
-                family_actuals,
-                ..
-            } => {
-                *selector = map(*selector);
-                for argument in arguments {
-                    *argument = map(*argument);
-                }
-                for actual in family_actuals {
-                    *actual = map(*actual);
-                }
-            }
-            Self::SelectImplementation { .. }
-            | Self::SelectMachine { .. }
+            Self::SelectMachine { .. }
             | Self::ReleaseReference { .. }
             | Self::PrimitiveScalarRead { .. }
             | Self::MoveStructuralField { .. }
@@ -301,9 +286,6 @@ impl OperationKind {
                 claim_transfers, ..
             }
             | Self::CallStructuralWithScalarArguments {
-                claim_transfers, ..
-            }
-            | Self::CallDynamic {
                 claim_transfers, ..
             }
             | Self::CallMachine {

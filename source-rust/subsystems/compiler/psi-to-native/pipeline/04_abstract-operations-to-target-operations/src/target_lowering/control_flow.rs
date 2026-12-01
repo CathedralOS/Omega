@@ -237,7 +237,6 @@ pub(crate) fn lower(
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
-    dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     borrowed_reference_sources: references::BorrowedSources,
     stored_reference_effects: references::StoredEffectCatalog,
@@ -308,7 +307,6 @@ pub(crate) fn lower(
             | AbstractOperation::StructuralScalarFieldRead { result, .. }
             | abstract_operations::byte_len_or_field_read_pattern!(result, ..)
             | AbstractOperation::StructuralCaseMembership { result, .. }
-            | AbstractOperation::SelectImplementation { result, .. }
             | AbstractOperation::SelectMachine { result, .. }
             | AbstractOperation::MachineAddress { result, .. }
             | AbstractOperation::CallStructural {
@@ -672,7 +670,6 @@ pub(crate) fn lower(
                     target,
                     profile,
                     functions,
-                    dynamic_dispatch,
                     callables,
                     boundary_machines,
                     settlements,

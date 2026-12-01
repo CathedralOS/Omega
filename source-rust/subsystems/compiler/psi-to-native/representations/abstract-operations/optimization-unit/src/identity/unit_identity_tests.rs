@@ -69,7 +69,6 @@ fn unit() -> PsiOptimizationUnit {
         root_service_reach: Default::default(),
         boundary_machines: vec![boundary(1)],
         provider_candidates: Vec::new(),
-        dynamic_dispatch: Default::default(),
         callables: Default::default(),
         accepted_obligation_facts: Vec::new(),
         identities: Default::default(),
@@ -143,7 +142,6 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
         boundary_machines: vec![],
         provider_candidates: vec![],
         callables: Default::default(),
-        dynamic_dispatch: Default::default(),
         identities: Default::default(),
         functions: functions(Op::IntegerLessThan {
             psi_operation: site,

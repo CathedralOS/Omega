@@ -451,26 +451,6 @@ impl FlowAdapter<'_> {
                     &mut step,
                 )?;
             }
-            OperationKind::CallDynamic {
-                selector,
-                interface,
-                slot,
-                structural_arguments,
-                arguments,
-                ..
-            } => {
-                self.adapt_call_dynamic(
-                    position,
-                    operation,
-                    *selector,
-                    *interface,
-                    *slot,
-                    structural_arguments,
-                    arguments,
-                    result,
-                    &mut step,
-                )?;
-            }
             _ if direct_call.is_some() => {
                 let (callee, structural_arguments) = direct_call?;
                 self.adapt_direct_call(

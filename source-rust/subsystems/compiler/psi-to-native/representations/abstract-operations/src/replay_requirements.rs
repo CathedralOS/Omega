@@ -29,13 +29,8 @@ pub fn requires_graph_storage_replay<'a>(
         }
         matches!(
             operation,
-            AbstractOperation::SelectImplementation { .. }
-                | AbstractOperation::InvokeNoNormal { .. }
+            AbstractOperation::InvokeNoNormal { .. }
                 | AbstractOperation::ExternalCompletion { .. }
-                | AbstractOperation::CallStructural {
-                    callee: crate::AbstractCallTarget::Dynamic { .. },
-                    ..
-                }
                 | AbstractOperation::AtomicEvent { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::ReadSegmentSelector { .. }

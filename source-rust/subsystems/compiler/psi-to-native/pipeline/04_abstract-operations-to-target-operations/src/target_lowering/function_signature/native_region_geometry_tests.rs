@@ -571,7 +571,6 @@ fn reference_result_plan(result: StructuralTypeId) -> abstract_operations::Abstr
         boundary_machines: vec![boundary],
         provider_candidates: Vec::new(),
         callables: Default::default(),
-        dynamic_dispatch: Default::default(),
         identities: Default::default(),
         functions: Vec::new(),
     }

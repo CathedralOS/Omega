@@ -22,9 +22,7 @@ pub use crate::execution::{
     TerminalPackageSchema, TerminalPackageSite, static_reach,
 };
 pub use crate::execution::{
-    TerminalDynamicClaimPath, TerminalDynamicDispatchCatalog, TerminalDynamicInterface,
-    TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion, TerminalDynamicSlot,
-    TerminalDynamicStructuralFormal, TerminalDynamicTable,
+    TerminalDynamicClaimPath, TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion,
 };
 pub use crate::execution::{
     TerminalSuspensionCallPlan, TerminalSuspensionCallSite, TerminalSuspensionCallTarget,

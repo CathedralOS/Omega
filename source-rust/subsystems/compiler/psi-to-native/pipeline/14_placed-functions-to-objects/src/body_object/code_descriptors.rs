@@ -16,7 +16,6 @@ pub fn place(
     addresses: &[PlacedImageAddress],
     object: &mut ObjectPlan,
 ) -> Result<(Option<ObjectCodeDescriptorPool>, Vec<u8>), Error> {
-    let catalog = catalogs.dynamic_dispatch();
     let callables = catalogs.callables();
     let addresses = addresses
         .iter()
@@ -29,11 +28,9 @@ pub fn place(
         .collect::<Vec<_>>();
     selected.sort();
     selected.dedup();
-    let sources = catalog
-        .tables
-        .iter()
-        .map(|table| CodeDescriptorSource::ImplementationTable(table.id))
-        .chain(selected.into_iter().map(CodeDescriptorSource::Machine))
+    let sources = selected
+        .into_iter()
+        .map(CodeDescriptorSource::Machine)
         .collect::<Vec<_>>();
     if sources.is_empty() {
         if !addresses.is_empty() {
@@ -46,7 +43,7 @@ pub fn place(
     let mut data = Vec::new();
     let mut descriptors = Vec::new();
     for source in sources {
-        let byte_count = target_entries(catalog, callables, source)?
+        let byte_count = target_entries(callables, source)?
             .count()
             .checked_mul(8)
             .ok_or(Error::Overflow)?;
@@ -56,9 +53,6 @@ pub fn place(
             0,
         );
         let name = match source {
-            CodeDescriptorSource::ImplementationTable(table) => {
-                format!("omega_implementation_table_{table}")
-            }
             CodeDescriptorSource::Machine(descriptor) => {
                 format!("omega_machine_descriptor_{}", descriptor.get())
             }
@@ -108,12 +102,8 @@ pub fn records_for_symbols(
 ) -> Result<Vec<RelocationRecord>, Error> {
     let mut records = Vec::new();
     for descriptor in &pool.descriptors {
-        for (slot, machine) in target_entries(
-            pool.catalogs.dynamic_dispatch(),
-            pool.catalogs.callables(),
-            descriptor.source,
-        )?
-        .enumerate()
+        for (slot, machine) in
+            target_entries(pool.catalogs.callables(), descriptor.source)?.enumerate()
         {
             let Some(machine) = machine else {
                 continue;
@@ -158,111 +148,4 @@ pub fn records_for_symbols(
         )?);
     }
     Ok(records)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{RelocationKind, SymbolKind, SymbolPlan, SymbolSection};
-    use terminal_psi::{
-        TerminalDynamicDispatchCatalog, TerminalDynamicInterface, TerminalDynamicSlot,
-        TerminalDynamicTable,
-    };
-
-    fn catalog(
-        rows: Vec<Option<semantic_vocabulary::MachineId>>,
-    ) -> TerminalDynamicDispatchCatalog {
-        TerminalDynamicDispatchCatalog {
-            interfaces: vec![TerminalDynamicInterface {
-                id: 0,
-                identity: terminal_psi::TerminalIdentityIndex(1),
-                slots: (0..rows.len())
-                    .map(|slot| TerminalDynamicSlot {
-                        slot: slot as u32,
-                        declaring_trait_identity: terminal_psi::TerminalIdentityIndex(1),
-                        requirement_identity: terminal_psi::TerminalIdentityIndex(slot as u32),
-                        family_tuple: Vec::new(),
-                        scalar_parameters: Vec::new(),
-                        structural_parameters: Vec::new(),
-                        entry_claim_paths: Vec::new(),
-                        result: terminal_psi::BoundaryMachineResult::Unit,
-                        result_claim_paths: Vec::new(),
-                        result_reference_regions: Vec::new(),
-                    })
-                    .collect(),
-            }],
-            tables: vec![TerminalDynamicTable {
-                id: 0,
-                interface: 0,
-                implementation_identity: terminal_psi::TerminalIdentityIndex(2),
-                rows,
-            }],
-        }
-    }
-
-    #[test]
-    fn trap_rows_keep_slot_offsets_and_callable_relocations() {
-        let machine = semantic_vocabulary::MachineId::new(1).unwrap();
-        let catalog = catalog(vec![None, Some(machine), None, Some(machine)]);
-        let catalogs =
-            target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
-        let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 2, 2);
-        let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
-        let pool = pool.unwrap();
-        assert_eq!(data, vec![0; 32]);
-        let symbol = object.layout.symbols.insert(SymbolPlan {
-            name: "function".into(),
-            section: SymbolSection::Section(SectionKind::Text),
-            offset: 0,
-            size: 4,
-            kind: SymbolKind::Function,
-        });
-        let relocations =
-            records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol)).unwrap();
-        assert_eq!(
-            relocations
-                .iter()
-                .map(|record| record.offset)
-                .collect::<Vec<_>>(),
-            [8, 24]
-        );
-        assert!(relocations.iter().all(|record| {
-            record.symbol_handle == symbol
-                && record.kind == RelocationKind::Absolute64
-                && record.section == SectionKind::Data
-                && record.byte_width == 8
-        }));
-        assert_eq!(
-            records_for_symbols(&pool, |selected| (selected == machine).then_some(symbol))
-                .unwrap()
-                .len(),
-            2
-        );
-    }
-
-    #[test]
-    fn empty_tables_keep_distinct_nonzero_storage() {
-        let mut catalog = catalog(Vec::new());
-        catalog.tables.push(TerminalDynamicTable {
-            id: 1,
-            interface: 0,
-            implementation_identity: terminal_psi::TerminalIdentityIndex(3),
-            rows: Vec::new(),
-        });
-        let mut object = ObjectPlan::with_capacity(target::NativeTarget::macos_arm64(), 1, 2);
-        let catalogs =
-            target_vocabulary::NativeCodeCatalogs::seal(catalog, Default::default()).unwrap();
-        let (pool, data) = place(&catalogs, &[], &mut object).unwrap();
-        let pool = pool.unwrap();
-        assert_eq!(data, vec![0; 16]);
-        assert_eq!(
-            pool.descriptors
-                .iter()
-                .map(|table| table.data_offset)
-                .collect::<Vec<_>>(),
-            [0, 8]
-        );
-        assert_ne!(pool.descriptors[0].symbol, pool.descriptors[1].symbol);
-        assert!(records_for_symbols(&pool, |_| None).unwrap().is_empty());
-    }
 }

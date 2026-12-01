@@ -16,7 +16,6 @@ pub(super) fn validate_selections(
         .code_catalogs();
     let Some(pool) = &artifact.code_descriptor_pool else {
         if (!artifact.data_bytes.is_empty() && artifact.native_code_layout_pool.is_none())
-            || !catalogs.dynamic_dispatch().tables.is_empty()
             || artifact
                 .image_data
                 .addresses
@@ -24,7 +23,7 @@ pub(super) fn validate_selections(
                 .any(|address| address_source(address).is_some())
         {
             return Err(Error::Mismatch(
-                "initialized data has no implementation table owner",
+                "initialized data has no code descriptor owner",
             ));
         }
         return Ok(());

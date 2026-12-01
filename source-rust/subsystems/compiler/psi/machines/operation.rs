@@ -419,9 +419,6 @@ pub enum OperationKind {
     EstablishRecord {
         fields: Vec<crate::RecordFieldInitializer>,
     },
-    SelectImplementation {
-        table: u32,
-    },
     SelectMachine {
         descriptor: semantic_vocabulary::MachineDescriptorId,
     },
@@ -431,19 +428,6 @@ pub enum OperationKind {
         callee: ValueId,
         contract: semantic_vocabulary::CallableContractId,
         arguments: Vec<ValueId>,
-        erased_arguments: Vec<ScalarTerm>,
-        erased_proof_arguments: Vec<ProofTerm>,
-        structural_arguments: Vec<StructuralArgument>,
-        claim_transfers: Vec<ClaimTransfer>,
-        requirement_obligations: Vec<ObligationId>,
-        crash_continuations: Vec<CrashRouteBucket>,
-    },
-    CallDynamic {
-        selector: ValueId,
-        interface: u32,
-        slot: u32,
-        arguments: Vec<ValueId>,
-        family_actuals: Vec<ValueId>,
         erased_arguments: Vec<ScalarTerm>,
         erased_proof_arguments: Vec<ProofTerm>,
         structural_arguments: Vec<StructuralArgument>,

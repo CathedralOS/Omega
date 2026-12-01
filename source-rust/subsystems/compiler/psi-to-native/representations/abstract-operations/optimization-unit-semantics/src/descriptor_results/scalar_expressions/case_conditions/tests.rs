@@ -198,7 +198,6 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
         [],
         &types,
         &Default::default(),
-        &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
     .unwrap()
@@ -300,7 +299,6 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         &functions,
         [],
         &types,
-        &Default::default(),
         &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )

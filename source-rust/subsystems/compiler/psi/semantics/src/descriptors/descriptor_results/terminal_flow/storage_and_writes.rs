@@ -95,27 +95,6 @@ pub(super) fn record_owned_consumption(
                 .map(|parameter| (parameter.access, parameter.multiplicity)),
             &mut consume,
         )?;
-    } else if let OperationKind::CallDynamic {
-        interface,
-        slot,
-        structural_arguments,
-        ..
-    } = &operation.kind
-    {
-        let parameters = &module
-            .execution
-            .dynamic_dispatch
-            .interface(*interface)?
-            .slots
-            .get(usize::try_from(*slot).ok()?)?
-            .structural_parameters;
-        consume_call(
-            structural_arguments,
-            parameters
-                .iter()
-                .map(|parameter| (parameter.access, parameter.multiplicity)),
-            &mut consume,
-        )?;
     }
     Some(())
 }

@@ -340,7 +340,6 @@ impl LegalizedScalarInstruction {
             }
             LegalizedScalarInstructionKind::ProgramImageAddress { .. }
             | LegalizedScalarInstructionKind::MachineAddress { .. }
-            | LegalizedScalarInstructionKind::SelectImplementation { .. }
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
             | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
@@ -648,9 +647,6 @@ pub enum LegalizedScalarInstructionKind {
     },
     AtomicFence {
         ordering: terminal_psi::FenceOrdering,
-    },
-    SelectImplementation {
-        table: u32,
     },
     SelectMachine {
         descriptor: semantic_vocabulary::MachineDescriptorId,
@@ -1158,7 +1154,6 @@ impl LegalizedScalarInstructionKind {
             | Self::InstallStaticInterrupt { .. }
             | Self::ProgramImageAddress { .. }
             | Self::MachineAddress { .. }
-            | Self::SelectImplementation { .. }
             | Self::SelectMachine { .. }
             | Self::FloatResultPolicy { .. }
             | Self::PortWrite { .. }

@@ -152,7 +152,6 @@ fn optimized_entry_calls_resolve_formal_actuals_without_eligible_code_rosters() 
         boundary_machines: Vec::new(),
         provider_candidates: Vec::new(),
         callables: catalog(),
-        dynamic_dispatch: Default::default(),
         identities: Default::default(),
         functions: vec![
             function(1, Vec::new(), operations),

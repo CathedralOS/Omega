@@ -105,15 +105,6 @@ impl PlacedImageAddress {
         }
     }
 
-    pub fn implementation_table(&self) -> Option<u32> {
-        match self.reference {
-            selected_instructions::SelectedImageAddressReference::ImplementationTable { table } => {
-                Some(table)
-            }
-            _ => None,
-        }
-    }
-
     pub fn machine_descriptor(&self) -> Option<semantic_vocabulary::MachineDescriptorId> {
         match self.reference {
             selected_instructions::SelectedImageAddressReference::MachineDescriptor {

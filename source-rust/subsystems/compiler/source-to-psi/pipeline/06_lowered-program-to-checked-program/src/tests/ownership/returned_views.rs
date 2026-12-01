@@ -1198,58 +1198,6 @@ machine entry() reaches Fs invokes Fs {
 }
 
 #[test]
-fn a_dynamic_view_without_declared_logical_lifetimes_is_refused() {
-    let elaborated = elaborate(PROVIDER_VIEW).unwrap();
-    let caller = elaborated
-        .module
-        .machines
-        .iter()
-        .find(|machine| {
-            machine
-                .operations()
-                .any(|operation| operation.declared_invocation().is_some())
-        })
-        .unwrap();
-    let mut operation = caller
-        .operations()
-        .find(|operation| {
-            operation.result.as_structural().is_some() && operation.declared_invocation().is_some()
-        })
-        .unwrap()
-        .clone();
-    operation.kind = terminal_psi::OperationKind::CallDynamic {
-        selector: semantic_vocabulary::ValueId::new(1).unwrap(),
-        interface: 0,
-        slot: 0,
-        arguments: Vec::new(),
-        family_actuals: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-    };
-    let mut analysis = terminal_semantics::descriptor_results::DescriptorAnalysis::new(
-        &elaborated.module.types.structural_types,
-        &[],
-    );
-    let refusal = match terminal_semantics::reference_call_lifetimes(
-        &elaborated.module,
-        caller,
-        &operation,
-        &mut analysis,
-    ) {
-        Err(error) => error,
-        Ok(_) => panic!("a dynamic view still needs its declared lifetime contract"),
-    };
-    assert_eq!(
-        refusal.detail(),
-        Some("returned dynamic view needs its declared lifetime contract")
-    );
-}
-
-#[test]
 fn a_nested_boundary_view_keeps_its_input_loan() {
     let source = r#"
 data Token { id: u64; }

@@ -221,7 +221,6 @@ fn native_cleanup_calls_keep_edge_action_owners_and_normal_return_calls() {
         [],
         &types,
         &Default::default(),
-        &Default::default(),
     )
     .unwrap();
     let caller = graphs.iter().find(|graph| graph.id == machine(1)).unwrap();

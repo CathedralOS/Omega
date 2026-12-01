@@ -88,11 +88,6 @@ pub(crate) fn forwarded_bindings(block: &Block) -> impl Iterator<Item = Forwarde
         }))
 }
 
-pub(crate) fn reaches_by_case(block: &Block, target: BlockId) -> bool {
-    matches!(&block.terminator, Terminator::StructuralCase { cases, .. }
-        if cases.iter().any(|successor| successor.target == target))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionGraphError {
     UnknownMachine(MachineId),

@@ -2,7 +2,6 @@ use crate::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionDeclarations {
-    pub dynamic_dispatch: TerminalDynamicDispatchCatalog,
     pub callables: crate::TerminalCallableCatalog,
     pub packages: crate::TerminalPackageCatalog,
     pub unoptimized_behavior: Vec<crate::UnoptimizedMachineBehavior>,

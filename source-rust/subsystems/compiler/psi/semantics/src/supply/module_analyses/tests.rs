@@ -1,19 +1,12 @@
 //! The bundle must give every closure the rows the free closure functions
-//! give. Two twins differ only in machine 2's body: in the static twin it
-//! returns at once, in the dynamic twin it selects an implementation and
-//! calls it dynamically, so its row must be adapted against the
-//! initial rows of the closure that reaches it.
+//! give.
 
 use super::*;
 use crate::descriptors::descriptor_results::{terminal_graph_closure, terminal_graph_rows};
-use semantic_vocabulary::{
-    BlockId, ContractId, EdgeId, OperationId, ScalarQualificationSetId, ScalarType, ValueId,
-};
+use semantic_vocabulary::{BlockId, ContractId, EdgeId, OperationId};
 use terminal_psi::{
-    Block, BoundaryMachineResult, MachineContract, Operation, OperationResult,
-    RegisterTargetApplicability, TerminalDynamicInterface, TerminalDynamicSlot,
-    TerminalDynamicTable, TerminalIdentityIndex, TerminalMachineResult, Terminator,
-    ValueDeclaration,
+    Block, MachineContract, Operation, OperationKind, OperationResult, RegisterTargetApplicability,
+    TerminalMachineResult, Terminator,
 };
 
 mod affine;
@@ -28,7 +21,6 @@ const LEAF: u64 = 3;
 const CALLS_MISSING: u64 = 4;
 const REALIZATION: u64 = 5;
 const MISSING: u64 = 9;
-const SELECTOR: u64 = 21;
 
 const KINDS: [DescriptorSlotKind; SLOT_KINDS] = [
     DescriptorSlotKind::Views,
@@ -89,88 +81,17 @@ fn call(operation: u64, callee: u64) -> Operation {
     )
 }
 
-fn dynamic_call(first_operation: u64) -> Vec<Operation> {
-    let selector = ValueId::new(SELECTOR).unwrap();
-    vec![
-        Operation::unsuspended(
-            OperationId::new(first_operation).unwrap(),
-            OperationResult::Scalar(ValueDeclaration {
-                id: selector,
-                scalar_type: ScalarType::Boolean,
-                qualifications: ScalarQualificationSetId::ZERO,
-            }),
-            OperationKind::SelectImplementation { table: 0 },
-        ),
-        Operation::unsuspended(
-            OperationId::new(first_operation + 1).unwrap(),
-            OperationResult::Unit,
-            OperationKind::CallDynamic {
-                selector,
-                interface: 0,
-                slot: 0,
-                arguments: Vec::new(),
-                family_actuals: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        ),
-    ]
-}
-
-/// Declares one dynamic interface whose only slot `realization` implements.
-fn declare_dynamic_slot(module: &mut TerminalModule, realization: u64) {
-    module
-        .execution
-        .dynamic_dispatch
-        .interfaces
-        .push(TerminalDynamicInterface {
-            id: 0,
-            identity: TerminalIdentityIndex(7),
-            slots: vec![TerminalDynamicSlot {
-                slot: 0,
-                declaring_trait_identity: TerminalIdentityIndex(7),
-                requirement_identity: TerminalIdentityIndex(8),
-                family_tuple: Vec::new(),
-                scalar_parameters: Vec::new(),
-                structural_parameters: Vec::new(),
-                entry_claim_paths: Vec::new(),
-                result: BoundaryMachineResult::Unit,
-                result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
-            }],
-        });
-    module
-        .execution
-        .dynamic_dispatch
-        .tables
-        .push(TerminalDynamicTable {
-            id: 0,
-            interface: 0,
-            implementation_identity: TerminalIdentityIndex(9),
-            rows: vec![Some(id(realization))],
-        });
-}
-
 /// The root calls machines 2 and 3. Machine 4 calls a machine the module does
-/// not declare, so its row fails. Machine 5 is the only realization of the
-/// dynamic slot.
-fn module(dynamic: bool) -> TerminalModule {
+/// not declare, so its row fails.
+fn module() -> TerminalModule {
     let mut module = TerminalModule::for_entry(id(ROOT));
-    declare_dynamic_slot(&mut module, REALIZATION);
     // Declaration order differs from identity order, so module order and
     // sorted lookup are both exercised.
     module.machines = vec![
         machine(LEAF, Vec::new()),
         machine(ROOT, vec![call(1, SELECTING), call(2, LEAF)]),
         machine(REALIZATION, Vec::new()),
-        machine(
-            SELECTING,
-            if dynamic { dynamic_call(3) } else { Vec::new() },
-        ),
+        machine(SELECTING, Vec::new()),
         machine(CALLS_MISSING, vec![call(5, MISSING)]),
     ];
     module
@@ -243,7 +164,7 @@ fn shapes<'a>(rows: impl IntoIterator<Item = &'a DescriptorMachine>) -> Vec<Stri
 
 #[test]
 fn a_closure_without_dynamic_calls_shares_the_rows_the_free_closure_builds() {
-    let module = module(false);
+    let module = module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     for kind in KINDS {
         let expected = terminal_graph_closure(&module, [id(ROOT)], kind, &[]).unwrap();
@@ -262,34 +183,6 @@ fn a_closure_without_dynamic_calls_shares_the_rows_the_free_closure_builds() {
             }
             assert!(rows.machine(id(REALIZATION)).is_none());
         }
-    }
-}
-
-#[test]
-fn a_closure_with_a_dynamic_call_owns_rows_adapted_against_that_closure() {
-    let module = module(true);
-    let analyses = ModuleAnalyses::new(&module).unwrap();
-    assert!(analyses.calls_dynamically(id(SELECTING)));
-    assert!(!analyses.calls_dynamically(id(ROOT)));
-    for kind in KINDS {
-        let expected = rows_before_the_bundle(&module, [id(ROOT)], kind)
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(expected.len(), 4, "{kind:?}");
-        SECOND_PASS_BODIES.with_borrow_mut(Vec::clear);
-        let rows = analyses.descriptor_closure(kind, [id(ROOT)]).unwrap();
-        assert_eq!(SECOND_PASS_BODIES.take(), [id(SELECTING)], "{kind:?}");
-        assert!(matches!(rows, DescriptorRows::Owned(_)), "{kind:?}");
-        assert_eq!(shapes(rows.iter()), shapes(&expected), "{kind:?}");
-        // A closure that does not reach the dynamic call still shares.
-        let leaf = analyses.descriptor_closure(kind, [id(LEAF)]).unwrap();
-        assert!(matches!(leaf, DescriptorRows::Shared { .. }), "{kind:?}");
-        assert_eq!(
-            shapes(leaf.iter()),
-            shapes(&terminal_graph_closure(&module, [id(LEAF)], kind, &[]).unwrap()),
-            "{kind:?}"
-        );
     }
 }
 
@@ -376,38 +269,36 @@ fn rows_before_the_bundle(
 
 #[test]
 fn closures_give_the_rows_the_walk_before_the_bundle_gave() {
-    for dynamic in [false, true] {
-        let module = module(dynamic);
-        let analyses = ModuleAnalyses::new(&module).unwrap();
-        for kind in KINDS {
-            for roots in [
-                vec![id(ROOT)],
-                vec![id(LEAF)],
-                vec![id(CALLS_MISSING), id(ROOT)],
-                vec![id(MISSING), id(ROOT)],
-                module.machines.iter().map(|machine| machine.id).collect(),
-            ] {
-                let expected = row_results(&rows_before_the_bundle(&module, roots.clone(), kind));
-                let context = format!("dynamic {dynamic}, {kind:?}, {roots:?}");
-                assert_eq!(
-                    row_results(&analyses.closure_rows(
-                        kind,
-                        roots.clone(),
-                        &[],
-                        GenericCallInputs::default()
-                    )),
-                    expected,
-                    "{context}"
-                );
-                let complete = expected.iter().cloned().collect::<Result<Vec<_>, _>>();
-                assert_eq!(
-                    analyses
-                        .descriptor_closure(kind, roots)
-                        .map(|rows| shapes(rows.iter())),
-                    complete,
-                    "{context}"
-                );
-            }
+    let module = module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    for kind in KINDS {
+        for roots in [
+            vec![id(ROOT)],
+            vec![id(LEAF)],
+            vec![id(CALLS_MISSING), id(ROOT)],
+            vec![id(MISSING), id(ROOT)],
+            module.machines.iter().map(|machine| machine.id).collect(),
+        ] {
+            let expected = row_results(&rows_before_the_bundle(&module, roots.clone(), kind));
+            let context = format!("{kind:?}, {roots:?}");
+            assert_eq!(
+                row_results(&analyses.closure_rows(
+                    kind,
+                    roots.clone(),
+                    &[],
+                    GenericCallInputs::default()
+                )),
+                expected,
+                "{context}"
+            );
+            let complete = expected.iter().cloned().collect::<Result<Vec<_>, _>>();
+            assert_eq!(
+                analyses
+                    .descriptor_closure(kind, roots)
+                    .map(|rows| shapes(rows.iter())),
+                complete,
+                "{context}"
+            );
         }
     }
 }
@@ -422,60 +313,56 @@ fn row_results(
 
 #[test]
 fn a_closure_reaching_a_failed_or_undeclared_machine_is_refused_as_the_free_closure_refuses_it() {
-    for dynamic in [false, true] {
-        let module = module(dynamic);
-        let analyses = ModuleAnalyses::new(&module).unwrap();
-        for kind in KINDS {
-            for roots in [[id(CALLS_MISSING), id(ROOT)], [id(MISSING), id(ROOT)]] {
-                let expected = terminal_graph_closure(&module, roots, kind, &[]).err();
-                assert!(expected.is_some(), "dynamic {dynamic}, {kind:?}, {roots:?}");
-                assert_eq!(
-                    analyses.descriptor_closure(kind, roots).err(),
-                    expected,
-                    "dynamic {dynamic}, {kind:?}, {roots:?}"
-                );
-                // The per-row list keeps each failure beside the rows that succeeded.
-                let rows = analyses.closure_rows(kind, roots, &[], GenericCallInputs::default());
-                assert!(rows.iter().any(Result::is_ok));
-                assert_eq!(
-                    row_results(&rows),
-                    row_results(&terminal_graph_rows(&module, roots, kind, &[])),
-                    "dynamic {dynamic}, {kind:?}, {roots:?}"
-                );
-            }
+    let module = module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    for kind in KINDS {
+        for roots in [[id(CALLS_MISSING), id(ROOT)], [id(MISSING), id(ROOT)]] {
+            let expected = terminal_graph_closure(&module, roots, kind, &[]).err();
+            assert!(expected.is_some(), "{kind:?}, {roots:?}");
             assert_eq!(
-                analyses
-                    .descriptor_closure(kind, [id(MISSING), id(ROOT)])
-                    .err(),
-                Some(DescriptorGraphError::MissingOrAmbiguousMachine(id(MISSING)))
+                analyses.descriptor_closure(kind, roots).err(),
+                expected,
+                "{kind:?}, {roots:?}"
+            );
+            // The per-row list keeps each failure beside the rows that succeeded.
+            let rows = analyses.closure_rows(kind, roots, &[], GenericCallInputs::default());
+            assert!(rows.iter().any(Result::is_ok));
+            assert_eq!(
+                row_results(&rows),
+                row_results(&terminal_graph_rows(&module, roots, kind, &[])),
+                "{kind:?}, {roots:?}"
             );
         }
+        assert_eq!(
+            analyses
+                .descriptor_closure(kind, [id(MISSING), id(ROOT)])
+                .err(),
+            Some(DescriptorGraphError::MissingOrAmbiguousMachine(id(MISSING)))
+        );
     }
 }
 
 #[test]
 fn callable_projection_preserves_every_body_and_missing_target_in_table_order() {
-    for dynamic in [false, true] {
-        let module = module(dynamic);
-        let analyses = ModuleAnalyses::new(&module).unwrap();
-        let roots = module.machines.iter().map(|body| body.id);
-        let expected = analyses.closure_rows(
-            DescriptorSlotKind::References,
-            roots,
-            &[],
-            GenericCallInputs::default(),
-        );
-        assert!(expected.iter().any(Result::is_err));
-        assert_eq!(
-            row_results(&analyses.callable_reference_rows()),
-            row_results(&expected)
-        );
-    }
+    let module = module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    let roots = module.machines.iter().map(|body| body.id);
+    let expected = analyses.closure_rows(
+        DescriptorSlotKind::References,
+        roots,
+        &[],
+        GenericCallInputs::default(),
+    );
+    assert!(expected.iter().any(Result::is_err));
+    assert_eq!(
+        row_results(&analyses.callable_reference_rows()),
+        row_results(&expected)
+    );
 }
 
 #[test]
 fn a_module_that_declares_one_machine_twice_is_refused_as_the_free_closure_refuses_it() {
-    let mut module = module(false);
+    let mut module = module();
     module.machines.push(machine(LEAF, Vec::new()));
     let expected = terminal_graph_closure(&module, [id(ROOT)], DescriptorSlotKind::Views, &[]);
     assert_eq!(
@@ -490,7 +377,7 @@ fn a_module_that_declares_one_machine_twice_is_refused_as_the_free_closure_refus
 
 #[test]
 fn analyses_over_shared_rows_find_each_member_and_recognize_their_own_rows() {
-    let module = module(false);
+    let module = module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     let rows = analyses
         .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(ROOT)])
@@ -516,7 +403,7 @@ fn analyses_over_shared_rows_find_each_member_and_recognize_their_own_rows() {
 #[test]
 fn the_bundle_can_be_shared_between_threads() {
     fn shared<T: Sync>(_: &T) {}
-    let module = module(true);
+    let module = module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     shared(&analyses);
     std::thread::scope(|scope| {

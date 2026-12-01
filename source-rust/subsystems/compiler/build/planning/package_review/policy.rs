@@ -197,8 +197,6 @@ fn declaration_policy(
             .interfaces
             .installed_interrupt_registrations
             .is_empty()
-        || !module.execution.dynamic_dispatch.interfaces.is_empty()
-        || !module.execution.dynamic_dispatch.tables.is_empty()
     {
         return Err(unavailable(
             "the accepted module's boundary and physical authority inventory",

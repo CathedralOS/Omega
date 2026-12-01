@@ -176,7 +176,6 @@ mod incoming_calls {
                     boundary_machines: Vec::new(),
                     provider_candidates: Vec::new(),
                     callables: Default::default(),
-                    dynamic_dispatch: Default::default(),
                     functions: vec![AbstractFunction {
                         machine,
                         attachment: None,
@@ -985,7 +984,6 @@ pub(crate) fn graph(source: &AbstractOperationPlan) -> Option<Vec<DescriptorMach
         &source.functions,
         &source.boundary_machines,
         source.structural_types.as_slice(),
-        &source.dynamic_dispatch,
         &source.callables,
     )
 }
@@ -1116,15 +1114,8 @@ impl<'a> BackingGeometry<'a> {
         if matches!(definition, DescriptorDefinition::Parameter { access, .. }
             if incoming_contents || *access != StructuralAccess::Owned)
         {
-            if machine == self.abstracted.entry
-                || self
-                    .abstracted
-                    .dynamic_dispatch
-                    .tables
-                    .iter()
-                    .any(|table| table.rows.contains(&Some(machine)))
-            {
-                return Err("entry or dynamic input has no closed physical backing supply");
+            if machine == self.abstracted.entry {
+                return Err("entry input has no closed physical backing supply");
             }
             pending.push((machine, origin.clone()));
             let mut incoming = false;
