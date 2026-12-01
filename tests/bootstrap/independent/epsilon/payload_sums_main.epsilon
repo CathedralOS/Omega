@@ -1,0 +1,130 @@
+data Counter { n: i32; }
+data Inner { case Leaf(value: i32); case Zero; }
+data Entry { case Pair(value: i32, tag: u8); case Single(code: i32); case Empty; }
+data Outer { case Wrap(inner: Inner, buf: [u8; 2]); case None; }
+data Tri { case Bytes(a: u8, b: u8, c: u8); case Empty; }
+data Boxed { case Held(counter: Counter); case Empty; }
+
+data Main {
+    console: Console;
+    counter: Counter;
+    buf: [u8; 2];
+    default_entry: Entry;
+    default_outer: Outer;
+    entries: [Entry; 2];
+}
+
+machine Counter::bump(&mut self) -> i32 {
+    self.n = self.n + 1;
+    return self.n;
+}
+
+machine Main::emit_and_return(&mut self, byte: i32, value: i32) -> i32 {
+    self.console.write_byte(byte);
+    return value;
+}
+
+machine score_entry(entry: Entry) -> i32 {
+    let fallback: i32 = 99;
+    transition entry {
+        Entry::Empty -> return fallback
+        Entry::Single{x} -> return x
+        Entry::Pair{x, tag} -> return x * 10 + tag
+    }
+}
+
+machine entry_wildcard(entry: Entry) -> i32 {
+    transition entry {
+        Entry::Empty -> return 1
+        _ -> return 2
+    }
+}
+
+machine unwrap_inner(inner: Inner) -> i32 {
+    transition inner {
+        Inner::Zero -> return -1
+        Inner::Leaf{v} -> return v
+    }
+}
+
+machine inspect_outer(outer: Outer) -> i32 {
+    transition outer {
+        Outer::None -> return -5
+        Outer::Wrap{inner, buf} -> check_slice(unwrap_inner(inner), buf.as_slice)
+    }
+    state check_slice(head: i32, view: &[u8]) {
+        return head * 100 + view[0] * 10 + view[1];
+    }
+}
+
+machine bump_boxed(boxed: Boxed) -> i32 {
+    transition boxed {
+        Boxed::Empty -> return 0
+        Boxed::Held{c} -> return c.bump()
+    }
+}
+
+machine Main::main(&mut self) {
+    let mode: i32 = self.console.read_byte();
+    transition mode {
+        0 -> check_all()
+        1 -> trap_second_arg()
+        _ -> trap_middle_arg()
+    }
+
+    state check_all() {
+        // Multi-payload, single-payload, and nullary construction and matching
+        // with sibling same-spelled binders and outer let shadowing.
+        assert score_entry(Entry::Pair(12, 7)) == 127;
+        assert score_entry(Entry::Single(-3)) == -3;
+        assert score_entry(Entry::Empty) == 99;
+
+        // Sparse-zero sum field and array element materialize the first
+        // declared case (Pair(0, 0)), even when Empty is the first arm.
+        assert score_entry(self.default_entry) == 0;
+        self.entries[1] = Entry::Single(41);
+        assert score_entry(self.entries[0]) == 0;
+        assert score_entry(self.entries[1]) == 41;
+
+        // Wildcard arm matches both constructed and sparse-zero non-Empty cases.
+        assert entry_wildcard(Entry::Empty) == 1;
+        assert entry_wildcard(Entry::Single(5)) == 2;
+        assert entry_wildcard(self.default_entry) == 2;
+
+        // Nested sum and array payload, both constructed and sparse-zero,
+        // borrowing the binder's array home across a state transfer.
+        self.buf[0] = 3;
+        self.buf[1] = 4;
+        assert inspect_outer(Outer::Wrap(Inner::Leaf(6), self.buf)) == 634;
+        assert inspect_outer(Outer::Wrap(Inner::Zero, self.buf)) == -66;
+        assert inspect_outer(self.default_outer) == 0;
+        assert inspect_outer(Outer::None) == -5;
+
+        // Binder home is a fresh snapshot; mutating it does not alias the
+        // original record or sum value.
+        self.counter.n = 10;
+        let boxed: Boxed = Boxed::Held(self.counter);
+        assert bump_boxed(boxed) == 11;
+        assert self.counter.n == 10;
+        assert bump_boxed(boxed) == 11;
+
+        self.console.write_byte(79);
+        self.console.exit_process(42);
+    }
+
+    state trap_second_arg() {
+        let bad: Entry = Entry::Pair(self.emit_and_return(65, 1), self.emit_and_return(66, 256));
+        self.console.exit_process(score_entry(bad));
+    }
+
+    state trap_middle_arg() {
+        let bad: Tri = Tri::Bytes(
+            self.emit_and_return(65, 1),
+            self.emit_and_return(66, 300),
+            self.emit_and_return(67, 2));
+        transition bad {
+            Tri::Bytes{a, b, c} -> return
+            Tri::Empty -> return
+        }
+    }
+}

@@ -16,6 +16,21 @@
     ((EpsilonEvaluatorTrap kind output) (EpsilonStopValue outcome))
     ((EpsilonEvaluatorInternal coordinate) (EpsilonStopValue outcome))))
 
+(def epsilon_compiled_check_store ((typeValue EpsilonType)
+  (outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledValueStep
+  (match outcome
+    ((EpsilonEvaluatorValue value place store output)
+      (let status Int (epsilon_runtime_store_status typeValue value)
+        (if (eq status 0)
+          (EpsilonContinueValue value place store output)
+          (if (eq status 5)
+            (EpsilonStopValue (EpsilonEvaluatorTrap 5 output))
+            (EpsilonStopValue (EpsilonEvaluatorInternal offset))))))
+    ((EpsilonEvaluatorResultless store output) (EpsilonStopValue (EpsilonEvaluatorInternal offset)))
+    ((EpsilonEvaluatorExit code output) (EpsilonStopValue outcome))
+    ((EpsilonEvaluatorTrap kind output) (EpsilonStopValue outcome))
+    ((EpsilonEvaluatorInternal coordinate) (EpsilonStopValue outcome))))
+
 (def epsilon_compiled_scalar_step ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)

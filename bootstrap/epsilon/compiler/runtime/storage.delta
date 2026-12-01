@@ -107,3 +107,65 @@
               ((EpsilonArrayType typeStart typeEnd element extent) 0)
               ((EpsilonViewType typeStart typeEnd element) 0))))
         0))))
+
+(def epsilon_compiled_payloads_complete ((parameters EpsilonParameterList)
+  (payloads EpsilonRuntimePayloads)) Int
+  (match parameters
+    (NoEpsilonParameters
+      (match payloads
+        (NoEpsilonRuntimePayloads 1)
+        ((MoreEpsilonRuntimePayloads value rest) 0)))
+    ((MoreEpsilonParameters parameter remainingParameters)
+      (match payloads
+        (NoEpsilonRuntimePayloads 0)
+        ((MoreEpsilonRuntimePayloads value remainingPayloads)
+          (match parameter
+            ((EpsilonParameterSyntax start end name typeValue)
+              (if (eq (epsilon_runtime_store_status typeValue value) 0)
+                (epsilon_compiled_payloads_complete remainingParameters remainingPayloads) 0))))))))
+
+(def epsilon_compiled_sum_zero_payloads ((parameters EpsilonParameterList)) EpsilonRuntimePayloads
+  (match parameters
+    (NoEpsilonParameters NoEpsilonRuntimePayloads)
+    ((MoreEpsilonParameters parameter rest)
+      (match parameter
+        ((EpsilonParameterSyntax start end name typeValue)
+          (MoreEpsilonRuntimePayloads (epsilon_runtime_zero_value typeValue)
+            (epsilon_compiled_sum_zero_payloads rest)))))))
+
+; Match a stored sum case against its checked span and payload types. A sparse
+; zero aggregate of the same owner materializes the first declared case with
+; typed zero payloads.
+(def epsilon_compiled_sum_case_matches ((value EpsilonRuntimeValue) (ownerStart Int)
+  (ownerEnd Int) (start Int) (end Int) (first Int) (parameters EpsilonParameterList))
+  EpsilonCompiledSumMatch
+  (match value
+    ((EpsilonRuntimeInteger scalar) EpsilonCompiledSumMissed)
+    ((EpsilonRuntimeViewValue view) EpsilonCompiledSumMissed)
+    ((EpsilonRuntimeSumValue selected values)
+      (match selected
+        ((EpsilonResolvedSumCaseSyntax low high name selectedParameters)
+          (if (if (eq low start) (eq high end) 0)
+            (if (epsilon_compiled_payloads_complete parameters values)
+              (EpsilonCompiledSumMatched values)
+              EpsilonCompiledSumMissed)
+            EpsilonCompiledSumMissed))))
+    ((EpsilonRuntimeAggregate typeValue children)
+      (if first
+        (match children
+          ((EpsilonRuntimeRecordChildren fields) EpsilonCompiledSumMissed)
+          ((EpsilonRuntimeIndexedChildren extent tree) EpsilonCompiledSumMissed)
+          (NoEpsilonRuntimeChildren
+            (match typeValue
+              ((EpsilonNamedType typeStart typeEnd name)
+                (match name
+                  ((EpsilonNameSpan low high)
+                    (if (if (eq low ownerStart) (eq high ownerEnd) 0)
+                      (EpsilonCompiledSumMatched (epsilon_compiled_sum_zero_payloads parameters))
+                      EpsilonCompiledSumMissed))))
+              ((EpsilonI32Type typeStart typeEnd) EpsilonCompiledSumMissed)
+              ((EpsilonU8Type typeStart typeEnd) EpsilonCompiledSumMissed)
+              ((EpsilonNeverType typeStart typeEnd) EpsilonCompiledSumMissed)
+              ((EpsilonArrayType typeStart typeEnd element extent) EpsilonCompiledSumMissed)
+              ((EpsilonViewType typeStart typeEnd element) EpsilonCompiledSumMissed))))
+        EpsilonCompiledSumMissed))))
