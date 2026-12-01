@@ -11,6 +11,8 @@ InlineScheduler satisfies Scheduler {
     machine identity(value: u64) -> u64 ensures result == value { value }
 }
 
+data DeferredGet = machine(value: u64) -> u64 requires value == 100u64 ensures result == 100u64 suspends? reaches none;
+
 trait DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
@@ -29,14 +31,14 @@ InlineValue satisfies DeferredValue {
     }
 }
 
-machine invoke(selected: dyn DeferredValue) -> u64
+machine invoke(selected: DeferredGet) -> u64
 ensures result == 100u64
-suspends? {
-    let observed: u64 = suspends? DeferredValue::get(selected, 99u64);
+suspends?  invokes selected{
+    let observed: u64 = suspends? selected(99u64);
     observed
 }
-machine main() crashes? Trap {
-    let selected: dyn DeferredValue = InlineValue as dyn DeferredValue;
+machine main() suspends? crashes? Trap {
+    let selected: DeferredGet = InlineValue::get;
     let observed: u64 = suspends? invoke(selected);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
