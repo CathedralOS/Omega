@@ -32,6 +32,7 @@ requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 {
     machine validate(table: @Table) -> bool
     reaches none
+    terminates?
     ensures Valid(result, table);
 }
 
@@ -42,7 +43,8 @@ requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 public boundary trait StaticInterruptWork<Context> {
     machine run(context: @Context) -> |never|::Never
     reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
-    crashes? Trap;
+    crashes? Trap
+    terminates?;
 }
 
 // A stack view includes only usable words. Guards stay outside this exclusive
@@ -105,7 +107,8 @@ requires GdtEntries >= 2 && GdtEntries <= 8192
 requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 reaches |assembly|::MachineControl + |assembly|::PortIo
 invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
-crashes Trap
+crashes? Trap
+terminates?
 ensures result == false;
 
 // This explicit provider view borrows the context kept by the acknowledgement's

@@ -2719,8 +2719,8 @@ fn a_conformer_has_no_callable_direct_contract_beside_its_requirement() {
 fn recursive_named_calls_in_a_body_witness_keep_the_requirement_inputs() {
     // A postcondition on a call cycle has no served inference rule. This
     // control isolates the named recursive call's input obligation.
-    let text = declared_source("requires true", "previous(0)", "7", "")
-        .replace("ensures result < value", "");
+    let text = declared_source("requires true terminates?", "previous(0)", "7", "")
+        .replace("ensures result < value", "terminates?");
     let typed = typed(&text);
     let member = typed
         .machines()
@@ -3024,7 +3024,7 @@ data Bucket<const Limit: u64> [copy] {{
 }}
 machine pass<const M: u64, const N: u64>(b: Bucket<M>) -> Bucket<N>
 {premise}
-reaches none terminates {{
+reaches none {{
     let moved: Bucket<N> = b;
     moved
 }}
@@ -3133,8 +3133,11 @@ machine entry() -> u32 reaches none {{ Selected::go(7u32) }}
 #[test]
 fn an_own_progress_promise_does_not_change_a_silent_requirement_contract() {
     let mut published = Vec::new();
-    for contract in ["", "terminates"] {
-        let verdicts = declared_verdicts(&declared_source(contract, "input - 1", "7", ""));
+    for contract in ["terminates?", ""] {
+        let verdicts = declared_verdicts(&declared_source(contract, "input - 1", "7", "").replace(
+            "ensures result < value;",
+            "ensures result < value terminates?;",
+        ));
         assert!(
             verdicts
                 .iter()

@@ -575,6 +575,7 @@ Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {
     machine run(context: @InterruptContext) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
     crashes? Trap
+    terminates?
     {
         halt_forever()
     }
@@ -590,6 +591,7 @@ machine main(
 ) -> bool
 reaches |assembly|::MachineControl + |assembly|::PortIo
 crashes? Trap
+terminates?
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::install::<FatalHandler::enter, TimerHandler::enter>,
@@ -1080,6 +1082,7 @@ Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
     machine run(context: @InterruptContext) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
     crashes? Trap
+    terminates?
     {{
         halt_forever()
     }}
@@ -1101,6 +1104,7 @@ public boundary trait Registrar {{
     invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
     invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
     crashes? Trap
+    terminates?
     ensures result == false;
 }}
 
@@ -1119,7 +1123,8 @@ public CheckedRegistrar satisfies Registrar {{
     reaches |assembly|::MachineControl + |assembly|::PortIo
     invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
     invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
-    crashes Trap
+    crashes? Trap
+    terminates?
     ensures result == false
     {{
         |static_interrupt|::X86StaticInterruptScope::run::<
@@ -1149,6 +1154,7 @@ invokes Registrar
 invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
 invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
 crashes? Trap
+terminates?
 {{
     Registrar::install::<FatalHandler::enter, TimerHandler::enter>(
         table, gdt, task_state, stacks, arrivals, context
