@@ -983,9 +983,18 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
         std::sync::Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap());
     let host = psi_authorization::HostProducerTrust::accept("split budget pause test");
     let authorized = psi_authorization::authorize_terminal_artifact(received, Some(&host)).unwrap();
-    let prepared = terminal_interpreter::PreparedTerminalProgram::new(&authorized).unwrap();
+    let prepared = terminal_interpreter::TerminalProgram::admit(&authorized);
     let mut instance = prepared
-        .instantiate(terminal_interpreter::TerminalExecutionInputs::default())
+        .instantiate(terminal_interpreter::TerminalInstantiation {
+            float_evaluation: Default::default(),
+            scalar_arguments: &[],
+            structural_inputs: Default::default(),
+            installation: None,
+            account: None,
+            entry_results: None,
+            scalar_application: None,
+            scalar_admission: None,
+        })
         .unwrap();
     let mut pauses = 0usize;
     loop {
