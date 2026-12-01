@@ -8,7 +8,7 @@ export roster on both success and rejection.
 mod contents;
 
 use diagnostics::Diagnostic;
-use image::{FinalImage, FinalImageSymbolHandle};
+use image::{FinalImage, FinalImageSymbolHandle, SharedLibraryExport};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElfComponentExport {
@@ -69,5 +69,361 @@ pub fn emit_elf_shared_component(
             exports,
             diagnostic,
         })),
+    }
+}
+
+#[derive(Debug)]
+pub struct ElfForeignSharedLibraryImage {
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    contents: Vec<u8>,
+    final_text_bytes: Vec<u8>,
+}
+
+impl ElfForeignSharedLibraryImage {
+    pub const fn image(&self) -> &FinalImage {
+        &self.image
+    }
+    pub fn library_name(&self) -> &[u8] {
+        &self.library_name
+    }
+    pub fn exports(&self) -> &[SharedLibraryExport] {
+        &self.exports
+    }
+    pub fn final_text_bytes(&self) -> &[u8] {
+        &self.final_text_bytes
+    }
+    pub fn contents(&self) -> &[u8] {
+        &self.contents
+    }
+}
+
+#[derive(Debug)]
+pub struct ElfForeignSharedLibraryEmissionError {
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    diagnostic: Diagnostic,
+}
+
+image::rejection_carrier!(
+    ElfForeignSharedLibraryEmissionError;
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+);
+
+pub fn emit_elf_foreign_shared_library(
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+) -> Result<ElfForeignSharedLibraryImage, Box<ElfForeignSharedLibraryEmissionError>> {
+    match contents::emit_foreign(&image, &library_name, &exports) {
+        Ok((contents, final_text_bytes)) => Ok(ElfForeignSharedLibraryImage {
+            image,
+            library_name,
+            exports,
+            contents,
+            final_text_bytes,
+        }),
+        Err(diagnostic) => Err(Box::new(ElfForeignSharedLibraryEmissionError {
+            image,
+            library_name,
+            exports,
+            diagnostic,
+        })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::emit_elf_foreign_shared_library;
+    use arena::Handle;
+    use image::{
+        FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
+        SharedLibraryExport,
+    };
+    use native_object::{RelocationKind, SymbolKind};
+
+    fn plugin_descriptor_image(
+        target: target::NativeTarget,
+    ) -> (
+        FinalImage,
+        image::FinalImageSymbolHandle,
+        image::FinalImageSymbolHandle,
+        image::FinalImageSymbolHandle,
+    ) {
+        let (text, callback_size, get_factory_offset, get_factory_size) = match target.architecture
+        {
+            target::Architecture::X86_64 => (
+                vec![0xb8, 77, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3],
+                6usize,
+                6usize,
+                8usize,
+            ),
+            target::Architecture::Aarch64 => (
+                vec![
+                    0xa0, 0x09, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x00, 0x90, 0x00,
+                    0x00, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+                ],
+                8usize,
+                8usize,
+                12usize,
+            ),
+        };
+        let mut data = vec![0u8; 32];
+        data[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+
+        let mut image = FinalImage::with_capacity(
+            target,
+            FinalImageMemory {
+                text,
+                data,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            4,
+            0,
+            5,
+        );
+        let callback_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "callback_fn".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: callback_size,
+            kind: SymbolKind::Function,
+        });
+        let get_factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "get_factory".into(),
+            section: FinalImageSection::Text,
+            offset: get_factory_offset,
+            size: get_factory_size,
+            kind: SymbolKind::Function,
+        });
+        let vtable_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "vtable".into(),
+            section: FinalImageSection::Data,
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        let factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "factory_table".into(),
+            section: FinalImageSection::Data,
+            offset: 16,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        image.symbol_table.entry_symbol = get_factory_sym;
+
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 0,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 16,
+                symbol_handle: vtable_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 24,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        match target.architecture {
+            target::Architecture::X86_64 => {
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 9,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::X86_64Relative32,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+            target::Architecture::Aarch64 => {
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 8,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64Page21,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 12,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64PageOffset12,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+        }
+        (image, callback_sym, get_factory_sym, factory_sym)
+    }
+
+    #[test]
+    fn foreign_shared_library_emits_data_exports_and_relative_relocations() {
+        for (target, expected_rel_type) in [
+            (target::NativeTarget::linux_x64(), 8u64),
+            (target::NativeTarget::linux_arm64(), 1027u64),
+        ] {
+            let (image, _cb, get_factory_sym, factory_sym) = plugin_descriptor_image(target);
+            let emitted = emit_elf_foreign_shared_library(
+                image,
+                b"libplugin.so".to_vec(),
+                vec![
+                    SharedLibraryExport {
+                        symbol: get_factory_sym,
+                        name: b"get_factory".to_vec(),
+                        ordinal: None,
+                    },
+                    SharedLibraryExport {
+                        symbol: factory_sym,
+                        name: b"factory_table".to_vec(),
+                        ordinal: None,
+                    },
+                ],
+            )
+            .expect("foreign ELF shared library emits");
+            let bytes = emitted.contents();
+            assert_eq!(&bytes[0..4], b"\x7fELF");
+            assert!(
+                bytes
+                    .windows(b"libplugin.so\0".len())
+                    .any(|w| w == b"libplugin.so\0")
+            );
+            assert!(
+                bytes
+                    .windows(b"factory_table\0".len())
+                    .any(|w| w == b"factory_table\0")
+            );
+            assert!(
+                bytes
+                    .windows(b"get_factory\0".len())
+                    .any(|w| w == b"get_factory\0")
+            );
+            assert!(
+                bytes
+                    .windows(b".rela.dyn\0".len())
+                    .any(|w| w == b".rela.dyn\0")
+            );
+
+            // Read .rela.dyn section header (index 12) and verify all 3 R_*_RELATIVE entries.
+            let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+            let rela_dyn_sh = shoff + 12 * 64;
+            let rela_off = u64::from_le_bytes(
+                bytes[rela_dyn_sh + 24..rela_dyn_sh + 32]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
+            let rela_size = u64::from_le_bytes(
+                bytes[rela_dyn_sh + 32..rela_dyn_sh + 40]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
+            assert_eq!(rela_size, 3 * 24);
+            for i in 0..3 {
+                let entry = rela_off + i * 24;
+                let r_info = u64::from_le_bytes(bytes[entry + 8..entry + 16].try_into().unwrap());
+                assert_eq!(r_info, expected_rel_type);
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_shared_library_rejects_text_absolute64_and_bss_exports() {
+        let mut image = FinalImage::with_capacity(
+            target::NativeTarget::linux_x64(),
+            FinalImageMemory {
+                text: vec![0x90; 8],
+                bss_size: 16,
+                bss_alignment: 8,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            2,
+            0,
+            1,
+        );
+        let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "f".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: 8,
+            kind: SymbolKind::Function,
+        });
+        let bss_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "g".into(),
+            section: FinalImageSection::Bss,
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        assert!(
+            emit_elf_foreign_shared_library(
+                image.clone(),
+                b"libbad.so".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: bss_sym,
+                    name: b"g".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_err()
+        );
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Text,
+                offset: 0,
+                symbol_handle: fn_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        assert!(
+            emit_elf_foreign_shared_library(
+                image,
+                b"libbad.so".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: fn_sym,
+                    name: b"f".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_err()
+        );
     }
 }

@@ -7,7 +7,10 @@ symbol resolves to its exact relocated `.text` offset.
 
 use ::wire::digest_encoder::DomainDigestEncoder;
 use diagnostics::Diagnostic;
-use image::{FinalImage, FinalImageSymbolHandle};
+use image::{
+    FinalImage, FinalImageSection, FinalImageSymbolHandle, SharedLibraryExport,
+    validate_shared_library_exports,
+};
 
 use crate::dyld_linking::load_commands::MachoDylib;
 use crate::emit_macho_container_contents;
@@ -63,12 +66,53 @@ fn invalid(reason: &str) -> Diagnostic {
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
-fn selected_addresses(
+#[derive(Debug)]
+pub struct MachoForeignSharedLibraryImage {
+    image: FinalImage,
+    install_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    contents: Vec<u8>,
+    final_text_bytes: Vec<u8>,
+}
+
+impl MachoForeignSharedLibraryImage {
+    pub const fn image(&self) -> &FinalImage {
+        &self.image
+    }
+    pub fn install_name(&self) -> &[u8] {
+        &self.install_name
+    }
+    pub fn exports(&self) -> &[SharedLibraryExport] {
+        &self.exports
+    }
+    pub fn final_text_bytes(&self) -> &[u8] {
+        &self.final_text_bytes
+    }
+    pub fn contents(&self) -> &[u8] {
+        &self.contents
+    }
+}
+
+#[derive(Debug)]
+pub struct MachoForeignSharedLibraryEmissionError {
+    image: FinalImage,
+    install_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    diagnostic: Diagnostic,
+}
+
+image::rejection_carrier!(
+    MachoForeignSharedLibraryEmissionError;
+    image: FinalImage,
+    install_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+);
+
+fn validate_component_exports(
     image: &FinalImage,
     exports: &[MachoComponentExport],
-    text_offset: usize,
-) -> Result<Vec<(Vec<u8>, u64)>, Diagnostic> {
-    let mut addresses = Vec::with_capacity(exports.len());
+) -> Result<Vec<SharedLibraryExport>, Diagnostic> {
+    let mut shared = Vec::with_capacity(exports.len());
     for (position, export) in exports.iter().enumerate() {
         if export.name.is_empty()
             || export.name.contains(&0)
@@ -84,7 +128,7 @@ fn selected_addresses(
         }
         let symbol = image.symbol_table.symbols.get(export.symbol);
         if symbol.kind != native_object::SymbolKind::Function
-            || symbol.section != image::FinalImageSection::Text
+            || symbol.section != FinalImageSection::Text
             || symbol.size == 0
             || symbol
                 .offset
@@ -95,7 +139,35 @@ fn selected_addresses(
                 "selected export is not a complete emitted text function",
             ));
         }
-        let address = text_offset
+        shared.push(SharedLibraryExport {
+            symbol: export.symbol,
+            name: export.name.clone(),
+            ordinal: None,
+        });
+    }
+    Ok(shared)
+}
+
+fn selected_addresses(
+    image: &FinalImage,
+    exports: &[SharedLibraryExport],
+    text_offset: usize,
+    data_offset: usize,
+) -> Result<Vec<(Vec<u8>, u64)>, Diagnostic> {
+    validate_shared_library_exports(image, exports, false).map_err(invalid)?;
+    let mut addresses = Vec::with_capacity(exports.len());
+    for export in exports {
+        let symbol = image.symbol_table.symbols.get(export.symbol);
+        let section_offset = match symbol.section {
+            FinalImageSection::Text => text_offset,
+            FinalImageSection::Data => data_offset,
+            FinalImageSection::Bss | FinalImageSection::None => {
+                return Err(invalid(
+                    "selected export is not a complete emitted text function or initialized data object",
+                ));
+            }
+        };
+        let address = section_offset
             .checked_add(symbol.offset)
             .and_then(|value| u64::try_from(value).ok())
             .ok_or_else(|| invalid("export address overflows"))?;
@@ -106,13 +178,19 @@ fn selected_addresses(
 
 pub(super) fn export_trie(
     image: &FinalImage,
-    exports: &[MachoComponentExport],
+    exports: &[SharedLibraryExport],
     text_offset: usize,
+    data_offset: usize,
 ) -> Result<Vec<u8>, Diagnostic> {
     if exports.is_empty() {
         return Ok(Vec::new());
     }
-    exports::encode(&selected_addresses(image, exports, text_offset)?)
+    exports::encode(&selected_addresses(
+        image,
+        exports,
+        text_offset,
+        data_offset,
+    )?)
 }
 
 pub fn emit_macho_shared_component(
@@ -123,7 +201,7 @@ pub fn emit_macho_shared_component(
         if exports.is_empty() {
             return Err(invalid("no selected callable exports"));
         }
-        selected_addresses(&image, &exports, 0)?;
+        let shared_exports = validate_component_exports(&image, &exports)?;
         let isa = MachoIsa::from_format(image.target.object_format, image.target.architecture)
             .ok_or_else(|| invalid("image requires an exact macOS ARM64 or x86-64 target"))?;
         if image.target != isa.native_target() {
@@ -144,8 +222,14 @@ pub fn emit_macho_shared_component(
         }
         let install_name =
             MachoDylib::from_install_name(format!("@rpath/lib{label}.dylib").into_bytes());
-        emit_macho_container_contents(image.clone(), &label, isa, Some(&install_name), &exports)
-            .map(|emitted| (emitted.bytes, emitted.image.memory.text))
+        emit_macho_container_contents(
+            image.clone(),
+            &label,
+            isa,
+            Some(&install_name),
+            &shared_exports,
+        )
+        .map(|emitted| (emitted.bytes, emitted.image.memory.text))
     })();
     match result {
         Ok((contents, final_text_bytes)) => Ok(MachoSharedComponentImage {
@@ -162,11 +246,55 @@ pub fn emit_macho_shared_component(
     }
 }
 
+pub fn emit_macho_foreign_shared_library(
+    image: FinalImage,
+    install_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+) -> Result<MachoForeignSharedLibraryImage, Box<MachoForeignSharedLibraryEmissionError>> {
+    let result = (|| {
+        if install_name.is_empty() || install_name.contains(&0) {
+            return Err(invalid("install name must be non-empty and NUL-free"));
+        }
+        validate_shared_library_exports(&image, &exports, false).map_err(invalid)?;
+        let isa = MachoIsa::from_format(image.target.object_format, image.target.architecture)
+            .ok_or_else(|| invalid("image requires an exact macOS ARM64 or x86-64 target"))?;
+        if image.target != isa.native_target() {
+            return Err(invalid("image target differs from its Mach-O ABI"));
+        }
+        let code_signature_id = String::from_utf8_lossy(&install_name).into_owned();
+        let identity = MachoDylib::from_install_name(install_name.clone());
+        emit_macho_container_contents(
+            image.clone(),
+            &code_signature_id,
+            isa,
+            Some(&identity),
+            &exports,
+        )
+        .map(|emitted| (emitted.bytes, emitted.image.memory.text))
+    })();
+    match result {
+        Ok((contents, final_text_bytes)) => Ok(MachoForeignSharedLibraryImage {
+            image,
+            install_name,
+            exports,
+            contents,
+            final_text_bytes,
+        }),
+        Err(diagnostic) => Err(Box::new(MachoForeignSharedLibraryEmissionError {
+            image,
+            install_name,
+            exports,
+            diagnostic,
+        })),
+    }
+}
+
 pub(super) fn validate_export_trie(
     bytes: &[u8],
     image: &FinalImage,
-    exports: &[MachoComponentExport],
+    exports: &[SharedLibraryExport],
     text_offset: usize,
+    data_offset: usize,
 ) -> Result<(), Diagnostic> {
     use crate::dyld_linking::loader_mapping::{region, wide, word};
     let commands = region(
@@ -257,7 +385,7 @@ pub(super) fn validate_export_trie(
     }
     exports::validate(
         region(bytes, offset, count)?,
-        &selected_addresses(image, exports, text_offset)?,
+        &selected_addresses(image, exports, text_offset, data_offset)?,
     )
 }
 

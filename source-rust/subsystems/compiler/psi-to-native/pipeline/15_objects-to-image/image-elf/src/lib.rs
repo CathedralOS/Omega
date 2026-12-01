@@ -32,7 +32,8 @@ requirements.
 
 mod shared_component;
 pub use shared_component::{
-    ElfComponentExport, ElfSharedComponentEmissionError, ElfSharedComponentImage,
+    ElfComponentExport, ElfForeignSharedLibraryEmissionError, ElfForeignSharedLibraryImage,
+    ElfSharedComponentEmissionError, ElfSharedComponentImage, emit_elf_foreign_shared_library,
     emit_elf_shared_component,
 };
 

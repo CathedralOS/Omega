@@ -1,5 +1,8 @@
 use diagnostics::Diagnostic;
-use image::{FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol};
+use image::{
+    FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol, FinalImageSymbolHandle,
+    SharedLibraryExport, final_image_symbol_address, validate_shared_library_exports,
+};
 use native_object::{RelocationKind, SymbolKind};
 use target::{Architecture, NativeTarget};
 
@@ -10,7 +13,7 @@ use crate::imports::canonical_referenced_imports;
 
 const PAGE: usize = 0x1_0000;
 const HEADER: usize = 64 + 5 * 56;
-const SECTION_COUNT: usize = 13;
+const SECTION_COUNT: usize = 14;
 
 #[derive(Clone, Default)]
 struct Section {
@@ -30,18 +33,10 @@ pub(super) fn emit(
     image: &FinalImage,
     exports: &[ElfComponentExport],
 ) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
-    let machine = if image.target == NativeTarget::linux_x64() {
-        62
-    } else if image.target == NativeTarget::linux_arm64() {
-        183
-    } else {
-        return Err(invalid(
-            "shared components require an exact Linux x86-64 or AArch64 target",
-        ));
-    };
     if exports.is_empty() {
         return Err(invalid("shared component has no selected exports"));
     }
+    let mut entries = Vec::with_capacity(exports.len());
     for (position, export) in exports.iter().enumerate() {
         if export.name.is_empty()
             || export.name.contains(&0)
@@ -68,35 +63,116 @@ pub(super) fn emit(
                 "component export is not a complete emitted text function",
             ));
         }
+        entries.push((export.symbol, export.name.as_slice()));
     }
-    if image
-        .relocation_table
-        .relocations
-        .iter()
-        .any(|(_, row)| row.kind == RelocationKind::Absolute64)
-    {
+    emit_shared_entries(image, None, &entries)
+}
+
+pub(super) fn emit_foreign(
+    image: &FinalImage,
+    soname: &[u8],
+    exports: &[SharedLibraryExport],
+) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+    if soname.is_empty() || soname.contains(&0) {
         return Err(invalid(
-            "component absolute pointers require loader-relative relocation custody",
+            "foreign shared library name must be non-empty and NUL-free",
         ));
+    }
+    validate_shared_library_exports(image, exports, false).map_err(invalid)?;
+    let entries: Vec<(FinalImageSymbolHandle, &[u8])> = exports
+        .iter()
+        .map(|export| (export.symbol, export.name.as_slice()))
+        .collect();
+    emit_shared_entries(image, Some(soname), &entries)
+}
+
+struct DataRelativeReloc {
+    data_offset: usize,
+    symbol_handle: FinalImageSymbolHandle,
+    addend: i64,
+}
+
+fn emit_shared_entries(
+    image: &FinalImage,
+    soname: Option<&[u8]>,
+    exports: &[(FinalImageSymbolHandle, &[u8])],
+) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+    let machine = if image.target == NativeTarget::linux_x64() {
+        62
+    } else if image.target == NativeTarget::linux_arm64() {
+        183
+    } else {
+        return Err(invalid(
+            "shared components require an exact Linux x86-64 or AArch64 target",
+        ));
+    };
+    let mut data_relatives = Vec::new();
+    for (_, row) in image.relocation_table.relocations.iter() {
+        if row.kind != RelocationKind::Absolute64 {
+            continue;
+        }
+        if row.section != FinalImageSection::Data
+            || row.byte_width != 8
+            || row
+                .offset
+                .checked_add(8)
+                .is_none_or(|end| end > image.memory.data.len())
+            || !image.symbol_table.symbols.is_valid(row.symbol_handle)
+        {
+            return Err(invalid(
+                "component absolute pointers require 8-byte initialized-data relative relocation custody",
+            ));
+        }
+        let target_sym = image.symbol_table.symbols.get(row.symbol_handle);
+        if matches!(target_sym.kind, SymbolKind::Import)
+            || matches!(target_sym.section, FinalImageSection::None)
+        {
+            return Err(invalid(
+                "component relative relocation must target an internal image symbol",
+            ));
+        }
+        data_relatives.push(DataRelativeReloc {
+            data_offset: row.offset,
+            symbol_handle: row.symbol_handle,
+            addend: row.addend,
+        });
     }
     if !image.memory.bss_alignment.is_power_of_two() {
         return Err(invalid("component BSS alignment is invalid"));
     }
     let imports = canonical_referenced_imports(image)?;
     let mut tables = derive_shared_import_contents(&imports)?;
+    let soname_offset = if let Some(name) = soname {
+        let offset = u32::try_from(tables.dynstr.len())
+            .map_err(|_| invalid("component symbol strings overflow"))?;
+        tables.dynstr.extend_from_slice(name);
+        tables.dynstr.push(0);
+        Some(offset)
+    } else {
+        None
+    };
     let mut exported_symbols = Vec::with_capacity(exports.len());
-    for export in exports {
+    for &(symbol_handle, export_name) in exports {
         let name = u32::try_from(tables.dynstr.len())
             .map_err(|_| invalid("component symbol strings overflow"))?;
-        tables.dynstr.extend_from_slice(&export.name);
+        tables.dynstr.extend_from_slice(export_name);
         tables.dynstr.push(0);
-        let symbol = image.symbol_table.symbols.get(export.symbol);
+        let symbol = image.symbol_table.symbols.get(symbol_handle);
+        let (info, section_index) = match (symbol.kind, symbol.section) {
+            (SymbolKind::Function, FinalImageSection::Text) => (0x12u8, 1u16),
+            (SymbolKind::Object, FinalImageSection::Data) => (0x11u8, 2u16),
+            _ => {
+                return Err(invalid(
+                    "shared export is not a complete text function or initialized data object",
+                ));
+            }
+        };
         exported_symbols.push(tables.dynsym.len());
         tables.dynsym.push(ElfDynamicSymbol {
             name,
-            info: 0x12,
+            info,
             other: 3,
-            section_index: 1,
+            section_index,
             value: symbol.offset as u64,
             size: symbol.size as u64,
         });
@@ -184,6 +260,14 @@ pub(super) fn emit(
     sections[9].link = 5;
     sections[9].information = 10;
     sections[9].entry_size = 24;
+    let rela_dyn_size = data_relatives
+        .len()
+        .checked_mul(24)
+        .ok_or_else(|| invalid("component data relocation table overflow"))?;
+    let rela_dyn_offset = append(&mut output, 8, &vec![0; rela_dyn_size])?;
+    sec!(&mut sections => 12 => 4 => 2 => rela_dyn_offset => rela_dyn_size => 8);
+    sections[12].link = 5;
+    sections[12].entry_size = 24;
     let read_only_end = output.len();
     let text_offset = align(output.len(), PAGE)?;
     let procedure_offset = align(image.memory.text.len(), 16)?;
@@ -220,6 +304,9 @@ pub(super) fn emit(
         .iter()
         .map(|offset| (1u64, u64::from(*offset)))
         .collect::<Vec<_>>();
+    if let Some(soname_offset) = soname_offset {
+        dynamic.push((14, u64::from(soname_offset)));
+    }
     dynamic.extend([
         (4, hash_offset as u64),
         (5, dynstr as u64),
@@ -230,6 +317,13 @@ pub(super) fn emit(
         (30, 8),
         (0x6fff_fffb, 1),
     ]);
+    if !data_relatives.is_empty() {
+        dynamic.extend([
+            (7, rela_dyn_offset as u64),
+            (8, rela_dyn_size as u64),
+            (9, 24),
+        ]);
+    }
     if !imports.is_empty() {
         dynamic.extend([
             (23, relocation_offset as u64),
@@ -308,7 +402,32 @@ pub(super) fn emit(
                 .value
                 .checked_add(text_offset as u64)
                 .ok_or_else(|| invalid("component export address overflow"))?;
+        } else if symbol.section_index == 2 {
+            symbol.value = symbol
+                .value
+                .checked_add(data_offset as u64)
+                .ok_or_else(|| invalid("component data export address overflow"))?;
         }
+    }
+    let relative_kind = match image.target.architecture {
+        Architecture::X86_64 => 8u64,
+        Architecture::Aarch64 => 1027u64,
+    };
+    for (index, reloc) in data_relatives.iter().enumerate() {
+        let entry_offset = rela_dyn_offset + index * 24;
+        let target_address =
+            final_image_symbol_address(&relocated, reloc.symbol_handle, &layout)
+                .ok_or_else(|| invalid("component relative relocation target symbol missing"))?;
+        let addend = target_address
+            .checked_add_signed(reloc.addend)
+            .ok_or_else(|| invalid("component relative relocation addend overflows"))?;
+        put64(
+            &mut output,
+            entry_offset,
+            (data_offset + reloc.data_offset) as u64,
+        );
+        put64(&mut output, entry_offset + 8, relative_kind);
+        put64(&mut output, entry_offset + 16, addend);
     }
     for (index, symbol) in tables.dynsym.iter().enumerate() {
         let offset = dynsym + index * 24;
@@ -370,6 +489,7 @@ pub(super) fn emit(
         ".rela.plt",
         ".got.plt",
         ".dynamic",
+        ".rela.dyn",
         ".shstrtab",
     ]
     .iter()
@@ -381,8 +501,8 @@ pub(super) fn emit(
         section_names.push(0);
     }
     let names_offset = append(&mut output, 1, &section_names)?;
-    sec!(&mut sections => 12 => 3 => 0 => names_offset => section_names.len() => 1);
-    sections[12].address = 0;
+    sec!(&mut sections => 13 => 3 => 0 => names_offset => section_names.len() => 1);
+    sections[13].address = 0;
     let section_offset = align(output.len(), 8)?;
     output.resize(section_offset + SECTION_COUNT * 64, 0);
     for (index, section) in sections.iter().enumerate() {
@@ -432,10 +552,16 @@ pub(super) fn emit(
     validate_header(&output, machine, section_offset)?;
     for index in exported_symbols {
         let symbol = tables.dynsym[index];
-        if symbol.value < text_offset as u64
-            || symbol.value + symbol.size > (text_offset + text_size) as u64
-        {
-            return Err(invalid("component export escaped its executable load"));
+        let (lo, hi) = if symbol.section_index == 1 {
+            (text_offset as u64, (text_offset + text_size) as u64)
+        } else {
+            (
+                data_offset as u64,
+                (data_offset + image.memory.data.len()) as u64,
+            )
+        };
+        if symbol.value < lo || symbol.value + symbol.size > hi {
+            return Err(invalid("component export escaped its load segment"));
         }
     }
     Ok((output, relocated.memory.text))
@@ -502,7 +628,7 @@ fn encode_header(bytes: &mut [u8], machine: u16, section_offset: u64) {
     put16(bytes, 56, 5);
     put16(bytes, 58, 64);
     put16(bytes, 60, SECTION_COUNT as u16);
-    put16(bytes, 62, 12);
+    put16(bytes, 62, 13);
 }
 fn encode_program(
     bytes: &mut [u8],
@@ -601,7 +727,7 @@ fn validate_header(bytes: &[u8], machine: u16, section_offset: usize) -> Result<
         || read64(40) != section_offset as u64
         || read16(56) != 5
         || read16(60) != SECTION_COUNT as u16
-        || read16(62) != 12
+        || read16(62) != 13
     {
         return Err(invalid(
             "shared ELF header does not retain its exact container role",

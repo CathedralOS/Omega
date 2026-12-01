@@ -93,7 +93,8 @@ mod unwind;
 mod unwind_records;
 
 pub use shared_component::{
-    PeComponentExport, PeSharedComponentEmissionError, PeSharedComponentImage,
+    PeComponentExport, PeForeignSharedLibraryEmissionError, PeForeignSharedLibraryImage,
+    PeSharedComponentEmissionError, PeSharedComponentImage, emit_pe_foreign_shared_library,
     emit_pe_shared_component,
 };
 pub use unwind_records::{PeFunctionFrame, read_pe_function_frames};
@@ -103,7 +104,8 @@ static PLUGIN_MACHINE_NAMES: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 pub fn register_plugin_machine_names(pairs: Vec<(String, String)>) {
-    let lock = PLUGIN_MACHINE_NAMES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let lock = PLUGIN_MACHINE_NAMES
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(mut map) = lock.lock() {
         map.clear();
         for (sym_name, source_name) in pairs {
@@ -129,8 +131,16 @@ use imports::{
 use sections::{plan_pe_sections, rdata_rva_after_text};
 
 pub(crate) enum PeImageKind {
-    Executable { stack_reserve: u64 },
-    SharedComponent { exports: Vec<PeComponentExport> },
+    Executable {
+        stack_reserve: u64,
+    },
+    SharedComponent {
+        exports: Vec<PeComponentExport>,
+    },
+    ForeignSharedLibrary {
+        library_name: Vec<u8>,
+        exports: Vec<image::SharedLibraryExport>,
+    },
     PluginDll {
         mode: String,
         dll_name: Vec<u8>,
@@ -184,6 +194,7 @@ pub(crate) fn emit_pe(
     let mut extra_reloc_rvas: Vec<u32> = Vec::new();
     let mut has_omglob = false;
     let mut omglob_rdata_patch: Option<usize> = None;
+    let mut data_export_patches: Vec<(usize, u32)> = Vec::new();
     let (export_directory_rva, export_directory_size) = match &kind {
         PeImageKind::Executable { .. } => (0, 0),
         PeImageKind::SharedComponent { exports } => {
@@ -191,6 +202,26 @@ pub(crate) fn emit_pe(
             rdata_bytes.resize(aligned, 0);
             let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
             let bytes = shared_component::export_directory_bytes(&image, exports, directory_rva)?;
+            let size = bytes.len();
+            rdata_bytes.extend_from_slice(&bytes);
+            (directory_rva, size)
+        }
+        PeImageKind::ForeignSharedLibrary {
+            library_name,
+            exports,
+        } => {
+            let aligned = align_to(rdata_bytes.len(), 4);
+            rdata_bytes.resize(aligned, 0);
+            let directory_rva = shared_component::directory_rva_of(rdata_rva, aligned)?;
+            let (bytes, patches) = shared_component::foreign_export_directory_bytes(
+                &image,
+                library_name,
+                exports,
+                directory_rva,
+            )?;
+            for (local_offset, sym_offset) in patches {
+                data_export_patches.push((aligned + local_offset, sym_offset));
+            }
             let size = bytes.len();
             rdata_bytes.extend_from_slice(&bytes);
             (directory_rva, size)
@@ -234,8 +265,7 @@ pub(crate) fn emit_pe(
                         .iter()
                         .filter(|(_, s)| s.kind == native_object::SymbolKind::Function)
                         .map(|(_, s)| {
-                            lookup_plugin_source_name(&s.name)
-                                .unwrap_or_else(|| s.name.clone())
+                            lookup_plugin_source_name(&s.name).unwrap_or_else(|| s.name.clone())
                         })
                         .take(30)
                         .collect();
@@ -321,6 +351,13 @@ pub(crate) fn emit_pe(
     if let Some(patch_off) = omglob_rdata_patch {
         bytes::write_u32_at(&mut rdata_bytes, patch_off, sections.omglob_rva);
     }
+    for (patch_off, sym_off) in data_export_patches {
+        let rva = sections.data_rva.checked_add(sym_off).ok_or_else(|| {
+            Diagnostic::error("PE data export RVA overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })?;
+        bytes::write_u32_at(&mut rdata_bytes, patch_off, rva);
+    }
     let layout = sections.final_image_layout();
 
     patch_import_thunks(&mut image, &layout, &import_thunks, &import_table)?;
@@ -354,11 +391,15 @@ pub(crate) fn emit_pe(
         PeImageKind::Executable { .. } => {
             TEXT_RVA + image::final_image_entry_symbol(&image, "PE")?.offset as u32
         }
-        PeImageKind::SharedComponent { .. } | PeImageKind::PluginDll { .. } => 0,
+        PeImageKind::SharedComponent { .. }
+        | PeImageKind::ForeignSharedLibrary { .. }
+        | PeImageKind::PluginDll { .. } => 0,
     };
     let file_characteristics = match &kind {
         PeImageKind::Executable { .. } => 0x0022,
-        PeImageKind::SharedComponent { .. } | PeImageKind::PluginDll { .. } => 0x2022,
+        PeImageKind::SharedComponent { .. }
+        | PeImageKind::ForeignSharedLibrary { .. }
+        | PeImageKind::PluginDll { .. } => 0x2022,
     };
 
     let (reloc_directory_rva, reloc_directory_size) = if sections.has_reloc {
@@ -390,9 +431,9 @@ pub(crate) fn emit_pe(
             file_characteristics,
             stack_reserve: match &kind {
                 PeImageKind::Executable { stack_reserve } => *stack_reserve,
-                PeImageKind::SharedComponent { .. } | PeImageKind::PluginDll { .. } => {
-                    target::WINDOWS_LOADER_STACK_RESERVE_BYTES
-                }
+                PeImageKind::SharedComponent { .. }
+                | PeImageKind::ForeignSharedLibrary { .. }
+                | PeImageKind::PluginDll { .. } => target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
             },
             export_directory_rva,
             export_directory_size,

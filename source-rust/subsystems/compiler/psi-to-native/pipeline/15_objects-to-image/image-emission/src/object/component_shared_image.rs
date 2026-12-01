@@ -133,6 +133,70 @@ pub fn emit_component_shared_image(
     }
 }
 
+#[derive(Debug)]
+pub enum ForeignSharedLibraryContainer {
+    Elf(image_elf::ElfForeignSharedLibraryImage),
+    MachO(image_macho::MachoForeignSharedLibraryImage),
+    Pe(image_pe::PeForeignSharedLibraryImage),
+}
+
+impl ForeignSharedLibraryContainer {
+    pub const fn image(&self) -> &image::FinalImage {
+        match self {
+            Self::Elf(image) => image.image(),
+            Self::MachO(image) => image.image(),
+            Self::Pe(image) => image.image(),
+        }
+    }
+    pub fn final_text_bytes(&self) -> &[u8] {
+        match self {
+            Self::Elf(image) => image.final_text_bytes(),
+            Self::MachO(image) => image.final_text_bytes(),
+            Self::Pe(image) => image.final_text_bytes(),
+        }
+    }
+    pub fn contents(&self) -> &[u8] {
+        match self {
+            Self::Elf(image) => image.contents(),
+            Self::MachO(image) => image.contents(),
+            Self::Pe(image) => image.contents(),
+        }
+    }
+}
+
+pub fn emit_foreign_shared_library_container(
+    image: image::FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<image::SharedLibraryExport>,
+) -> Result<ForeignSharedLibraryContainer, (image::FinalImage, Diagnostic)> {
+    match image.target.object_format {
+        target::ObjectFormat::Elf => {
+            image_elf::emit_elf_foreign_shared_library(image, library_name, exports)
+                .map(ForeignSharedLibraryContainer::Elf)
+                .map_err(|error| {
+                    let (image, _, _, diagnostic) = error.into_parts();
+                    (image, diagnostic)
+                })
+        }
+        target::ObjectFormat::MachO => {
+            image_macho::emit_macho_foreign_shared_library(image, library_name, exports)
+                .map(ForeignSharedLibraryContainer::MachO)
+                .map_err(|error| {
+                    let (image, _, _, diagnostic) = error.into_parts();
+                    (image, diagnostic)
+                })
+        }
+        target::ObjectFormat::Coff => {
+            image_pe::emit_pe_foreign_shared_library(image, library_name, exports)
+                .map(ForeignSharedLibraryContainer::Pe)
+                .map_err(|error| {
+                    let (image, _, _, diagnostic) = error.into_parts();
+                    (image, diagnostic)
+                })
+        }
+    }
+}
+
 pub(crate) fn emit_shared_function_container(
     image: image::FinalImage,
     export_symbol: image::FinalImageSymbolHandle,
