@@ -121,7 +121,7 @@ LinuxSource satisfies Source {{
     machine source(input: u64) -> u64 reaches none ensures result == 7 {{ 7 }}
 }}
 machine forwarded(input: u64) -> u64 ensures result == 7 {{ Source::source(input) }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let value: u64 = forwarded(3);
     transition value == 7 {{ true -> done(), _ -> bad() }}
     machine done() {{}}

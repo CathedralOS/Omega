@@ -24,7 +24,7 @@ use {system}/time_host.omg;
 data Main {
 }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost {
+machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost blocks? terminates? {
     |console|::Console::write_line("elapsed_timer: times a 50ms workload with system::time");
     let start: |time|::Instant = |time|::instant_now();
     let pause: |time|::Duration = |time|::Duration { seconds: 0, subsecond_nanoseconds: 50000000 };
@@ -67,7 +67,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

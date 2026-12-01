@@ -64,5 +64,6 @@ public boundary trait TimeHost {
     machine sleep(milliseconds: u32)
     reaches TimeHost
     blocks?
+    terminates?
 ;
 }

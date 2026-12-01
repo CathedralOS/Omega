@@ -318,7 +318,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             system_table: @|firmware|::EfiSystemTable,
             live_stack: address,
             table_address: address
-        ) -> |firmware|::EfiStatus {
+        ) -> |firmware|::EfiStatus crashes? Trap crashes? Abort {
             let mapping: |firmware|::EfiImageMapping =
                 |firmware|::UefiFirmwareBootstrap::loaded_image(image_handle, system_table);
             let retained_suffix: address =
@@ -371,7 +371,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             storage_base: address,
             storage_length: u64,
             storage_pages: u64
-        ) -> |firmware|::EfiStatus {
+        ) -> |firmware|::EfiStatus crashes? Trap crashes? Abort {
             let image_grant: |storage|::Extent in |storage|::Extent::Granted =
                 |storage|::ExtentRootProvider::grant(|storage|::Extent {
                     base: image_base,
