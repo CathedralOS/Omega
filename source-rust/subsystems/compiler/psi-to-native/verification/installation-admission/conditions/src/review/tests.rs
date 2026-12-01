@@ -60,4 +60,21 @@ fn reject_foreign_incomplete_and_invalid_review_records() {
     assert!(decode_installation_assumptions(&bytes).is_err());
     assert!(decode_installation_assumptions(&previous_review(2, 1)).is_err());
     assert!(decode_installation_assumptions(&previous_review(1, 0)).is_err()); // AArch64 interrupt delivery.
+    assert!(decode_installation_assumptions(&previous_review(1, 9)).is_err()); // WindowsArm64 interrupt delivery.
+    assert!(decode_installation_assumptions(&previous_review(0, PROFILES.len() as u16)).is_err());
+}
+
+#[test]
+fn review_profile_table_covers_every_target_profile_including_windows_arm64() {
+    for profile in TargetProfile::ALL {
+        assert!(
+            PROFILES.contains(&profile),
+            "installation review table is missing {profile:?}"
+        );
+    }
+    let bytes = previous_review(0, 9);
+    let rows = decode_installation_assumptions(&bytes).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].profile(), TargetProfile::WindowsArm64);
+    assert_eq!(encode_installation_assumptions(&rows).unwrap(), bytes);
 }

@@ -174,34 +174,66 @@ pub(super) fn sleep_nanoseconds(milliseconds: u128) -> Result<u64, TerminalEffec
 mod tests {
     use super::*;
 
-    fn kernel32(export: &str) -> NormalizedForeignLocator {
+    fn kernel32(profile: target::TargetProfile, export: &str) -> NormalizedForeignLocator {
         target::normalize_foreign_locator(
             target::ForeignLocatorCandidate::PeByName {
                 library: b"kernel32.dll".to_vec(),
                 export: export.as_bytes().to_vec(),
             },
-            target::TargetProfile::WindowsX64,
+            profile,
         )
         .unwrap()
     }
 
     #[test]
     fn std_time_host_exports_are_claimed_by_the_clock_model() {
-        for export in [
-            "QueryPerformanceCounter",
-            "QueryPerformanceFrequency",
-            "GetSystemTimePreciseAsFileTime",
-            "Sleep",
+        for profile in [
+            target::TargetProfile::WindowsX64,
+            target::TargetProfile::WindowsArm64,
         ] {
-            assert!(
-                matches!(
-                    select(&kernel32(export)),
-                    Ok(Some((ClockNamespace::Windows, _)))
-                ),
-                "{export}"
-            );
+            for export in [
+                "QueryPerformanceCounter",
+                "QueryPerformanceFrequency",
+                "GetSystemTimePreciseAsFileTime",
+                "Sleep",
+            ] {
+                let locator = kernel32(profile, export);
+                assert!(
+                    matches!(select(&locator), Ok(Some((ClockNamespace::Windows, _)))),
+                    "{profile:?} {export}"
+                );
+                let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+                    calling_conventions::CallingPolicy::native_for_target(profile.native_target()),
+                    &calling_conventions::CallSignature {
+                        parameters: Vec::new(),
+                        result: None,
+                    },
+                )
+                .unwrap()
+                .plan()
+                .clone();
+                let binding = target_vocabulary::NormalizedForeignCallBinding {
+                    mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                        stack: target_vocabulary::NativeBindingStack::Hosted,
+                        locator,
+                        receipt: [1; 32],
+                        requirement_identity: "Clock::sleep".into(),
+                    },
+                    boundary_entry_plan: plan,
+                };
+                assert!(
+                    matches!(
+                        super::super::admission::select(&binding),
+                        Ok(Some((ClockNamespace::Windows, _)))
+                    ),
+                    "admission::select rejected {profile:?} {export}"
+                );
+            }
+            assert!(matches!(
+                select(&kernel32(profile, "GetTickCount64")),
+                Ok(None)
+            ));
         }
-        assert!(matches!(select(&kernel32("GetTickCount64")), Ok(None)));
     }
 
     #[test]

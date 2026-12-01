@@ -238,10 +238,12 @@ fn matches_locator(binding: &NormalizedForeignCallBinding) -> Result<bool, Termi
     };
     let target = locator.target();
     let candidates = match target {
-        TargetProfile::WindowsX64 => vec![target::ForeignLocatorCandidate::PeByName {
-            library: b"msvcrt.dll".to_vec(),
-            export: b"abs".to_vec(),
-        }],
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
+            vec![target::ForeignLocatorCandidate::PeByName {
+                library: b"msvcrt.dll".to_vec(),
+                export: b"abs".to_vec(),
+            }]
+        }
         TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
             vec![target::ForeignLocatorCandidate::ElfVersioned {
                 object: b"libc.so.6".to_vec(),
@@ -278,4 +280,52 @@ fn matches_locator(binding: &NormalizedForeignCallBinding) -> Result<bool, Termi
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pe_binding(
+        profile: TargetProfile,
+        library: &[u8],
+        export: &[u8],
+    ) -> NormalizedForeignCallBinding {
+        let locator = target::normalize_foreign_locator(
+            target::ForeignLocatorCandidate::PeByName {
+                library: library.to_vec(),
+                export: export.to_vec(),
+            },
+            profile,
+        )
+        .unwrap();
+        let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+            calling_conventions::CallingPolicy::native_for_target(profile.native_target()),
+            &CallSignature {
+                parameters: vec![ValueShape::integer(4, 4)],
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        )
+        .unwrap()
+        .plan()
+        .clone();
+        NormalizedForeignCallBinding {
+            mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator,
+                receipt: [1; 32],
+                requirement_identity: "Math::abs".into(),
+            },
+            boundary_entry_plan: plan,
+        }
+    }
+
+    #[test]
+    fn windows_x64_and_arm64_match_msvcrt_abs_and_reject_other_exports() {
+        for profile in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
+            assert!(matches_locator(&pe_binding(profile, b"msvcrt.dll", b"abs")).unwrap());
+            assert!(!matches_locator(&pe_binding(profile, b"kernel32.dll", b"abs")).unwrap());
+            assert!(!matches_locator(&pe_binding(profile, b"msvcrt.dll", b"labs")).unwrap());
+        }
+    }
 }

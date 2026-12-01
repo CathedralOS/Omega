@@ -83,6 +83,15 @@ pub(in super::super) struct Call {
     namespace: Result<(), &'static str>,
 }
 
+fn matching_windows_host(
+    binding: &NormalizedForeignCallBinding,
+    host_target: Option<target::TargetProfile>,
+) -> bool {
+    binding.foreign_import_locator().is_some_and(|locator| {
+        Some(locator.target()) == host_target && locator.target().imports_through_pe()
+    })
+}
+
 pub(super) fn admit(
     context: &FilesystemContext,
     program: &TerminalProgram,
@@ -90,11 +99,7 @@ pub(super) fn admit(
     binding: &NormalizedForeignCallBinding,
     layouts: &[NativeBorrowedStorageLayout],
 ) -> Result<Option<Call>, TerminalRuntimeError> {
-    if !binding
-        .foreign_import_locator()
-        .is_some_and(|locator| locator.target() == target::TargetProfile::WindowsX64)
-        || !cfg!(all(target_os = "windows", target_arch = "x86_64"))
-    {
+    if !matching_windows_host(binding, target::TargetProfile::host_if_supported()) {
         return Ok(None);
     }
     let Some(contract) = contracts::select(program, declaration, binding, layouts, false)? else {
@@ -515,5 +520,63 @@ mod tests {
         assert!(call.validate_path(0, &[]).is_err());
         // Only the path argument is checked.
         assert!(call.validate_path(1, &[97, 0]).is_ok());
+    }
+
+    #[test]
+    fn direct_windows_host_matching_admits_x64_and_arm64_only_on_matching_hosts() {
+        let pe_binding = |profile: target::TargetProfile| {
+            let locator = target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::PeByName {
+                    library: b"kernel32.dll".to_vec(),
+                    export: b"GetLastError".to_vec(),
+                },
+                profile,
+            )
+            .unwrap();
+            let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+                calling_conventions::CallingPolicy::native_for_target(profile.native_target()),
+                &calling_conventions::CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap()
+            .plan()
+            .clone();
+            NormalizedForeignCallBinding {
+                mechanism: target_vocabulary::NormalizedForeignCallMechanism::BuildImport {
+                    stack: target_vocabulary::NativeBindingStack::Hosted,
+                    locator,
+                    receipt: [1; 32],
+                    requirement_identity: "WindowsFilesystem::get_last_error".into(),
+                },
+                boundary_entry_plan: plan,
+            }
+        };
+
+        let x64 = pe_binding(target::TargetProfile::WindowsX64);
+        let arm64 = pe_binding(target::TargetProfile::WindowsArm64);
+        assert!(matching_windows_host(
+            &x64,
+            Some(target::TargetProfile::WindowsX64)
+        ));
+        assert!(matching_windows_host(
+            &arm64,
+            Some(target::TargetProfile::WindowsArm64)
+        ));
+        // Negative twins: cross-target or non-Windows hosts must not admit direct Windows calls.
+        assert!(!matching_windows_host(
+            &arm64,
+            Some(target::TargetProfile::WindowsX64)
+        ));
+        assert!(!matching_windows_host(
+            &x64,
+            Some(target::TargetProfile::WindowsArm64)
+        ));
+        assert!(!matching_windows_host(
+            &arm64,
+            Some(target::TargetProfile::LinuxArm64)
+        ));
+        assert!(!matching_windows_host(&arm64, None));
     }
 }
