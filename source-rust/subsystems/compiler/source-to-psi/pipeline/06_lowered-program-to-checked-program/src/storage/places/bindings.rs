@@ -466,12 +466,20 @@ impl<'a> Storage<'a> {
             block,
             up_to,
             concerns,
+            recast_bounds: Some(Vec::new()),
         };
-        terminal_semantics::substitution::clauses::substitute_sufficient_clause(
+        let proposition = terminal_semantics::substitution::clauses::substitute_sufficient_clause(
             &self.clause(owner, concerns)?,
             &mut bindings,
         )
-        .map_err(|unbound| unbound.refusal(self.machine, concerns))
+        .map_err(|unbound| unbound.refusal(self.machine, concerns))?;
+        let mut bounds = bindings.recast_bounds.unwrap_or_default();
+        if bounds.is_empty() {
+            Ok(proposition)
+        } else {
+            bounds.push(proposition);
+            Ok(Proposition::Conjunction(bounds))
+        }
     }
 
     /// The goal of one `DataDomain` obligation: the clause with `self`

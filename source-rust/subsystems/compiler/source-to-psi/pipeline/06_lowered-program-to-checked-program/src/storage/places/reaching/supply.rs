@@ -151,7 +151,22 @@ impl<'a> Storage<'a> {
             {
                 Some(suffix)
             } else if matches!(asked, Asked::Contents(_)) {
-                if let Some(suffix) =
+                if let (Some(written), Some(selected)) =
+                    (row.backing.single_place(), watched.single_place())
+                    && written.root == selected.root
+                    && matches!(
+                        written.segments.split_last(),
+                        Some((
+                            Segment::RepresentationView {
+                                stored_scalar: Some(_),
+                                ..
+                            },
+                            prefix,
+                        )) if prefix == selected.segments.as_slice()
+                    )
+                {
+                    Some(&[][..])
+                } else if let Some(suffix) =
                     self.stored_scalar_suffix(tables, row, watched, budget, concerns)?
                 {
                     Some(suffix)

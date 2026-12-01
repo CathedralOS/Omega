@@ -404,3 +404,132 @@ machine main() {
         );
     }
 }
+
+#[test]
+fn scalar_recast_parent_restoration_agrees_in_native_and_psi_and_refuses_invalid_bits() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "recast_parent_restoration" };
+    Build::bind(builder, TARGET::ProgramEntry, |app|::main);
+}
+"#
+    .replace("TARGET", target.target_name());
+    let valid_source = r#"public data Pair [copy]
+requires self.start >= 0 && self.start <= self.end,
+{
+    before: u32;
+    start: i32;
+    end: i32;
+    after: u32;
+}
+machine retain_view<'storage>(view: @'storage mutable u32) -> @'storage mutable u32 { view }
+machine restore(view: @mutable u32, replacement: u32)
+ensures $view == replacement,
+{ $view = 0xFFFFFFFFu32; $view = replacement; }
+public machine inspect(pair: @mutable Pair) {
+    let replacement: u32 = 0u32;
+    let formed: @mutable u32 = @mutable pair.start as @mutable u32;
+    let view: @mutable u32 = retain_view(formed);
+    restore(view, replacement);
+    pair.end = 10;
+}
+public machine inspect_direct(pair: @mutable Pair) {
+    let view: @mutable u32 = @mutable pair.start as @mutable u32;
+    $view = 4u32;
+    pair.end = 10;
+}
+machine main() crashes? Trap {
+    let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0 };
+    inspect(@mutable first);
+    let mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0 };
+    inspect_direct(@mutable second);
+    transition first.start == 0 && first.end == 10
+        && second.start == 4 && second.end == 10
+        && first.before == 0x13579BDF && first.after == 0x2468ACE0
+        && second.before == 0x13579BDF && second.after == 0x2468ACE0 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "scalar-recast-parent-restoration",
+        &[("main.omg", valid_source), ("build.omg", &build)],
+    );
+    let run = |args: &[&str]| {
+        project::observe_command(
+            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(scratch.path())
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(args),
+        )
+    };
+    let psi = run(&["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi run failed: {}",
+        String::from_utf8_lossy(&psi.stderr)
+    );
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(psi.stdout, native.stdout);
+
+    let negative_cases = [
+        (
+            "sign_bit_overflows_i32_nonneg",
+            "0xFFFFFFFFu32",
+            "cannot prove requires clause 1 of a data type",
+        ),
+        (
+            "in_range_u32_violates_start_le_end",
+            "20u32",
+            "cannot prove requires clause 1 of a data type",
+        ),
+    ];
+    for (name, replacement, expected_fragment) in negative_cases {
+        let source = format!(
+            r#"public data Pair [copy]
+requires self.start >= 0 && self.start <= self.end,
+{{
+    start: i32;
+    end: i32;
+}}
+machine restore(view: @mutable u32, replacement: u32)
+ensures $view == replacement,
+{{ $view = replacement; }}
+public machine inspect(pair: @mutable Pair) {{
+    let view: @mutable u32 = @mutable pair.start as @mutable u32;
+    restore(view, {replacement});
+    pair.end = 10;
+}}
+machine main() {{
+    let mutable pair: Pair = Pair {{ start: 3, end: 10 }};
+    inspect(@mutable pair);
+}}
+"#
+        );
+        std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+        let checked = run(&["--check", "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr),
+        );
+        assert!(
+            !checked.status.success(),
+            "case `{name}` unexpectedly passed:\n{report}"
+        );
+        assert!(
+            report.contains(expected_fragment),
+            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+        );
+    }
+}

@@ -263,6 +263,12 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                while matches!(
+                    selected.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                ) {
+                    selected.pop();
+                }
                 if replaces_whole {
                     visit(Changed::Replaced {
                         displayed_root: root,
@@ -298,6 +304,12 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                while matches!(
+                    path.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                ) {
+                    path.pop();
+                }
                 // The callee maintains its displayed domains. Each possible
                 // lender still owes its own hidden and enclosing rules.
                 visit(Changed::Replaced {
