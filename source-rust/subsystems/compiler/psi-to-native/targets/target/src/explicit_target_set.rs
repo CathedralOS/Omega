@@ -21,9 +21,12 @@ impl ExplicitTargetSet {
     {
         let names = names.into_iter().collect::<Vec<_>>();
         if names.is_empty() {
-            return Err(vec![Diagnostic::error(
-                "explicit target set must contain at least one exact target profile",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "explicit target set must contain at least one exact target profile",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid),
+            ]);
         }
 
         let mut requested = Vec::new();
@@ -33,7 +36,7 @@ impl ExplicitTargetSet {
             if matches!(name, "all" | "*") {
                 diagnostics.push(Diagnostic::error(format!(
                     "target-set input `{name}` is not an exact target profile; name each requested profile explicitly",
-                )));
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid));
                 continue;
             }
             match TargetProfile::from_omega_target_name(Some(name)) {
@@ -87,6 +90,14 @@ mod tests {
         let diagnostics = ExplicitTargetSet::from_caller_names(["unknown", "*", "also_unknown"])
             .expect_err("every invalid supplied profile must reject");
         assert_eq!(diagnostics.len(), 3);
+        for diagnostic in &diagnostics {
+            assert_eq!(
+                diagnostic.refusal_kind,
+                Some(diagnostics::RefusalKind::Native(
+                    diagnostics::NativeRefusalKind::TargetProfileInvalid
+                ))
+            );
+        }
         assert!(
             diagnostics[0]
                 .message

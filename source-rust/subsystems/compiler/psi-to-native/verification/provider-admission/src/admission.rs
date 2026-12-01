@@ -31,9 +31,10 @@ use ::diagnostics::Diagnostic;
 use application_identity::type_identity::callable_display_path as requirement_path;
 
 pub fn realization_error(context: &str, error: impl std::fmt::Display) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "native artifact {context} failed: {error}"
-    ))]
+    vec![
+        Diagnostic::error(format!("native artifact {context} failed: {error}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+    ]
 }
 
 /// Report identities supplied when admitting a source-evaluated or component provider call.
@@ -268,7 +269,7 @@ pub fn admit_native_providers<'request>(
                     .identities
                     .text(boundary.identity)
                     .unwrap_or_default(),
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
         if let Some(boundary) = module.boundary_machine(settlement.boundary)
             && boundary.requires_checked_result(
@@ -283,7 +284,7 @@ pub fn admit_native_providers<'request>(
                     .identities
                     .text(boundary.identity)
                     .unwrap_or_default(),
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
     }
     settlements.extend(fixed_settlements);
@@ -299,9 +300,14 @@ pub fn admit_native_providers<'request>(
                 boundary.declaration.as_ref().map(|row| row.execution)
             {
                 if artifact.semantic_module().boundary_machine(boundary.id) != Some(boundary) {
-                    return Err(vec![Diagnostic::error(
-                        "interpreted worker operation differs from the canonical declaration",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "interpreted worker operation differs from the canonical declaration",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
                 }
                 let execution = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
                 mechanisms.push(AdmittedTerminalMechanism {
@@ -337,7 +343,7 @@ pub fn admit_native_providers<'request>(
         .map_err(|error| {
             vec![Diagnostic::error(format!(
                 "could not construct the receiving policy from the reviewed native operations ({error:?})"
-            ))]
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
         })?;
     let effective_policy = effective_policy
         .as_ref()
@@ -514,7 +520,7 @@ fn require_reached_providers(
                 return (admitted.is_none_or(|row| row.mechanism != expected)).then(|| {
                     Diagnostic::error(
                         "static interrupt operation requires its exact admitted installation or arrival execution",
-                    )
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)
                 });
             }
             if declaration
@@ -539,13 +545,13 @@ fn require_reached_providers(
                         "canonical float operation `{}` has no realization on target `{}`: {constraint}",
                         requirement_path(requirement),
                         target_profile.target_name(),
-                    ));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid);
                 }
                 Diagnostic::error(format!(
                     "no provider is selected for boundary requirement `{}`, which the program entry reaches on target `{}`",
                     requirement_path(requirement),
                     target_profile.target_name(),
-                ))
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)
             })
         })
         .collect::<Vec<_>>();

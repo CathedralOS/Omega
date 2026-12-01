@@ -21,9 +21,10 @@ pub(crate) fn settle<'execution>(
     };
     let retained = request.native_bindings;
     let refuse = |reason: String| {
-        vec![diagnostics::Diagnostic::error(format!(
-            "native Build binding admission: {reason}"
-        ))]
+        vec![
+            diagnostics::Diagnostic::error(format!("native Build binding admission: {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     };
     let mut settlements = Vec::new();
     let mut mechanisms = Vec::new();

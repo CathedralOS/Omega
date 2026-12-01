@@ -7,6 +7,7 @@ use physical_recipes::physical_stack_switch::{
 };
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
 }
 
 pub use physical_recipes::physical_stack_switch::{Destination, Fixup, StackSwitch};

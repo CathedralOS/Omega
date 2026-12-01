@@ -20,9 +20,12 @@ impl<'a> TaskStorage<'a> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let layouts = StructuralLayoutResolver::with_storage_inputs(declarations, inputs).map_err(
             |error| {
-                vec![Diagnostic::error(format!(
-                    "task storage declarations: {error:?}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("task storage declarations: {error:?}"))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                ]
             },
         )?;
         let target = profile.native_target();
@@ -40,16 +43,22 @@ impl<'a> TaskStorage<'a> {
             TerminalTaskValueType::Unit => return Ok((0, 1)),
             TerminalTaskValueType::Scalar(scalar) => {
                 calling_conventions::terminal_layout::scalar_shape(scalar).map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "task scalar storage geometry: {error:?}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("task scalar storage geometry: {error:?}"))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
                 })?
             }
             TerminalTaskValueType::Structural(identity) => {
                 self.layouts.shape(identity).map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "task storage geometry: {error:?}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("task storage geometry: {error:?}"))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
                 })?
             }
         };
@@ -126,24 +135,29 @@ impl<'a> TaskStorage<'a> {
 }
 
 fn append(size: &mut u64, alignment: &mut u64, value: (u64, u64)) -> Result<(), Vec<Diagnostic>> {
-    *size = align(*size, value.1)?
-        .checked_add(value.0)
-        .ok_or_else(|| vec![Diagnostic::error("task WCSU frame layout size overflow")])?;
+    *size = align(*size, value.1)?.checked_add(value.0).ok_or_else(|| {
+        vec![
+            Diagnostic::error("task WCSU frame layout size overflow")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
+    })?;
     *alignment = (*alignment).max(value.1);
     Ok(())
 }
 
 fn align(size: u64, alignment: u64) -> Result<u64, Vec<Diagnostic>> {
     if alignment == 0 || !alignment.is_power_of_two() {
-        return Err(vec![Diagnostic::error(
-            "task WCSU frame has invalid alignment",
-        )]);
+        return Err(vec![
+            Diagnostic::error("task WCSU frame has invalid alignment")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     size.checked_add(alignment - 1)
         .map(|value| value / alignment * alignment)
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "task WCSU frame layout alignment overflow",
-            )]
+            vec![
+                Diagnostic::error("task WCSU frame layout alignment overflow")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })
 }

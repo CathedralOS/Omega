@@ -33,24 +33,29 @@ impl PreparedNativeExecution {
         if providers.boundary_application_coverage.demands()
             != checked.scope().reach().boundary_application_demands()
         {
-            return Err(vec![Diagnostic::error(
-                "native provider coverage belongs to another execution scope",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native provider coverage belongs to another execution scope")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]);
         }
         let artifact = checked.authorization().artifact();
         if let Some(evidence) = artifact.published_evidence() {
             // Validate even dormant seals before any lowering filters the module.
             if evidence.module != artifact.view().identity() {
-                return Err(vec![Diagnostic::error(
-                    "operation evidence belongs to another canonical artifact",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("operation evidence belongs to another canonical artifact")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
             }
             terminal_codec::EvidenceSealValidator::new(artifact.semantic_module(), &evidence.seals)
                 .validate_all()
                 .map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "canonical operation evidence: {error}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("canonical operation evidence: {error}"))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                    ]
                 })?;
         }
         Ok(Self { checked, providers })

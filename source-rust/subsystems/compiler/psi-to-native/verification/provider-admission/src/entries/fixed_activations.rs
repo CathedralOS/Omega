@@ -51,9 +51,12 @@ pub(crate) fn settle<'a>(
             continue;
         };
         let fail = |reason: &str| {
-            vec![Diagnostic::error(format!(
-                "native fixed activation {operation:?} at {boundary:?}: {reason}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "native fixed activation {operation:?} at {boundary:?}: {reason}"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         };
         if !matches!(
             profile,

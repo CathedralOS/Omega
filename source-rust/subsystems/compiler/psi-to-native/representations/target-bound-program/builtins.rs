@@ -50,7 +50,8 @@ impl SelectedCompilerBuiltin {
                     _ => {
                         return Err(Diagnostic::error(
                             "compiler-builtin proposal has competing direct callable custody",
-                        ));
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid));
                     }
                 };
                 let identity = if let Some(leaf) = direct {
@@ -77,11 +78,14 @@ impl SelectedCompilerBuiltin {
                     )
                 }
                 .map_err(|reason| {
-                    Diagnostic::error(format!("Terminal boundary `{requirement}` {reason}"))
+                    Diagnostic::error(format!("Terminal boundary `{requirement}` {reason}")).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)
                 })?;
                 reconcile_numeric_meaning(boundary.numeric_intrinsic, identity).map_err(
                     |reason| {
                         Diagnostic::error(format!("Terminal boundary `{requirement}` {reason}"))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            )
                     },
                 )?;
                 let format = boundary
