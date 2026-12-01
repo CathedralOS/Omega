@@ -955,10 +955,14 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
 
 // --- Canonical `PSITERM\0` Wire Encoder ---
 
-machine encode_op_row(m: @PsiModule, oidx: u64, out: @mutable PsiBuffer) -> bool
+machine encode_op_row(prog: @|arena|::ProgramArena, m: @PsiModule, oidx: u64, out: @mutable PsiBuffer) -> bool
 requires oidx < 2048 terminates? {
     let tag: u8 = m.op_tag[oidx];
-    let rty: u16 = m.op_res_ty[oidx];
+    let raw_rty: u16 = m.op_res_ty[oidx];
+    let rty: u16 = match raw_rty > |fir|::TY_QUAL_BASE || raw_rty == |fir|::TY_U32_WRAP || raw_rty == |fir|::TY_U64_WRAP {
+        true -> |fir|::strip_domains(prog, raw_rty),
+        _ -> raw_rty
+    };
     let dst: u64 = m.op_dst[oidx];
     let a0: u64 = m.op_arg0[oidx];
     let a1: u64 = m.op_arg1[oidx];
@@ -1012,43 +1016,43 @@ requires oidx < 2048 terminates? {
     }
 }
 
-machine encode_blk_row(m: @PsiModule, bidx: u64, out: @mutable PsiBuffer) -> bool
+machine encode_blk_row(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, out: @mutable PsiBuffer) -> bool
 requires bidx < 512 terminates? {
     let bid: u64 = m.blk_ids[bidx];
     let fop: u64 = m.blk_first_op[bidx];
     let ocnt: u64 = m.blk_op_count[bidx];
     transition ocnt <= 2048 {
-        true -> do_eb(m, bidx, bid, fop, ocnt, out),
+        true -> do_eb(prog, m, bidx, bid, fop, ocnt, out),
         _ -> false
     }
-    machine do_eb(m: @PsiModule, bidx: u64, bid: u64, fop: u64, ocnt: u64, out: @mutable PsiBuffer) -> bool
+    machine do_eb(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, bid: u64, fop: u64, ocnt: u64, out: @mutable PsiBuffer) -> bool
     requires bidx < 512, ocnt <= 2048 terminates? {
         let ok: bool = w_u64(out, bid)
             && w_u32(out, 0) // block params count = 0
             && w_u32(out, ocnt as u32);
         transition ok {
-            true -> walk_ops(m, bidx, fop, ocnt, 0, out),
+            true -> walk_ops(prog, m, bidx, fop, ocnt, 0, out),
             _ -> false
         }
     }
-    machine walk_ops(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    machine walk_ops(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
     requires bidx < 512 terminates? {
         transition k < ocnt {
-            true -> step_op(m, bidx, fop, ocnt, k, out),
+            true -> step_op(prog, m, bidx, fop, ocnt, k, out),
             _ -> emit_term(m, bidx, out)
         }
     }
-    machine step_op(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    machine step_op(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
     requires bidx < 512 terminates? {
         transition fop < 2048 && k < 2048 - fop {
-            true -> do_op(m, bidx, fop, ocnt, k, out),
+            true -> do_op(prog, m, bidx, fop, ocnt, k, out),
             _ -> false
         }
     }
-    machine do_op(m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    machine do_op(prog: @|arena|::ProgramArena, m: @PsiModule, bidx: u64, fop: u64, ocnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
     requires bidx < 512, fop < 2048, k < 2048 - fop terminates? {
-        transition encode_op_row(m, fop + k, out) {
-            true -> walk_ops(m, bidx, fop, ocnt, k + 1, out),
+        transition encode_op_row(prog, m, fop + k, out) {
+            true -> walk_ops(prog, m, bidx, fop, ocnt, k + 1, out),
             _ -> false
         }
     }
@@ -1073,10 +1077,10 @@ requires bidx < 512 terminates? {
 public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool terminates? {
     reset_psi_buffer(out);
     transition prog.ok && m.ok && m.machine_count <= 127 {
-        true -> write_hdr(m, out),
+        true -> write_hdr(prog, m, out),
         _ -> fail_enc(out)
     }
-    machine write_hdr(m: @PsiModule, out: @mutable PsiBuffer) -> bool terminates? {
+    machine write_hdr(prog: @|arena|::ProgramArena, m: @PsiModule, out: @mutable PsiBuffer) -> bool terminates? {
         // Magic "PSITERM\0" + FORMAT_MARKER (315) + VOCABULARY_MARKER (143)
         let ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
             && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
@@ -1095,29 +1099,33 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
             // 5. Machines count:
             && w_u32(out, m.machine_count as u32);
         transition ok {
-            true -> walk_m(m, 1, out),
+            true -> walk_m(prog, m, 1, out),
             _ -> false
         }
     }
-    machine walk_m(m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool terminates? {
+    machine walk_m(prog: @|arena|::ProgramArena, m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool terminates? {
         transition mi <= m.machine_count && mi < 128 {
-            true -> step_m(m, mi, out),
+            true -> step_m(prog, m, mi, out),
             _ -> mark_enc_ok(out)
         }
     }
-    machine step_m(m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool
+    machine step_m(prog: @|arena|::ProgramArena, m: @PsiModule, mi: u64, out: @mutable PsiBuffer) -> bool
     requires mi < 128 terminates? {
         let pcnt: u64 = m.machine_param_count[mi];
         let bcnt: u64 = m.machine_blk_count[mi];
         transition pcnt <= 64 && bcnt <= 32 {
-            true -> do_sm(m, mi, pcnt, bcnt, out),
+            true -> do_sm(prog, m, mi, pcnt, bcnt, out),
             _ -> false
         }
     }
-    machine do_sm(m: @PsiModule, mi: u64, pcnt: u64, bcnt: u64, out: @mutable PsiBuffer) -> bool
+    machine do_sm(prog: @|arena|::ProgramArena, m: @PsiModule, mi: u64, pcnt: u64, bcnt: u64, out: @mutable PsiBuffer) -> bool
     requires mi < 128, pcnt <= 64, bcnt <= 32 terminates? {
         let mid: u64 = m.machine_ids[mi];
-        let rty: u16 = m.machine_ret_ty[mi];
+        let raw_rty: u16 = m.machine_ret_ty[mi];
+        let rty: u16 = match raw_rty > |fir|::TY_QUAL_BASE || raw_rty == |fir|::TY_U32_WRAP || raw_rty == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, raw_rty),
+            _ -> raw_rty
+        };
         let fblk: u64 = m.machine_first_blk[mi];
         let ok: bool = w_u64(out, mid)
             && w_u32(out, 0) // name_ident
@@ -1125,9 +1133,9 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
             && w_u32(out, pcnt as u32)
             && write_params(pcnt, 0, out)
             && w_u32(out, bcnt as u32)
-            && walk_blks(m, fblk, bcnt, 0, out);
+            && walk_blks(prog, m, fblk, bcnt, 0, out);
         transition ok {
-            true -> walk_m(m, mi + 1, out),
+            true -> walk_m(prog, m, mi + 1, out),
             _ -> false
         }
     }
@@ -1144,22 +1152,22 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @PsiModule, ou
             _ -> false
         }
     }
-    machine walk_blks(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
+    machine walk_blks(prog: @|arena|::ProgramArena, m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
         transition k < bcnt {
-            true -> step_b(m, fblk, bcnt, k, out),
+            true -> step_b(prog, m, fblk, bcnt, k, out),
             _ -> true
         }
     }
-    machine step_b(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
+    machine step_b(prog: @|arena|::ProgramArena, m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool terminates? {
         transition fblk < 512 && k < 512 - fblk {
-            true -> do_b(m, fblk, bcnt, k, out),
+            true -> do_b(prog, m, fblk, bcnt, k, out),
             _ -> false
         }
     }
-    machine do_b(m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
+    machine do_b(prog: @|arena|::ProgramArena, m: @PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable PsiBuffer) -> bool
     requires fblk < 512, k < 512 - fblk terminates? {
-        transition encode_blk_row(m, fblk + k, out) {
-            true -> walk_blks(m, fblk, bcnt, k + 1, out),
+        transition encode_blk_row(prog, m, fblk + k, out) {
+            true -> walk_blks(prog, m, fblk, bcnt, k + 1, out),
             _ -> false
         }
     }
@@ -2385,11 +2393,12 @@ requires f < 16, oidx < 2048 terminates? {
         130 -> do_set(st, f, dst, a0),                 // MergeActivationClaim
         3  -> do_add_wrap(st, f, dst, rty, v0, v1),
         5  -> do_sub_wrap(st, f, dst, rty, v0, v1),
-        24 -> do_add_trap(st, f, dst, rty, v0, v1),
-        25 -> do_sub_trap(st, f, dst, rty, v0, v1),
-        26 -> do_mul_trap(st, f, dst, rty, v0, v1),
+        24 -> do_add_trap(st, f, dst, rty, v0, v1, imm),
+        25 -> do_sub_trap(st, f, dst, rty, v0, v1, imm),
+        26 -> do_mul_trap(st, f, dst, rty, v0, v1, imm),
         27 -> do_div_trap(st, f, dst, rty, v0, v1),
         28 -> do_mod_trap(st, f, dst, rty, v0, v1),
+        69 -> do_set(st, f, dst, a0),
         11 -> do_set(st, f, dst, match v0 == v1 { true -> 1, _ -> 0 }),
         12 -> do_set(st, f, dst, match v0 < v1 { true -> 1, _ -> 0 }),
         13 -> do_set(st, f, dst, match v0 <= v1 { true -> 1, _ -> 0 }),
@@ -2730,29 +2739,41 @@ requires f < 16, oidx < 2048 terminates? {
         set_val(st, f, dst, mask_carrier(rty, (aw - bw) as -Wrapping));
         true
     }
-    machine do_add_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    machine do_add_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
         let max_v: u64 = mask_carrier(rty, 18446744073709551615);
-        transition a <= max_v && b <= max_v - a {
-            true -> do_set(st, f, dst, a + b),
+        let ok: bool = a <= max_v && b <= max_v - a;
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let bw: u64 in Wrapping = b as +Wrapping;
+        transition {
+            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw + bw) as u64)),
+            mode == |fir|::ARITH_SAT -> do_set(st, f, dst, match ok { true -> a + b, _ -> max_v }),
+            ok -> do_set(st, f, dst, a + b),
             _ -> false
         }
     }
-    machine do_sub_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    machine do_sub_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
-        transition b <= a {
-            true -> do_set(st, f, dst, mask_carrier(rty, a - b)),
+        let aw: u64 in Wrapping = a as +Wrapping;
+        let bw: u64 in Wrapping = b as +Wrapping;
+        transition {
+            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw - bw) as u64)),
+            mode == |fir|::ARITH_SAT -> do_set(st, f, dst, match b <= a { true -> mask_carrier(rty, a - b), _ -> 0 }),
+            b <= a -> do_set(st, f, dst, mask_carrier(rty, a - b)),
             _ -> false
         }
     }
-    machine do_mul_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
+    machine do_mul_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
         let aw: u64 in Wrapping = a as +Wrapping;
         let bw: u64 in Wrapping = b as +Wrapping;
         let prod: u64 = (aw * bw) as -Wrapping;
         let max_v: u64 = mask_carrier(rty, 18446744073709551615);
-        transition prod <= max_v {
-            true -> do_set(st, f, dst, prod),
+        let no_ovf: bool = a == 0 || b <= (max_v / a);
+        transition {
+            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, prod)),
+            mode == |fir|::ARITH_SAT -> do_set(st, f, dst, match no_ovf && prod <= max_v { true -> prod, _ -> max_v }),
+            no_ovf && prod <= max_v -> do_set(st, f, dst, prod),
             _ -> false
         }
     }

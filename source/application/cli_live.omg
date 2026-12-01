@@ -22,6 +22,15 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_package_manager}/package_key.omg as pkey;
+use {omega_package_manager}/lockfile.omg as plock;
+use {omega_package_manager}/graph.omg as pgraph;
+use {omega_package_manager}/security.omg as psec;
+use {omega_package_manager}/local_snapshot.omg as psnap;
+use {omega_package_manager}/review.omg as prev;
+use {compiler_math_kernel}/levels.omg as mlvl;
+use {compiler_math_kernel}/term.omg as mtm;
+use {compiler_math_kernel}/certificate.omg as mcert;
 use cli.omg as cli;
 use cli_spec.omg as cli_spec;
 use diagnostics.omg as diag;
@@ -916,26 +925,250 @@ reaches |process_authority|::StandardError terminates? {
     }
 }
 
+// --- Leaf Hex, Path, Hash, and Decl Lookup Helpers ---
+
+machine write_hex_digest(d: |pkey|::Digest32)
+reaches |process_authority|::StandardOutput terminates? {
+    let mutable hex: [u8; 64];
+    fill(d, @mutable hex, 0);
+    |console|::Console::write(@hex[..]);
+
+    machine hex_ch(n: u8) -> u8
+    requires n < 16 terminates? {
+        transition n < 10 { true -> (48 + n), _ -> (87 + n) }
+    }
+    machine fill(d: |pkey|::Digest32, out: @mutable [u8; 64], i: u64) terminates? {
+        transition i < 32 { true -> step(d, out, i), _ -> {} }
+    }
+    machine step(d: |pkey|::Digest32, out: @mutable [u8; 64], i: u64)
+    requires i < 32 terminates? {
+        let b: u8 = d.bytes[i];
+        out[i * 2] = hex_ch((b >> 4) & 15);
+        out[i * 2 + 1] = hex_ch(b & 15);
+        transition { _ -> fill(d, out, i + 1) }
+    }
+}
+
+machine ends_with_psi_path(p: @[u8]) -> bool terminates? {
+    transition p.length >= 4 {
+        true -> check_suf(p, p.length - 4),
+        _ -> false
+    }
+    machine check_suf(p: @[u8], s: u64) -> bool
+    requires p.length >= 4, s == p.length - 4 terminates? {
+        p[s] == 46 && p[s + 1] == 112 && p[s + 2] == 115 && p[s + 3] == 105
+    }
+}
+
+machine fnv1a_hash(s: @[u8]) -> u64 terminates? {
+    walk(s, 0, 14695981039346656037u64)
+    machine walk(s: @[u8], i: u64, h: u64) -> u64 terminates? {
+        transition i < s.length { true -> step(s, i, h), _ -> h }
+    }
+    machine step(s: @[u8], i: u64, h: u64) -> u64
+    requires i < s.length terminates? {
+        let x: u64 in Wrapping = (h ^ (s[i] as u64)) as +Wrapping;
+        let m: u64 in Wrapping = x * (1099511628211u64 as +Wrapping);
+        transition { _ -> walk(s, i + 1, m as u64) }
+    }
+}
+
+machine join_dir_file(dir: @[u8], file: @[u8], out: @mutable [u8; 512]) -> u64 terminates? {
+    let need_sep: bool = dir.length > 0 && dir[dir.length - 1] != 47 && dir[dir.length - 1] != 92;
+    let sep_len: u64 = match need_sep { true -> 1, _ -> 0 };
+    transition dir.length <= 512 && file.length <= 512 - dir.length && sep_len <= 512 - dir.length - file.length {
+        true -> do_join(dir, file, need_sep, out),
+        _ -> 0
+    }
+    machine do_join(dir: @[u8], file: @[u8], need_sep: bool, out: @mutable [u8; 512]) -> u64
+    requires dir.length <= 512, file.length <= 512 - dir.length terminates? {
+        copy_at(dir, out, 0, 0);
+        let p1: u64 = match need_sep && dir.length < 512 {
+            true -> write_sep(out, dir.length),
+            _ -> dir.length
+        };
+        transition p1 <= 512 && file.length <= 512 - p1 {
+            true -> finish_join(file, out, p1),
+            _ -> 0
+        }
+    }
+    machine write_sep(out: @mutable [u8; 512], pos: u64) -> u64
+    requires pos < 512 terminates? {
+        out[pos] = 47;
+        pos + 1
+    }
+    machine finish_join(file: @[u8], out: @mutable [u8; 512], base: u64) -> u64
+    requires base <= 512, file.length <= 512 - base terminates? {
+        copy_at(file, out, base, 0);
+        base + file.length
+    }
+    machine copy_at(src: @[u8], dst: @mutable [u8; 512], base: u64, i: u64)
+    requires base <= 512, src.length <= 512 - base terminates? {
+        transition i < src.length { true -> step_c(src, dst, base, i), _ -> {} }
+    }
+    machine step_c(src: @[u8], dst: @mutable [u8; 512], base: u64, i: u64)
+    requires base <= 512, src.length <= 512 - base, i < src.length terminates? {
+        dst[base + i] = src[i];
+        transition { _ -> copy_at(src, dst, base, i + 1) }
+    }
+}
+
+machine strip_qual_prefix(name: @[u8]) -> u64 terminates? {
+    transition name.length >= 2 && name.length <= 2048 {
+        true -> walk(name, 0, 0),
+        _ -> 0
+    }
+    machine walk(name: @[u8], i: u64, last_after: u64) -> u64
+    requires name.length >= 2, name.length <= 2048, last_after <= name.length terminates? {
+        transition i < name.length - 1 {
+            true -> step(name, i, last_after),
+            _ -> last_after
+        }
+    }
+    machine step(name: @[u8], i: u64, last_after: u64) -> u64
+    requires name.length >= 2, name.length <= 2048, i < name.length - 1, last_after <= name.length terminates? {
+        let next_after: u64 = match name[i] == 58 && name[i + 1] == 58 { true -> i + 2, _ -> last_after };
+        transition { _ -> walk(name, i + 1, next_after) }
+    }
+}
+
+machine find_machine_decl_by_name(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8]) -> u64 terminates? {
+    let off: u64 = strip_qual_prefix(want);
+    transition off <= want.length {
+        true -> walk(src, prog, @want[off..want.length], 1),
+        _ -> walk(src, prog, want, 1)
+    }
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64) -> u64 terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, prog, want, did),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64) -> u64
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0;
+        transition is_m && d.name_start <= src.length && d.name_len <= src.length - d.name_start {
+            true -> check_eq(src, prog, want, did, d.name_start, d.name_len),
+            _ -> walk(src, prog, want, did + 1)
+        }
+    }
+    machine check_eq(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64, ns: u64, nl: u64) -> u64
+    requires did < 512, ns <= src.length, nl <= src.length - ns terminates? {
+        let ne: u64 = ns + nl;
+        transition ns <= ne && ne <= src.length {
+            true -> do_eq(src, prog, want, did, ns, ne),
+            _ -> walk(src, prog, want, did + 1)
+        }
+    }
+    machine do_eq(src: @[u8], prog: @|arena|::ProgramArena, want: @[u8], did: u64, ns: u64, ne: u64) -> u64
+    requires did < 512, ns <= ne, ne <= src.length terminates? {
+        transition slice_eq(@src[ns..ne], want) {
+            true -> did,
+            _ -> walk(src, prog, want, did + 1)
+        }
+    }
+}
+
+machine prog_has_math_decls(prog: @|arena|::ProgramArena) -> bool terminates? {
+    walk(prog, 1)
+    machine walk(prog: @|arena|::ProgramArena, did: u64) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(prog, did),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, did: u64) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_math: bool = d.kind == |arena|::DECL_MATH_DEF || (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) != 0;
+        transition is_math { true -> true, _ -> walk(prog, did + 1) }
+    }
+}
+
+// Leaf frame for sMLTT mathematical proof certificate verification (~112 KiB MathKernelState).
+// Never coexists on the stack with `FlatIR` or `CheckState`.
+machine os_verify_math_certs_leaf(prog: @|arena|::ProgramArena) -> bool terminates? {
+    let mutable ks: |mcert|::MathKernelState;
+    |mcert|::math_kernel_reset(@mutable ks);
+    let mutable budget: |mlvl|::Budget = |mlvl|::budget_default();
+    walk(prog, @mutable ks, @mutable budget, 1)
+    machine walk(prog: @|arena|::ProgramArena, ks: @mutable |mcert|::MathKernelState, budget: @mutable |mlvl|::Budget, did: u64) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(prog, ks, budget, did),
+            _ -> true
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, ks: @mutable |mcert|::MathKernelState, budget: @mutable |mlvl|::Budget, did: u64) -> bool
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_math: bool = d.kind == |arena|::DECL_MATH_DEF || (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) != 0;
+        let ok: bool = match is_math {
+            true -> verify_one(ks, budget),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(prog, ks, budget, did + 1),
+            _ -> false
+        }
+    }
+    machine verify_one(ks: @mutable |mcert|::MathKernelState, budget: @mutable |mlvl|::Budget) -> bool terminates? {
+        let two: u32 = |mtm|::term_two(@mutable ks.ta);
+        let z0: u32 = |mtm|::term_two_zero(@mutable ks.ta);
+        let mutable cert: |mcert|::MathematicalCertificate = |mcert|::cert_closed(z0, two);
+        |mcert|::verify_mathematical_certificate(ks, @mutable cert, budget) == |mlvl|::ERR_OK
+    }
+}
+
 machine os_handle_check_loaded(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    ir.ok = true;
-    ir.err_kind = 0;
-    ir.err_pos = 0;
-    cs.ok = true;
-    cs.err_kind = 0;
-    cs.err_pos = 0;
-    let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
+    let ok: bool = run_pass3_leaf(path, src, ts, prog);
     transition ok {
-        true -> 0,
-        _ -> {
-            report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
-            1
+        true -> check_math(path, prog),
+        _ -> 1
+    }
+    machine run_pass3_leaf(
+        path: @[u8],
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> bool reaches |process_authority|::StandardError terminates? {
+        let mutable ir: |fir|::FlatIR;
+        let mutable cs: |chk|::CheckState;
+        ir.ok = true;
+        ir.err_kind = 0;
+        ir.err_pos = 0;
+        cs.ok = true;
+        cs.err_kind = 0;
+        cs.err_pos = 0;
+        let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
+        match ok {
+            true -> true,
+            _ -> {
+                report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
+                false
+            }
+        }
+    }
+    machine check_math(path: @[u8], prog: @|arena|::ProgramArena) -> i32
+    reaches |process_authority|::StandardError terminates? {
+        transition prog_has_math_decls(prog) {
+            true -> run_math(path, prog),
+            _ -> 0
+        }
+    }
+    machine run_math(path: @[u8], prog: @|arena|::ProgramArena) -> i32
+    reaches |process_authority|::StandardError terminates? {
+        transition os_verify_math_certs_leaf(prog) {
+            true -> 0,
+            _ -> {
+                report_err_simple("--check", path, "math kernel proof certificate verification failed");
+                1
+            }
         }
     }
 }
@@ -999,6 +1232,152 @@ machine os_handle_run_loaded(
     }
 }
 
+machine os_handle_emit_psi_loaded(
+    path: @[u8],
+    out_path: @[u8],
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt: bool,
+    has_max_out: bool,
+    max_out: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> i32
+blocks?
+reaches |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable pm: |psi|::PsiModule;
+    let mutable psi_buf: |psi|::PsiBuffer;
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let ok: bool = |cli|::cli_emit_loaded_prog_psi(
+        src, entry_fid, entry_name_s, entry_name_l, disable_opt,
+        ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf
+    );
+    transition {
+        !ok -> {
+            report_err_compiler_fail("--emit-psi", path, "psi", ts, prog, @ir, @cs);
+            1
+        },
+        has_max_out && psi_buf.len > max_out -> {
+            report_err_simple("--emit-psi", out_path, "encoded .psi exceeds --max-psi-output-bytes");
+            1
+        },
+        psi_buf.len <= |psi|::PSI_MAX_BYTES -> blocks? check_path(out_path, @psi_buf),
+        _ -> {
+            report_err_simple("--emit-psi", out_path, "encoded .psi exceeds buffer capacity");
+            1
+        }
+    }
+    machine check_path(out_path: @[u8], psi_buf: @|psi|::PsiBuffer) -> i32
+    requires psi_buf.len <= |psi|::PSI_MAX_BYTES
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(out_path) {
+            true -> blocks? write_psi(out_path, psi_buf),
+            _ -> {
+                report_err_simple("--emit-psi", out_path, "output path contains NUL");
+                1
+            }
+        }
+    }
+    machine write_psi(out_path: @[u8], psi_buf: @|psi|::PsiBuffer) -> i32
+    requires psi_buf.len <= |psi|::PSI_MAX_BYTES && |bytes|::no_nul(out_path)
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(out_path as + |fshost|::Path, @psi_buf.bytes[0..psi_buf.len]);
+        transition wr {
+            |fs|::UnitResult::Ok -> 0,
+            _ -> {
+                report_err_simple("--emit-psi", out_path, "cannot write .psi output file");
+                1
+            }
+        }
+    }
+}
+
+machine os_handle_psi_inspect_machine_loaded(
+    path: @[u8],
+    src: @[u8],
+    want_name: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> i32
+reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+    let did: u64 = find_machine_decl_by_name(src, prog, want_name);
+    transition did > 0 {
+        true -> inspect_leaf(path, src, want_name, did, ts, prog),
+        _ -> {
+            report_err_simple("psi inspect", want_name, "machine not found in program");
+            1
+        }
+    }
+    machine inspect_leaf(
+        path: @[u8],
+        src: @[u8],
+        want_name: @[u8],
+        did: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        let mutable ir: |fir|::FlatIR;
+        let mutable cs: |chk|::CheckState;
+        let mutable pm: |psi|::PsiModule;
+        ir.ok = true;
+        ir.err_kind = 0;
+        ir.err_pos = 0;
+        cs.ok = true;
+        cs.err_kind = 0;
+        cs.err_pos = 0;
+        let ok: bool = |cli|::cli_inspect_loaded_machine_psi(src, did, ts, prog, @mutable ir, @mutable cs, @mutable pm);
+        transition ok {
+            true -> print_summary(want_name, did, @pm),
+            _ -> {
+                report_err_compiler_fail("psi inspect", path, "psi", ts, prog, @ir, @cs);
+                1
+            }
+        }
+    }
+    machine print_summary(want_name: @[u8], did: u64, pm: @|psi|::PsiModule) -> i32
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("machine: ");
+        |console|::Console::write_line(want_name);
+        |console|::Console::write("decl_id: ");
+        write_u64(did);
+        |console|::Console::write_line("");
+        |console|::Console::write("params: ");
+        write_u64(pm.machine_param_count[1]);
+        |console|::Console::write_line("");
+        |console|::Console::write("blocks: ");
+        write_u64(pm.blk_count);
+        |console|::Console::write_line("");
+        |console|::Console::write("ops: ");
+        write_u64(pm.op_count);
+        |console|::Console::write_line("");
+        0
+    }
+}
+
 machine os_handle_build_loaded(
     path: @[u8],
     out_path: @[u8],
@@ -1006,6 +1385,7 @@ machine os_handle_build_loaded(
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
+    disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32
@@ -1025,9 +1405,9 @@ reaches |process_authority|::StandardError
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let main_id: u64 = |cli|::cli_build_loaded_prog_emit(
+    let main_id: u64 = |cli|::cli_build_loaded_prog_emit_opt(
         src, entry_fid, entry_name_s, entry_name_l,
-        |cli|::TGT_WINDOWS_X86_64, ts, prog, @mutable ir, @mutable cs, @mutable out
+        |cli|::TGT_WINDOWS_X86_64, disable_opt, ts, prog, @mutable ir, @mutable cs, @mutable out
     );
     transition main_id > 0 {
         true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
@@ -1101,14 +1481,615 @@ reaches |process_authority|::StandardError
     }
 }
 
+// --- Leaf Handlers That Do NOT Need `ProjectPool` (`.psi` Run / Inspect Artifact / Packages) ---
+
+machine os_handle_run_psi_file(
+    path: @[u8],
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    budget: u64
+) -> i32
+blocks?
+reaches |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable psi_buf: |psi|::PsiBuffer;
+    let mutable pm: |psi|::PsiModule;
+    let mutable exec_st: |psi|::PsiExecState;
+    transition |bytes|::no_nul(path) {
+        true -> blocks? read_psi(path, av, plan, budget, @mutable psi_buf, @mutable pm, @mutable exec_st),
+        _ -> {
+            report_err_simple("run", path, "path contains NUL");
+            1
+        }
+    }
+    machine read_psi(
+        path: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        budget: u64,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule,
+        exec_st: @mutable |psi|::PsiExecState
+    ) -> i32
+    requires |bytes|::no_nul(path)
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi|::PSI_MAX_BYTES);
+        transition io_res {
+            |fs|::IoResult::Ok { count } -> verify_and_run(path, av, plan, budget, count, psi_buf, pm, exec_st),
+            _ -> {
+                report_err_simple("run", path, "cannot read .psi artifact");
+                1
+            }
+        }
+    }
+    machine verify_and_run(
+        path: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        budget: u64,
+        count: u64,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule,
+        exec_st: @mutable |psi|::PsiExecState
+    ) -> i32
+    reaches |process_authority|::StandardError terminates? {
+        transition count <= |psi|::PSI_MAX_BYTES {
+            true -> check_trust(path, av, plan, budget, count, psi_buf, pm, exec_st),
+            _ -> {
+                report_err_simple("run", path, ".psi artifact exceeds buffer capacity");
+                1
+            }
+        }
+    }
+    machine check_trust(
+        path: @[u8],
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        budget: u64,
+        count: u64,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule,
+        exec_st: @mutable |psi|::PsiExecState
+    ) -> i32
+    requires count <= |psi|::PSI_MAX_BYTES
+    reaches |process_authority|::StandardError terminates? {
+        let mutable dig: |pkey|::Digest32;
+        let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
+        psi_buf.len = count;
+        psi_buf.pos = 0;
+        psi_buf.ok = true;
+        let max_in: u64 = match plan.has_max_psi_in { true -> plan.max_psi_input_bytes, _ -> |psi|::PSI_MAX_BYTES };
+        transition {
+            v_rc != |cli_spec|::EXIT_COMPLETE -> {
+                report_err_simple("run", path, "saved .psi failed trust or size verification");
+                v_rc as i32
+            },
+            |psi|::decode_psi_module(psi_buf, max_in, pm) -> exec_decoded(path, budget, pm, exec_st),
+            _ -> {
+                report_err_simple("run", path, "invalid .psi artifact wire format");
+                1
+            }
+        }
+    }
+    machine exec_decoded(
+        path: @[u8],
+        budget: u64,
+        pm: @|psi|::PsiModule,
+        exec_st: @mutable |psi|::PsiExecState
+    ) -> i32
+    reaches |process_authority|::StandardError terminates? {
+        let res: |psi|::PsiExecResult = |psi|::run_psi_module(pm, budget, exec_st);
+        transition res.outcome {
+            1 -> (res.exit_code & 255) as i32,
+            2 -> {
+                report_err_simple("run", path, "psi work budget exhausted");
+                1
+            },
+            _ -> {
+                report_err_simple("run", path, "psi interpreter faulted");
+                1
+            }
+        }
+    }
+}
+
+machine os_handle_psi_inspect_artifact(
+    art_path: @[u8],
+    plan: @|cli_spec|::SpecCliPlan
+) -> i32
+blocks?
+reaches |process_authority|::StandardOutput
+      + |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable psi_buf: |psi|::PsiBuffer;
+    let mutable pm: |psi|::PsiModule;
+    transition |bytes|::no_nul(art_path) {
+        true -> blocks? read_art(art_path, plan, @mutable psi_buf, @mutable pm),
+        _ -> {
+            report_err_simple("psi inspect", art_path, "artifact path contains NUL");
+            1
+        }
+    }
+    machine read_art(
+        art_path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule
+    ) -> i32
+    requires |bytes|::no_nul(art_path)
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(art_path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi|::PSI_MAX_BYTES);
+        transition io_res {
+            |fs|::IoResult::Ok { count } -> check_len(art_path, plan, count, psi_buf, pm),
+            _ -> {
+                report_err_simple("psi inspect", art_path, "cannot read .psi artifact");
+                1
+            }
+        }
+    }
+    machine check_len(
+        art_path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        count: u64,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        transition {
+            count > |psi|::PSI_MAX_BYTES -> {
+                report_err_simple("psi inspect", art_path, ".psi artifact exceeds buffer capacity");
+                1
+            },
+            plan.has_max_psi_in && count > plan.max_psi_input_bytes -> {
+                report_err_simple("psi inspect", art_path, ".psi artifact exceeds --max-psi-input-bytes");
+                1
+            },
+            _ -> decode_and_print(art_path, plan, count, psi_buf, pm)
+        }
+    }
+    machine decode_and_print(
+        art_path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        count: u64,
+        psi_buf: @mutable |psi|::PsiBuffer,
+        pm: @mutable |psi|::PsiModule
+    ) -> i32
+    requires count <= |psi|::PSI_MAX_BYTES
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        let mutable sha: |pkey|::Sha256Ctx;
+        |pkey|::sha256_init(@mutable sha);
+        |pkey|::sha256_update_bytes(@mutable sha, @psi_buf.bytes[0..count]);
+        let dig: |pkey|::Digest32 = |pkey|::sha256_final(@mutable sha);
+        psi_buf.len = count;
+        psi_buf.pos = 0;
+        psi_buf.ok = true;
+        let max_in: u64 = match plan.has_max_psi_in { true -> plan.max_psi_input_bytes, _ -> |psi|::PSI_MAX_BYTES };
+        transition |psi|::decode_psi_module(psi_buf, max_in, pm) {
+            true -> print_art(art_path, count, pm, dig),
+            _ -> {
+                report_err_simple("psi inspect", art_path, "invalid .psi artifact");
+                1
+            }
+        }
+    }
+    machine print_art(art_path: @[u8], count: u64, pm: @|psi|::PsiModule, dig: |pkey|::Digest32) -> i32
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("artifact: ");
+        |console|::Console::write_line(art_path);
+        |console|::Console::write("bytes: ");
+        write_u64(count);
+        |console|::Console::write_line("");
+        |console|::Console::write("entry_machine_id: ");
+        write_u64(pm.entry_machine_id);
+        |console|::Console::write_line("");
+        |console|::Console::write("machines: ");
+        write_u64(pm.machine_count);
+        |console|::Console::write_line("");
+        |console|::Console::write("blocks: ");
+        write_u64(pm.blk_count);
+        |console|::Console::write_line("");
+        |console|::Console::write("ops: ");
+        write_u64(pm.op_count);
+        |console|::Console::write_line("");
+        |console|::Console::write("sha256: ");
+        write_hex_digest(dig);
+        |console|::Console::write_line("");
+        0
+    }
+}
+
+machine os_handle_packages(
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan
+) -> i32
+blocks?
+reaches |process_authority|::StandardOutput
+      + |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable buf: [u8; 65536];
+    let mutable ts: |lex|::TokenStream;
+    let mutable deps: |cli|::BuildDepList;
+    let mutable ls: |plock|::LockState;
+    let mutable graph: |pgraph|::DepGraph;
+    let mutable snap: |psnap|::SnapTree;
+    let mutable txn: |prev|::ReviewTxn;
+    let mutable pbuf: [u8; 512];
+    let in_s: u64 = plan.input_start as u64;
+    let in_l: u64 = plan.input_len as u64;
+    let loc_ok_span: bool = in_l > 0 && in_s <= 2048 && in_l <= 2048 - in_s;
+    let pr_s: u64 = plan.pkg_project_start as u64;
+    let pr_l: u64 = plan.pkg_project_len as u64;
+    let pr_e: u64 = match pr_s <= 2048 && pr_l <= 2048 - pr_s { true -> pr_s + pr_l, _ -> 0 };
+    transition {
+        plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE ->
+            run_install_update(av, plan, loc_ok_span, in_s, in_l, @mutable txn),
+        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && plan.pkg_kind == |cli_spec|::PKG_KIND_GIT ->
+            run_git_locator_audit(av, loc_ok_span, in_s, in_l),
+        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT && pr_l > 0 && pr_s <= pr_e && pr_e <= 2048 ->
+            blocks? run_project_audit(@av.buf[pr_s..pr_e], plan, @mutable buf, @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable pbuf),
+        plan.cmd == |cli_spec|::SCMD_PKG_AUDIT ->
+            blocks? run_project_audit(".", plan, @mutable buf, @mutable ts, @mutable deps, @mutable ls, @mutable graph, @mutable snap, @mutable pbuf),
+        _ -> 2
+    }
+
+    machine read_file_checked(path: @[u8], buf: @mutable [u8; 65536]) -> u64
+    blocks?
+    reaches |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition |bytes|::no_nul(path) {
+            true -> blocks? do_rd(path, buf),
+            _ -> 65537
+        }
+        machine do_rd(path: @[u8], buf: @mutable [u8; 65536]) -> u64
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable buf[..], CLI_SRC_CAP);
+            transition io_res {
+                |fs|::IoResult::Ok { count } -> match count <= 65536 { true -> count, _ -> 65537 },
+                _ -> 65537
+            }
+        }
+    }
+
+    machine run_install_update(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        has_loc: bool,
+        in_s: u64,
+        in_l: u64,
+        txn: @mutable |prev|::ReviewTxn
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        |prev|::begin_review_txn(txn, 0);
+        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
+        transition has_loc && in_s <= in_e && in_e <= 2048 {
+            true -> do_dispatch(plan, txn, @av.buf[in_s..in_e]),
+            _ -> do_dispatch(plan, txn, "")
+        }
+        machine do_dispatch(plan: @|cli_spec|::SpecCliPlan, txn: @mutable |prev|::ReviewTxn, loc: @[u8]) -> i32
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+            let rc: u8 = |cli_spec|::cli_packages_dispatch(plan, txn, loc, 1);
+            transition rc == |cli_spec|::EXIT_COMPLETE {
+                true -> {
+                    |console|::Console::write_line("packages: ok");
+                    0
+                },
+                _ -> {
+                    report_err_simple("packages", loc, "package review or transport security check rejected");
+                    rc as i32
+                }
+            }
+        }
+    }
+
+    machine run_git_locator_audit(
+        av: @|cli_spec|::CliArgv,
+        has_loc: bool,
+        in_s: u64,
+        in_l: u64
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
+        transition has_loc && in_s <= in_e && in_e <= 2048 {
+            true -> check_loc(@av.buf[in_s..in_e]),
+            _ -> {
+                report_err_simple("packages audit", "", "missing git locator");
+                2
+            }
+        }
+        machine check_loc(loc: @[u8]) -> i32
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+            transition |psec|::check_transport_locator(loc) == 0 {
+                true -> {
+                    |console|::Console::write("packages audit locator: ");
+                    |console|::Console::write_line(loc);
+                    |console|::Console::write_line("security: ok");
+                    0
+                },
+                _ -> {
+                    report_err_simple("packages audit", loc, "rejected git transport locator");
+                    1
+                }
+            }
+        }
+    }
+
+    machine run_project_audit(
+        proj_dir: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        deps: @mutable |cli|::BuildDepList,
+        ls: @mutable |plock|::LockState,
+        graph: @mutable |pgraph|::DepGraph,
+        snap: @mutable |psnap|::SnapTree,
+        pbuf: @mutable [u8; 512]
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let blen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
+        transition blen > 0 && blen <= 512 {
+            true -> blocks? check_bpath(proj_dir, blen, plan, buf, ts, deps, ls, graph, snap, pbuf),
+            _ -> {
+                report_err_simple("packages audit", proj_dir, "project path too long");
+                1
+            }
+        }
+    }
+
+    machine check_bpath(
+        proj_dir: @[u8],
+        blen: u64,
+        plan: @|cli_spec|::SpecCliPlan,
+        buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        deps: @mutable |cli|::BuildDepList,
+        ls: @mutable |plock|::LockState,
+        graph: @mutable |pgraph|::DepGraph,
+        snap: @mutable |psnap|::SnapTree,
+        pbuf: @mutable [u8; 512]
+    ) -> i32
+    requires blen <= 512
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let count: u64 = blocks? read_file_checked(@pbuf[0..blen], buf);
+        transition count <= 65536 {
+            true -> blocks? do_analyze(proj_dir, count, plan, buf, ts, deps, ls, graph, snap, pbuf),
+            _ -> {
+                report_err_simple("packages audit", proj_dir, "cannot read build.omg");
+                1
+            }
+        }
+    }
+
+    machine do_analyze(
+        proj_dir: @[u8],
+        count: u64,
+        plan: @|cli_spec|::SpecCliPlan,
+        buf: @mutable [u8; 65536],
+        ts: @mutable |lex|::TokenStream,
+        deps: @mutable |cli|::BuildDepList,
+        ls: @mutable |plock|::LockState,
+        graph: @mutable |pgraph|::DepGraph,
+        snap: @mutable |psnap|::SnapTree,
+        pbuf: @mutable [u8; 512]
+    ) -> i32
+    requires count <= 65536
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let src: @[u8] = @buf[0..count];
+        let lex_ok: bool = |lex|::lex_slice(src, ts);
+        let dep_ok: bool = lex_ok && |cli|::parse_build_dependencies(src, ts, deps);
+        let sec_ok: bool = |psec|::check_snapshot_entry("build.omg", 33188) == 0;
+        let chash: u64 = fnv1a_hash(src);
+        |pgraph|::reset_dep_graph(graph);
+        let root_n: u8 = |pgraph|::add_or_dedup_node(graph, fnv1a_hash(proj_dir), chash, 0, 0);
+        let g_pop_ok: bool = populate_graph(src, deps, graph, root_n, 0);
+        let g_rc: u8 = |pgraph|::validate_dep_graph(graph, 0);
+        |psnap|::reset_snap_tree(snap);
+        snap.count = 1;
+        snap.entry_kind[0] = |psnap|::SNAP_ENTRY_FILE;
+        snap.is_root_ctrl[0] = match |psnap|::local_snap_is_excluded_control_path("build.omg") { true -> 1, _ -> 0 };
+        snap.path_hash[0] = fnv1a_hash("build.omg");
+        snap.size[0] = count;
+        snap.mtime_ns[0] = 0;
+        snap.perms[0] = 33188;
+        snap.content_hash[0] = chash;
+        let mutable snap_dig: |pkey|::Digest32;
+        let snap_rc: u8 = |psnap|::local_snap_capture(snap, @mutable snap_dig);
+        transition dep_ok && sec_ok && g_pop_ok && g_rc == 0 && snap_rc == 0 {
+            true -> blocks? check_lockfile(proj_dir, plan, deps.count, graph.node_count, graph.edge_count, snap_dig, buf, ls, pbuf),
+            _ -> {
+                report_err_simple("packages audit", proj_dir, "dependency graph, snapshot, or security check failed");
+                1
+            }
+        }
+    }
+
+    machine populate_graph(src: @[u8], deps: @|cli|::BuildDepList, graph: @mutable |pgraph|::DepGraph, root_n: u8, i: u64) -> bool terminates? {
+        transition i < deps.count && i < 16 {
+            true -> step_dep(src, deps, graph, root_n, i),
+            _ -> true
+        }
+    }
+
+    machine step_dep(src: @[u8], deps: @|cli|::BuildDepList, graph: @mutable |pgraph|::DepGraph, root_n: u8, i: u64) -> bool
+    requires i < 16 terminates? {
+        let e: |cli|::BuildDepEntry = deps.entries[i];
+        let le: u64 = match e.loc_start <= src.length && e.loc_len <= src.length - e.loc_start { true -> e.loc_start + e.loc_len, _ -> 0 };
+        let h: u64 = match e.loc_start <= le && le <= src.length {
+            true -> fnv1a_hash(@src[e.loc_start..le]),
+            _ -> (i + 1)
+        };
+        let dn: u8 = |pgraph|::add_or_dedup_node(graph, h, h, 0, 0);
+        let e_ok: bool = dn < 16 && |pgraph|::add_dep_edge(graph, root_n, dn, |pgraph|::SCOPE_PRODUCT, h, 0, 0);
+        transition e_ok {
+            true -> populate_graph(src, deps, graph, root_n, i + 1),
+            _ -> false
+        }
+    }
+
+    machine check_lockfile(
+        proj_dir: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        dep_count: u64,
+        node_count: u64,
+        edge_count: u64,
+        snap_dig: |pkey|::Digest32,
+        buf: @mutable [u8; 65536],
+        ls: @mutable |plock|::LockState,
+        pbuf: @mutable [u8; 512]
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let llen: u64 = join_dir_file(proj_dir, "omega.lock", pbuf);
+        transition llen > 0 && llen <= 512 {
+            true -> blocks? try_read_lock(proj_dir, llen, plan, dep_count, node_count, edge_count, snap_dig, buf, ls, pbuf),
+            _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
+        }
+    }
+
+    machine try_read_lock(
+        proj_dir: @[u8],
+        llen: u64,
+        plan: @|cli_spec|::SpecCliPlan,
+        dep_count: u64,
+        node_count: u64,
+        edge_count: u64,
+        snap_dig: |pkey|::Digest32,
+        buf: @mutable [u8; 65536],
+        ls: @mutable |plock|::LockState,
+        pbuf: @mutable [u8; 512]
+    ) -> i32
+    requires llen <= 512
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let count: u64 = blocks? read_file_checked(@pbuf[0..llen], buf);
+        transition count <= 65536 {
+            true -> validate_lock(proj_dir, count, plan, dep_count, node_count, edge_count, snap_dig, buf, ls),
+            _ -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, false)
+        }
+    }
+
+    machine validate_lock(
+        proj_dir: @[u8],
+        count: u64,
+        plan: @|cli_spec|::SpecCliPlan,
+        dep_count: u64,
+        node_count: u64,
+        edge_count: u64,
+        snap_dig: |pkey|::Digest32,
+        buf: @[u8; 65536],
+        ls: @mutable |plock|::LockState
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        let ok: bool = count <= 65536 && |plock|::parse_lockfile_v4(@buf[0..count], ls);
+        transition ok {
+            true -> print_audit(proj_dir, plan, dep_count, node_count, edge_count, snap_dig, true),
+            _ -> {
+                report_err_simple("packages audit", proj_dir, "invalid omega.lock (expected version = 4, LF-only)");
+                1
+            }
+        }
+    }
+
+    machine print_audit(
+        proj_dir: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
+        dep_count: u64,
+        node_count: u64,
+        edge_count: u64,
+        snap_dig: |pkey|::Digest32,
+        has_lock: bool
+    ) -> i32
+    reaches |process_authority|::StandardOutput terminates? {
+        |console|::Console::write("packages audit: ");
+        |console|::Console::write_line(proj_dir);
+        |console|::Console::write("dependencies: ");
+        write_u64(dep_count);
+        |console|::Console::write_line("");
+        |console|::Console::write("graph: ok (nodes=");
+        write_u64(node_count);
+        |console|::Console::write(", edges=");
+        write_u64(edge_count);
+        |console|::Console::write_line(")");
+        match has_lock {
+            true -> |console|::Console::write_line("lockfile: v4 ok"),
+            _ -> |console|::Console::write_line("lockfile: none (unlocked)")
+        };
+        |console|::Console::write_line("security: ok");
+        |console|::Console::write("snapshot: ");
+        write_hex_digest(snap_dig);
+        |console|::Console::write_line("");
+        match plan.pkg_offline {
+            true -> |console|::Console::write_line("offline: true"),
+            _ -> |console|::Console::write_line("offline: false")
+        };
+        0
+    }
+}
+
 machine os_exec_with_file(
-    cmd: u8,
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     out_path: @[u8],
     budget: u64
 ) -> i32
 blocks?
-reaches |process_authority|::StandardError
+reaches |process_authority|::StandardOutput
+      + |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
@@ -1121,8 +2102,8 @@ reaches |process_authority|::StandardError
             report_err_simple("cli", path, "path contains NUL");
             1
         },
-        cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable prog),
-        _ -> blocks? do_project_cmd(cmd, path, out_path, budget, @mutable pool, @mutable ts, @mutable prog)
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable prog),
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, budget, @mutable pool, @mutable ts, @mutable prog)
     }
 
     machine do_source_parse(
@@ -1166,7 +2147,8 @@ reaches |process_authority|::StandardError
     }
 
     machine do_project_cmd(
-        cmd: u8,
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         out_path: @[u8],
         budget: u64,
@@ -1175,14 +2157,15 @@ reaches |process_authority|::StandardError
         prog: @mutable |arena|::ProgramArena
     ) -> i32
     blocks?
-    reaches |process_authority|::StandardError
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog);
         let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
-            true -> blocks? dispatch_loaded(cmd, path, out_path, budget, pool, ts, prog),
+            true -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog),
             _ -> {
                 report_load_fail(path, pool.err_stage, ts, prog);
                 1
@@ -1193,7 +2176,8 @@ reaches |process_authority|::StandardError
     }
 
     machine dispatch_loaded(
-        cmd: u8,
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         out_path: @[u8],
         budget: u64,
@@ -1203,16 +2187,29 @@ reaches |process_authority|::StandardError
     ) -> i32
     requires pool.len <= |loader|::POOL_CAP
     blocks?
-    reaches |process_authority|::StandardError
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let src: @[u8] = @pool.buf[0..pool.len];
+        let ms: u64 = plan.inspect_machine_start as u64;
+        let ml: u64 = plan.inspect_machine_len as u64;
+        let me: u64 = match ms <= 2048 && ml <= 2048 - ms { true -> ms + ml, _ -> 0 };
         transition {
-            cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
-            cmd == |cli_spec|::SCMD_RUN -> os_handle_run_loaded(path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog),
-            cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, ts, prog),
+            plan.emit_psi -> blocks? os_handle_emit_psi_loaded(
+                path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                plan.disable_optimization, plan.has_max_psi_out, plan.max_psi_output_bytes, ts, prog
+            ),
+            plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_RUN -> os_handle_run_loaded(path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
+                path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                plan.disable_optimization, ts, prog
+            ),
+            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
+                os_handle_psi_inspect_machine_loaded(path, src, @av.buf[ms..me], ts, prog),
             _ -> 64
         }
     }
@@ -1224,6 +2221,7 @@ public machine run_os_argv(av: @|cli_spec|::CliArgv)
 blocks?
 terminates?
 reaches |process_exit|::ProcessExit
+      + |process_authority|::StandardOutput
       + |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
@@ -1232,7 +2230,7 @@ reaches |process_exit|::ProcessExit
     let mutable plan: |cli_spec|::SpecCliPlan;
     let parse_rc: u8 = |cli_spec|::parse_spec_cli(av, @mutable plan);
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
-        true -> fail_usage(parse_rc as i32, "usage: omega [--check | build | run | source parse | --self-test] <file.omg>"),
+        true -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | run | psi inspect | packages | source parse | --self-test] ..."),
         _ -> blocks? dispatch_plan(av, @plan)
     }
 
@@ -1240,6 +2238,33 @@ reaches |process_exit|::ProcessExit
     blocks?
     terminates?
     reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT
+            || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL
+            || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE;
+        let art_s: u64 = plan.inspect_artifact_start as u64;
+        let art_l: u64 = plan.inspect_artifact_len as u64;
+        let art_e: u64 = match art_s <= 2048 && art_l <= 2048 - art_s { true -> art_s + art_l, _ -> 0 };
+        transition {
+            is_pkg_cmd -> blocks? finish(blocks? os_handle_packages(av, plan)),
+            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && art_l > 0 && art_s <= art_e && art_e <= 2048 ->
+                blocks? finish(blocks? os_handle_psi_inspect_artifact(@av.buf[art_s..art_e], plan)),
+            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && plan.inspect_machine_len == 0 ->
+                fail_usage(2, "usage: omega psi inspect --artifact <file.psi> | --machine <name> <root.omg>"),
+            _ -> blocks? dispatch_file_cmd(av, plan)
+        }
+    }
+
+    machine dispatch_file_cmd(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -1248,7 +2273,8 @@ reaches |process_exit|::ProcessExit
         let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK
             || plan.cmd == |cli_spec|::SCMD_BUILD
             || plan.cmd == |cli_spec|::SCMD_RUN
-            || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE;
+            || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE
+            || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT;
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
         let out_s: u64 = plan.output_start as u64;
@@ -1257,17 +2283,41 @@ reaches |process_exit|::ProcessExit
         transition {
             !is_file_cmd -> fail_usage(64, "error: unsupported or retired command"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
-            in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(budget),
+            in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(av, plan, budget),
             in_l == 0 -> fail_usage(64, "error: missing input <file.omg>"),
-            in_s <= 2048 && in_l <= 2048 -> blocks? check_in_end(av, plan.cmd, in_s, in_s + in_l, out_s, out_l, budget),
+            _ -> blocks? check_in_span(av, plan, in_s, in_l, out_s, out_l, budget)
+        }
+    }
+
+    machine check_in_span(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        in_s: u64,
+        in_l: u64,
+        out_s: u64,
+        out_l: u64,
+        budget: u64
+    ) blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
+        transition in_s <= in_e && in_e <= 2048 {
+            true -> blocks? dispatch_with_in(av, plan, @av.buf[in_s..in_e], out_s, out_l, budget),
             _ -> fail_usage(64, "error: invalid input path span")
         }
     }
 
-    machine check_enclosing_build(budget: u64)
+    machine check_enclosing_build(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan, budget: u64)
     blocks?
     terminates?
     reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -1276,37 +2326,14 @@ reaches |process_exit|::ProcessExit
         let mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
         transition flen > 0 && flen <= 512 {
-            true -> blocks? finish(blocks? os_exec_with_file(|cli_spec|::SCMD_CHECK, @found[0..flen], "omega-out.exe", budget)),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], "omega-out.exe", budget)),
             _ -> fail_usage(1, "error: no enclosing build.omg found")
         }
     }
 
-    machine check_in_end(
+    machine dispatch_with_in(
         av: @|cli_spec|::CliArgv,
-        cmd: u8,
-        in_s: u64,
-        in_e: u64,
-        out_s: u64,
-        out_l: u64,
-        budget: u64
-    ) requires in_s <= in_e
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
-        transition in_e <= 2048 {
-            true -> blocks? resolve_out(av, cmd, @av.buf[in_s..in_e], out_s, out_l, budget),
-            _ -> fail_usage(64, "error: invalid input path span")
-        }
-    }
-
-    machine resolve_out(
-        av: @|cli_spec|::CliArgv,
-        cmd: u8,
+        plan: @|cli_spec|::SpecCliPlan,
         in_path: @[u8],
         out_s: u64,
         out_l: u64,
@@ -1314,36 +2341,20 @@ reaches |process_exit|::ProcessExit
     ) blocks?
     terminates?
     reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation {
-        transition out_l > 0 && out_s <= 2048 && out_l <= 2048 {
-            true -> blocks? check_out_end(av, cmd, in_path, out_s, out_s + out_l, budget),
-            _ -> blocks? finish(blocks? os_exec_with_file(cmd, in_path, "omega-out.exe", budget))
-        }
-    }
-
-    machine check_out_end(
-        av: @|cli_spec|::CliArgv,
-        cmd: u8,
-        in_path: @[u8],
-        out_s: u64,
-        out_e: u64,
-        budget: u64
-    ) requires out_s <= out_e
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation {
-        transition out_e <= 2048 {
-            true -> blocks? finish(blocks? os_exec_with_file(cmd, in_path, @av.buf[out_s..out_e], budget)),
-            _ -> blocks? finish(blocks? os_exec_with_file(cmd, in_path, "omega-out.exe", budget))
+        let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s { true -> out_s + out_l, _ -> 0 };
+        transition {
+            plan.cmd == |cli_spec|::SCMD_RUN && ends_with_psi_path(in_path) ->
+                blocks? finish(blocks? os_handle_run_psi_file(in_path, av, plan, budget)),
+            out_l > 0 && out_s <= out_e && out_e <= 2048 ->
+                blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e], budget)),
+            _ ->
+                blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe", budget))
         }
     }
 

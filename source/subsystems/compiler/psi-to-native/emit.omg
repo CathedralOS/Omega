@@ -4754,6 +4754,7 @@ machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, in
             _ -> ins.type_id
         };
         transition ins.op {
+            0  -> true,                                                       // OP_NOP (psi_opt eliminated)
             1  -> emit_const_plan(plan, out, vb, ins.dst, ins.arg0, ins.imm), // OP_CONST_INT
             2  -> emit_read_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty),  // OP_READ
             3  -> emit_store_plan(prog, ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_STORE

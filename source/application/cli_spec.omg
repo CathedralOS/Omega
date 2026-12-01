@@ -102,6 +102,7 @@ public data SpecCliPlan [copy] {
     report_len: u16;
 
     // Saved .psi trust & containment
+    emit_psi: bool;
     has_trusted_artifact: bool;
     trusted_start: u16;
     trusted_len: u16;
@@ -341,6 +342,7 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.input_start = 0; p.input_len = 0;
     p.output_start = 0; p.output_len = 0;
     p.report_start = 0; p.report_len = 0;
+    p.emit_psi = false;
     p.has_trusted_artifact = false; p.trusted_start = 0; p.trusted_len = 0;
     p.has_max_psi_in = false; p.max_psi_input_bytes = 0;
     p.has_max_psi_out = false; p.max_psi_output_bytes = 0;
@@ -438,6 +440,7 @@ requires i < 32 terminates? {
 
 machine try_psi_trust_flag(av: @CliArgv, i: u64, p: @mutable SpecCliPlan) -> u8
 requires i < 32 terminates? {
+    let f_ep: [u8; 10]   = "--emit-psi";
     let f_tr: [u8; 18]   = "--trusted-artifact";
     let f_mi: [u8; 21]   = "--max-psi-input-bytes";
     let f_mo: [u8; 22]   = "--max-psi-output-bytes";
@@ -448,12 +451,20 @@ requires i < 32 terminates? {
     transition {
         arg_eq(av, i, @f_eop[..]) -> { p.emit_obs_profile = true; 1 },
         arg_eq(av, i, @f_vop[..]) -> { p.verify_obs_profile = true; 1 },
+        arg_eq(av, i, @f_ep[..])  -> parse_ep(av, i + 1, p),
         arg_eq(av, i, @f_tr[..])  -> parse_tr(av, i + 1, p),
         arg_eq(av, i, @f_mi[..])  -> parse_mi(av, i + 1, p),
         arg_eq(av, i, @f_mo[..])  -> parse_mo(av, i + 1, p),
         arg_eq(av, i, @f_mch[..]) -> parse_mch(av, i + 1, p),
         arg_eq(av, i, @f_art[..]) -> parse_art(av, i + 1, p),
         _ -> 0
+    }
+    machine parse_ep(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition ni < av.argc && ni < 32 { true -> wr_ep(av, ni, p), _ -> 255 }
+    }
+    machine wr_ep(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
+    requires ni < 32 terminates? {
+        p.emit_psi = true; p.output_start = av.arg_start[ni]; p.output_len = av.arg_len[ni]; 2
     }
     machine parse_tr(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition ni < av.argc && ni < 32 { true -> do_tr(av, ni, p), _ -> 255 }

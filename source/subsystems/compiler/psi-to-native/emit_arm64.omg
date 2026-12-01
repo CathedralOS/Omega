@@ -858,6 +858,7 @@ machine emit_self_tail_loop_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
 machine emit_a64_inst(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, cur_blk: u64, cs_base: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
     let pc: u64 = ir.place_count;
     transition inst.op {
+        0  -> true,                                   // OP_NOP (psi_opt eliminated)
         1  -> emit_const(plan, pc, inst, out),        // OP_CONST_INT
         2  -> emit_read(plan, pc, inst, out),         // OP_READ
         3  -> emit_store(ir, plan, pc, inst, out),    // OP_STORE
