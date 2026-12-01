@@ -244,7 +244,9 @@ fn action(
             }
         }
         ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress => {
-            return Err("activation storage plan Split has no native realization yet; Fixed is never substituted");
+            return Err(
+                "activation storage plan Split has no native realization yet; Fixed is never substituted",
+            );
         }
         ActivationOperation::Park => {
             let s = owned_activation::park_shape(module, boundary)?;

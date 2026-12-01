@@ -57,43 +57,42 @@ pub fn step_shape(
             .filter(|s| !s.is_empty())
             .ok_or("step has an absent identity")
     };
-    let (expected_storage, expected_owner, expected_entry, requires_progress) = match checked
-        .execution
-    {
-        terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepFixed) => {
-            (
+    let (expected_storage, expected_owner, expected_entry, requires_progress) =
+        match checked.execution {
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepFixed,
+            ) => (
                 TerminalActivationStorage::Fixed,
                 "step_fixed",
                 "step_fixed::entry",
                 false,
-            )
-        }
-        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-            ActivationOperation::StepFixedProgress,
-        ) => (
-            TerminalActivationStorage::Fixed,
-            "step_fixed_progress",
-            "step_fixed_progress::entry",
-            true,
-        ),
-        terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepSplit) => {
-            (
+            ),
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepFixedProgress,
+            ) => (
+                TerminalActivationStorage::Fixed,
+                "step_fixed_progress",
+                "step_fixed_progress::entry",
+                true,
+            ),
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepSplit,
+            ) => (
                 TerminalActivationStorage::Split,
                 "step_split",
                 "step_split::entry",
                 false,
-            )
-        }
-        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-            ActivationOperation::StepSplitProgress,
-        ) => (
-            TerminalActivationStorage::Split,
-            "step_split_progress",
-            "step_split_progress::entry",
-            true,
-        ),
-        _ => return Err("step differs from its sealed core declaration"),
-    };
+            ),
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepSplitProgress,
+            ) => (
+                TerminalActivationStorage::Split,
+                "step_split_progress",
+                "step_split_progress::entry",
+                true,
+            ),
+            _ => return Err("step differs from its sealed core declaration"),
+        };
     if selected.storage != expected_storage {
         return Err("step cannot consume another storage plan");
     }
@@ -424,7 +423,9 @@ fn execution_backing_carrier(
         input.multiplicity,
     );
     match backing.access {
-        StructuralAccess::Owned if access == Some(StructuralAccess::MutableBorrow) => Some(input.id),
+        StructuralAccess::Owned if access == Some(StructuralAccess::MutableBorrow) => {
+            Some(input.id)
+        }
         StructuralAccess::MutableBorrow
             if declared_access.is_none_or(|a| a == StructuralAccess::MutableBorrow) =>
         {

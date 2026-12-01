@@ -27,11 +27,15 @@ pub(super) fn supports(
         return Ok(false);
     };
     let needed = match selected.storage {
-        TerminalActivationStorage::Fixed => path_bound(demand.root_frame, &frames, &sizes, |_| true),
+        TerminalActivationStorage::Fixed => {
+            path_bound(demand.root_frame, &frames, &sizes, |_| true)
+        }
         TerminalActivationStorage::Split => {
             let root = frames.get(&demand.root_frame).ok_or(malformed())?;
             if root.may_suspend {
-                path_bound(demand.root_frame, &frames, &sizes, |frame| frame.may_suspend)
+                path_bound(demand.root_frame, &frames, &sizes, |frame| {
+                    frame.may_suspend
+                })
             } else {
                 // Even a non-suspending Split entry saves its control word and
                 // entry scalar parameters in retained backing during `prepare`.
@@ -56,8 +60,9 @@ pub(super) fn supports_execution(
     let root = frames.get(&demand.root_frame).ok_or(malformed())?;
     let mut needed = 0u64;
     if !root.may_suspend {
-        let Some(bound) = path_bound(demand.root_frame, &frames, &sizes, |frame| !frame.may_suspend)
-        else {
+        let Some(bound) = path_bound(demand.root_frame, &frames, &sizes, |frame| {
+            !frame.may_suspend
+        }) else {
             return Ok(false);
         };
         needed = needed.max(bound);
