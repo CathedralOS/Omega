@@ -1,1 +1,1 @@
-state `add` receives `main.value` as both mutable and read-only
+state `add_f64` receives `@main.value` as both mutable and read-only

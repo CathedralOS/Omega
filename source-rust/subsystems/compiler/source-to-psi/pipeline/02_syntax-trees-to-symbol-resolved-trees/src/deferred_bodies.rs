@@ -1335,8 +1335,8 @@ mod tests {
             data Boxed { value: u64; }
             data TwoA = machine(arr: [u8; 1 + 1]) -> u64;
             data TwoB = machine(arr: [u8; 2]) -> u64;
-            machine + Boxed::add_a(left: Boxed, right: TwoA) -> Boxed { left }
-            machine + Boxed::add_b(left: Boxed, right: TwoB) -> Boxed { left }
+            machine + add_a(left: Boxed, right: TwoA) -> Boxed { left }
+            machine + add_b(left: Boxed, right: TwoB) -> Boxed { left }
             machine first(value: u64) -> u64 { value + 1u64 }
             machine second(value: u64) -> u64 { value + 2u64 }
         "#;

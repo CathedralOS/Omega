@@ -7,10 +7,8 @@ use crate::declarations::generic_data::GenericData;
 use crate::declarations::generic_data::Instantiation;
 use crate::declarations::generic_data::PendingRewrite;
 use crate::declarations::generic_data::canonicalize_closed_domain_indices;
-use crate::declarations::generic_data::capture_machine_runtime_template_names;
 use crate::declarations::generic_data::uses::{
-    closed_constructor_carrier, relabel_closed_data_uses_in_constants,
-    relabel_closed_data_uses_in_exact_assignments,
+    relabel_closed_data_uses_in_constants, relabel_closed_data_uses_in_exact_assignments,
     relabel_closed_data_uses_in_exact_calls_and_returns,
     relabel_closed_sum_memberships_from_local_types,
 };
@@ -29,7 +27,6 @@ use super::substitution::fold_impossible_case_memberships;
 use super::substitution::variant_fact_verdict;
 use crate::declarations::declaration_selection::ConstantSelection;
 use crate::declarations::generic_data::replace_const_expression_names_from;
-use crate::declarations::generic_data::replace_machine_const_expression_names_from;
 use crate::declarations::generic_data::substitute_member;
 use crate::declarations::type_equations::normalized_boolean_argument;
 use arena::Handle;
@@ -48,7 +45,6 @@ use syntax_trees::item::DataMember;
 use syntax_trees::item::Item;
 use syntax_trees::item::ProofFact;
 use syntax_trees::item::TypeParameterKind;
-use syntax_trees::types::FixedArrayLength;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
 
@@ -130,20 +126,6 @@ fn desugar_generic_data_instances_in(
         return Ok(());
     }
     let work = SynthesisWork::new(syntax, domain);
-    let mut attached_machines: HashMap<syntax_trees::item::ItemHandle, Vec<usize>> = HashMap::new();
-    let roots = crate::declarations::declaration_selection::RootDeclarations::of(syntax);
-    for (item_index, item) in syntax.root_items().enumerate() {
-        if let Some(machine) = item.as_machine()
-            && let Some(attached) = &machine.attached_data
-            && let Some(declaration) =
-                super::discovery::selected_data_item_in(&roots, selection, attached)
-        {
-            attached_machines
-                .entry(declaration)
-                .or_default()
-                .push(item_index);
-        }
-    }
 
     let mut generic_data: HashMap<syntax_trees::item::ItemHandle, GenericData> = HashMap::new();
     for &declaration in syntax.root_item_handles() {
@@ -184,36 +166,6 @@ fn desugar_generic_data_instances_in(
             .any(|parameter| matches!(parameter.kind, TypeParameterKind::Machine { .. }))
         {
             continue;
-        }
-        if attached_machines.contains_key(&declaration) {
-            let data_parameters: Vec<(String, bool)> = syntax_items(syntax)
-                .type_parameters(definition.type_parameters)
-                .iter()
-                .map(|parameter| {
-                    (
-                        parameter.name.as_str(syntax).to_string(),
-                        parameter.kind.is_const_or_value(),
-                    )
-                })
-                .collect();
-            let all_methods_covered = attached_machines[&declaration].iter().all(|&item_index| {
-                let Some(Item::Machine(machine)) = syntax.root_items().nth(item_index) else {
-                    return false;
-                };
-                syntax_items(syntax)
-                    .type_parameters(machine.type_parameters)
-                    .iter()
-                    .all(|parameter| {
-                        let method_is_const = parameter.kind.is_const_or_value();
-                        data_parameters.iter().any(|(name, data_is_const)| {
-                            name == parameter.name.as_str(syntax)
-                                && *data_is_const == method_is_const
-                        })
-                    })
-            });
-            if !all_methods_covered {
-                continue;
-            }
         }
         let parameter_names = definition_parameters
             .iter()
@@ -387,7 +339,6 @@ fn desugar_generic_data_instances_in(
                     warnings,
                     &mut synthesized,
                     &generic_data,
-                    &attached_machines,
                     selection,
                     instance,
                 )?;
@@ -442,8 +393,8 @@ fn desugar_generic_data_instances_in(
 /*
     Build one closed instance of a generic data declaration, unless an
     earlier round already built the same template and argument tuple: the
-    template's members, facts and attached machines with its type and
-    `const` parameters substituted, as a new concrete record.
+    template's members and facts with its type and `const` parameters
+    substituted, as a new concrete record.
 */
 fn synthesize_instance(
     syntax: &mut SyntaxTrees,
@@ -451,7 +402,6 @@ fn synthesize_instance(
     warnings: &mut Vec<Diagnostic>,
     synthesized: &mut Vec<Instantiation>,
     generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
-    attached_machines: &HashMap<syntax_trees::item::ItemHandle, Vec<usize>>,
     selection: Option<&ConstantSelection>,
     instance: &Instantiation,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -793,91 +743,5 @@ fn synthesize_instance(
     materialized.declaration = declaration;
     synthesized.push(materialized);
 
-    let Some(machine_items) = attached_machines.get(&instance.template) else {
-        return Ok(());
-    };
-    for &item_index in machine_items {
-        let Some(Item::Machine(machine)) = snapshot.root_items().nth(item_index) else {
-            continue;
-        };
-        let type_watermark = syntax.tables.type_references.node_count();
-        let expression_watermark = syntax.expressions.frontier();
-        let Item::Machine(mut clone) =
-            syntax.copy_item_from(snapshot, &Item::Machine(machine.clone()))
-        else {
-            continue;
-        };
-        let method_tail = machine
-            .name
-            .as_str(syntax)
-            .rsplit("::")
-            .next()
-            .unwrap_or(machine.name.as_str(syntax))
-            .to_string();
-        clone.name = Identifier::new(
-            format!("{}::{}", instance.synthetic_name, method_tail),
-            machine.name.source_span(),
-        );
-        clone.attached_data = Some(
-            closed_constructor_carrier(
-                snapshot,
-                selection,
-                instance,
-                machine.attached_data.as_ref().expect("selected attachment"),
-                false,
-            )
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "generic method lost its selected closed carrier lookup context",
-                    )
-                    .with_source_span(machine.name.source_span())
-                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
-                ]
-            })?,
-        );
-        clone.generic_data_template = machine.name.clone();
-        clone.type_parameters = HandleSpan::default();
-        let runtime_captures = capture_machine_runtime_template_names(
-            syntax,
-            &clone,
-            type_watermark,
-            expression_watermark,
-        );
-        let copied_types = syntax_type_references(syntax)
-            .named_nodes_from(type_watermark, syntax)
-            .into_iter()
-            .filter(|(handle, name)| {
-                !const_expressions.contains_key(name)
-                    || !runtime_captures.captures_type_reference(*handle)
-            });
-        substitute_copied_type_names(syntax, copied_types, &substitution);
-        for (handle, element_type, name) in
-            syntax_type_references(syntax).const_parameter_array_nodes_from(type_watermark, syntax)
-        {
-            let Some(length) = substitution.get(&name).and_then(|argument| {
-                match syntax.tables.type_references.type_reference(*argument) {
-                    TypeReferenceNode::Named(value) => value.as_str(syntax).parse::<usize>().ok(),
-                    _ => None,
-                }
-            }) else {
-                continue;
-            };
-            syntax.tables.type_references.replace_type_reference(
-                handle,
-                TypeReferenceNode::FixedArray {
-                    element_type,
-                    length: FixedArrayLength::Literal(length),
-                },
-            );
-        }
-        replace_machine_const_expression_names_from(
-            syntax,
-            expression_watermark,
-            &const_expressions,
-            &runtime_captures,
-        );
-        syntax.push_root_item(Item::Machine(clone));
-    }
     Ok(())
 }
