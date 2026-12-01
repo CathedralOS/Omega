@@ -83,8 +83,6 @@ superseded run is not a current correctness or performance claim.
 - [Hot swap in an application](designs/component_hot_swap_authorship.md) follows an editor that owns its preview provider and keeps its ordinary Console calls on the Build-selected terminal.
 - [Structured program entry](designs/structured_program_entry.md) shows the Build binding and startup code for a parameterless executable, a Linux/Windows CLI and a proposed Cathedral firmware entry. It also traces a typed IDE launch and mutable backing.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
-- [`invokes` as an entry ceiling](designs/invokes_entry_ceiling.md): callback and
-  inbound-entry demands separate from provider plumbing; delete after migration.
 - [Required automatic discharge](designs/required_automatic_discharge.md):
   implement the proof floor and `--floor-only`, then delete the plan.
 - [Record or sum data](designs/record_or_sum_data.md): data holds fields or cases;

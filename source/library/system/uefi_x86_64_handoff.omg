@@ -85,13 +85,11 @@ public data UefiOsHandoffLegs<'table> {
 public data UefiOsHandoffTerminal { }
 public machine uefi_os_handoff_terminal_firmware_return(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal, status: u64) -> |never|::Never
     reaches |handoff_termination|::UefiOsHandoffTermination
-    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff_termination|::UefiOsHandoffTermination::firmware_return(status);
 }
 public machine uefi_os_handoff_terminal_transfer(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal) -> |never|::Never
     reaches |handoff_termination|::UefiOsHandoffTermination
-    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     |handoff_termination|::UefiOsHandoffTermination::transfer();
 }
@@ -119,7 +117,6 @@ public data UefiOsHandoffDisposition {
 }
 public machine uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> UefiOsHandoffDisposition
     reaches UefiBootServices
-    invokes UefiBootServices
 {
     // A retained decision is not permission to restart firmware operations.
     // This guard also retains failed-release allocations and the spent budget.
@@ -295,8 +292,6 @@ public machine uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycl
 // execute a firmware return or an OS entry.
 public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never
     reaches UefiBootServices + |handoff_termination|::UefiOsHandoffTermination
-    invokes UefiBootServices
-    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     let disposition: UefiOsHandoffDisposition = uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycle);
     transition disposition {

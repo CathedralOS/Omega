@@ -25,7 +25,6 @@ public LinuxX8664TimeHost satisfies |time_host|::TimeHost {
     // Failed reads return zero; the system clock reads own degraded-clock handling.
     machine monotonic_ticks() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::LinuxX64TimeRead
     {
         let mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
         let status: i64 = |raw_time|::LinuxX64TimeRead::clock_gettime(1, @mutable instant);
@@ -48,7 +47,6 @@ public LinuxX8664TimeHost satisfies |time_host|::TimeHost {
 
     machine wall_clock_raw() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::LinuxX64TimeRead
     {
         let mutable instant: LinuxX64TimeHostInstant = LinuxX64TimeHostInstant { seconds: 0, nanoseconds: 0 };
         let status: i64 = |raw_time|::LinuxX64TimeRead::clock_gettime(0, @mutable instant);
@@ -76,7 +74,6 @@ public LinuxX8664TimeHost satisfies |time_host|::TimeHost {
 
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
-    invokes |raw_time|::LinuxX64TimeRead
     blocks?
     {
         transition milliseconds > 2147483647 {
