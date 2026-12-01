@@ -362,6 +362,20 @@ pub fn has_builtin_spelled_expression_meaning(
         )
 }
 
+pub(crate) fn is_sealed_collection_operator(
+    program: &TypedTrees,
+    operator: &OperatorDefinition,
+) -> bool {
+    matches!(
+        program.sealed_callable(operator.symbol),
+        Some(
+            language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                language_core::sealed_intrinsics::CompilerPrimitive::Collection(_)
+            )
+        )
+    )
+}
+
 fn spelling_for_operands_exists(
     program: &TypedTrees,
     spelling: OperatorSpelling,
@@ -369,6 +383,7 @@ fn spelling_for_operands_exists(
     use_site: source_text::SourceSpan,
 ) -> bool {
     spelled_candidates(program, spelling, None, use_site)
+        .filter(|candidate| !is_sealed_collection_operator(program, candidate.operator))
         .any(|candidate| operator_matches_operands(program, candidate.operator, operand_types))
 }
 

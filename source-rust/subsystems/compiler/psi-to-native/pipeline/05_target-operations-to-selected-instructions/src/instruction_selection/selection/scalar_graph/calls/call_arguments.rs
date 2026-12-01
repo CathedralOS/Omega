@@ -5,7 +5,7 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::row;
 use crate::instruction_selection::selection::construction::scalar_graph::structural;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    projected_scalar_codec, scalar_storage_type, stack_pointer_offset,
+    projected_scalar_codec_at, scalar_storage_type, stack_pointer_offset,
 };
 use legalized_operations::{
     LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
@@ -530,10 +530,19 @@ fn referent_pointer(
                 .as_ref()
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let declarations = source.geometry();
-            let codec =
-                projected_scalar_codec(target.root_structural_type, &semantic.path, declarations)
-                    .and_then(runtime_abi::ScalarStorageCodec::encode)
-                    .ok_or_else(|| SelectedInstructionError::custody())?;
+            let formal =
+                crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                    source,
+                    semantic.place,
+                );
+            let codec = projected_scalar_codec_at(
+                target.root_structural_type,
+                formal,
+                &semantic.path,
+                declarations,
+            )
+            .and_then(runtime_abi::ScalarStorageCodec::encode)
+            .ok_or_else(|| SelectedInstructionError::custody())?;
             let codec_register = structural::transport_register(builder, semantic.place, 8)?;
             builder.emit_materialize_i64(
                 semantic_vocabulary::IntegerValue::Unsigned(u128::from(codec)),

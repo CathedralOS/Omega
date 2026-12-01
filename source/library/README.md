@@ -130,17 +130,17 @@ zero-sized elements with cleanup, contained loans, failed growth and rejected
 initialization. Complete borrowing, restoration and backing return as one
 lifecycle. A scalar push demonstration is not generic acceptance.
 
-## Core indexing contract migration
+## Core indexing
 
 [Core indexing](../../wiki/spec/language/expressions.md#contract-gated-core-operations)
-uses sealed primitives with ordinary invocation contracts. `CORE-INDEXING-CONTRACTS`
-in [TASKS.md](../../TASKS.md) owns generic catalog admission, borrowed access,
-mutable operations and ranges.
+uses sealed primitives declared in `core/indexing/indexing.omg` with ordinary
+invocation contracts checked by the lowered-form checker (independent bounds-only
+admission is retired). Both bracket syntax and direct named calls authenticate
+against those catalog declarations and lower directly to Terminal Psi primitives.
 
-The checked `core/slice.omg` helpers use builtin brackets; they are not another
-compiler indexing vocabulary. Importing a helper must not demand a provider
-because an obsolete boundary declaration remains nearby. Preserve its backing
-loan and consumer behavior while completing the migration.
+The checked `core/slice.omg` helpers (`slice_index` and `slice_range`) are
+ordinary library functions that call the same checked bracket operations and
+preserve backing loans and consumer contracts.
 
 ## Core slice iteration
 
