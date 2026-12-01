@@ -40,12 +40,44 @@ pub struct FiniteFamilyMachineValueEntry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+pub struct FiniteFamilyRecordEntry {
+    pub record_symbol: SymbolHandle,
+    pub field_names: Vec<Identifier>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct FiniteFamilyTables {
     pub contracts: Vec<FiniteFamilyContractEntry>,
     pub machine_values: Vec<FiniteFamilyMachineValueEntry>,
+    pub records: Vec<FiniteFamilyRecordEntry>,
 }
 
 impl FiniteFamilyTables {
+    pub fn record_fields(&self, record_symbol: SymbolHandle) -> Option<&[Identifier]> {
+        self.records
+            .iter()
+            .find(|entry| entry.record_symbol == record_symbol)
+            .map(|entry| entry.field_names.as_slice())
+    }
+
+    pub fn retain_record_fields(
+        &mut self,
+        record_symbol: SymbolHandle,
+        field_names: Vec<Identifier>,
+    ) {
+        if let Some(entry) = self
+            .records
+            .iter_mut()
+            .find(|entry| entry.record_symbol == record_symbol)
+        {
+            entry.field_names = field_names;
+        } else {
+            self.records.push(FiniteFamilyRecordEntry {
+                record_symbol,
+                field_names,
+            });
+        }
+    }
     pub fn contract_rows(
         &self,
         contract: RuntimeCallableContractHandle,
@@ -195,6 +227,41 @@ impl FiniteFamilyValue {
 }
 
 impl TypedTrees {
+    /// If `ty` (after unwrapping constraints and type aliases) names a
+    /// synthetic finite-family descriptor record lowered by stage 04, return
+    /// its row field names (`row_0`, `row_1`, ...).
+    pub fn finite_family_record_fields_of_type(
+        &self,
+        mut ty: TypeReferenceHandle,
+    ) -> Option<&[Identifier]> {
+        let mut seen = Vec::new();
+        while ty.is_valid()
+            && self.type_reference_table.contains_type_reference(ty)
+            && !seen.contains(&ty)
+        {
+            seen.push(ty);
+            match self.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Constrained { base_type, .. } => ty = *base_type,
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some(fields) = self.finite_family_tables.record_fields(*symbol) {
+                        return Some(fields);
+                    }
+                    if let Some(alias) = self
+                        .type_aliases()
+                        .iter()
+                        .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
+                    {
+                        ty = alias.expansion;
+                    } else {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Instantiate one closed row contract for a finite generic value family
     /// by substituting `row` into `contract`'s signature and clearing the
     /// family's static parameters.

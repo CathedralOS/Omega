@@ -89,9 +89,23 @@ pub(in crate::read) fn invocations(
                     .iter()
                     .filter(|formal| formal.relevance == language_core::BindingRelevance::Relevant)
                     .count();
-                Invocation::Parameter(u32::try_from(runtime).map_err(|_| {
+                let coord = u32::try_from(runtime).map_err(|_| {
                     unavailable(context, "invocation runtime parameter coordinate overflow")
-                })?)
+                })?;
+                if let Some(fields) = typed
+                    .finite_family_record_fields_of_type(parameters[source].type_reference)
+                {
+                    for field in fields {
+                        targets.push(Invocation::ProjectedParameter {
+                            parameter: coord,
+                            path: vec![semantic_vocabulary::InvocationPathSegment::Field(
+                                field.as_str().to_owned(),
+                            )],
+                        });
+                    }
+                    continue;
+                }
+                Invocation::Parameter(coord)
             }
             AuthoredInvocationTarget::AppliedService(id) => {
                 Invocation::Service(service(typed, context, id)?)

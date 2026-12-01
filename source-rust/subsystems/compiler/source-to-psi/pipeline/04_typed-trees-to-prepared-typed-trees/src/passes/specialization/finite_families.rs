@@ -278,6 +278,9 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         members: members_span,
                         ..Default::default()
                     });
+                    program
+                        .finite_family_tables
+                        .retain_record_fields(record_symbol, field_names.clone());
                     let entry = (
                         record_symbol,
                         record_name,
