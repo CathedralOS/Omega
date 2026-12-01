@@ -970,6 +970,33 @@ pub fn boundary_requirements_declared_for(
             })?;
             continue;
         }
+        if let Some(operator) = source
+            .operator_definition_by_symbol(*symbol)
+            .filter(|operator| operator.is_boundary)
+        {
+            declared.push(DeclaredBoundaryRequirement {
+                boundary,
+                requirement: *symbol,
+                slot: operator.symbol,
+                application: None,
+                name: source.symbols.display_path(operator.symbol, "::"),
+            });
+            continue;
+        }
+        if let Some(machine) = source.machine_by_symbol(*symbol).filter(|machine| {
+            !machine.body_is_present
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+        }) {
+            declared.push(DeclaredBoundaryRequirement {
+                boundary,
+                requirement: *symbol,
+                slot: machine.symbol,
+                application: None,
+                name: source.symbols.display_path(machine.symbol, "::"),
+            });
+            continue;
+        }
         let (declaring_owner, requirement) = source
             .trait_machine_signature(*symbol)
             .filter(|(_, requirement)| requirement.symbol == *symbol)

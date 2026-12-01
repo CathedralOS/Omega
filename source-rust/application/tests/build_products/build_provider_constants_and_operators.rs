@@ -253,3 +253,89 @@ machine build(builder: @mutable BuildPlan) {{
         "{report}"
     );
 }
+
+#[test]
+fn shared_inherited_boundary_receiver_accepts_single_owner_and_rejects_competing_owners() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let program = |ping_value: &str| {
+        format!(
+            r#"public boundary trait Base {{
+    machine ping() -> u32 reaches none;
+}}
+public boundary trait Left : Base {{
+    machine left_op() -> u32 reaches none;
+}}
+public boundary trait Right : Base {{
+    machine right_op() -> u32 reaches none;
+}}
+public LeftImpl satisfies Left {{
+    machine ping() -> u32 reaches none {{ {ping_value} }}
+    machine left_op() -> u32 reaches none {{ 10u32 }}
+}}
+public RightImpl satisfies Right {{
+    machine ping() -> u32 reaches none {{ 2u32 }}
+    machine right_op() -> u32 reaches none {{ 20u32 }}
+}}
+machine entry() crashes? Trap {{
+    let p: u32 = Left::ping();
+    let l: u32 = Left::left_op();
+    transition p == 1u32 && l == 10u32 {{ true -> done(), _ -> bad() }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}"#
+        )
+    };
+    let single_owner_build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "shared_receiver_single" }};
+    Build::select_provider::<|app|::Left, |app|::LeftImpl>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    let competing_owners_build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "shared_receiver_conflict" }};
+    Build::select_provider::<|app|::Left, |app|::LeftImpl>(builder, {target});
+    Build::select_provider::<|app|::Right, |app|::RightImpl>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::entry);
+}}"#
+    );
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "shared-receiver-single-ok",
+                &program("1u32"),
+                &single_owner_build,
+            ),
+        );
+        let (status, report) = run_fixture(
+            invocation,
+            "shared-receiver-single-trap",
+            &program("9u32"),
+            &single_owner_build,
+        );
+        assert!(!status.success(), "{report}");
+        match invocation {
+            Invocation::Interpret => assert!(report.contains("Psi crash: Trap"), "{report}"),
+            Invocation::BuildAndRun => assert!(report.is_empty(), "{report}"),
+        }
+    }
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "shared-receiver-conflict",
+        &program("1u32"),
+        &competing_owners_build,
+    );
+    assert!(!status.success(), "{report}");
+    assert!(
+        report.contains("share an inherited boundary receiver"),
+        "{report}"
+    );
+}

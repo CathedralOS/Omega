@@ -304,6 +304,59 @@ pub(crate) fn provider_declaration(
     Ok(declaration)
 }
 
+/// Retain the exact source header for a standalone `boundary operator` requirement.
+pub(crate) fn boundary_operator_source(
+    typed: &TypedTrees,
+    operator: &crate::source_state::operator::OperatorDefinition,
+) -> Result<BoundaryDeclarationSource, &'static str> {
+    let sources = source_admission::source_identity::toolchain_source_identities(
+        typed.symbols.source_files(),
+    )
+    .map_err(|_| "a boundary toolchain source has no exact identity")?;
+    let formals = typed
+        .state_parameters
+        .span(operator.parameters)
+        .ok_or("the boundary operator parameter span does not resolve")?;
+    let nominal = typed
+        .exact_owner_nominal_identity(operator.symbol, &sources)
+        .and_then(|identity| typed.type_identity_text(identity))
+        .filter(|identity| !identity.is_empty())
+        .ok_or("the boundary operator declaration has no exact owner")?;
+    let type_text = |reference| {
+        typed
+            .type_identity_text(typed.package_qualified_type_identity(reference))
+            .filter(|text| !text.is_empty())
+            .ok_or("the boundary operator type has no exact identity")
+    };
+    let result_type = if operator.return_type.is_valid() {
+        type_text(operator.return_type)?
+    } else {
+        "unit".to_owned()
+    };
+    Ok(BoundaryDeclarationSource {
+        callable: crate::source_state::operator::boundary_operator_requirement_identity(
+            typed, operator,
+        ),
+        machine: nominal.clone(),
+        state: nominal,
+        semantic: typed
+            .normalized_hermetic_symbol_identity(operator.symbol)
+            .map_err(|_| "the boundary operator has no hermetic identity")?,
+        parameter_types: formals
+            .iter()
+            .map(|formal| type_text(formal.type_reference))
+            .collect::<Result<Vec<_>, _>>()?,
+        parameter_modes: formals
+            .iter()
+            .map(|formal| (formal.is_mutable, formal.is_const, formal.relevance))
+            .collect(),
+        result_type,
+        may_suspend: false,
+        may_block: false,
+        application: None,
+    })
+}
+
 /// Retain the exact intrinsic source header before the publication phase.
 pub(crate) fn intrinsic_boundary_source(
     typed: &TypedTrees,
