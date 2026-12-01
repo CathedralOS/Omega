@@ -249,7 +249,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     let record_name = Identifier::generated(&spelling);
                     let mut field_names = Vec::with_capacity(row_contracts.len());
                     for index in 0..row_contracts.len() {
-                        field_names.push(Identifier::generated(&format!("row_{index}")));
+                        field_names.push(Identifier::generated(format!("row_{index}")));
                     }
                     let field_span = program.symbols.insert_generated_children_from(
                         record_symbol,
@@ -873,7 +873,7 @@ fn ensure_dispatch_machine(
         let mut captures = Vec::with_capacity(idx_syms.len());
         for (i, &idx_sym) in idx_syms.iter().enumerate() {
             let idx_path = NamePath::resolved(
-                vec![Identifier::generated(&format!("$idx_{i}"))],
+                vec![Identifier::generated(format!("$idx_{i}"))],
                 idx_sym,
                 idx_sym,
             );
