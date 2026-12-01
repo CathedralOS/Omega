@@ -494,6 +494,29 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
         coordinates.clone(),
     )
     .expect("complete operator family");
+    let entry_span = typed_trees
+        .symbols
+        .symbol_source_span(fixture.entry)
+        .expect("entry span");
+    let entry_file = typed_trees
+        .symbols
+        .source_file(entry_span)
+        .expect("entry file")
+        .clone();
+    let activation = source_admission::RetainedDeclaration::from_retained_parts(
+        entry_file,
+        entry_span.span,
+        symbols::SymbolKind::Machine,
+    )
+    .expect("retained activation");
+    let origin =
+        source_declarations::declaration_selection::BuildSelectionOrigin::from_retained_parts(
+            activation.clone(),
+            activation,
+            entry_span.span,
+            None,
+        )
+        .expect("selection origin");
     let make_selection = |provider_name: &str| {
         let provider_symbol = typed_trees
             .conformances()
@@ -515,7 +538,7 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
                 authored_path: provider_name.into(),
             },
             record_constants: Vec::new(),
-            origin: Default::default(),
+            origin: origin.clone(),
         }
     };
 
