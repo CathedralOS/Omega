@@ -26,5 +26,5 @@ machine described() -> bool {
 machine main() crashes? Trap {
     transition described() { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

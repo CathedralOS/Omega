@@ -62,7 +62,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("wire_protocol: encodes a nested sensor packet to bytes and decodes it back");
     let msg: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue {
@@ -90,7 +90,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         false -> blocks? bad_sizes(main)
     }
 
-    machine check_fields(main: @mutable Main, decoded: SensorPacketValue) blocks? {
+    machine check_fields(main: @mutable Main, decoded: SensorPacketValue) blocks? terminates? {
         // Check the documented wire format as well as round-trip agreement.
         let bytes_ok: bool = main.buffer[0u64] == 0u8
             && main.buffer[1u64] == 0u8
@@ -116,21 +116,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: 13 bytes round-tripped with every field intact (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_sizes(main: @mutable Main) blocks? {
+    machine bad_sizes(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: encode/decode sizes were not both 13 bytes (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_fields(main: @mutable Main) blocks? {
+    machine bad_fields(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: encoded bytes or decoded fields did not match the expected packet (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -212,7 +212,7 @@ machine field_plan(kind: @FieldKind, tag: i64) -> FieldPlan {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
@@ -283,13 +283,13 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
     {
         let start: u64 = fields[1u64].start;
         let end: u64 = fields[1u64].end;
-        transition start <= end && end <= bytes.length {
-            true -> packed(bytes, fields, start, end),
-            false -> |wire|::DecodeResult::Invalid
+        transition {
+            start <= end && end <= bytes.length -> packed(bytes, fields, start, end),
+            _ -> |wire|::DecodeResult::Invalid
         }
     }
     machine packed(bytes: @[u8], fields: @[|wire|::ScalarSlot], start: u64, end: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires fields.length == 3u64 && start <= end && end <= bytes.length
+    requires fields.length == 3u64, start <= end, end <= bytes.length
     {
         let mutable words: [u64; 4];
         transition |compact_binary|::read_packed(@bytes[start..end], @mutable words[..], 100u64) {
@@ -298,22 +298,25 @@ machine packet_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|:
         }
     }
     machine root(bytes: @[u8], fields: @[|wire|::ScalarSlot], words: @[u64], count: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires fields.length == 3u64 && words.length == 4u64
+    requires fields.length == 3u64, words.length == 4u64
     {
         let start: u64 = fields[0u64].start;
         let end: u64 = fields[0u64].end;
-        transition start <= end && end <= bytes.length {
-            true -> header(bytes, fields[2u64].signed, words, count, start, end),
-            false -> |wire|::DecodeResult::Invalid
+        transition {
+            start <= end && end <= bytes.length -> header(bytes, fields[2u64].signed, words, count, start, end),
+            _ -> |wire|::DecodeResult::Invalid
         }
     }
+    machine plan_room_header(context: @mutable |wire|::ScalarPlanContext) {
+        |reflect|::inspect_record_fields::<RoomHeader, |compact_binary|::plan_scalar>(context);
+    }
     machine header(bytes: @[u8], depth: i64, words: @[u64], count: u64, start: u64, end: u64) -> |wire|::DecodeResult<SensorPacketValue>
-    requires words.length == 4u64 && start <= end && end <= bytes.length
+    requires words.length == 4u64, start <= end, end <= bytes.length
     {
         let header_bytes: @[u8] = @bytes[start..end];
         let mutable header_fields: [|wire|::ScalarSlot; 1];
         let mutable plan: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: @mutable header_fields[..], count: 0u64, valid: true };
-        |reflect|::inspect_record_fields::<RoomHeader, |compact_binary|::plan_scalar>(@mutable plan);
+        plan_room_header(@mutable plan);
         transition plan.valid && plan.count == 1u64 && plan.slots.length == 1u64 {
             true -> read_header(header_bytes, depth, words, count, @mutable plan.slots[..]),
             false -> |wire|::DecodeResult::Invalid

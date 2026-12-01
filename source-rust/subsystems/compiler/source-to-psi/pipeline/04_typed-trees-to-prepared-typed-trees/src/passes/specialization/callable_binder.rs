@@ -117,10 +117,30 @@ pub(super) fn satisfies_binder(
     if (machine.suspends && !binder.suspends) || (machine.blocks && !binder.blocks) {
         return Err(refuse("it may suspend or block, and the binder does not"));
     }
-    if binder.termination_guarantee != source_declarations::TerminationGuarantee::NoGuarantee {
-        return Err(unserved(
-            "a callback binder with a termination promise needs a refinement proof",
-        ));
+    match (
+        &binder.termination_guarantee,
+        machine.termination_plan.interface.published(),
+    ) {
+        (source_declarations::TerminationGuarantee::NoGuarantee, _) => {}
+        (
+            source_declarations::TerminationGuarantee::Terminates { premises },
+            Some(source_declarations::TerminationGuarantee::Terminates {
+                premises: callback_premises,
+            }),
+        ) if premises.is_empty() && callback_premises.is_empty() => {}
+        (
+            source_declarations::TerminationGuarantee::Terminates { premises },
+            None | Some(source_declarations::TerminationGuarantee::NoGuarantee),
+        ) if premises.is_empty() => {
+            return Err(refuse(
+                "it may not terminate, and the binder promises termination",
+            ));
+        }
+        _ => {
+            return Err(unserved(
+                "a callback binder with a termination promise needs a refinement proof",
+            ));
+        }
     }
     Ok(())
 }

@@ -93,8 +93,8 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
     for (original, replacement, expected) in [
         (
             schema,
-            "schema::<Balance>()",
-            "no exact data or scalar declaration",
+            "schema::<@Balance>()",
+            "does not have its selected scalar carrier",
         ),
         (
             schema,
