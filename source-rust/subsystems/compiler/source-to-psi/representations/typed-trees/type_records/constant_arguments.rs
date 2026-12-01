@@ -34,8 +34,11 @@ pub fn settle_const_argument(
         ExpressionNode::Integer(value) => value
             .value_u64()
             .and_then(|value| usize::try_from(value).ok()),
-        ExpressionNode::Boolean(_) => None,
-        _ => return Err("the value is neither an integer nor a Boolean".into()),
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Cast(_) => None,
+        _ => return Err("the value is not a canonical const literal".into()),
     };
     let mut domain_sites = Vec::new();
     let mut extents = Vec::new();
@@ -80,8 +83,16 @@ pub fn settle_const_argument(
     };
     finalize_const_expression_operators(program, settled_expression);
     let span = program.expression_table.source_span(settled_expression);
+    let value_type = program
+        .expression_table
+        .constructed_value_type_reference(settled_expression);
     let value = program.expression_table.insert(literal);
     program.expression_table.set_source_span(value, span);
+    if value_type.is_valid() {
+        program
+            .expression_table
+            .set_constructed_value_type_reference(value, value_type);
+    }
     program
         .expression_table
         .retain_materialization_source(value, settled_expression);
@@ -154,6 +165,24 @@ fn finalize_const_expression_operators(
                     }
                 }
                 pending.push(unary.operand);
+            }
+            ExpressionNode::Cast(cast) => {
+                pending.push(cast.value);
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                for field in program.expression_table.struct_fields(literal.fields) {
+                    pending.push(field.value);
+                }
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                for element in program.expression_table.expression_handles(*elements) {
+                    pending.push(*element);
+                }
+            }
+            ExpressionNode::Call(call) => {
+                for argument in program.expression_table.expression_handles(call.arguments) {
+                    pending.push(*argument);
+                }
             }
             _ => {}
         }

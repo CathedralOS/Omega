@@ -1,7 +1,5 @@
 # Borrowed Build configuration
 
-Owner: **TERMINAL-BUILD-SEED** in [TASKS.md](../../../../../TASKS.md).
-
 A borrowed configuration preserves exclusive access to the original Build
 activation, so binding through its stored view selects the authored entry
 without copying or replacing the activation.

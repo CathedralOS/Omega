@@ -60,7 +60,7 @@ comparison constant — selects the state.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `LAYOUT-PLANS` / `COUNT-ADDRESS-GEOMETRY` / `TERMINAL-LAYOUT-WIRE-EVALUATION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `LAYOUT-PLANS` / `COUNT-ADDRESS-GEOMETRY` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** Tagged `case` discriminant plus payload layout geometry proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that querying compile-time layout geometry (`size_of<Packet>() == 16u64`, `align_of<Packet>() == 8u64`) on a multi-variant sum type (`case Packet { Empty, Payload(u64) }`) establishes exact layout geometry and proves non-negativity for exact subtraction `size - (align * 2u64) == 0u64` across all nine standard places.
 
 `<place>/main.omg` and `<place>/invalid/main.omg` differ only in the payload

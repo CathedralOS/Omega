@@ -240,7 +240,11 @@ impl TypedTrees {
         if matches!(
             self.expression_table.expression(expression),
             expression::ExpressionNode::Integer(_) | expression::ExpressionNode::Boolean(_)
-        ) || !crate::source_state::domain::index_argument_is_closed(self, reference)
+        ) || self
+            .expression_table
+            .materialization_source(expression)
+            .is_valid()
+            || !crate::source_state::domain::index_argument_is_closed(self, reference)
         {
             return None;
         }

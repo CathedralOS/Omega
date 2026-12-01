@@ -1636,3 +1636,216 @@ fn const_arguments_on_machine_applications_support_domains_dependencies_and_comp
         );
     }
 }
+
+#[test]
+fn static_argument_canonicalization_uses_checked_evidence_for_predicates_and_preserves_literals() {
+    let check = |text: &str| -> Result<(), String> {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x53; 32]).unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "constants/main.omg".into(),
+                text,
+                "constants".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .map_err(|error| format!("{error:?}"))?;
+        let syntax = frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
+            .map_err(|error| format!("{error:?}"))?;
+        let mut req_res = resolution::ResolutionRequest::new(syntax);
+        req_res.sources = Some(Arc::new(sources));
+        let resolved = resolution::test_support::resolve_complete(req_res)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let mut program =
+            typing::lower_symbol_resolved_trees(&resolved).map_err(|error| error.message)?;
+        PreCheckEvaluation::defer_declared_requests(&mut program)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let entry = program.realized_machine_named("main").unwrap().symbol;
+        let entries = [entry];
+        let req = request(&entries);
+        let mut accounting = SourceCompletionAccounting::default();
+        let values = evaluate(&mut program, req, None, &mut accounting)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let prepared = prepare_typed_trees(program, &values, &[])
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        crate::test_support::judge_terminal_source(
+            prepared,
+            req,
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map(|_| ())
+        .map_err(|errors| diagnostics::join_messages(&errors))
+    };
+
+    for (label, source) in [
+        (
+            "record_requires_literal",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<(Pair { lo: 1u8, hi: 5u8 })>) -> u8 { h.tag }",
+        ),
+        (
+            "record_requires_named_const",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             const GOOD: Pair = Pair { lo: 1u8, hi: 5u8 };
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<GOOD>) -> u8 { h.tag }",
+        ),
+        (
+            "record_requires_computed_call",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             machine make_pair() -> Pair { Pair { lo: 2u8, hi: 9u8 } }
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<make_pair()>) -> u8 { h.tag }",
+        ),
+        (
+            "record_requires_with_unrelated_operator_spelling",
+            "data Other { id: u8; }
+             machine cmp_other(a: Other, b: Other) -> bool { a.id < b.id }
+             data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<(Pair { lo: 1u8, hi: 5u8 })>) -> u8 { h.tag }",
+        ),
+        (
+            "case_domain_payload_literal",
+            "domain u8::Positive requires self > 0u8;
+             data Choice [copy] {
+                 case Pos(n: u8 in Positive);
+                 case Zero;
+             }
+             data Tag<const C: Choice> { tag: u8; }
+             machine main(t: Tag<(Choice::Pos { n: 3u8 as +Positive })>) -> u8 { t.tag }",
+        ),
+        (
+            "nested_domain_field_in_record",
+            "domain u8::Positive requires self > 0u8;
+             data PosWrap [copy] { value: u8 in Positive; }
+             data Wrap<const W: PosWrap> { tag: u8; }
+             machine main(w: Wrap<(PosWrap { value: 3u8 as +Positive })>) -> u8 { w.tag }",
+        ),
+        (
+            "array_of_domain_elements",
+            "domain u8::Positive requires self > 0u8;
+             data ArrWrap<const A: [u8 in Positive; 2]> { tag: u8; }
+             machine main(w: ArrWrap<([1u8 as +Positive, 2u8 as +Positive])>) -> u8 { w.tag }",
+        ),
+        (
+            "indexed_domain_arg",
+            "domain<const M: u8> u8::Below<M> requires self < M;
+             data Hold<const N: u8 in Below<5u8>> { tag: u8; }
+             machine main(h: Hold<3u8 as +Below<5u8>>) -> u8 { h.tag }",
+        ),
+        (
+            "substituted_record_carrier",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             data SubstHold<T, const V: T> { tag: u8; }
+             machine main(h: SubstHold<Pair, (Pair { lo: 1u8, hi: 5u8 })>) -> u8 { h.tag }",
+        ),
+        (
+            "predicate_free_literal_and_primitive_normalization",
+            "data Plain [copy] { x: u8; y: u8; }
+             const N: u8 = 4u8;
+             data Boxed<const K: u8> { tag: u8; }
+             data PlainHolder<const P: Plain> { tag: u8; }
+             machine main(a: Boxed<1 + 2>, b: Boxed<N>, c: PlainHolder<(Plain { x: 1u8, y: 2u8 })>) -> u8 {
+                 a.tag
+             }",
+        ),
+    ] {
+        if let Err(reason) = check(source) {
+            panic!("positive case `{label}` should pass, failed with: {reason}");
+        }
+    }
+
+    for (label, source) in [
+        (
+            "record_requires_false_literal",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<(Pair { lo: 5u8, hi: 1u8 })>) -> u8 { h.tag }",
+        ),
+        (
+            "record_requires_false_named_const",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             const BAD: Pair = Pair { lo: 5u8, hi: 1u8 };
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<BAD>) -> u8 { h.tag }",
+        ),
+        (
+            "record_requires_false_computed_call",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             machine bad_pair() -> Pair { Pair { lo: 9u8, hi: 2u8 } }
+             data Holder<const P: Pair> { tag: u8; }
+             machine main(h: Holder<bad_pair()>) -> u8 { h.tag }",
+        ),
+        (
+            "case_domain_payload_false_literal",
+            "domain u8::Positive requires self > 0u8;
+             data Choice [copy] {
+                 case Pos(n: u8 in Positive);
+                 case Zero;
+             }
+             data Tag<const C: Choice> { tag: u8; }
+             machine main(t: Tag<(Choice::Pos { n: 0u8 as +Positive })>) -> u8 { t.tag }",
+        ),
+        (
+            "nested_domain_field_false",
+            "domain u8::Positive requires self > 0u8;
+             data PosWrap [copy] { value: u8 in Positive; }
+             data Wrap<const W: PosWrap> { tag: u8; }
+             machine main(w: Wrap<(PosWrap { value: 0u8 as +Positive })>) -> u8 { w.tag }",
+        ),
+        (
+            "nested_domain_field_missing_cast",
+            "domain u8::Positive requires self > 0u8;
+             data PosWrap [copy] { value: u8 in Positive; }
+             data Wrap<const W: PosWrap> { tag: u8; }
+             machine main(w: Wrap<(PosWrap { value: 3u8 })>) -> u8 { w.tag }",
+        ),
+        (
+            "array_of_domain_elements_false",
+            "domain u8::Positive requires self > 0u8;
+             data ArrWrap<const A: [u8 in Positive; 2]> { tag: u8; }
+             machine main(w: ArrWrap<([1u8 as +Positive, 0u8 as +Positive])>) -> u8 { w.tag }",
+        ),
+        (
+            "indexed_domain_false",
+            "domain<const M: u8> u8::Below<M> requires self < M;
+             data Hold<const N: u8 in Below<5u8>> { tag: u8; }
+             machine main(h: Hold<5u8 as +Below<5u8>>) -> u8 { h.tag }",
+        ),
+        (
+            "substituted_record_carrier_false",
+            "data Pair [copy] requires lo < hi { lo: u8; hi: u8; }
+             data SubstHold<T, const V: T> { tag: u8; }
+             machine main(h: SubstHold<Pair, (Pair { lo: 5u8, hi: 1u8 })>) -> u8 { h.tag }",
+        ),
+        (
+            "primitive_overflow_refused",
+            "data Boxed<const K: u8> { tag: u8; }
+             machine main(b: Boxed<255 + 1>) -> u8 { b.tag }",
+        ),
+        (
+            "primitive_zero_divisor_refused",
+            "data Boxed<const K: u8> { tag: u8; }
+             machine main(b: Boxed<4 / 0>) -> u8 { b.tag }",
+        ),
+        (
+            "carrier_mismatch_refused",
+            "const BIG: u32 = 4u32;
+             data Boxed<const K: u8> { tag: u8; }
+             machine main(b: Boxed<BIG>) -> u8 { b.tag }",
+        ),
+    ] {
+        assert!(
+            check(source).is_err(),
+            "negative case `{label}` must be refused"
+        );
+    }
+}

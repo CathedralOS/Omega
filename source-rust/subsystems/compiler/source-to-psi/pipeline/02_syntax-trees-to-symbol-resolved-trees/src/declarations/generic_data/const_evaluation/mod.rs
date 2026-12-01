@@ -23,10 +23,9 @@ pub(super) use domains::{
 pub(crate) use fact_values::{
     ConstFactValue, ConstScalarSpelling, ConstScalarValue, evaluate_const_fact_binary,
 };
-pub(in crate::declarations::generic_data) use facts::prove_const_leaf_domain_constraints;
 pub(crate) use facts::{
-    const_type_requires_declaration_proof, evaluate_const_fact_expression,
-    evaluate_const_membership_fact,
+    const_type_requires_declaration_proof, const_type_requires_declaration_proof_in_application,
+    evaluate_const_fact_expression, evaluate_const_membership_fact,
 };
 pub(crate) use initializers::fold_closed_scalar_initializers;
 use remainder::validate_anonymous_remainder;

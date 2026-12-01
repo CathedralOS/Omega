@@ -13,10 +13,9 @@ use super::{CanonicalConstNode, MAXIMUM_CONST_INTEGER_BITS};
 use crate::declarations::declaration_selection::{
     ConstantSelection, GenericApplicationSubstitution, resolved_generic_argument,
 };
-use crate::declarations::generic_data::const_evaluation::facts::prove_const_data_predicates;
 use crate::declarations::generic_data::{
     DataDefinition, DataMember, ExpressionHandle, ExpressionNode, HandleSpan, Identifier,
-    SyntaxTrees, TypeReferenceHandle, TypeReferenceNode, integer_literal_value,
+    SyntaxTrees, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode, integer_literal_value,
 };
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
@@ -36,7 +35,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression(
         expression,
         selection,
         substitution,
-        ConstPredicateAdmission::ProveSyntax,
+        ConstPredicateAdmission::RefuseUncheckedPredicates,
     )
 }
 
@@ -96,13 +95,17 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_
                 substitution,
                 admission,
             )?;
-            if admission == ConstPredicateAdmission::ProveSyntax {
-                crate::declarations::generic_data::prove_const_leaf_domain_constraints(
-                    syntax,
-                    syntax.tables.type_references.constraints(*constraints),
-                    &node,
-                    selection,
-                )?;
+            if admission == ConstPredicateAdmission::RefuseUncheckedPredicates
+                && syntax
+                    .tables
+                    .type_references
+                    .constraints(*constraints)
+                    .iter()
+                    .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
+            {
+                return Err(
+                    "domain-qualified const value requires ordinary checked evaluation".to_owned(),
+                );
             }
             Ok(node)
         }
@@ -547,8 +550,27 @@ fn canonicalize_selected_data_const_expression_with_admission(
         }
         _ => Err(format!("expected a `{type_name}` structural literal")),
     }?;
-    if admission == ConstPredicateAdmission::ProveSyntax {
-        prove_const_data_predicates(syntax, definition, &value, substitution, selection)?;
+    if admission == ConstPredicateAdmission::RefuseUncheckedPredicates {
+        let active_variant_requires = match &value {
+            CanonicalConstNode::Variant { case_name, .. } => syntax_items(syntax)
+                .data_members(definition.members)
+                .iter()
+                .any(|member| {
+                    matches!(
+                        member,
+                        DataMember::Variant(variant)
+                            if variant.name.as_str(syntax) == case_name
+                                && !variant.requires_facts.is_empty()
+                    )
+                }),
+            _ => false,
+        };
+        if !definition.requires_facts.is_empty() || active_variant_requires {
+            return Err(format!(
+                "data constant `{}` requires ordinary checked evaluation for its predicates",
+                definition.name.as_str(syntax)
+            ));
+        }
     }
     Ok(value)
 }

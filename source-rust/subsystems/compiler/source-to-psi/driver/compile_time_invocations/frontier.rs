@@ -200,7 +200,11 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
                     typed.expression_table.expression(*expression),
                     typed_trees::expression::ExpressionNode::Integer(_)
                         | typed_trees::expression::ExpressionNode::Boolean(_)
-                ) && !is_callable_description_const_expression(typed, *expression)
+                ) && !typed
+                    .expression_table
+                    .materialization_source(*expression)
+                    .is_valid()
+                    && !is_callable_description_const_expression(typed, *expression)
                     && !typed
                         .constant_recipe_for_const_application(reference)
                         .is_valid()

@@ -34,12 +34,10 @@ use super::anonymous::{
     authored_operator_can_bind, evaluate_anonymous_numeric_expression, has_builtin_const_operator,
 };
 use super::arguments::validate_declared_integer;
-use super::values::CanonicalConstNode;
 use super::values::canonicalize_selected_declaration_value;
 use crate::declarations::generic_data::source_modules::module_path;
 use language_core::Multiplicity;
 use numeric_literals::LandedIntegerType;
-use syntax_trees::item::DataMember;
 use syntax_trees::item::DomainDefinition;
 
 /*
@@ -89,15 +87,6 @@ fn evaluate_const_fact_expression_at(
                 warnings,
             )
         };
-    }
-    if let Some(ConstFactSubject::Fields(fields)) = subject
-        && let Some(value) = const_field_projection(syntax, expression, fields, &mut |index| {
-            evaluate_child!(index)
-        })?
-    {
-        return Ok(value
-            .and_then(node_subject_leaf)
-            .map(ConstScalarValue::into_fact_value));
     }
     if let Some(value) = evaluate_anonymous_numeric_expression(syntax, expression)? {
         return Ok(Some(ConstFactValue::Anonymous(value)));
@@ -161,44 +150,6 @@ fn evaluate_const_fact_expression_at(
                 );
             }
             Ok(None)
-        }
-        ExpressionNode::Member(member) => {
-            let Some(fields) = subject.and_then(ConstFactSubject::fields) else {
-                return Ok(None);
-            };
-            if member.case_variant.is_some()
-                || !subject.is_some_and(|subject| subject.matches(syntax, member.receiver))
-            {
-                return Ok(None);
-            }
-            Ok(fields
-                .iter()
-                .find(|(name, _)| name.as_str() == member.member.as_str(syntax))
-                .map(|(_, value)| value.clone().into_fact_value()))
-        }
-        ExpressionNode::Indexed(indexed) => {
-            let Some(ConstSubjectBinding::Elements(elements)) =
-                subject.and_then(ConstFactSubject::binding)
-            else {
-                return Ok(None);
-            };
-            if !subject.is_some_and(|subject| subject.matches(syntax, indexed.collection)) {
-                return Ok(None);
-            }
-            let Some(index_value) = evaluate_child!(indexed.index)? else {
-                return Ok(None);
-            };
-            let Some(index) = index_value.into_integer(syntax, warnings)? else {
-                return Ok(None);
-            };
-            let Ok(index) = usize::try_from(index) else {
-                return Ok(None);
-            };
-            Ok(elements
-                .get(index)
-                .cloned()
-                .flatten()
-                .map(|value| value.into_fact_value()))
         }
         ExpressionNode::Unary(unary) => {
             match unary.operator {
@@ -316,26 +267,8 @@ pub(crate) fn evaluate_const_membership_fact(
     undecided and their facts keep the declaration fenced.
 */
 #[derive(Clone)]
-enum ConstSubjectBinding<'a> {
+enum ConstSubjectBinding {
     Scalar(ConstScalarValue),
-    /*
-        A record carrier's scalar-decodable field ledger, beside the selected
-        declaration's authored properties that carrier bounds are checked
-        against.
-    */
-    Record {
-        fields: &'a [(String, ConstScalarValue)],
-        properties: syntax_trees::item::DataProperties,
-    },
-    Elements(&'a [Option<ConstScalarValue>]),
-    /*
-        The scalar-decodable payload field ledger of a variant carrier's
-        statically selected case, with the selected declaration's properties.
-    */
-    Variant {
-        fields: &'a [(String, ConstScalarValue)],
-        properties: syntax_trees::item::DataProperties,
-    },
 }
 
 /*
@@ -345,20 +278,13 @@ enum ConstSubjectBinding<'a> {
 #[derive(Clone, Copy)]
 enum ConstFactSubject<'a> {
     Value {
-        binding: Option<&'a ConstSubjectBinding<'a>>,
+        binding: Option<&'a ConstSubjectBinding>,
     },
-    /*
-        Bare lexical fields in a data or active-case predicate. The complete
-        nodes retain shadowing and compositional member/index projections.
-    */
-    Fields(&'a [(&'a str, &'a CanonicalConstNode)]),
 }
 
 impl<'a> ConstFactSubject<'a> {
     fn matches(self, syntax: &SyntaxTrees, expression: ExpressionHandle) -> bool {
-        let Self::Value { .. } = self else {
-            return false;
-        };
+        let Self::Value { .. } = self;
         let ExpressionNode::Name {
             members: path,
             application: path_application,
@@ -370,257 +296,11 @@ impl<'a> ConstFactSubject<'a> {
             && matches!(syntax.expressions.identifier_path_members(path.to_owned()), [name] if name.as_str(syntax) == "self")
     }
 
-    fn binding(self) -> Option<&'a ConstSubjectBinding<'a>> {
-        match self {
-            Self::Value { binding, .. } => binding,
-            Self::Fields(_) => None,
-        }
-    }
-
     fn scalar(self) -> Option<ConstScalarValue> {
-        match self.binding() {
-            Some(ConstSubjectBinding::Scalar(value)) => Some(value.clone()),
-            _ => None,
-        }
+        let Self::Value { binding } = self;
+        let ConstSubjectBinding::Scalar(value) = binding?;
+        Some(value.clone())
     }
-
-    fn fields(self) -> Option<&'a [(String, ConstScalarValue)]> {
-        match self.binding() {
-            Some(
-                ConstSubjectBinding::Record { fields, .. }
-                | ConstSubjectBinding::Variant { fields, .. },
-            ) => Some(fields),
-            _ => None,
-        }
-    }
-}
-
-fn node_subject_leaf(value: &CanonicalConstNode) -> Option<ConstScalarValue> {
-    match value {
-        CanonicalConstNode::Integer {
-            integer_type,
-            value,
-        } => Some(ConstScalarValue::DeclaredInteger {
-            value: value.clone(),
-            integer_type: *integer_type,
-        }),
-        CanonicalConstNode::Boolean(value) => Some(ConstScalarValue::Boolean(*value)),
-        _ => None,
-    }
-}
-
-/*
-    `Some(None)` is a lexical field with an unavailable projection, not an
-    unbound name. Keeping that distinction prevents a same-spelled constant
-    from proving a predicate about an aggregate field or invalid array slot.
-*/
-fn const_field_projection<'value>(
-    syntax: &SyntaxTrees,
-    expression: ExpressionHandle,
-    fields: &[(&str, &'value CanonicalConstNode)],
-    evaluate_index: &mut impl FnMut(ExpressionHandle) -> Result<Option<ConstFactValue>, String>,
-) -> Result<Option<Option<&'value CanonicalConstNode>>, String> {
-    use super::values::CanonicalConstNode;
-    match syntax.expressions.expression(expression) {
-        ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } if path_application.is_none() => {
-            let [name] = syntax.expressions.identifier_path_members(path.to_owned()) else {
-                return Ok(None);
-            };
-            Ok(fields
-                .iter()
-                .find(|(field, _)| *field == name.as_str(syntax))
-                .map(|(_, value)| Some(*value)))
-        }
-        ExpressionNode::Member(member) => {
-            let logical_subject = match syntax.expressions.expression(member.receiver) {
-                ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                } if path_application.is_none() => {
-                    matches!(syntax.expressions.identifier_path_members(path.to_owned()), [name]
-                    if name.as_str(syntax) == "self")
-                }
-                _ => false,
-            };
-            if logical_subject {
-                return Ok(Some(if member.case_variant.is_none() {
-                    fields
-                        .iter()
-                        .find(|(field, _)| *field == member.member.as_str(syntax))
-                        .map(|(_, value)| *value)
-                } else {
-                    None
-                }));
-            }
-            let Some(receiver) =
-                const_field_projection(syntax, member.receiver, fields, evaluate_index)?
-            else {
-                return Ok(None);
-            };
-            let projected = match receiver {
-                Some(CanonicalConstNode::Record { fields, .. })
-                    if member.case_variant.is_none() =>
-                {
-                    fields
-                        .iter()
-                        .find(|(name, _)| name == member.member.as_str(syntax))
-                        .map(|(_, value)| value)
-                }
-                _ => None,
-            };
-            Ok(Some(projected))
-        }
-        ExpressionNode::Indexed(indexed) => {
-            let Some(collection) =
-                const_field_projection(syntax, indexed.collection, fields, evaluate_index)?
-            else {
-                return Ok(None);
-            };
-            let Some(CanonicalConstNode::Array { values, .. }) = collection else {
-                return Ok(Some(None));
-            };
-            let mut warnings = Vec::new();
-            let index = evaluate_index(indexed.index)?
-                .map(|value| value.into_integer(syntax, &mut warnings))
-                .transpose()?
-                .flatten();
-            // An index is an implicit integer landing too.
-            if let Some(error) = warnings.iter().find(|warning| warning.is_error()) {
-                return Err(error.message.clone());
-            }
-            let selected = index
-                .and_then(|value| usize::try_from(value).ok())
-                .and_then(|index| values.get(index));
-            Ok(Some(selected))
-        }
-        _ => Ok(None),
-    }
-}
-
-/*
-    Default-domain and active-case facts belong to the selected value, not its
-    ability to serve as a canonical static index. Close them with the existing
-    exact fact evaluator before ordinary declaration encoding. Recursion through
-    canonical construction establishes nested values independently; unsupported
-    facts remain fenced, and inactive cases contribute no establishment duty.
-*/
-pub(super) fn prove_const_data_predicates(
-    syntax: &SyntaxTrees,
-    definition: &syntax_trees::item::DataDefinition,
-    value: &CanonicalConstNode,
-    substitution: &crate::declarations::declaration_selection::GenericApplicationSubstitution,
-    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-) -> Result<(), String> {
-    use super::values::CanonicalConstNode;
-    let (fields, case_name) = match value {
-        CanonicalConstNode::Record { fields, .. } => (fields, None),
-        CanonicalConstNode::Variant {
-            fields, case_name, ..
-        } => (fields, Some(case_name.as_str())),
-        _ => return Err("data constant lost its completed structural value".to_owned()),
-    };
-    let variant = case_name.and_then(|case_name| {
-        syntax_items(syntax)
-            .data_members(definition.members)
-            .iter()
-            .find_map(|member| match member {
-                DataMember::Variant(variant) if variant.name.as_str(syntax) == case_name => {
-                    Some(variant)
-                }
-                _ => None,
-            })
-    });
-    if definition.requires_facts.is_empty()
-        && variant.is_none_or(|variant| variant.requires_facts.is_empty())
-    {
-        return Ok(());
-    }
-    let mut parameter_values = HashMap::<String, ConstScalarValue>::new();
-    let mut warnings = Vec::new();
-    for parameter in syntax.items.type_parameters(definition.type_parameters) {
-        let (TypeParameterKind::Const { type_reference }
-        | TypeParameterKind::Value { type_reference }) = parameter.kind
-        else {
-            continue;
-        };
-        let argument = substitution
-            .get(parameter.name.as_str(syntax))
-            .ok_or_else(|| "data constant predicates require closed index bindings".to_owned())?;
-        let bound = evaluate_domain_index_argument(
-            syntax,
-            definition.name.as_str(syntax),
-            parameter.name.as_str(syntax),
-            type_reference,
-            *argument,
-            &parameter_values,
-            syntax.items.type_parameters(definition.type_parameters),
-            selection,
-            &mut warnings,
-        )?
-        .ok_or_else(|| "data constant predicates require decidable index bindings".to_owned())?;
-        parameter_values.insert(parameter.name.as_str(syntax).to_owned(), bound);
-    }
-    let active_fields = fields
-        .iter()
-        .map(|(name, value)| (name.as_str(), value))
-        .collect::<Vec<_>>();
-    let members = syntax.items.data_members(definition.members);
-    let common_fields = active_fields
-        .iter()
-        .copied()
-        .filter(|(name, _)| {
-            members.iter().any(|member| match member {
-                DataMember::Field(field) => field.name.as_str(syntax) == *name,
-                _ => false,
-            })
-        })
-        .collect::<Vec<_>>();
-    for (facts, fields, label) in [
-        (
-            definition.requires_facts,
-            common_fields.as_slice(),
-            "default-domain",
-        ),
-        (
-            variant.map_or(HandleSpan::empty(), |variant| variant.requires_facts),
-            active_fields.as_slice(),
-            "case",
-        ),
-    ] {
-        let subject = Some(ConstFactSubject::Fields(fields));
-        for fact in syntax.items.proof_facts(facts) {
-            let proved = evaluate_selected_const_fact(
-                syntax,
-                fact,
-                &parameter_values,
-                syntax.items.type_parameters(definition.type_parameters),
-                subject,
-                definition.name.as_str(syntax),
-                &mut Vec::new(),
-                selection,
-                &mut warnings,
-            )?;
-            match proved {
-                Some(ConstFactValue::Boolean(true)) => {}
-                Some(ConstFactValue::Boolean(false)) => {
-                    return Err(format!(
-                        "data constant `{}` violates its {label} predicate",
-                        definition.name.as_str(syntax)
-                    ));
-                }
-                _ => {
-                    return Err(format!(
-                        "data constant `{}` requires declaration-site {label} proof checking",
-                        definition.name.as_str(syntax)
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /*
@@ -712,7 +392,7 @@ fn evaluate_selected_const_fact(
 */
 enum DomainFactProof {
     Holds,
-    Refuted { domain: String },
+    Refuted,
 }
 
 impl DomainFactProof {
@@ -721,56 +401,11 @@ impl DomainFactProof {
     }
 }
 
-/*
-    Evaluate `value in <authored>` against one declared domain. With a constant
-    selection the authored path selects its exact owner under module name law —
-    the same selection full resolution later assigns the retained fact — so
-    same-spelled domains in sibling modules no longer collide and an ambiguous
-    or unauthorized occurrence declines instead of guessing. Without a
-    selection (header-free probes) a leaf expands against the value carrier
-    exactly as the original name-only lookup did.
-*/
-fn evaluate_const_domain_constraint(
-    syntax: &SyntaxTrees,
-    domain: &syntax_trees::types::DomainConstraint,
-    carrier: &str,
-    subject_binding: ConstSubjectBinding<'_>,
-    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Option<DomainFactProof>, String> {
-    if domain.arguments.is_empty() {
-        evaluate_named_const_domain(
-            syntax,
-            domain.name.as_str(syntax),
-            carrier,
-            subject_binding.clone(),
-            &mut Vec::new(),
-            domain.name.source_span(),
-            selection,
-            warnings,
-        )
-    } else {
-        evaluate_indexed_const_domain(
-            syntax,
-            domain.name.as_str(syntax),
-            domain.arguments,
-            carrier,
-            subject_binding.clone(),
-            &HashMap::new(),
-            &[],
-            &mut Vec::new(),
-            domain.name.source_span(),
-            selection,
-            warnings,
-        )
-    }
-}
-
 fn evaluate_named_const_domain(
     syntax: &SyntaxTrees,
     authored: &str,
     carrier: &str,
-    subject_binding: ConstSubjectBinding<'_>,
+    subject_binding: ConstSubjectBinding,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     reference: source_text::SourceSpan,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
@@ -840,16 +475,13 @@ fn module_domain_key(
 /// takes its multiplicity from the declaration selected for that value.
 fn carrier_satisfies_declared_bounds(
     bounds: &syntax_trees::item::DataProperties,
-    binding: &ConstSubjectBinding<'_>,
+    binding: &ConstSubjectBinding,
 ) -> bool {
     let multiplicity = match binding {
-        ConstSubjectBinding::Scalar(ConstScalarValue::Integer(_))
-        | ConstSubjectBinding::Elements(_) => None,
+        ConstSubjectBinding::Scalar(ConstScalarValue::Integer(_)) => None,
         ConstSubjectBinding::Scalar(
             ConstScalarValue::DeclaredInteger { .. } | ConstScalarValue::Boolean(_),
         ) => Some(Multiplicity::Unrestricted),
-        ConstSubjectBinding::Record { properties, .. }
-        | ConstSubjectBinding::Variant { properties, .. } => Some(properties.multiplicity),
     };
     multiplicity.is_some_and(|actual| {
         bounds.multiplicity == Multiplicity::Affine || bounds.multiplicity == actual
@@ -870,7 +502,7 @@ fn evaluate_selected_domain_facts(
     domain: &DomainDefinition,
     domain_key: String,
     carrier: &str,
-    subject_binding: ConstSubjectBinding<'_>,
+    subject_binding: ConstSubjectBinding,
     parameter_values: &HashMap<String, ConstScalarValue>,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
@@ -967,9 +599,7 @@ fn evaluate_selected_domain_facts(
                 return Ok(None);
             };
             if !holds {
-                return Ok(Some(DomainFactProof::Refuted {
-                    domain: module_domain_key(syntax, domain, selection),
-                }));
+                return Ok(Some(DomainFactProof::Refuted));
             }
         }
         Ok(Some(DomainFactProof::Holds))
@@ -1040,7 +670,7 @@ fn evaluate_indexed_const_domain(
     authored: &str,
     argument_span: HandleSpan<TypeReferenceHandle>,
     carrier: &str,
-    subject_binding: ConstSubjectBinding<'_>,
+    subject_binding: ConstSubjectBinding,
     argument_values: &HashMap<String, ConstScalarValue>,
     argument_parameters: &[syntax_trees::item::TypeParameter],
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
@@ -1315,153 +945,6 @@ fn evaluate_domain_index_argument(
 }
 
 /*
-    The shared fence for constrained const declarations whose carrier's
-    constraints cannot be proved at declaration site.
-*/
-const CONSTRAINED_CONST_FENCE: &str = "constrained const declarations require declaration-site proof checking before they can publish compatibility identity";
-
-/*
-    One Domain constraint discharged over a bound const subject: `Holds`
-    passes silently, `Refuted` fails naming the caller's subject, and an
-    undecided fact fences rather than guessing the binding.
-*/
-fn prove_const_domain_constraint(
-    syntax: &SyntaxTrees,
-    constraint: &TypeConstraintNode,
-    carrier: &str,
-    subject_binding: ConstSubjectBinding<'_>,
-    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-    warnings: &mut Vec<Diagnostic>,
-    subject_label: &str,
-) -> Result<(), String> {
-    let TypeConstraintNode::Domain(domain) = constraint else {
-        return Ok(());
-    };
-    let holds = evaluate_const_domain_constraint(
-        syntax,
-        domain,
-        carrier,
-        subject_binding,
-        selection,
-        warnings,
-    )?;
-    match holds {
-        Some(DomainFactProof::Holds) => Ok(()),
-        Some(DomainFactProof::Refuted {
-            domain: failed_domain,
-        }) => Err(format!(
-            "domain constraint `{}` for {subject_label} is false; failed domain `{failed_domain}`",
-            domain.name.as_str(syntax),
-        )),
-        None => Err(CONSTRAINED_CONST_FENCE.to_owned()),
-    }
-}
-
-/*
-    Discharge the `Domain` constraints a `Constrained` leaf carrier declares —
-    applied to each leaf a constrained field or
-    element type names as an initializer canonicalizes through
-    `canonicalize_const_expression`. Aggregate leaves bind the subject through their
-    scalar-decodable members exactly as the declaration path does; a leaf
-    without a bindable payload, an unselected owner, or an undecided fact stays
-    fenced rather than publishing a guessed identity. Constraints of other
-    kinds keep their own validation sites.
-*/
-pub(in crate::declarations::generic_data) fn prove_const_leaf_domain_constraints(
-    syntax: &SyntaxTrees,
-    constraints: &[TypeConstraintNode],
-    value: &CanonicalConstNode,
-    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-) -> Result<(), String> {
-    use super::values::CanonicalConstNode;
-    if !constraints
-        .iter()
-        .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
-    {
-        return Ok(());
-    }
-    let record_fields: Vec<(String, ConstScalarValue)>;
-    let array_elements: Vec<Option<ConstScalarValue>>;
-    let variant_fields: Vec<(String, ConstScalarValue)>;
-    let (carrier, subject_binding) = match value {
-        CanonicalConstNode::Integer {
-            integer_type,
-            value,
-        } => (
-            integer_type.name(),
-            ConstSubjectBinding::Scalar(ConstScalarValue::DeclaredInteger {
-                value: value.clone(),
-                integer_type: *integer_type,
-            }),
-        ),
-        CanonicalConstNode::Boolean(value) => (
-            "bool".to_owned(),
-            ConstSubjectBinding::Scalar(ConstScalarValue::Boolean(*value)),
-        ),
-        CanonicalConstNode::Record {
-            type_name,
-            properties,
-            fields,
-        } => {
-            record_fields = fields
-                .iter()
-                .filter_map(|(name, field)| {
-                    node_subject_leaf(field).map(|value| (name.clone(), value))
-                })
-                .collect();
-            (
-                type_name.clone(),
-                ConstSubjectBinding::Record {
-                    fields: &record_fields,
-                    properties: *properties,
-                },
-            )
-        }
-        CanonicalConstNode::Array { type_name, values } => {
-            array_elements = values.iter().map(node_subject_leaf).collect();
-            (
-                type_name.clone(),
-                ConstSubjectBinding::Elements(&array_elements),
-            )
-        }
-        CanonicalConstNode::Variant {
-            type_name,
-            properties,
-            fields,
-            ..
-        } => {
-            variant_fields = fields
-                .iter()
-                .filter_map(|(name, field)| {
-                    node_subject_leaf(field).map(|value| (name.clone(), value))
-                })
-                .collect();
-            (
-                type_name.clone(),
-                ConstSubjectBinding::Variant {
-                    fields: &variant_fields,
-                    properties: *properties,
-                },
-            )
-        }
-        _ => return Err(CONSTRAINED_CONST_FENCE.to_owned()),
-    };
-    let mut warnings = Vec::new();
-    for constraint in constraints {
-        prove_const_domain_constraint(
-            syntax,
-            constraint,
-            &carrier,
-            subject_binding.clone(),
-            selection,
-            &mut warnings,
-            "the const leaf value",
-        )?;
-    }
-    Ok(())
-}
-
-/*
     Find declaration predicates through the exact selected member types. This
     only selects a required check; it grants no value or membership. Recursion
     rejoins source-owned declarations rather than guessing from a leaf spelling.
@@ -1472,10 +955,39 @@ pub(crate) fn const_type_requires_declaration_proof(
     visiting: &mut Vec<source_text::SourceSpan>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
 ) -> bool {
+    const_type_requires_declaration_proof_in_application(
+        syntax,
+        type_reference,
+        &crate::declarations::declaration_selection::GenericApplicationSubstitution::new(),
+        visiting,
+        selection,
+    )
+}
+
+pub(crate) fn const_type_requires_declaration_proof_in_application(
+    syntax: &SyntaxTrees,
+    type_reference: TypeReferenceHandle,
+    substitution: &crate::declarations::declaration_selection::GenericApplicationSubstitution,
+    visiting: &mut Vec<source_text::SourceSpan>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
+) -> bool {
     use syntax_trees::item::DataMember;
+    if let Some(name) = syntax_type_references(syntax)
+        .type_reference(type_reference)
+        .as_named()
+        && let Some(argument) = substitution.get(name.as_str(syntax))
+    {
+        return const_type_requires_declaration_proof(syntax, *argument, visiting, selection);
+    }
     let origin = syntax_type_references(syntax).generic_application_origin(type_reference);
     if origin.is_valid() && origin != type_reference {
-        return const_type_requires_declaration_proof(syntax, origin, visiting, selection);
+        return const_type_requires_declaration_proof_in_application(
+            syntax,
+            origin,
+            substitution,
+            visiting,
+            selection,
+        );
     }
     fn named_data(
         syntax: &SyntaxTrees,
@@ -1531,10 +1043,22 @@ pub(crate) fn const_type_requires_declaration_proof(
                 .constraints(*constraints)
                 .iter()
                 .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
-                || const_type_requires_declaration_proof(syntax, *base_type, visiting, selection)
+                || const_type_requires_declaration_proof_in_application(
+                    syntax,
+                    *base_type,
+                    substitution,
+                    visiting,
+                    selection,
+                )
         }
         TypeReferenceNode::FixedArray { element_type, .. } => {
-            const_type_requires_declaration_proof(syntax, *element_type, visiting, selection)
+            const_type_requires_declaration_proof_in_application(
+                syntax,
+                *element_type,
+                substitution,
+                visiting,
+                selection,
+            )
         }
         TypeReferenceNode::Named(name) => named_data(syntax, name, visiting, selection),
         TypeReferenceNode::Generic {
@@ -1546,7 +1070,13 @@ pub(crate) fn const_type_requires_declaration_proof(
                 .type_reference_handles(*arguments)
                 .iter()
                 .any(|argument| {
-                    const_type_requires_declaration_proof(syntax, *argument, visiting, selection)
+                    const_type_requires_declaration_proof_in_application(
+                        syntax,
+                        *argument,
+                        substitution,
+                        visiting,
+                        selection,
+                    )
                 })
                 || named_data(syntax, base_name, visiting, selection)
         }
