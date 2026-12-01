@@ -9,6 +9,36 @@ enum CmpStep<'a, T> {
     Order(Ordering),
 }
 
+impl Drop for IntegerMathTerm {
+    fn drop(&mut self) {
+        use IntegerMathTerm::*;
+        let mut pending = Vec::new();
+        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+            IntegerLiteral(_) | MathValue { .. } | Embed(_) => {}
+            Add(left, right)
+            | Subtract(left, right)
+            | Multiply(left, right)
+            | ShiftLeft {
+                value: left,
+                count: right,
+            } => {
+                pending.push(std::mem::replace(
+                    left.as_mut(),
+                    IntegerMathTerm::literal(crate::IntegerValue::Unsigned(0)),
+                ));
+                pending.push(std::mem::replace(
+                    right.as_mut(),
+                    IntegerMathTerm::literal(crate::IntegerValue::Unsigned(0)),
+                ));
+            }
+        };
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
 const fn integer_math_rank(term: &IntegerMathTerm) -> u8 {
     match term {
         IntegerMathTerm::IntegerLiteral(_) => 0,

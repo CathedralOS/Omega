@@ -85,21 +85,22 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
         let copy = math.clone();
         for mut term in [math, copy] {
             for _ in 0..DEPTH {
-                let IntegerMathTerm::Subtract(left, right) = term else {
+                let IntegerMathTerm::Subtract(left, right) = &mut term else {
                     panic!("expected subtraction")
                 };
-                assert_eq!(*left, one());
-                term = *right;
+                assert_eq!(left.as_ref(), &one());
+                term = std::mem::replace(right.as_mut(), one());
             }
-            let IntegerMathTerm::Embed(mut read) = term else {
+            let IntegerMathTerm::Embed(read) = &mut term else {
                 panic!("expected an embedded scalar")
             };
+            let mut read = std::mem::replace(read.as_mut(), literal(0));
             for _ in 0..DEPTH {
                 let ScalarTerm::StructuralRead {
                     root: place,
                     mut path,
                     scalar_type,
-                } = *read
+                } = read
                 else {
                     panic!("expected an indexed read")
                 };
@@ -115,9 +116,9 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
                         ScalarReadProjection::Referent
                     ]
                 );
-                read = child;
+                read = *child;
             }
-            assert_eq!(*read, literal(5));
+            assert_eq!(read, literal(5));
         }
     });
 }
@@ -154,11 +155,12 @@ fn dismantle_indexed_reads(mut term: ScalarTerm) {
 }
 
 fn dismantle_math_subtracts(mut term: IntegerMathTerm) {
-    while let IntegerMathTerm::Subtract(_, right) = term {
-        term = *right;
+    let zero = || IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+    while let IntegerMathTerm::Subtract(_, right) = &mut term {
+        term = std::mem::replace(right.as_mut(), zero());
     }
-    if let IntegerMathTerm::Embed(scalar) = term {
-        dismantle_indexed_reads(*scalar);
+    if let IntegerMathTerm::Embed(scalar) = &mut term {
+        dismantle_indexed_reads(std::mem::replace(scalar.as_mut(), literal(0)));
     }
 }
 
@@ -300,30 +302,16 @@ fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
     });
 }
 
-fn dismantle_proof_term(mut term: ProofTerm) {
-    loop {
-        match term {
-            ProofTerm::Construction { mut fields, .. } => match fields.pop() {
-                Some(field) => term = field.term,
-                None => break,
-            },
-            ProofTerm::Array { mut elements, .. } => match elements.pop() {
-                Some(element) => term = element,
-                None => break,
-            },
-            _ => break,
+#[test]
+fn deep_integer_math_terms_drop_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let one = || IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+        let mut math = one();
+        for _ in 0..DEPTH {
+            math = IntegerMathTerm::Subtract(Box::new(one()), Box::new(math));
         }
-    }
-}
-
-fn dismantle_content_scalar(mut scalar: ContentProjectionScalar) {
-    loop {
-        match scalar {
-            ContentProjectionScalar::Successor(inner) => scalar = *inner,
-            ContentProjectionScalar::Add(_, right) => scalar = *right,
-            _ => break,
-        }
-    }
+        drop(math);
+    });
 }
 
 #[test]
@@ -359,9 +347,10 @@ fn deep_proof_terms_clone_compare_order_and_hash_on_one_megabyte_stack() {
         assert_eq!(t1.cmp(&t3), std::cmp::Ordering::Less);
         assert_eq!(t3.cmp(&t1), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&t1), hash_of(&t2));
-        dismantle_proof_term(t1);
-        dismantle_proof_term(t2);
-        dismantle_proof_term(t3);
+        // Drop directly on the 1 MiB stack without manual dismantling.
+        drop(t1);
+        drop(t2);
+        drop(t3);
     });
 }
 
@@ -401,14 +390,9 @@ fn deep_content_scalars_clone_compare_order_hash_and_fingerprint_on_one_megabyte
             e1.report_fingerprint(&algebra),
             e2.report_fingerprint(&algebra)
         );
-        let ContentProjectionExpression::CountedQuantity(s1) = e1 else {
-            unreachable!()
-        };
-        let ContentProjectionExpression::CountedQuantity(s2) = e2 else {
-            unreachable!()
-        };
-        dismantle_content_scalar(s1);
-        dismantle_content_scalar(s2);
-        dismantle_content_scalar(s3);
+        // Drop directly on the 1 MiB stack without manual dismantling.
+        drop(e1);
+        drop(e2);
+        drop(s3);
     });
 }

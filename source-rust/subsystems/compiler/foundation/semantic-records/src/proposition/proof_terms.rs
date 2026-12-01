@@ -187,6 +187,23 @@ impl ProofTermField {
     }
 }
 
+impl Drop for ProofTerm {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+            Self::Array { elements, .. } => pending.append(elements),
+            Self::Construction { fields, .. } => {
+                pending.extend(std::mem::take(fields).into_iter().map(|field| field.term));
+            }
+            _ => {}
+        };
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
 const fn proof_term_rank(term: &ProofTerm) -> u8 {
     match term {
         ProofTerm::Mathematical { .. } => 0,

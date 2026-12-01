@@ -214,6 +214,27 @@ impl std::hash::Hash for ContentProjectionScalar {
     }
 }
 
+impl Drop for ContentProjectionScalar {
+    fn drop(&mut self) {
+        use ContentProjectionScalar::*;
+        let mut pending = Vec::new();
+        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+            SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
+            Successor(inner) => {
+                pending.push(std::mem::replace(inner.as_mut(), Natural(String::new())));
+            }
+            Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                pending.push(std::mem::replace(left.as_mut(), Natural(String::new())));
+                pending.push(std::mem::replace(right.as_mut(), Natural(String::new())));
+            }
+        };
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
 impl ContentProjectionScalar {
     fn encode_report(&self, output: &mut Vec<u8>) {
         let mut pending = Vec::new();

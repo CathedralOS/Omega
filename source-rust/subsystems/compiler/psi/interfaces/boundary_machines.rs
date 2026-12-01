@@ -808,40 +808,50 @@ pub fn program_local_root_introduction_compatibility_report_identity(
     schema: &ProgramLocalRootIntroductionSchema,
 ) -> u64 {
     fn scalar(hash: &mut Fnv1a, value: &ContentProjectionScalar) {
-        match value {
-            ContentProjectionScalar::SubjectField(path)
-            | ContentProjectionScalar::RuntimeScalarEmbedding(path) => {
-                hash.byte(
-                    if matches!(value, ContentProjectionScalar::SubjectField(_)) {
-                        1
-                    } else {
-                        2
-                    },
-                );
-                hash.usize(path.len());
-                for segment in path {
-                    hash.string_framed(segment);
+        let mut pending = Vec::new();
+        let mut current = value;
+        loop {
+            match current {
+                ContentProjectionScalar::SubjectField(path)
+                | ContentProjectionScalar::RuntimeScalarEmbedding(path) => {
+                    hash.byte(
+                        if matches!(current, ContentProjectionScalar::SubjectField(_)) {
+                            1
+                        } else {
+                            2
+                        },
+                    );
+                    hash.usize(path.len());
+                    for segment in path {
+                        hash.string_framed(segment);
+                    }
+                }
+                ContentProjectionScalar::Natural(value) => {
+                    hash.byte(3);
+                    hash.string_framed(value);
+                }
+                ContentProjectionScalar::Successor(inner) => {
+                    hash.byte(4);
+                    current = inner.as_ref();
+                    continue;
+                }
+                ContentProjectionScalar::Add(left, right)
+                | ContentProjectionScalar::Subtract(left, right)
+                | ContentProjectionScalar::Multiply(left, right) => {
+                    hash.byte(match current {
+                        ContentProjectionScalar::Add(_, _) => 5,
+                        ContentProjectionScalar::Subtract(_, _) => 6,
+                        ContentProjectionScalar::Multiply(_, _) => 7,
+                        _ => unreachable!(),
+                    });
+                    pending.push(right.as_ref());
+                    current = left.as_ref();
+                    continue;
                 }
             }
-            ContentProjectionScalar::Natural(value) => {
-                hash.byte(3);
-                hash.string_framed(value);
-            }
-            ContentProjectionScalar::Successor(inner) => {
-                hash.byte(4);
-                scalar(hash, inner);
-            }
-            ContentProjectionScalar::Add(left, right)
-            | ContentProjectionScalar::Subtract(left, right)
-            | ContentProjectionScalar::Multiply(left, right) => {
-                hash.byte(match value {
-                    ContentProjectionScalar::Add(_, _) => 5,
-                    ContentProjectionScalar::Subtract(_, _) => 6,
-                    ContentProjectionScalar::Multiply(_, _) => 7,
-                    _ => unreachable!(),
-                });
-                scalar(hash, left);
-                scalar(hash, right);
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return,
             }
         }
     }
