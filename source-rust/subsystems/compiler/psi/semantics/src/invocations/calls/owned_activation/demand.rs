@@ -137,9 +137,14 @@ fn child(
                 .boundary_machine(id)
                 .and_then(|b| b.declaration.as_ref())
                 .ok_or("prepared frame has an undeclared boundary call")?;
-            if call.execution
-                != CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Park)
-            {
+            if !matches!(
+                call.execution,
+                CheckedBoundaryExecution::OwnedActivation(
+                    ActivationOperation::Park
+                        | ActivationOperation::ParkShared
+                        | ActivationOperation::ParkMutable
+                )
+            ) {
                 return Err("prepared frame calls a boundary with no retained execution plan");
             }
         }

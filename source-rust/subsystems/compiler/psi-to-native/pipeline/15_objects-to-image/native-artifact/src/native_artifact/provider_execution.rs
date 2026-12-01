@@ -223,6 +223,66 @@ pub(crate) fn rejoin_fixed_activation(
             }
             Some((worker, shape.selected))
         }
+        Action::ParkLease {
+            mode,
+            payload_type,
+            reply_type,
+            ..
+        } => {
+            let shape = activation::lease_park_shape(module, declaration)?;
+            if mode != shape.mode.code() as u8
+                || payload_type != shape.payload
+                || reply_type != shape.reply
+            {
+                return Err("fixed lease park differs from its checked lease or reply type");
+            }
+            None
+        }
+        Action::OpenLease {
+            worker,
+            mode,
+            payload_type,
+            reply_type,
+            ..
+        } => {
+            let preparation = activation::preparation_for(module, declaration)?;
+            let shape = activation::open_lease_shape(module, declaration, preparation)?;
+            if mode != shape.mode.code() as u8
+                || payload_type != shape.payload
+                || reply_type != shape.reply
+            {
+                return Err("fixed open_lease differs from its checked lease or reply type");
+            }
+            Some((worker, shape.selected))
+        }
+        Action::LeaseGet {
+            worker,
+            mutable_access,
+        } => {
+            let preparation = activation::preparation_for(module, declaration)?;
+            let shape = activation::lease_get_shape(module, declaration, preparation)?;
+            if mutable_access != shape.mutable_access {
+                return Err("fixed lease get differs from its checked access mode");
+            }
+            Some((worker, shape.selected))
+        }
+        Action::ResumeLease {
+            worker,
+            mode,
+            payload_type,
+            reply_type,
+            ..
+        } => {
+            let preparation = activation::preparation_for(module, declaration)?;
+            let shape = activation::resume_lease_shape(module, declaration, preparation)?;
+            if mode != shape.mode.code() as u8
+                || payload_type != shape.payload
+                || reply_type != shape.reply
+            {
+                return Err("fixed resume_lease differs from its checked lease or reply type");
+            }
+            Some((worker, shape.selected))
+        }
     };
     if selected.is_some_and(|(worker, entry)| {
         entry.entry_machine != worker

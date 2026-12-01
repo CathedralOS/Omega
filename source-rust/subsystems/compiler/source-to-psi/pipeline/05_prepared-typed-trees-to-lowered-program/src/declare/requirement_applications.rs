@@ -78,20 +78,29 @@ impl RequirementApplicationSource {
             })
             .collect::<Result<Vec<_>, _>>()?;
         use language_core::sealed_intrinsics::{ActivationOperation, SealedIntrinsic};
-        let reply_position = match typed.sealed_callable(symbol) {
-            Some(SealedIntrinsic::OwnedActivation(ActivationOperation::Park)) => Some(0),
-            Some(SealedIntrinsic::OwnedActivation(ActivationOperation::Resume)) => Some(2),
-            _ => None,
+        let exact_positions: &[usize] = match typed.sealed_callable(symbol) {
+            Some(SealedIntrinsic::OwnedActivation(ActivationOperation::Park)) => &[0],
+            Some(SealedIntrinsic::OwnedActivation(ActivationOperation::Resume)) => &[2],
+            Some(SealedIntrinsic::OwnedActivation(
+                ActivationOperation::ParkShared | ActivationOperation::ParkMutable,
+            )) => &[0, 1],
+            Some(SealedIntrinsic::OwnedActivation(
+                ActivationOperation::OpenLease
+                | ActivationOperation::LeaseGet
+                | ActivationOperation::ResumeLease,
+            )) => &[3, 4],
+            Some(SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable)) => &[2, 3],
+            _ => &[],
         };
         let mut commitment = commitment;
-        if let Some(position) = reply_position {
+        for &position in exact_positions {
             let (Some(RequirementArgumentSource::Type(declared)), Some(binding)) =
                 (arguments.get_mut(position), bindings.get(position))
             else {
-                return Err("an activation lost its reply type argument");
+                return Err("an activation lost its exact type argument");
             };
             let StaticMachineBindingValue::Type(reference) = binding.value else {
-                return Err("an activation needs a type for its reply");
+                return Err("an activation needs a type for its exact payload or reply");
             };
             let exact = typed
                 .exact_owner_type_identity(
@@ -104,7 +113,7 @@ impl RequirementApplicationSource {
                     },
                 )
                 .and_then(|id| typed.type_identity_text(id))
-                .ok_or("an activation reply lost its exact type owner")?;
+                .ok_or("an activation payload or reply lost its exact type owner")?;
             commitment = terminal_semantics::calls::owned_activation::reply_application_commitment(
                 commitment, declared, &exact,
             )?;

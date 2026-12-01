@@ -35,7 +35,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Complete callable contracts, package openings, loans, envelopes, indirect lowering and codec migration on all hosts.
 
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
-  - Suspension leases, pause-protocol/per-step progress contracts, `Split` storage plan, and rebuilding `TaskRuntime` on owned activations.
+  - Pause-protocol/per-step progress contracts, `Split` storage plan, and rebuilding `TaskRuntime` on owned activations.
 
 - **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.
   - Run the [window demo](samples/gui/window_demo/README.md) on Windows under native and Psi execution. Both executions must draw 60 frames, release the window, print `PASS: 60 frames blitted (exit 0)` and exit successfully.

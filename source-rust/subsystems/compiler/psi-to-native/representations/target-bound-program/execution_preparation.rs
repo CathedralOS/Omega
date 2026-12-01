@@ -1,13 +1,15 @@
 //! Keep the selected worker and result fields together for native lowering.
 use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::BoundaryMachineId;
-use terminal_semantics::calls::owned_activation::{PreparationShape, prepare_shape};
-use terminal_semantics::calls::owned_activation::{StepShape, step_shape};
+use terminal_semantics::calls::owned_activation::{
+    PreparationShape, StepShape, open_lease_shape, prepare_shape, step_shape,
+};
 
 pub(super) type StepEntries = Vec<(BoundaryMachineId, StepShape)>;
 
 /// Ordinary opaque declarations supply no layout. A core preparation vouches
-/// for its ready owner, and only a matching step vouches for its parked owner.
+/// for its ready owner, a matching step vouches for its parked owner, and an
+/// open-lease boundary vouches for its suspension lease owner.
 pub(super) fn owner_homes(
     module: &terminal_psi::TerminalModule,
     reach: &native_execution_reach::ExecutionReach,
@@ -28,12 +30,29 @@ pub(super) fn owner_homes(
         let boundary = module
             .boundary_machine(*id)
             .ok_or("reached activation boundary is absent")?;
-        if !boundary.declaration.as_ref().is_some_and(|d| {
-            d.execution
-                == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                    ActivationOperation::StepFixed,
-                )
-        }) {
+        let Some(execution) = boundary.declaration.as_ref().map(|d| d.execution) else {
+            continue;
+        };
+        if execution
+            == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::OpenLease,
+            )
+        {
+            let matched = prepared.iter().find_map(|worker| {
+                open_lease_shape(module, boundary, worker.shape().selected.preparation).ok()
+            });
+            if let Some(shape) = matched {
+                homes.push(home(shape.lease_owner)?);
+            } else if parent.is_none() {
+                return Err("native open_lease needs the preparation of its owner");
+            }
+            continue;
+        }
+        if execution
+            != terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepFixed,
+            )
+        {
             continue;
         }
         let shape = match parent.and_then(|p| p.step(*id)) {

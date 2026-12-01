@@ -89,7 +89,11 @@ pub fn resolved_text<'a>(
             (
                 FixedActivationAction::Prepare { .. }
                 | FixedActivationAction::Park { .. }
-                | FixedActivationAction::Resume { .. },
+                | FixedActivationAction::Resume { .. }
+                | FixedActivationAction::ParkLease { .. }
+                | FixedActivationAction::OpenLease { .. }
+                | FixedActivationAction::LeaseGet { .. }
+                | FixedActivationAction::ResumeLease { .. },
                 None,
             ) => {}
             _ => {

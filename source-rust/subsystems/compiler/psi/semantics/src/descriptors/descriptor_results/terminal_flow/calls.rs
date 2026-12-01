@@ -532,7 +532,9 @@ impl FlowAdapter<'_> {
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::Prepare
                 | language_core::sealed_intrinsics::ActivationOperation::StepFixed
-                | language_core::sealed_intrinsics::ActivationOperation::Resume,
+                | language_core::sealed_intrinsics::ActivationOperation::Resume
+                | language_core::sealed_intrinsics::ActivationOperation::OpenLease
+                | language_core::sealed_intrinsics::ActivationOperation::ResumeLease,
             )) => Some(super::super::prepared_owner::invocation(
                 self.module,
                 self.machine,
@@ -544,8 +546,15 @@ impl FlowAdapter<'_> {
             )?),
             _ => None,
         };
+        let park = super::super::boundary_calls::checked_park_anchor(
+            self.module,
+            self.machine,
+            operation,
+            declaration,
+        );
         let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
         if preparation.is_none()
+            && park.is_none()
             && !is_access_view_formation
             && !preserves_access_token
             && write_effect == ProviderWriteEffect::Opaque
@@ -560,12 +569,6 @@ impl FlowAdapter<'_> {
             .iter()
             .filter(|declaration| declaration.id == boundary);
         if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
-            let park = super::super::boundary_calls::checked_park_anchor(
-                self.module,
-                self.machine,
-                operation,
-                declaration,
-            );
             if let Some(call) = preparation {
                 insert_invocation(&mut self.graph.calls, position, call)?;
             } else if let Some(shape) = park
@@ -580,7 +583,7 @@ impl FlowAdapter<'_> {
                 // The sealed park reads the stored reference, not the
                 // contents it points to. Keep that read at the actual
                 // argument path so its owner's field policy still applies.
-                let [request] = structural_arguments else {
+                let [request, ..] = structural_arguments else {
                     return None;
                 };
                 let mut anchor = descriptor_location(
@@ -597,6 +600,40 @@ impl FlowAdapter<'_> {
                 ));
                 // This graph records the operation itself. There is
                 // no implementation to call for a second summary.
+                *needs_invocation_summary = false;
+            } else if self.slot_kind == DescriptorSlotKind::AccessOrigins
+                && declaration.declaration.as_ref().is_some_and(|decl| {
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                        )
+                    )
+                })
+            {
+                if let Some(result) = result
+                    && let Some(terminal_psi::StructuralTypeShape::Reference {
+                        referent: carrier,
+                        ..
+                    }) = self
+                        .module
+                        .structural_type(result.structural_type)
+                        .map(|ty| &ty.shape)
+                {
+                    self.graph.originations.entry(position).or_default().push((
+                        DescriptorLocation::whole(result.place),
+                        DescriptorCallOrigin::AccessFormation {
+                            machine: self.machine.id,
+                            operation: operation.id,
+                            place: result.place,
+                            carrier: *carrier,
+                            projection: Projection::new(&[]),
+                        },
+                    ));
+                }
+                // Returning the published payload reference from a SuspensionLease
+                // executes no helper body and writes no protected field.
                 *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
                 let call = provider_invocation_with_write_effect(
@@ -619,6 +656,20 @@ impl FlowAdapter<'_> {
                     structural_arguments,
                     &declaration.structural_parameters,
                 );
+                if declaration.declaration.as_ref().is_some_and(|decl| {
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                        )
+                    )
+                }) {
+                    step.activation_access = Some((
+                        operation.id,
+                        crate::descriptor_lifetimes::ActivationAccess::Resume,
+                    ));
+                }
                 insert_invocation(&mut self.graph.calls, position, call)?;
             }
         }

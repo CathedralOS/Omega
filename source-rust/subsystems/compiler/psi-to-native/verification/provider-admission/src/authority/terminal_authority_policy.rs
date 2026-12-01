@@ -408,10 +408,24 @@ fn encode_mechanism(hasher: &mut DomainDigestEncoder, mechanism: TerminalMechani
 
 #[test]
 fn worker_operations_have_no_host_authority_of_their_own() {
-    use language_core::sealed_intrinsics::ActivationOperation::{Park, Prepare, Resume, StepFixed};
+    use language_core::sealed_intrinsics::ActivationOperation::{
+        LeaseGet, LeaseGetMutable, OpenLease, Park, ParkMutable, ParkShared, Prepare, Resume,
+        ResumeLease, StepFixed,
+    };
 
     let policy = current_terminal_authority_policy();
-    for operation in [Prepare, StepFixed, Park, Resume] {
+    for operation in [
+        Prepare,
+        StepFixed,
+        Park,
+        Resume,
+        ParkShared,
+        ParkMutable,
+        OpenLease,
+        LeaseGet,
+        LeaseGetMutable,
+        ResumeLease,
+    ] {
         let mechanism = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
         assert!(policy.classify(mechanism).unwrap().classes().is_empty());
     }

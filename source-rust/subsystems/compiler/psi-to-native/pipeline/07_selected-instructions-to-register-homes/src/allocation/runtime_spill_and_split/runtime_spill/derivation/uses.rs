@@ -136,6 +136,16 @@ pub(super) fn collect_victim_uses<'source>(
             place,
             byte_offset,
         } => {
+            if matches!(victim.origin, VirtualRegisterOrigin::AbiTransport { .. })
+                && function.normalized_foreign_calls.iter().any(|call| {
+                    call.call
+                        .result
+                        .structural_home()
+                        .is_some_and(|home| home.place() == place)
+                })
+            {
+                return Err(RuntimeSpillError::UnsupportedValue);
+            }
             let block_index = slot::instruction_block(function, instruction)
                 .ok_or(RuntimeSpillError::UnsupportedValue)?;
             (

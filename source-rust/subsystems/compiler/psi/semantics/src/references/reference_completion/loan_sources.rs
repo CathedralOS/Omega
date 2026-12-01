@@ -374,7 +374,13 @@ pub(crate) fn provider_loan_access(
                 return false;
             };
             let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
-                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+                matches!(
+                    decl.execution,
+                    terminal_psi::CheckedBoundaryExecution::AccessView
+                        | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                        )
+                )
             });
             (is_access_view
                 || provider
