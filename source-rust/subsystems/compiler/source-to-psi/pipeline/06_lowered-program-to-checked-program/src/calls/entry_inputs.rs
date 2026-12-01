@@ -268,6 +268,7 @@ fn seed_arrival_values(
     seeds: &mut Vec<ValueId>,
     actuals: &[ValueId],
     fields: &[(ScalarTerm, ScalarTerm)],
+    extra_seeds: &[ValueId],
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
 ) {
     seeds.clear();
@@ -278,6 +279,7 @@ fn seed_arrival_values(
             true
         });
     }
+    seeds.extend_from_slice(extra_seeds);
     for (_, _, names) in heads {
         seeds.extend(names.iter().map(|(_, value)| *value));
     }
@@ -383,8 +385,14 @@ fn describe_arrivals<'calls>(
             point,
             Construct::Edge(edge),
         )?;
-        let field_crossings = fields.observations().field_crossings();
-        seed_arrival_values(&mut seed_values, actuals, &field_crossings, &heads);
+        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
+        seed_arrival_values(
+            &mut seed_values,
+            actuals,
+            &field_crossings,
+            &extra_seeds,
+            &heads,
+        );
         let known = known_at_indexed(
             tables,
             graph,
@@ -440,8 +448,14 @@ fn describe_arrivals<'calls>(
             call.site,
             Construct::Invocation(site.invocation),
         )?;
-        let field_crossings = fields.observations().field_crossings();
-        seed_arrival_values(&mut seed_values, &actuals, &field_crossings, &heads);
+        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
+        seed_arrival_values(
+            &mut seed_values,
+            &actuals,
+            &field_crossings,
+            &extra_seeds,
+            &heads,
+        );
         let known = known_at_indexed(
             tables,
             graph,

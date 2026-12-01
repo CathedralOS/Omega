@@ -24,9 +24,7 @@ The nine transport places are [local](local/main.omg),
 [another machine](other_machine/main.omg), and
 [target body](target_body/main.omg). The const place supplies the exact input
 through a named constant; the completed call still establishes its result
-contract. The nested-machine place uses the currently implemented `state`
-spelling, matching the existing fact rows. Source spelling migration remains
-on NESTED-MACHINE-UNIFICATION.
+contract. The nested-machine place uses nested `machine` declarations.
 
 Each `invalid/main.omg` changes only `quiet`'s declared reach to Extra. This
 exceeds StepContract's Console ceiling. The selection must reject even though

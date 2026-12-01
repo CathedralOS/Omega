@@ -1,7 +1,5 @@
 # Signed private-cycle ranks
 
-Owner: [NESTED-MACHINE-UNIFICATION](../../../../../TASKS.md).
-
 Fact: a private helper preserves a signed invocation rank, and every complete
 cycle strictly descends through zero while advancing the explicit counter once.
 Every place uses the same input sequence 4→7 (or already-complete 7), produced

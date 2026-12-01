@@ -10,10 +10,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
   - Verify actual keyboard input on a Windows x86-64 desktop changes the [Hollow](samples/gui/dungeon_crawler/README.md) framebuffer. The [Windows run](https://github.com/CathedralOS/Omega/pull/6499) confirmed the native window, representative pixels, close event, and native/Psi campaign output. Capture the player's position or pixels before and after a movement key while the window has focus.
 
-- **NESTED-MACHINE-UNIFICATION.** Finish checking calls and returns in nested machines ([machines.md](wiki/spec/language/machines.md#nested-machines-and-identity), [state_contracts.md](wiki/spec/language/state_contracts.md)).
-  - Fix the remaining disjunctive inferred-input case (`a_caller_proves_the_inferred_disjunct_it_can_state`) and verify the cross-unit `all<P>(items)` traversal witness in [local inference](wiki/drafts/designs/local_inference_and_contracts.md#separately-checked-traversal).
-  - Run the Omega-written compiler test suite (`index_test` + `check_test`) end-to-end once the pre-existing `Wrapping` casts in `source/subsystems/compiler/` are updated, and check any external linked repositories against the same declaration model.
-
 - **CANONICALIZE-SCALAR-RANGE-CONTRACTS.** Complete [scalar range contracts](wiki/spec/language/domains.md#declaration-and-membership).
   - Prove field and case bounds at construction, on writes, on return of a field loan and after array updates.
   - Check and lower scalar-field loans across case fields, recursive records/references, calls, joins, and proof-gated [recasts](wiki/spec/layouts/recasts.md) such as [crash_entry_boolean_view](samples/cli/facts/extended/crash_entry_boolean_view/field/main.omg).

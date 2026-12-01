@@ -499,3 +499,183 @@ machine entry() -> u32 {
         );
     }
 }
+
+/// Cross-unit traversal witness (`local_inference_and_contracts.md`,
+/// "Separately checked traversal"):
+/// - The library unit defines the ordinary predicate `all_pair` (with no
+///   compiler-known collection rule) and a generic traversal
+///   `for_each_pair<machine Visit>` whose published postcondition establishes
+///   `all_pair(@items)`.
+/// - An independently checked client unit supplies `clear_slot` promising
+///   `holds($slot)` and proves `all_pair(@data)` after the call using only
+///   the published contract.
+/// - Negative twins verify that (a) a callback without the element guarantee,
+///   (b) a later write in the traversal invalidating an earlier element, and
+///   (c) omitting the traversal's published `ensures` across units are each
+///   refused.
+#[test]
+fn cross_unit_traversal_establishes_all_property_and_rejects_broken_twins() {
+    let library_base = r"
+public machine holds(value: u32) -> bool reaches none { value == 0u32 }
+
+public machine all_pair(items: @[u32; 2]) -> bool reaches none {
+    holds(items[0u64]) && holds(items[1u64])
+}
+
+public machine for_each_pair<machine Visit>(items: @mutable [u32; 2])
+requires machine Visit(slot: @mutable u32) reaches none ensures holds($slot);
+ensures all_pair(@items)
+{
+    Visit(@mutable items[0u64]);
+    Visit(@mutable items[1u64]);
+}
+";
+    let client_base = r"
+machine clear_slot(slot: @mutable u32)
+reaches none
+ensures holds($slot)
+{
+    $slot = 0u32;
+}
+
+machine require_all_zero(items: @[u32; 2])
+requires all_pair(items)
+{}
+
+machine entry() {
+    let mutable data: [u32; 2] = [1u32, 2u32];
+    for_each_pair::<clear_slot>(@mutable data);
+    require_all_zero(@data);
+}
+";
+    let run_cross_unit = |library_text: &str, client_text: &str| {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut syntax = None;
+        let mut source_ids = Vec::with_capacity(2);
+        let client_package =
+            semantic_vocabulary::PackageKeyIdentity::from_digest([0x22; 32]).unwrap();
+        for (path, root, text, digest) in [
+            ("library/traversal.omg", "library", library_text, [0x11; 32]),
+            ("client/main.omg", "client", client_text, [0x22; 32]),
+        ] {
+            let source = sources
+                .add_checked_instance(
+                    path.into(),
+                    text,
+                    root.into(),
+                    Some(semantic_vocabulary::PackageKeyIdentity::from_digest(digest).unwrap()),
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            source_ids.push(source);
+            let tokens = crate::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            match &mut syntax {
+                Some(syntax) => {
+                    crate::frontend_fixture::parse(syntax, source, &tokens).unwrap();
+                }
+                None => {
+                    syntax = Some(
+                        crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
+                            .unwrap(),
+                    )
+                }
+            }
+        }
+        let mut syntax = syntax.unwrap();
+        let indexing_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../source/library/core/indexing/indexing.omg"
+        ));
+        let indexing_source = sources
+            .add_checked_instance(
+                "core/indexing/indexing.omg".into(),
+                indexing_text,
+                "core".into(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
+            .tokenize()
+            .unwrap();
+        crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
+        let mut request = crate::resolution::ResolutionRequest::new(syntax);
+        request.sources = Some(std::sync::Arc::new(sources));
+        for name in ["holds", "all_pair", "for_each_pair"] {
+            request.top_level_bindings.push(
+                crate::source_symbols::SourceScopedTopLevelBinding::new(
+                    source_ids[1],
+                    source_ids[0],
+                    name,
+                ),
+            );
+        }
+        let resolved = crate::resolution::test_support::resolve_complete(request).unwrap();
+        let typed =
+            crate::prepare_fixture(crate::typing::lower_symbol_resolved_trees(&resolved).unwrap());
+        let entry = crate::tests::build_purpose::symbol(typed.trees(), "entry");
+        crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::tests::build_purpose::roster(
+                    &[entry],
+                    &[Some(client_package)],
+                    source_provenance::DependencyScope::Product,
+                ),
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("cross-unit traversal fixture must lower")
+            .program,
+        )
+    };
+
+    // Positive: separately checked library + client units prove `all_pair(@data)`.
+    let positive = run_cross_unit(library_base, client_base);
+    assert!(
+        !positive.is_empty()
+            && positive
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "cross-unit traversal witness must pass: {positive:?}"
+    );
+
+    // Negative twin 1: callback writes 1u32 instead of establishing `holds($slot)`.
+    let bad_callback = client_base.replace("$slot = 0u32;", "$slot = 1u32;");
+    let verdicts = run_cross_unit(library_base, &bad_callback);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }))),
+        "callback with insufficient guarantee must be refused: {verdicts:?}"
+    );
+
+    // Negative twin 2: later write invalidates prior element in traversal body.
+    let invalidating_write = library_base.replace(
+        "Visit(@mutable items[1u64]);",
+        "Visit(@mutable items[1u64]);\n    items[0u64] = 1u32;",
+    );
+    let verdicts = run_cross_unit(&invalidating_write, client_base);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }))),
+        "traversal that invalidates an earlier element must be refused: {verdicts:?}"
+    );
+
+    // Negative twin 3: omitting published `ensures all_pair(@items)` across units
+    // must prevent the client from proving `require_all_zero(@data)`.
+    let unpublished_postcondition = library_base.replace("ensures all_pair(@items)\n", "");
+    let verdicts = run_cross_unit(&unpublished_postcondition, client_base);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }))),
+        "client must not read traversal body facts across unit boundary: {verdicts:?}"
+    );
+}

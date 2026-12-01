@@ -28,6 +28,7 @@ Owns ONLY `PsiOptStats`, the 6 canonical Psi optimization passes, `PreOptHistory
 capture, and `run_psi_opt_pipeline`. Never allocates a `FlatIR` on the stack.
 */
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use check.omg as chk;
@@ -443,8 +444,8 @@ data FoldRes [copy] {
 machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes terminates? {
     let lim: u64 = max_u64_for_ty(ty);
     transition {
-        op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) + (b as +Wrapping)) as -Wrapping) },
-        op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) - (b as +Wrapping)) as -Wrapping) },
+        op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) },
+        op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as + |numeric_policy|::Wrapping) - (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) },
         op == |fir|::OP_ADD_TRAP && lim > 0 && a <= lim && b <= lim - a -> FoldRes { ok: true, val: a + b },
         op == |fir|::OP_SUB_TRAP && lim > 0 && a <= lim && b <= a -> FoldRes { ok: true, val: a - b },
         op == |fir|::OP_MUL_TRAP && lim > 0 && a <= 65535 && b <= 65535 && a * b <= lim -> FoldRes { ok: true, val: a * b },

@@ -792,12 +792,12 @@ machine entry() crashes? Trap terminates? {
 
 #[test]
 fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() {
-    let advance = "input.index + 1";
+    let advance = "input.index +% 1u32";
     for (name, intermediate_write, write, contract, alternative, next_index, accepted) in [
         (
             "guarded_index_cycle",
             None,
-            "input.mask = 1u32 as +Wrapping;",
+            "input.mask = 1u32;",
             "",
             "0u32",
             advance,
@@ -806,7 +806,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
         (
             "replaced_index_cycle",
             None,
-            "input.index = 3u32 as +Wrapping;",
+            "input.index = 3u32;",
             "",
             "0u32",
             advance,
@@ -815,7 +815,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
         (
             "unbounded_index_cycle",
             None,
-            "input.mask = 1u32 as +Wrapping;",
+            "input.mask = 1u32;",
             "requires true",
             "0u32",
             advance,
@@ -824,7 +824,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
         (
             "unguarded_arrival_cycle",
             None,
-            "input.mask = 1u32 as +Wrapping;",
+            "input.mask = 1u32;",
             "",
             "blocks? fetch(input)",
             advance,
@@ -832,7 +832,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
         ),
         (
             "guard_survives_two_more_transfers",
-            Some("input.mask = 1u32 as +Wrapping;"),
+            Some("input.mask = 1u32;"),
             "",
             "",
             "0u32",
@@ -841,16 +841,16 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
         ),
         (
             "reset_on_the_backedge_after_the_guarded_read",
-            Some("input.mask = 1u32 as +Wrapping;"),
+            Some("input.mask = 1u32;"),
             "",
             "",
             "0u32",
-            "0u32 as +Wrapping",
+            "0u32",
             true,
         ),
         (
             "a_write_between_transfers_invalidates_the_guard",
-            Some("input.index = 3u32 as +Wrapping;"),
+            Some("input.index = 3u32;"),
             "",
             "",
             "0u32",
@@ -874,7 +874,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
             ),
         };
         let source = format!(
-            "public data Input {{ index: u32 in Wrapping; mask: u32 in Wrapping; values: [u32; 3]; }}
+            "public data Input {{ index: u32; mask: u32; values: [u32; 3]; }}
             public machine entry(input: @mutable Input) -> u32 requires true blocks? terminates? {{
                 transition {{ _ -> blocks? test(input) }}
                 machine test(input: @mutable Input) -> u32 blocks? terminates? {{
@@ -883,7 +883,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
                 {intermediate}
                 machine fetch(input: @mutable Input) -> u32 {contract} blocks? terminates? {{
                     {write}
-                    let found: u32 = input.values[input.index as -Wrapping];
+                    let found: u32 = input.values[input.index];
                     input.index = {next_index};
                     transition found == 0u32 {{ true -> 0u32, _ -> blocks? test(input) }}
                 }}
