@@ -452,11 +452,11 @@ fn interpreted_build_checks_and_executes_the_provider_chosen_for_its_source() {
 
 #[test]
 fn boundary_operator_family_projects_every_coordinate_and_rejects_partial_coverage() {
-    use crate::compile_product::provider_declarations::{
-        ProviderOperatorCoordinateSelection, ProviderOperatorFamilySelection,
+    use lowered_source_publication::provider_selections::ProviderSchemaInput;
+    use provider_choice_inputs::{
+        ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
         ProviderSelectionIdentity, ProviderSelectionSubject,
     };
-    use lowered_source_publication::provider_selections::ProviderSchemaInput;
     use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 
     let product = "public data Buffer {}
@@ -477,7 +477,7 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
     let mut coordinates: Vec<_> = typed_trees
         .all_operators()
         .filter(|operator| operator.is_boundary)
-        .map(|operator| ProviderOperatorCoordinateSelection {
+        .map(|operator| ProviderOperatorFamilyCoordinate {
             symbol: operator.symbol,
             requirement_identity: typed_trees
                 .normalized_hermetic_symbol_identity(operator.symbol)
@@ -514,8 +514,8 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
                 canonical_path: provider_name.into(),
                 authored_path: provider_name.into(),
             },
-            provider_package: Some(package()),
-            source_span: Default::default(),
+            record_constants: Vec::new(),
+            origin: Default::default(),
         }
     };
 
@@ -535,7 +535,8 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
 
     // Partial coverage (missing one overload) rejects with ProviderCoverageIncomplete.
     let partial = prepare(&fixture, &[make_selection("Narrow")], Vec::new())
-        .expect_err("partial operator family must reject");
+        .err()
+        .expect("partial operator family must reject");
     assert_eq!(
         partial[0].refusal_kind,
         Some(diagnostics::RefusalKind::Driver(
@@ -550,7 +551,8 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
         &[make_selection("Both"), make_selection("AltBoth")],
         Vec::new(),
     )
-    .expect_err("competing operator family selections must reject");
+    .err()
+    .expect("competing operator family selections must reject");
     assert_eq!(
         conflict[0].refusal_kind,
         Some(diagnostics::RefusalKind::Driver(
