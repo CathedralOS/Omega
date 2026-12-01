@@ -88,7 +88,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiImageMapping
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         |firmware|::EfiImageMapping {
             status: |boot|::EFI_SUCCESS,
@@ -102,7 +102,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         pages: u64
     ) -> |firmware|::EfiStorageAllocation
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         |firmware|::EfiStorageAllocation {
             status: |boot|::EFI_SUCCESS,
@@ -117,7 +117,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         pages: u64
     ) -> u64
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         |boot|::EFI_SUCCESS
     }
@@ -130,7 +130,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
       invokes body
-      crashes Trap crashes Abort
+      crashes? Trap crashes? Abort
     {
         let mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
@@ -151,7 +151,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
     machine grant(root: |storage|::Extent) -> |storage|::Extent
         reaches none
         ensures |storage|::no_wrap(result.base, result.length)
-        crashes Trap
+        crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -163,7 +163,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
         {
             root
         }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent {
+        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap {
             crash Trap;
         }
     }
@@ -175,7 +175,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
-      crashes Trap crashes Abort
+      crashes? Trap crashes? Abort
     {
         let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
         let { base as image_base, length as image_length } = raw_image;
@@ -190,7 +190,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
             false -> bad()
         }
         machine ok() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     }
 }
 
@@ -408,7 +408,7 @@ use {system}/uefi_x86_64_entry.omg as firmware;
 use {system}/uefi_x86_64_handoff.omg as boot;
 
 public MockProgramImage satisfies |program_image|::ProgramImage {
-    machine retained_suffix_start() -> address reaches none crashes none {
+    machine retained_suffix_start() -> address reaches none {
         0x110000
     }
 }
@@ -419,7 +419,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiImageMapping
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         // Return an overlapping mapping when handle == 2 to test adapter rejection.
         match image_handle.raw == 2 {
@@ -441,7 +441,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         pages: u64
     ) -> |firmware|::EfiStorageAllocation
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         |firmware|::EfiStorageAllocation {
             status: |boot|::EFI_SUCCESS,
@@ -456,7 +456,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         pages: u64
     ) -> u64
         reaches |boot|::UefiBootServices
-        crashes none
+       
     {
         match base == 0x200000 && pages == |uefi_app|::UEFI_INITIAL_STORAGE_PAGES {
             true -> |boot|::EFI_SUCCESS,
@@ -472,7 +472,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
       invokes body
-      crashes Trap crashes Abort
+      crashes? Trap crashes? Abort
     {
         let mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
@@ -493,7 +493,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
     machine grant(root: |storage|::Extent) -> |storage|::Extent
         reaches none
         ensures |storage|::no_wrap(result.base, result.length)
-        crashes Trap
+        crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -505,7 +505,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
         {
             root
         }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent {
+        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap {
             crash Trap;
         }
     }
@@ -517,7 +517,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
-      crashes Trap crashes Abort
+      crashes? Trap crashes? Abort
     {
         let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
         let { base as image_base, length as image_length } = raw_image;
@@ -534,7 +534,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
             false -> bad()
         }
         machine ok() {}
-        machine bad() { crash Trap; }
+        machine bad() crashes Trap { crash Trap; }
     }
 }
 
@@ -648,7 +648,7 @@ public machine main()
     invokes |storage|::ExtentRootProvider
     invokes |program_image|::ProgramImage
     invokes |firmware|::UefiPhysicalEntry
-    crashes Trap crashes Abort
+    crashes? Trap crashes? Abort
 {
     let good_image: |firmware|::EfiImageMapping = |firmware|::EfiImageMapping {
         status: |boot|::EFI_SUCCESS,
@@ -764,7 +764,7 @@ public machine main()
         false -> fail()
     }
     machine pass() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -857,7 +857,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
         reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
         invokes |firmware|::UefiApplicationEntry
-        crashes Trap crashes Abort
+        crashes? Trap crashes? Abort
     {
         let mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
@@ -893,7 +893,7 @@ use {system}/uefi_x86_64_entry.omg as firmware;
 use {system}/uefi_x86_64_handoff.omg as boot;
 
 public boundary trait UnauthorizedAuthority {
-    machine poke() reaches UnauthorizedAuthority crashes none;
+    machine poke() reaches UnauthorizedAuthority;
 }
 
 public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
@@ -903,7 +903,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
         reaches |boot|::UefiBootServices + UnauthorizedAuthority
         invokes UnauthorizedAuthority
-        crashes none
+       
     {
         UnauthorizedAuthority::poke();
         |firmware|::EfiStatus { code: 0u64 }
@@ -933,7 +933,7 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
         reaches |boot|::UefiBootServices + |storage|::ExtentRootProvider
         invokes |storage|::ExtentRootProvider
-        crashes Trap crashes Abort
+        crashes? Trap crashes? Abort
     {
         let mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
@@ -1027,20 +1027,20 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     machine loaded_image(
         image_handle: |firmware|::EfiImageHandle,
         system_table: @|firmware|::EfiSystemTable
-    ) -> |firmware|::EfiImageMapping reaches |boot|::UefiBootServices crashes none {
+    ) -> |firmware|::EfiImageMapping reaches |boot|::UefiBootServices {
         |firmware|::EfiImageMapping { status: |boot|::EFI_SUCCESS, image_base: 0x100000, image_size: 0x40000 }
     }
     machine allocate_initial_storage(
         system_table: @|firmware|::EfiSystemTable,
         pages: u64
-    ) -> |firmware|::EfiStorageAllocation reaches |boot|::UefiBootServices crashes none {
+    ) -> |firmware|::EfiStorageAllocation reaches |boot|::UefiBootServices {
         |firmware|::EfiStorageAllocation { status: |boot|::EFI_SUCCESS, base: 0x200000, pages: pages }
     }
     machine release_initial_storage(
         system_table: @|firmware|::EfiSystemTable,
         base: address,
         pages: u64
-    ) -> u64 reaches |boot|::UefiBootServices crashes none { |boot|::EFI_SUCCESS }
+    ) -> u64 reaches |boot|::UefiBootServices { |boot|::EFI_SUCCESS }
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
         image: |storage|::Extent in |storage|::Extent::Granted,
@@ -1049,7 +1049,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
       invokes body
-      crashes Trap crashes Abort {
+      crashes? Trap crashes? Abort {
         let mutable console: |firmware|::EfiTextOutputProtocol;
         console.reset = 0x300000;
         console.output_string = 0x300008;
@@ -1069,7 +1069,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
     machine grant(root: |storage|::Extent) -> |storage|::Extent
         reaches none
         ensures |storage|::no_wrap(result.base, result.length)
-        crashes Trap
+        crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -1078,7 +1078,7 @@ public CheckedRoots satisfies |storage|::ExtentRootProvider {
         machine ok(root: |storage|::Extent) -> |storage|::Extent
             requires root.length <= 1048576, root.base <= 18446744073708503039
             ensures |storage|::no_wrap(result.base, result.length) { root }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent { crash Trap; }
+        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap { crash Trap; }
     }
 }
 
@@ -1087,7 +1087,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
         image: |storage|::Extent in |storage|::Extent::Granted,
         initial_storage: |storage|::Extent in |storage|::Extent::Granted,
         console_output: @|firmware|::EfiTextOutputProtocol
-    ) reaches |process|::StandardOutput crashes Trap crashes Abort {
+    ) reaches |process|::StandardOutput crashes? Trap crashes? Abort {
         let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
         let { base as _a, length as _b } = raw_image;
         let raw_storage: |storage|::Extent = initial_storage as - |storage|::Extent::Granted;
