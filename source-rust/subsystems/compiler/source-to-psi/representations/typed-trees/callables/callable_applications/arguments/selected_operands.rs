@@ -300,13 +300,52 @@ impl CallableApplication {
         carrier: types::TypeReferenceHandle,
         lexical_owner: symbols::SymbolHandle,
     ) -> Result<expression::ExpressionHandle, &'static str> {
+        let has_domains = program
+            .constant_domain_qualifications(carrier)
+            .is_some_and(|domains| !domains.is_empty());
         if let Some(literal) = program.static_const_literal_from_type_reference(reference) {
+            if has_domains {
+                let landed_type = literal
+                    .landing()
+                    .map(|landing| landing.landed_type)
+                    .or_else(|| {
+                        program
+                            .primitive_type_reference(carrier)
+                            .and_then(|primitive| primitive.computational_integer())
+                    })
+                    .ok_or("qualified scalar integer has no carrier")?;
+                let value = literal
+                    .value_bignum()
+                    .ok_or("qualified scalar integer has no value")?;
+                let decoded =
+                    application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                        integer_type: landed_type,
+                        value,
+                    };
+                let node = program
+                    .materialize_canonical_const_value(carrier, &decoded)
+                    .ok_or("qualified scalar integer could not be materialized in its carrier")?;
+                return Ok(program.expression_table.insert(node));
+            }
             return Ok(program
                 .expression_table
                 .insert(expression::ExpressionNode::Integer(literal)));
         }
         match program.type_reference_node(reference).clone() {
             types::TypeReferenceNode::ConstExpression(value) => {
+                if has_domains
+                    && let expression::ExpressionNode::Boolean(flag) =
+                        program.expression_table.expression(value)
+                {
+                    let decoded =
+                        application_identity::const_value::DecodedCanonicalConstValue::Boolean(
+                            *flag,
+                        );
+                    let node = program
+                        .materialize_canonical_const_value(carrier, &decoded)
+                        .ok_or("qualified scalar bool could not be materialized in its carrier")?;
+                    return Ok(program.expression_table.insert(node));
+                }
                 Ok(program.expression_table.insert_copy(value))
             }
             types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {

@@ -793,19 +793,36 @@ pub(super) fn const_argument(
         }
         return typed.canonical_static_record_target_value(target, sources);
     }
-    if typed.primitive_type_reference(type_reference).is_none() {
-        if let Some(value) = callable_info_const_argument(typed, type_reference, reference)? {
+    let resolved_type = {
+        let base = typed
+            .type_reference_table
+            .unconstrained_type_reference(type_reference);
+        match typed.type_reference_table.type_reference(base) {
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => bindings
+                .iter()
+                .find_map(|binding| match binding.value {
+                    StaticMachineBindingValue::Type(actual) if binding.parameter == *symbol => {
+                        Some(actual)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(type_reference),
+            _ => type_reference,
+        }
+    };
+    if typed.primitive_type_reference(resolved_type).is_none() {
+        if let Some(value) = callable_info_const_argument(typed, resolved_type, reference)? {
             return Ok(value);
         }
         let operand = typed.static_operand_from_type_reference(reference)?;
-        return typed.canonical_aggregate_argument(type_reference, &operand);
+        return typed.canonical_aggregate_argument(resolved_type, &operand);
     }
     let carrier = typed
-        .type_identity_text(typed.package_qualified_type_identity(type_reference))
+        .type_identity_text(typed.package_qualified_type_identity(resolved_type))
         .filter(|text| !text.is_empty())
         .ok_or("an application's value parameter type has no identity")?;
     let primitive = typed
-        .primitive_type_reference(type_reference)
+        .primitive_type_reference(resolved_type)
         .ok_or("an application's value binder needs its admitted scalar carrier")?;
     let value = typed.static_operand_from_type_reference(reference)?;
     let decoded = typed.callable_scalar_value(primitive, &value)?;

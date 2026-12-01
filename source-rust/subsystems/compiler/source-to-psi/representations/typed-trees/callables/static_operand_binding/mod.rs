@@ -188,35 +188,6 @@ impl Operand {
                 };
                 (identity, StaticMachineBindingValue::Const(reference))
             }
-            TypeParameterKind::Const { type_reference }
-            | TypeParameterKind::Value { type_reference }
-                if program.is_closed_aggregate_operand(*type_reference, argument) =>
-            {
-                let value = program
-                    .canonical_aggregate_argument(*type_reference, argument)
-                    .map_err(unserved)?;
-                let identity = value.index_identity().ok_or(unserved(
-                    "a static aggregate lost its canonical value identity",
-                ))?;
-                // Later stages recover the exact checked declaration from this
-                // binding. The canonical identity groups equal specializations.
-                let name =
-                    crate::name::Identifier::generated(program.symbols.name(argument.symbol));
-                let reference = program
-                    .type_reference_table
-                    .insert(TypeReferenceNode::Named {
-                        symbol: argument.symbol,
-                        name,
-                    });
-                closed_value = Some(Value::Aggregate {
-                    carrier: *type_reference,
-                    value,
-                });
-                (
-                    Identity::Value(identity),
-                    StaticMachineBindingValue::Const(reference),
-                )
-            }
             // A `const` parameter of `|reflect|::CallableInfo` or
             // `[|reflect|::CallableInfo; N]` carries checked reflection
             // description expression(s) evaluated in the supplying author's
@@ -238,49 +209,103 @@ impl Operand {
             }
             // A value binder also admits a static argument, which selects its
             // specialization like a `const` one (generics.md, "Value binders
-            // and const requirements"). A runtime argument has no static value
-            // and stays unserved in `closed_scalar`.
+            // and const requirements"). Resolve the parameter's carrier under
+            // any earlier type/const operands (`<T, const N: T>` or
+            // `<const M: u8, const N: u8 in At<M>>`) before checking whether
+            // the argument is a closed aggregate or scalar.
             TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference } => {
-                let identity = match closed_scalar(program, *type_reference, argument)? {
-                    Scalar::Closed(value) => {
-                        let identity = Identity::Scalar(value.spelled());
-                        closed_value = Some(value);
-                        identity
-                    }
-                    // A `const` parameter needs a value that is static in
-                    // the caller's own body. A caller's value binder may be
-                    // runtime there, so it does not supply one ("A static-only
-                    // use of a dynamic binder rejects").
-                    Scalar::Parameter(symbol)
-                        if matches!(kind, TypeParameterKind::Const { .. })
-                            && program.data_type_parameter_by_symbol(symbol).is_some_and(
-                                |forwarded| {
-                                    matches!(forwarded.kind, TypeParameterKind::Value { .. })
-                                },
-                            ) =>
-                    {
-                        return Err(Stop::Rejected(format!(
-                            "`const` parameter `{}` needs a static value, and the value binder \
-                             `{}` may be a runtime value",
-                            program.symbols.name(parameter),
-                            program.symbols.name(symbol),
-                        )));
-                    }
-                    Scalar::Parameter(symbol) => Identity::Declaration(symbol),
-                };
-                let reference = if let Some(value) = &closed_value {
-                    let node = value.expression(program)?;
-                    let expression = program.expression_table.insert(node);
-                    program
-                        .type_reference_table
-                        .insert(TypeReferenceNode::ConstExpression(expression))
+                let resolved_type = if earlier.is_empty() {
+                    *type_reference
                 } else {
-                    program
-                        .static_operand_type_reference(argument)
-                        .map_err(unserved)?
+                    let bindings = Self::operand_type_bindings(program, earlier)?;
+                    if bindings.is_empty() {
+                        *type_reference
+                    } else {
+                        let owner = program.symbols.get(parameter).parent;
+                        program
+                            .substitute_type_parameters(*type_reference, owner, &bindings)
+                            .map_err(unserved)?
+                    }
                 };
-                (identity, StaticMachineBindingValue::Const(reference))
+                if program.is_closed_aggregate_operand(resolved_type, argument) {
+                    let value = program
+                        .canonical_aggregate_argument(resolved_type, argument)
+                        .map_err(unserved)?;
+                    let identity = value.index_identity().ok_or(unserved(
+                        "a static aggregate lost its canonical value identity",
+                    ))?;
+                    // Later stages recover the exact checked declaration from this
+                    // binding. The canonical identity groups equal specializations.
+                    let name =
+                        crate::name::Identifier::generated(program.symbols.name(argument.symbol));
+                    let reference = program
+                        .type_reference_table
+                        .insert(TypeReferenceNode::Named {
+                            symbol: argument.symbol,
+                            name,
+                        });
+                    closed_value = Some(Value::Aggregate {
+                        carrier: resolved_type,
+                        value,
+                    });
+                    (
+                        Identity::Value(identity),
+                        StaticMachineBindingValue::Const(reference),
+                    )
+                } else {
+                    let mut bare_scalar = None;
+                    let identity = match closed_scalar(program, resolved_type, argument)? {
+                        Scalar::Closed(value) => {
+                            let identity = Identity::Scalar(value.spelled());
+                            let has_domains = program
+                                .constant_domain_qualifications(resolved_type)
+                                .is_some_and(|domains| !domains.is_empty());
+                            bare_scalar = Some(value.clone());
+                            closed_value = Some(if has_domains {
+                                Value::QualifiedScalar {
+                                    carrier: resolved_type,
+                                    scalar: Box::new(value),
+                                }
+                            } else {
+                                value
+                            });
+                            identity
+                        }
+                        // A `const` parameter needs a value that is static in
+                        // the caller's own body. A caller's value binder may be
+                        // runtime there, so it does not supply one ("A static-only
+                        // use of a dynamic binder rejects").
+                        Scalar::Parameter(symbol)
+                            if matches!(kind, TypeParameterKind::Const { .. })
+                                && program.data_type_parameter_by_symbol(symbol).is_some_and(
+                                    |forwarded| {
+                                        matches!(forwarded.kind, TypeParameterKind::Value { .. })
+                                    },
+                                ) =>
+                        {
+                            return Err(Stop::Rejected(format!(
+                                "`const` parameter `{}` needs a static value, and the value binder \
+                                 `{}` may be a runtime value",
+                                program.symbols.name(parameter),
+                                program.symbols.name(symbol),
+                            )));
+                        }
+                        Scalar::Parameter(symbol) => Identity::Declaration(symbol),
+                    };
+                    let reference = if let Some(value) = &bare_scalar {
+                        let node = value.expression(program)?;
+                        let expression = program.expression_table.insert(node);
+                        program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::ConstExpression(expression))
+                    } else {
+                        program
+                            .static_operand_type_reference(argument)
+                            .map_err(unserved)?
+                    };
+                    (identity, StaticMachineBindingValue::Const(reference))
+                }
             }
             TypeParameterKind::Machine { contract }
                 if program.machine_parameter_contract_view(contract).is_some() && {
@@ -520,6 +545,13 @@ pub enum Value {
     /// An integer literal, landed in the parameter's type.
     Integer(numeric_literals::IntegerLiteral),
     Boolean(bool),
+    /// A checked scalar value whose parameter carries declared domain
+    /// qualifications (`const N: u8 in Positive`). Body substitution
+    /// re-establishes those domains via `materialize_canonical_const_value`.
+    QualifiedScalar {
+        carrier: TypeReferenceHandle,
+        scalar: Box<Value>,
+    },
     Aggregate {
         carrier: TypeReferenceHandle,
         value: application_identity::const_value::CanonicalConstValue,
@@ -535,12 +567,23 @@ pub enum Value {
 }
 
 impl Value {
+    /// The underlying integer literal, if this value is a closed integer
+    /// (plain or domain-qualified).
+    pub fn integer_literal(&self) -> Option<&numeric_literals::IntegerLiteral> {
+        match self {
+            Self::Integer(literal) => Some(literal),
+            Self::QualifiedScalar { scalar, .. } => scalar.integer_literal(),
+            _ => None,
+        }
+    }
+
     /// The canonical spelling an application is keyed by. The parameter's
     /// type tells `1` from `true`.
     pub fn spelled(&self) -> String {
         match self {
             Self::Integer(literal) => literal.canonical_spelling().to_string(),
             Self::Boolean(value) => value.to_string(),
+            Self::QualifiedScalar { scalar, .. } => scalar.spelled(),
             Self::Aggregate { value, .. } => value.atom(),
             Self::SourceExpression { identity, .. } => identity.clone(),
         }
@@ -550,6 +593,34 @@ impl Value {
         Ok(match self {
             Self::Integer(literal) => ExpressionNode::Integer(literal.clone()),
             Self::Boolean(value) => ExpressionNode::Boolean(*value),
+            Self::QualifiedScalar { carrier, scalar } => {
+                let decoded = match scalar.as_ref() {
+                    Self::Integer(literal) => {
+                        let landing = literal
+                            .landing()
+                            .ok_or(Stop::Defect("qualified scalar integer has no landing"))?;
+                        let value = literal
+                            .value_bignum()
+                            .ok_or(Stop::Defect("qualified scalar integer has no value"))?;
+                        application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                            integer_type: landing.landed_type,
+                            value,
+                        }
+                    }
+                    Self::Boolean(value) => {
+                        application_identity::const_value::DecodedCanonicalConstValue::Boolean(
+                            *value,
+                        )
+                    }
+                    _ => return Err(Stop::Defect("qualified scalar is neither integer nor bool")),
+                };
+                program
+                    .materialize_canonical_const_value(*carrier, &decoded)
+                    .ok_or(unserved(
+                        "a domain-qualified static scalar could not be materialized in its \
+                         declared carrier",
+                    ))?
+            }
             Self::Aggregate { carrier, value } => {
                 let decoded = value
                     .decode_encoding()
@@ -837,8 +908,8 @@ fn closed_scalar(
     parameter_type: TypeReferenceHandle,
     argument: &StaticMachineArgument,
 ) -> Served<Scalar> {
-    let reason = match program.primitive_type_reference(parameter_type) {
-        Some(primitive) => match program.prepare_callable_scalar_argument(primitive, argument) {
+    let reason =
+        match program.prepare_callable_scalar_argument_for_carrier(parameter_type, argument) {
             Ok(value) => {
                 return match value {
                     ExpressionNode::Integer(literal) => Ok(Scalar::Closed(Value::Integer(literal))),
@@ -847,9 +918,7 @@ fn closed_scalar(
                 };
             }
             Err(reason) => reason,
-        },
-        None => "a static scalar binder has no primitive carrier",
-    };
+        };
     let symbol = argument.symbol;
     if only_a_name(program, argument)
         && symbol.is_valid()

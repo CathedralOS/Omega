@@ -35,7 +35,11 @@ pub(super) fn substitute_widths(
     operands: &[Operand],
 ) -> Served<()> {
     for operand in operands {
-        let Some(Value::Integer(literal)) = &operand.closed_value else {
+        let Some(literal) = operand
+            .closed_value
+            .as_ref()
+            .and_then(Value::integer_literal)
+        else {
             continue;
         };
         let table = &program.type_reference_table;
@@ -196,10 +200,9 @@ pub(super) fn substituted_const_int(
         operands
             .iter()
             .find(|operand| operand.parameter == path.symbol)
-            .and_then(|operand| match &operand.closed_value {
-                Some(Value::Integer(literal)) => Some(literal.clone()),
-                _ => None,
-            })
+            .and_then(|operand| operand.closed_value.as_ref())
+            .and_then(Value::integer_literal)
+            .cloned()
     };
     match exact_value(
         &program.expression_table,

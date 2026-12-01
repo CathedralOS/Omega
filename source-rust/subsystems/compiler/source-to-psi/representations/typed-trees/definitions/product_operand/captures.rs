@@ -78,6 +78,27 @@ impl TypedTrees {
                         CanonicalConstIdentity, CanonicalConstValue,
                     };
                     let value = match value {
+                        Value::QualifiedScalar { scalar, .. } => match scalar.as_ref() {
+                            Value::Integer(literal) => CanonicalConstIdentity::integer(
+                                literal
+                                    .landing()
+                                    .ok_or_else(|| {
+                                        unserved("selected provider integer has no carrier")
+                                    })?
+                                    .landed_type,
+                                literal.value_bignum().ok_or_else(|| {
+                                    unserved("selected provider integer has no value")
+                                })?,
+                            ),
+                            Value::Boolean(value) => {
+                                CanonicalConstValue::boolean(*value).identity()
+                            }
+                            _ => {
+                                return Err(unserved(
+                                    "selected provider qualified scalar is neither integer nor bool",
+                                ));
+                            }
+                        },
                         Value::Integer(literal) => CanonicalConstIdentity::integer(
                             literal
                                 .landing()

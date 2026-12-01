@@ -1374,3 +1374,265 @@ fn one_round_freezes_the_callers_of_its_constants_and_its_arguments() {
     validate_constant_evaluations(&typed, &accounting, &constant_reaches).unwrap();
     prepare_typed_trees(typed, &values, &[]).unwrap();
 }
+
+#[test]
+fn const_arguments_on_type_applications_support_domains_and_dependent_parameters() {
+    let check = |text: &str| -> Result<(), String> {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x52; 32]).unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source = sources
+            .add_checked_instance(
+                "constants/main.omg".into(),
+                text,
+                "constants".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = frontend_fixture::Lexer::new(text).tokenize().unwrap();
+        let syntax = frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut req_res = resolution::ResolutionRequest::new(syntax);
+        req_res.sources = Some(Arc::new(sources));
+        let resolved = resolution::test_support::resolve_complete(req_res).unwrap();
+        let mut program =
+            typing::lower_symbol_resolved_trees(&resolved).map_err(|error| error.message)?;
+        PreCheckEvaluation::defer_declared_requests(&mut program)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let entry = program.realized_machine_named("main").unwrap().symbol;
+        let entries = [entry];
+        let req = request(&entries);
+        let mut accounting = SourceCompletionAccounting::default();
+        let values = evaluate(&mut program, req, None, &mut accounting)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let prepared = prepare_typed_trees(program, &values, &[])
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        crate::test_support::judge_terminal_source(
+            prepared,
+            req,
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map(|_| ())
+        .map_err(|errors| diagnostics::join_messages(&errors))
+    };
+
+    // Domain-qualified const parameter on a generic data type: call, cast, and
+    // evaluated constant all pass; predicate failure, missing domain, and bare
+    // literal all refuse.
+    for (label, source) in [
+        (
+            "domain_call",
+            "domain u8::Positive requires self > 0u8;
+             data Box<const N: u8 in Positive> { value: u8; }
+             machine cap() -> u8 in Positive { 4u8 as +Positive }
+             machine main(x: Box<cap()>) -> u8 { x.value }",
+        ),
+        (
+            "domain_cast",
+            "domain u8::Positive requires self > 0u8;
+             data Box<const N: u8 in Positive> { value: u8; }
+             machine main(x: Box<4u8 as +Positive>) -> u8 { x.value }",
+        ),
+        (
+            "dep_type_param_u8",
+            "data Box<T, const N: T> { value: T; }
+             machine cap() -> u8 { 4u8 }
+             machine main(x: Box<u8, cap()>) -> u8 { x.value }",
+        ),
+        (
+            "dep_type_param_bool",
+            "data Box<T, const N: T> { value: T; }
+             machine flag() -> bool { true }
+             machine main(x: Box<bool, flag()>) -> bool { x.value }",
+        ),
+        (
+            "dep_domain_carrier_param",
+            "domain<T, const N: T> T::At<N>;
+             machine cap() -> u32 { 4u32 }
+             machine main(x: u32 in At<(cap())>) -> u32 in At<4> { x }",
+        ),
+    ] {
+        if let Err(reason) = check(source) {
+            panic!("positive case `{label}` should pass, failed with: {reason}");
+        }
+    }
+
+    for (label, source) in [
+        (
+            "domain_predicate_false",
+            "domain u8::Positive requires self > 0u8;
+             data Box<const N: u8 in Positive> { value: u8; }
+             machine main(x: Box<0u8 as +Positive>) -> u8 { x.value }",
+        ),
+        (
+            "domain_missing_from_call",
+            "domain u8::Positive requires self > 0u8;
+             data Box<const N: u8 in Positive> { value: u8; }
+             machine plain() -> u8 { 4u8 }
+             machine main(x: Box<plain()>) -> u8 { x.value }",
+        ),
+        (
+            "domain_bare_literal",
+            "domain u8::Positive requires self > 0u8;
+             data Box<const N: u8 in Positive> { value: u8; }
+             machine main(x: Box<4u8>) -> u8 { x.value }",
+        ),
+        (
+            "dep_type_param_mismatch",
+            "data Box<T, const N: T> { value: T; }
+             machine flag() -> bool { true }
+             machine main(x: Box<u8, flag()>) -> u8 { x.value }",
+        ),
+    ] {
+        assert!(
+            check(source).is_err(),
+            "negative case `{label}` must be refused"
+        );
+    }
+}
+
+#[test]
+fn const_arguments_on_machine_applications_support_domains_dependencies_and_computed_constants() {
+    let check = |text: &str| -> Result<(), String> {
+        let mut program = typed_source(text);
+        let entry = program.realized_machine_named("main").unwrap().symbol;
+        let entries = [entry];
+        let req = request(&entries);
+        let mut accounting = SourceCompletionAccounting::default();
+        let values = evaluate(&mut program, req, None, &mut accounting)
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let prepared = prepare_typed_trees(program, &values, &[])
+            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        crate::test_support::judge_terminal_source(
+            prepared,
+            req,
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map(|_| ())
+        .map_err(|errors| diagnostics::join_messages(&errors))
+    };
+
+    for (label, source) in [
+        (
+            "call_const_arg",
+            "machine cap() -> u8 { 4u8 }
+             machine bump<const N: u8>() -> u8 { N }
+             machine main() -> u8 { bump::<cap()>() }",
+        ),
+        (
+            "domain_call",
+            "domain u8::Positive requires self > 0u8;
+             machine cap() -> u8 in Positive { 4u8 as +Positive }
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<cap()>() }",
+        ),
+        (
+            "domain_cast",
+            "domain u8::Positive requires self > 0u8;
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<4u8 as +Positive>() }",
+        ),
+        (
+            "dep_type_param_u8",
+            "machine cap() -> u8 { 4u8 }
+             machine pick<T, const N: T>() -> T { N }
+             machine main() -> u8 { pick::<u8, cap()>() }",
+        ),
+        (
+            "dep_type_param_bool",
+            "machine flag() -> bool { true }
+             machine pick<T, const N: T>() -> T { N }
+             machine main() -> bool { pick::<bool, flag()>() }",
+        ),
+        (
+            "const_from_call",
+            "machine calc() -> u8 { 4u8 }
+             const LIMIT: u8 = calc();
+             machine bump<const N: u8>() -> u8 { N }
+             machine main() -> u8 { bump::<LIMIT>() }",
+        ),
+        (
+            "const_from_call_in_const",
+            "machine calc() -> u8 { 4u8 }
+             const LIMIT: u8 = calc();
+             machine bump<const N: u8>() -> u8 { N }
+             const RESULT: u8 = bump::<LIMIT>();
+             machine main() -> u8 { RESULT }",
+        ),
+        (
+            "const_from_call_in_expr",
+            "machine calc() -> u8 { 4u8 }
+             const LIMIT: u8 = calc();
+             machine bump<const N: u8>() -> u8 { N }
+             machine main() -> u8 { bump::<LIMIT + 1u8>() }",
+        ),
+        (
+            "domain_const_from_call",
+            "domain u8::Positive requires self > 0u8;
+             machine cap() -> u8 in Positive { 4u8 as +Positive }
+             const LIMIT: u8 in Positive = cap();
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<LIMIT>() }",
+        ),
+        (
+            "dep_const_from_call",
+            "machine calc() -> u8 { 4u8 }
+             const LIMIT: u8 = calc();
+             machine pick<T, const N: T>() -> T { N }
+             machine main() -> u8 { pick::<u8, LIMIT>() }",
+        ),
+    ] {
+        if let Err(reason) = check(source) {
+            panic!("positive case `{label}` should pass, failed with: {reason}");
+        }
+    }
+
+    for (label, source) in [
+        (
+            "domain_predicate_false",
+            "domain u8::Positive requires self > 0u8;
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<0u8 as +Positive>() }",
+        ),
+        (
+            "domain_missing_from_call",
+            "domain u8::Positive requires self > 0u8;
+             machine plain() -> u8 { 4u8 }
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<plain()>() }",
+        ),
+        (
+            "domain_bare_literal",
+            "domain u8::Positive requires self > 0u8;
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<4u8>() }",
+        ),
+        (
+            "domain_missing_from_const",
+            "domain u8::Positive requires self > 0u8;
+             machine calc() -> u8 { 4u8 }
+             const PLAIN: u8 = calc();
+             machine bump<const N: u8 in Positive>() -> u8 in Positive { N }
+             machine main() -> u8 in Positive { bump::<PLAIN>() }",
+        ),
+        (
+            "dep_type_param_mismatch",
+            "machine flag() -> bool { true }
+             machine pick<T, const N: T>() -> T { N }
+             machine main() -> u8 { pick::<u8, flag()>() }",
+        ),
+        (
+            "dep_const_from_call_mismatch",
+            "machine flag() -> bool { true }
+             const FLAG: bool = flag();
+             machine pick<T, const N: T>() -> T { N }
+             machine main() -> u8 { pick::<u8, FLAG>() }",
+        ),
+    ] {
+        assert!(
+            check(source).is_err(),
+            "negative case `{label}` must be refused"
+        );
+    }
+}
