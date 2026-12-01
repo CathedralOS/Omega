@@ -85,6 +85,7 @@ impl<'a> CallObservations<'_, 'a> {
             block: self.block,
             up_to: self.up_to,
             concerns: self.concerns,
+            recast_bounds: None,
         }
     }
 

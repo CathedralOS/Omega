@@ -577,6 +577,7 @@ impl<'a> Storage<'a> {
                     block,
                     up_to,
                     concerns,
+                    recast_bounds: None,
                 };
                 match observation.case_at(&sum, *case)? {
                     Some(CaseAnswer::Holds(true)) => {}
@@ -620,6 +621,7 @@ impl<'a> Storage<'a> {
             block,
             up_to,
             concerns,
+            recast_bounds: None,
         };
         match observation.case_at(&sum, case)? {
             Some(CaseAnswer::Holds(true)) => Ok(Ok(None)),

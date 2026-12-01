@@ -130,6 +130,7 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             block,
             up_to,
             concerns: self.concerns,
+            recast_bounds: None,
         })
     }
 }

@@ -135,7 +135,9 @@ pub fn reference_view_compatible(
     if !proof_gated_boolean && !total(*referent)? {
         return Err("reference view requires target validity not established by its source bits");
     }
-    if *access != terminal_psi::StructuralAccess::SharedBorrow && !total(source)? {
+    if *access != terminal_psi::StructuralAccess::SharedBorrow
+        && !viewed_source_is_total(module, source, path)?
+    {
         return Err("writable reference view cannot preserve the source's validity");
     }
     let ViewLayouts {
@@ -289,6 +291,69 @@ impl RecordStorageResolver for RetainedLayout<'_> {
             .ok_or(StorageGeometryError::UnresolvedLayout(record))
     }
 }
+/// Whether arbitrary storage bits establish the exact sub-place viewed by
+/// `(source, path)`. Enclosing parents' `requires` clauses are checked
+/// separately as parent restoration obligations on writes through the view.
+fn viewed_source_is_total(
+    module: &TerminalModule,
+    source: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    if path.is_empty() {
+        return all_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            source,
+        );
+    }
+    let total_scalar = |scalar: ScalarType| {
+        matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
+            || matches!(scalar, ScalarType::IeeeFloat(_))
+    };
+    match crate::runtime_read_projection_tip(module.types.structural_types.iter(), source, path) {
+        Some(crate::Position::Declared(ty)) => all_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            ty,
+        ),
+        Some(crate::Position::ScalarField(scalar)) => {
+            if !total_scalar(scalar) {
+                return Ok(false);
+            }
+            let Some((StructuralPathSegment::Field(identity), prefix)) = path.split_last() else {
+                return Ok(false);
+            };
+            let Some(crate::Position::Declared(owner)) = crate::runtime_read_projection_tip(
+                module.types.structural_types.iter(),
+                source,
+                prefix,
+            ) else {
+                return Ok(false);
+            };
+            let declaration = module
+                .structural_type(owner)
+                .ok_or("representation validity lost its owner declaration")?;
+            let Some(field) = declaration
+                .shape
+                .fields_with_case()
+                .map(|(_, field)| field)
+                .find(|field| field.identity == *identity && !field.relevance.is_erased())
+            else {
+                return Ok(false);
+            };
+            Ok(
+                !module.types.scalar_qualifications.fields.iter().any(|row| {
+                    row.field == field.id
+                        && row.value_type.qualifications
+                            != semantic_vocabulary::ScalarQualificationSetId::ZERO
+                }),
+            )
+        }
+        Some(crate::Position::ByteElement) => Ok(true),
+        None => Ok(false),
+    }
+}
+
 /// Whether arbitrary storage bits establish this declaration and its fields.
 pub fn all_bit_patterns_are_valid(
     declarations: &[terminal_psi::StructuralTypeDeclaration],

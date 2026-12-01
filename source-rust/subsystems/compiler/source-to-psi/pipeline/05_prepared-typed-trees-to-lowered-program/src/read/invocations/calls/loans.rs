@@ -153,10 +153,21 @@ impl<'t> Program<'t> {
                 {
                     return unserved("storage view has another retained result type");
                 }
-                (
-                    self.expression(id, slots, cast.value, None)?,
-                    Some(presentation),
-                )
+                let source_place = match self.node(id, cast.value)? {
+                    ExpressionNode::Borrow(borrow) if borrow.access == access => self.place(
+                        id,
+                        slots,
+                        borrow.target,
+                        None,
+                        if access == ReferenceAccess::Shared {
+                            Access::Borrow
+                        } else {
+                            Access::Write
+                        },
+                    )?,
+                    _ => self.expression(id, slots, cast.value, None)?,
+                };
+                (source_place, Some(presentation))
             }
             _ if forwards_slot => {
                 let place = self.referenced_place(id, slots, operand, source)?.ok_or_else(||

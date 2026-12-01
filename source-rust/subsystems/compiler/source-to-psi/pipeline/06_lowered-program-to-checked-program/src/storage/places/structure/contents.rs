@@ -353,6 +353,7 @@ impl<'a> Storage<'a> {
                     block,
                     up_to,
                     concerns,
+                    recast_bounds: None,
                 };
                 match crate::substitute(clause, &mut held) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
@@ -376,6 +377,7 @@ impl<'a> Storage<'a> {
                         block,
                         up_to,
                         concerns,
+                        recast_bounds: None,
                     };
                     let mut adapted = super::super::establishment::SubjectBindings {
                         subject: predicate.subject,

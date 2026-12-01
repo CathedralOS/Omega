@@ -22,6 +22,7 @@ pub(in crate::storage::places) struct Held<'s, 'a> {
     pub(in crate::storage::places) block: BlockId,
     pub(in crate::storage::places) up_to: usize,
     pub(in crate::storage::places) concerns: Construct,
+    pub(in crate::storage::places) recast_bounds: Option<Vec<Proposition>>,
 }
 
 /// Extend a clause's exact path. The storage walk independently checks each
@@ -57,6 +58,7 @@ impl<'a> Held<'_, 'a> {
             block: self.block,
             up_to: self.up_to,
             concerns: self.concerns,
+            recast_bounds: None,
         }
     }
 
@@ -210,6 +212,38 @@ impl Held<'_, '_> {
             ));
         };
         if held_type != scalar_type {
+            if let (Some(bounds), ScalarType::Integer(from), ScalarType::Integer(to)) =
+                (&mut self.recast_bounds, held_type, scalar_type)
+                && !from.is_address()
+                && !to.is_address()
+                && from.bits().is_some()
+                && from.bits() == to.bits()
+            {
+                let cast = ScalarTerm::IntegerExactCast {
+                    source_type: from,
+                    target_type: to,
+                    operand: Box::new(held),
+                };
+                let goal = terminal_semantics::CanonicalScalarGoal::for_term(&cast)
+                    .map_err(|_| {
+                        crate::Unbound::Unsupported(
+                            "cross-carrier storage view has inconsistent scalar semantics",
+                        )
+                    })?
+                    .ok_or(crate::Unbound::Unsupported(
+                        "cross-carrier storage view has no range guard",
+                    ))?
+                    .kernel_proposition()
+                    .map_err(|_| {
+                        crate::Unbound::Unsupported(
+                            "cross-carrier storage view has no canonical range guard",
+                        )
+                    })?;
+                if !bounds.contains(&goal) {
+                    bounds.push(goal);
+                }
+                return Ok(cast);
+            }
             return Err(crate::Unbound::Unsupported(
                 "a clause's observation holds a value of another type than its term",
             ));
