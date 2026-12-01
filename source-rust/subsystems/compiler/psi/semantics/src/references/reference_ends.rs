@@ -267,6 +267,10 @@ fn candidates_with(
             }
         }
 
+        type PreparedFlow = std::sync::Arc<
+            BTreeMap<DescriptorPosition, crate::descriptor_results::DescriptorFlowStep>,
+        >;
+
         let initial_ready: Vec<usize> = (0..scc_count)
             .filter(|&scc_id| remaining_callees[scc_id] == 0)
             .collect();
@@ -274,36 +278,36 @@ fn candidates_with(
             .into_iter()
             .map(std::sync::atomic::AtomicUsize::new)
             .collect();
-        let slot_results: Vec<std::sync::OnceLock<Result<Candidates, Error>>> =
+        let slot_flows: Vec<std::sync::OnceLock<Result<PreparedFlow, Error>>> =
             (0..n).map(|_| std::sync::OnceLock::new()).collect();
 
+        // Phase 1: prepare descriptor flows and publish callee summaries in
+        // callee-first SCC order without blocking callers on local candidate
+        // liveness (`machine_candidates`), which only reads completed flows.
         #[allow(clippy::too_many_arguments)]
-        fn run_candidate_chain<'scope, 'a, F, C>(
+        fn run_flow_chain<'scope, 'a, F>(
             scope: &rayon::Scope<'scope>,
             start_scc: usize,
             module: &'scope TerminalModule,
             fresh_analysis: &'scope F,
-            compute_machine: &'scope C,
             sccs: &'scope [Vec<usize>],
             scc_callers: &'scope [Vec<usize>],
             remaining: &'scope [std::sync::atomic::AtomicUsize],
-            slot_results: &'scope [std::sync::OnceLock<Result<Candidates, Error>>],
+            slot_flows: &'scope [std::sync::OnceLock<Result<PreparedFlow, Error>>],
         ) where
             'a: 'scope,
             F: Fn() -> DescriptorAnalysis<'a> + Sync,
-            C: Fn(
-                    &terminal_psi::TerminalMachine,
-                    &mut DescriptorAnalysis<'a>,
-                ) -> Result<Candidates, Error>
-                + Sync,
         {
             let mut analysis = fresh_analysis();
             let mut current = start_scc;
             loop {
                 for &slot in &sccs[current] {
-                    let res = compute_machine(&module.machines[slot], &mut analysis);
+                    let machine = &module.machines[slot];
+                    let res = analysis
+                        .flow_arc(machine.id)
+                        .map_err(|error| Error::from_graph(module, error));
                     analysis.release_storage_snapshots();
-                    let _ = slot_results[slot].set(res);
+                    let _ = slot_flows[slot].set(res);
                 }
                 let mut next_inline = None;
                 for &caller_scc in &scc_callers[current] {
@@ -313,16 +317,15 @@ fn candidates_with(
                             next_inline = Some(caller_scc);
                         } else {
                             scope.spawn(move |s| {
-                                run_candidate_chain(
+                                run_flow_chain(
                                     s,
                                     caller_scc,
                                     module,
                                     fresh_analysis,
-                                    compute_machine,
                                     sccs,
                                     scc_callers,
                                     remaining,
-                                    slot_results,
+                                    slot_flows,
                                 );
                             });
                         }
@@ -336,34 +339,75 @@ fn candidates_with(
         }
 
         let fresh_ref = &fresh_analysis;
-        let compute_ref = &compute_machine;
         let sccs_ref: &[_] = &sccs;
         let scc_callers_ref: &[_] = &scc_callers;
         let remaining_ref: &[_] = &remaining;
-        let slot_results_ref: &[_] = &slot_results;
+        let slot_flows_ref: &[_] = &slot_flows;
 
         rayon::scope(|scope| {
             for scc_id in initial_ready {
                 scope.spawn(move |s| {
-                    run_candidate_chain(
+                    run_flow_chain(
                         s,
                         scc_id,
                         module,
                         fresh_ref,
-                        compute_ref,
                         sccs_ref,
                         scc_callers_ref,
                         remaining_ref,
-                        slot_results_ref,
+                        slot_flows_ref,
                     );
                 });
             }
         });
 
-        slot_results
-            .into_iter()
-            .map(|cell| cell.into_inner().unwrap_or_else(|| Ok(Candidates::new())))
-            .collect()
+        // Phase 2: compute local disposal candidates in parallel across all
+        // active machines, scheduling the largest bodies first (LPT) so
+        // multi-hundred-block machines overlap across cores.
+        use rayon::prelude::*;
+        let mut active_slots: Vec<usize> = (0..n).filter(|&slot| needs_analysis[slot]).collect();
+        active_slots.sort_unstable_by(|&a, &b| {
+            module.machines[b]
+                .blocks
+                .len()
+                .cmp(&module.machines[a].blocks.len())
+                .then_with(|| a.cmp(&b))
+        });
+        let computed: Vec<(usize, Result<Candidates, Error>)> = active_slots
+            .into_par_iter()
+            .with_max_len(1)
+            .map_init(fresh_analysis, |analysis, slot| {
+                let machine = &module.machines[slot];
+                let res = match slot_flows[slot].get() {
+                    Some(Ok(flow)) => match graph.machine(machine.id) {
+                        Some(prepared) => {
+                            let res = machine_candidates(module, machine, prepared, flow, analysis);
+                            analysis.release_storage_snapshots();
+                            res
+                        }
+                        None => Err(Error {
+                            machine: machine.id,
+                            operation: None,
+                            detail: "reference disposition lost its prepared descriptor graph"
+                                .into(),
+                        }),
+                    },
+                    Some(Err(err)) => Err(Error {
+                        machine: err.machine,
+                        operation: err.operation,
+                        detail: err.detail.clone(),
+                    }),
+                    None => Ok(Candidates::new()),
+                };
+                (slot, res)
+            })
+            .collect();
+        let mut results: Vec<Result<Candidates, Error>> =
+            (0..n).map(|_| Ok(Candidates::new())).collect();
+        for (slot, res) in computed {
+            results[slot] = res;
+        }
+        results
     } else {
         let mut analysis = fresh_analysis();
         module
