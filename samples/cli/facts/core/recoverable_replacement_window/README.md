@@ -2,7 +2,7 @@
 
 Fact: a consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
 
-Parent: **BORROWED-STORAGE-RESTORATION** in [TASKS.md](../../../../../TASKS.md).
+Parent: **borrowed-storage restoration** in [TASKS.md](../../../../../TASKS.md).
 This row exercises ordinary result sums while an ownership window is open,
 including a second extraction after repair through a retained exclusive alias.
 Failure returns the removed token; success disposes that token and constructs

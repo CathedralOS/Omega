@@ -2,7 +2,7 @@
 
 Rebinding a shared byte-view parameter retains its declared descriptor identity and observes replacement backing without mutating either backing.
 
-Parent: **BORROWED-STORAGE-RESTORATION** in [TASKS.md](../../../../../TASKS.md),
+Parent: **borrowed-storage restoration** in [TASKS.md](../../../../../TASKS.md),
 including its borrowed byte-storage acceptance. See [source ownership](../../../../../wiki/spec/language/ownership.md#borrowed-storage-invariant-windows)
 and [descriptor custody](../../../../../wiki/spec/terminal-psi/ownership.md#borrowed-storage-restoration).
 

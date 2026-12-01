@@ -86,7 +86,7 @@ row.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), whose remaining
+- **Parent outcome:** `match selective lowering` (`TASKS.md`), whose remaining
   borrowed-join acceptance names exactly this witness: "Still missing: …
   primitive/projected exclusive arms". The exact requirement this row
   establishes: the match returns the exclusive loan of the selected primitive

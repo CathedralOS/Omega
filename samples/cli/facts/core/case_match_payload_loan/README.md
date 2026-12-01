@@ -2,8 +2,8 @@
 
 A case-pattern expression match retains the selected stored exclusive loan while writing 41 to its original backing and preserving sibling 19.
 
-Owner: **STATE-LOCAL-VALUE-FRONTIER**, ordinary aggregate construction and reads.
-**MATCH-SELECTIVE-LOWERING** owns the shared pattern/value dispatch mechanism.
+Owner: **state-local value frontier**, ordinary aggregate construction and reads.
+**match selective lowering** owns the shared pattern/value dispatch mechanism.
 This is value-position extraction; `case_payload_stored_loan` covers transition
 dispatch. The operation consumes an actually established exclusive loan, never
 authority inferred from a mutable-reference type.

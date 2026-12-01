@@ -552,7 +552,12 @@ pub(super) fn walk(
             let Some(root) = root.as_ref().filter(|root| root.owned && root.affine) else {
                 continue;
             };
-            if (decomposes || dispositions[index(root.structural_type.get())?] != Some(true))
+            let declaration = &types[index(root.structural_type.get())?];
+            let needs_component_cleanup = declaration.nominal_cleanup.is_none()
+                && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup);
+            if (decomposes
+                || needs_component_cleanup
+                || dispositions[index(root.structural_type.get())?] != Some(true))
                 && crate::descriptor_results::DescriptorSlotKind::References.tracks_returned_value(
                     types,
                     place.id,

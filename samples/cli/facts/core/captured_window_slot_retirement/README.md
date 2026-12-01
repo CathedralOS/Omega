@@ -2,7 +2,7 @@
 
 Replacing the exact captured window descriptor releases its displaced backing while retaining replacement and disjoint sibling loans.
 
-Parent: **BORROWED-STORAGE-RESTORATION** in [TASKS.md](../../../../../TASKS.md).
+Parent: **borrowed-storage restoration** in [TASKS.md](../../../../../TASKS.md).
 The governing laws are [captured places and loans](../../../../../wiki/spec/terminal-psi/loans.md),
 [structural reference leaves](../../../../../wiki/spec/terminal-psi/structural_access.md),
 [assignment evaluation](../../../../../wiki/spec/language/expressions.md#evaluation-schedule),

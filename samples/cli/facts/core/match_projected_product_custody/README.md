@@ -2,7 +2,7 @@
 
 An owned match carries its selected Payload, exact captured source and field projection, and complete residual cleanup roster through transport, then consumes the result with (left >> 4) ^ right.
 
-Owning task: `MATCH-SELECTIVE-LOWERING` in [TASKS.md](../../../../../TASKS.md).
+Owning task: `match selective lowering` in [TASKS.md](../../../../../TASKS.md).
 This row establishes the selection producer's complete correspondence between
 its checked residual-source roster and actual storage homes. A local `Pair`
 contributes `first`; the other alternative contributes `second` from a completed

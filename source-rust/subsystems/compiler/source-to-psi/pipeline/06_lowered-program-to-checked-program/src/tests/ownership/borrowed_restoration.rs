@@ -1678,3 +1678,193 @@ machine main() crashes? Trap {
 "#;
     execute_restoration(source);
 }
+
+#[test]
+fn direct_borrowed_sum_replacement_disposes_active_linear_payload_and_rejects_undroppable() {
+    // Positive: single-level and nested borrowed sums holding a `[linear] dropped by`
+    // payload displace the old value through `MoveStructuralField` + `StoreStructuralField(Vacant)`
+    // and dispose only the active payload while keeping disjoint markers intact.
+    let nested_source = r#"
+data Token [linear] dropped by drop_token { value: u64; }
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
+data InnerChoice { case Empty; case Value(token: Token); }
+data OuterChoice { case Absent; case Present(inner: InnerChoice); }
+data Holder { marker: u64; choice: OuterChoice; }
+
+machine clear(choice: @mutable OuterChoice) {
+    $choice = OuterChoice::Absent {};
+}
+
+machine populate_inner(choice: @mutable InnerChoice) -> u64 {
+    $choice = InnerChoice::Value { token: Token { value: 42 } };
+    5
+}
+
+machine consume_token(token: Token) -> u64 {
+    let value: u64 = token.value;
+    let Token { value as _ } = move token;
+    value
+}
+
+machine consume_inner(choice: InnerChoice) -> u64 {
+    transition choice {
+        InnerChoice::Empty {} -> 1,
+        InnerChoice::Value { token } -> consume_token(token)
+    }
+}
+
+machine consume_outer(choice: OuterChoice) -> u64 {
+    transition choice {
+        OuterChoice::Absent {} -> 0,
+        OuterChoice::Present { inner } -> consume_inner(inner)
+    }
+}
+
+machine main() crashes? Trap {
+    let mutable absent: Holder = Holder { marker: 30, choice: OuterChoice::Absent {} };
+    let mutable empty: Holder = Holder {
+        marker: 40,
+        choice: OuterChoice::Present { inner: InnerChoice::Empty {} },
+    };
+    let mutable populated: Holder = Holder {
+        marker: 50,
+        choice: OuterChoice::Present {
+            inner: InnerChoice::Value { token: Token { value: 7 } },
+        },
+    };
+    let mutable single: InnerChoice = InnerChoice::Empty {};
+    let populated_tag: u64 = populate_inner(@mutable single);
+    clear(@mutable absent.choice);
+    clear(@mutable empty.choice);
+    clear(@mutable populated.choice);
+    let first: u64 = consume_outer(absent.choice);
+    let second: u64 = consume_outer(empty.choice);
+    let third: u64 = consume_outer(populated.choice);
+    let fourth: u64 = consume_inner(single);
+    transition populated_tag == 5
+        && first == 0 && second == 0 && third == 0 && fourth == 42
+        && absent.marker == 30 && empty.marker == 40 && populated.marker == 50 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    execute_restoration(nested_source);
+
+    // Negative twin 1: a `[linear]` payload without `dropped by` cannot be
+    // implicitly discarded by direct replacement.
+    let undroppable = r#"
+data Token [linear] { value: u64; }
+data Choice { case Empty; case Value(token: Token); }
+machine clear(choice: @mutable Choice) {
+    $choice = Choice::Empty {};
+}
+"#;
+    assert!(
+        !matches!(
+            crate::tests::entryless::judged(undroppable, false),
+            RouteVerdict::Accepted(_)
+        ),
+        "direct replacement of a sum holding an undroppable linear token must reject"
+    );
+
+    // Negative twin 2: a shared borrow cannot perform whole-value replacement.
+    let shared_replace = r#"
+data Token [linear] dropped by drop_token { value: u64; }
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
+data Choice { case Empty; case Value(token: Token); }
+machine clear(choice: @Choice) {
+    $choice = Choice::Empty {};
+}
+"#;
+    assert!(
+        !matches!(
+            crate::tests::entryless::judged(shared_replace, false),
+            RouteVerdict::Accepted(_)
+        ),
+        "shared borrow must refuse direct whole-value replacement"
+    );
+}
+
+#[test]
+fn borrowed_computed_call_temporary_retains_normal_cleanup_and_refuses_escape() {
+    let source = r#"
+data Token dropped by drop_token { value: u64; }
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
+data Choice { case Empty; case Value(token: Token); }
+machine peek(choice: @Choice) -> u64 { 31 }
+machine choose_choice(populated: bool) -> Choice {
+    transition populated {
+        true -> (Choice::Value { token: Token { value: 7 } }),
+        _ -> (Choice::Empty {})
+    }
+}
+machine main() crashes? Trap {
+    let temporary: u64 = peek(@choose_choice(true));
+    let temporary_empty: u64 = peek(@choose_choice(false));
+    transition temporary == 31 && temporary_empty == 31 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    execute_restoration(source);
+
+    // Negative twin: returning a reference to a computed call temporary must
+    // reject because the temporary does not outlive the callee.
+    let escape = r#"
+data Token dropped by drop_token { value: u64; }
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
+data Choice { case Empty; case Value(token: Token); }
+machine choose_choice() -> Choice { Choice::Empty {} }
+machine escape<'storage>() -> @'storage Choice {
+    @choose_choice()
+}
+"#;
+    assert!(
+        !matches!(
+            crate::tests::entryless::judged(escape, false),
+            RouteVerdict::Accepted(_)
+        ),
+        "borrowing a computed call temporary must not escape the machine"
+    );
+}
+
+#[test]
+fn mutable_move_and_repair_across_suspension_is_admitted_and_open_window_refuses() {
+    // Positive: repairing the moved field before a suspending call closes the
+    // restoration window and preserves the exclusive loan across suspension.
+    accepted(
+        "machine pause() suspends? {}\n\
+         machine repair_then_suspend(holder: @mutable Holder, next: Inner) -> Inner suspends? {\n\
+         let taken: Inner = move holder.inner;\n\
+         holder.inner = move next;\n\
+         suspends? pause();\n\
+         taken\n}\n",
+    );
+
+    // Negative twin: suspending while the borrowed field is still vacant must
+    // be refused.
+    let open_at_suspend = verdict(
+        "machine pause() suspends? {}\n\
+         machine suspend_with_hole(holder: @mutable Holder, next: Inner) -> Inner suspends? {\n\
+         let taken: Inner = move holder.inner;\n\
+         suspends? pause();\n\
+         holder.inner = move next;\n\
+         taken\n}\n",
+    );
+    let Err(detail) = open_at_suspend else {
+        panic!(
+            "suspending with an open restoration window must not be accepted: {open_at_suspend:?}"
+        );
+    };
+    assert!(
+        detail
+            .contains("a possibly suspending call while an owned value is out of borrowed storage"),
+        "{detail}"
+    );
+}

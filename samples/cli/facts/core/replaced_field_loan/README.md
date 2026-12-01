@@ -2,8 +2,8 @@
 
 A reborrow after stored descriptor replacement writes 41 to incoming backing while preserving original 17 and sibling 7.
 
-Owner: **STATE-LOCAL-VALUE-FRONTIER**, aggregate replacement and reads.
-**MATCH-SELECTIVE-LOWERING** supplies the ordinary owned match join. The same
+Owner: **state-local value frontier**, aggregate replacement and reads.
+**match selective lowering** supplies the ordinary owned match join. The same
 completed descriptor must survive all nine places; its reference-shaped type
 alone supplies neither a backing address nor exclusive access.
 

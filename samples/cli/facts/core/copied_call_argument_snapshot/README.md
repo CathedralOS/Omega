@@ -2,7 +2,7 @@
 
 A copied first argument equal to 7 stays 7 when the second argument overwrites its former home with 9.
 
-Parent: **STATE-LOCAL-VALUE-FRONTIER**; prerequisite evidence for **CHECKED-PACKAGE-REUSE**. The first argument completes as 7, then `overwrite` stores 9 through the original home. The caller must establish `receive`'s explicit `requires first == 7` from that completed copy. `receive` transports its declared premise through `seven`'s entry contract, establishes its result as 7, and permits the caller's exact subtraction `observed - 7`. A runtime guard does not establish that fact.
+Parent: **state-local value frontier**; prerequisite evidence for **CHECKED-PACKAGE-REUSE**. The first argument completes as 7, then `overwrite` stores 9 through the original home. The caller must establish `receive`'s explicit `requires first == 7` from that completed copy. `receive` transports its declared premise through `seven`'s entry contract, establishes its result as 7, and permits the caller's exact subtraction `observed - 7`. A runtime guard does not establish that fact.
 
 The nine places are [`local`](local/main.omg), [`field`](field/main.omg),
 [`parameter`](parameter/main.omg), [`call_result`](call_result/main.omg),
@@ -493,7 +493,7 @@ containment or access authority. Mixed selector/data records retain their real
 borrows, and an alternative implementation that also changes the sibling executes
 through the same route.
 
-These productions discharge STATE-LOCAL-VALUE-FRONTIER's earlier-operand descriptor
+These productions discharge state-local value frontier's earlier-operand descriptor
 observation requirement for direct and public mutators with direct/public dependent
 producers. All nine public positives execute with native and Terminal exit 0;
 their false-length twins reject the indexed consumer. Missing public guarantees,
@@ -512,7 +512,7 @@ is owner-deferred; Linux execution is unverified.
 
 A copied first argument equal to 7 stays 7 when the second argument overwrites its former home with 9.
 
-Parent: **STATE-LOCAL-VALUE-FRONTIER**, computed calls and state transfers.
+Parent: **state-local value frontier**, computed calls and state transfers.
 The `provider_field_poststate` production first invokes the public `Installing`
 requirement to put 7 into an explicit `Scalar.value` destination. Its completed
 post-state then supplies `snapshot`'s dependent `Counted<7>` result, before the

@@ -5,7 +5,7 @@ length is known only at run time, the join records the selected view's extent,
 and the consumer stores 41 at the last element of that recorded extent, leaving
 the unselected view and the neighbor canaries unchanged.
 
-Parent: **MATCH-SELECTIVE-LOWERING** in [TASKS.md](../../../../../TASKS.md), the
+Parent: **match selective lowering** in [TASKS.md](../../../../../TASKS.md), the
 borrowed-join requirement "runtime-sized element-view selections". This row
 establishes that requirement only.
 

@@ -17,7 +17,7 @@ This proves Build selection and reference transport;
 it does not claim different operating-system behavior.
 
 This row contributes to Build-owned target selection and the reference-result
-part of `STATE-LOCAL-VALUE-FRONTIER` in [TASKS.md](../../../../../TASKS.md).
+part of `state-local value frontier` in [TASKS.md](../../../../../TASKS.md).
 Neither parent task is closed by this row.
 
 ## Programs and reject twins

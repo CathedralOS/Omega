@@ -84,7 +84,7 @@ cannot drift.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), whose remaining
+- **Parent outcome:** `match selective lowering` (`TASKS.md`), whose remaining
   borrowed-join acceptance names exactly this witness: "End loans at last use:
   `omega-rust/omega/compilation/representations/abstract-operations/optimization-unit-semantics/src/current_ownership/address_joins.rs`
   currently pins origins through the whole dominated region" and "borrowed-result
