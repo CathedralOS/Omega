@@ -83,6 +83,7 @@ pub struct TraitDefinition {
     pub requires: HandleSpan<Identifier>,
     pub machines: HandleSpan<StateSignatureHandle>,
     pub fields: HandleSpan<crate::item::DataField>,
+    pub requires_facts: HandleSpan<crate::item::ProofFact>,
     pub refines: Option<crate::types::TypeReferenceHandle>,
     pub refinement_clauses: Vec<TraitRefinementClause>,
 }

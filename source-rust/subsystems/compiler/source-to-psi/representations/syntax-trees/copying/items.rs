@@ -891,6 +891,7 @@ impl SyntaxCopy<'_> {
             requires: self.copy_item_identifier_span(other, trait_definition.requires),
             machines: self.copy_state_signature_handle_span(other, trait_definition.machines),
             fields: self.copy_trait_field_span(other, trait_definition.fields),
+            requires_facts: self.copy_domain_fact_span(other, trait_definition.requires_facts),
             refines: trait_definition
                 .refines
                 .map(|base| self.copy_type_reference_handle(other, base)),

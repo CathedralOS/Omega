@@ -294,17 +294,16 @@ fn operation_field(
         if !member.qualifier_symbol.is_valid() {
             return None;
         }
-        let mut matches = closure.iter().filter(|(declaring_trait, op)| {
-            *declaring_trait == member.qualifier_symbol
-                && op.name.as_str() == member.member.as_str()
+        let mut matches = closure.iter().filter(|(declaring_trait, _, name)| {
+            *declaring_trait == member.qualifier_symbol && *name == member.member.as_str()
         });
-        let field = matches.next()?.1.symbol;
+        let field = matches.next()?.1;
         return matches.next().is_none().then_some(field);
     }
     let mut matches = closure
         .iter()
-        .filter(|(_, op)| op.name.as_str() == member.member.as_str());
-    let field = matches.next()?.1.symbol;
+        .filter(|(_, _, name)| *name == member.member.as_str());
+    let field = matches.next()?.1;
     matches.next().is_none().then_some(field)
 }
 
@@ -312,7 +311,7 @@ fn collect_trait_operation_closure<'program>(
     program: &'program resolved::SymbolResolvedTrees,
     trait_symbol: SymbolHandle,
     visited: &mut Vec<SymbolHandle>,
-    out: &mut Vec<(SymbolHandle, &'program resolved::signature::StateSignature)>,
+    out: &mut Vec<(SymbolHandle, SymbolHandle, &'program str)>,
 ) {
     if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
         return;
@@ -324,10 +323,25 @@ fn collect_trait_operation_closure<'program>(
     for op in program.trait_machine_signatures(owner.machines) {
         if op.symbol.is_valid()
             && program.symbols.get(op.symbol).parent == trait_symbol
-            && !out.iter().any(|(_, existing)| existing.symbol == op.symbol)
+            && !out.iter().any(|(_, existing, _)| *existing == op.symbol)
         {
-            out.push((trait_symbol, op));
+            out.push((trait_symbol, op.symbol, op.name.as_str()));
         }
+    }
+    for field in program.trait_fields(owner.fields) {
+        if field.symbol.is_valid()
+            && program.symbols.get(field.symbol).parent == trait_symbol
+            && matches!(
+                peel(program, &field.type_reference),
+                TypeReference::Callable { .. }
+            )
+            && !out.iter().any(|(_, existing, _)| *existing == field.symbol)
+        {
+            out.push((trait_symbol, field.symbol, field.name.as_str()));
+        }
+    }
+    if let Some(base) = &owner.refines {
+        collect_trait_operation_closure(program, base.symbol, visited, out);
     }
     for req in program
         .tables

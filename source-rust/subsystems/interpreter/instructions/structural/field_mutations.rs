@@ -121,6 +121,11 @@ impl TerminalExecution<'_> {
                         && sites.admits_descriptor(module, self.current_machine, operation.id, *contract))
         } else {
             member.field_type.scalar_type() == Some(source.scalar_type())
+                || matches!(
+                    (member.field_type.scalar_type(), source.scalar_type()),
+                    (Some(ScalarType::Callable(dst)), ScalarType::Callable(src))
+                        if module.execution.callables.structural_widens_from(dst, src)
+                )
         };
         if member.relevance.is_erased()
             || !matches_field

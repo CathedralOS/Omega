@@ -374,6 +374,9 @@ fn retarget_expression(
                     .map(|field| field.value),
             );
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            children.push(binding.machine);
+        }
         ExpressionNode::Unary(unary) => {
             children.push(unary.operand);
         }

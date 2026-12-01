@@ -463,6 +463,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 }
                 self.queue_expressions(values.iter().rev().copied());
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.queue_expression(binding.machine);
+            }
             ExpressionNode::StructLiteral(literal) => {
                 self.type_declaration(literal.type_symbol)?;
                 let fields = table.struct_fields(literal.fields);

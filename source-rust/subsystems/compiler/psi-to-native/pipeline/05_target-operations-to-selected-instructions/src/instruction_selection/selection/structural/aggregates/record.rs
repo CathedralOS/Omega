@@ -131,7 +131,15 @@ pub(crate) fn write_fields(
                     continue;
                 }
                 let (_, register, _, scalar) = builder.resolve(*value).ok_or_else(|| invalid())?;
-                if Some(scalar.as_checking()) != expected_scalar {
+                let matches_expected = Some(scalar.as_checking()) == expected_scalar
+                    || matches!(
+                        (scalar.as_checking(), expected_scalar),
+                        (
+                            semantic_vocabulary::ScalarType::Callable(_),
+                            Some(semantic_vocabulary::ScalarType::Callable(_))
+                        )
+                    );
+                if !matches_expected {
                     return Err(invalid());
                 }
                 source.structural.as_ref().ok_or_else(invalid)?;

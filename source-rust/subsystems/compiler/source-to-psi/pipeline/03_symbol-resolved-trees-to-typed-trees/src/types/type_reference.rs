@@ -374,14 +374,27 @@ pub(super) fn retain_operation_record(
         };
         lowered_trait_fields.push((*declaring_trait, field));
     }
-    let type_parameters = if owner.type_parameters.is_empty() {
-        arena::HandleSpan::empty()
-    } else {
-        let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) else {
-            return;
+    let (type_parameters, predicate_subject_symbol, requires_facts) =
+        if let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) {
+            (
+                if owner.type_parameters.is_empty() {
+                    arena::HandleSpan::empty()
+                } else {
+                    lowered_trait.type_parameters
+                },
+                lowered_trait.predicate_subject_symbol,
+                lowered_trait.requires_facts,
+            )
+        } else {
+            if !owner.type_parameters.is_empty() || !owner.requires_facts.is_empty() {
+                return;
+            }
+            (
+                arena::HandleSpan::empty(),
+                SymbolHandle::invalid(),
+                arena::HandleSpan::empty(),
+            )
         };
-        lowered_trait.type_parameters
-    };
     let mut record = typed::data::DataDefinition {
         symbol,
         name: crate::lowerer::name::lower_name(&owner.name),
@@ -390,15 +403,64 @@ pub(super) fn retain_operation_record(
             multiplicity: language_core::Multiplicity::Unrestricted,
         },
         type_parameters,
+        predicate_subject_symbol,
+        requires_facts,
         ..Default::default()
     };
+    let refinement_clauses: Vec<typed::trait_definition::TraitRefinementClause> =
+        if owner.refines.is_some() {
+            let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) else {
+                return;
+            };
+            lowered_trait.refinement_clauses.clone()
+        } else {
+            Vec::new()
+        };
     for (declaring_trait, operation) in &operations {
-        let tables = &mut typed.tables;
-        let contract = tables.runtime_callable_lowering.requirement(
-            &mut tables.runtime_callable_contracts,
-            operation.symbol,
-            *declaring_trait,
-        );
+        let matching_clauses: Vec<&typed::trait_definition::TraitRefinementClause> =
+            refinement_clauses
+                .iter()
+                .filter(|clause| {
+                    clause.requirement.is_none()
+                        || clause
+                            .requirement
+                            .as_ref()
+                            .is_some_and(|name| name.as_str() == operation.name.as_str())
+                })
+                .collect();
+        let contract = if !matching_clauses.is_empty()
+            && let Some((_, base_signature)) = typed.trait_machine_signature(operation.symbol)
+        {
+            let mut refined = base_signature.clone();
+            for clause in matching_clauses {
+                if let typed::trait_definition::TraitRefinementReach::Concrete(row) =
+                    clause.service_reach
+                {
+                    refined.service_reach_row = row;
+                    refined.contract_axes.reaches = language_core::ReachAxis::Closed;
+                }
+                if !clause.signature.suspends {
+                    refined.suspends = false;
+                }
+                if !clause.signature.blocks {
+                    refined.blocks = false;
+                }
+            }
+            typed.tables.runtime_callable_contracts.insert(
+                typed::callable_values::RuntimeCallableContract {
+                    signature: refined,
+                    lexical_owner: symbol,
+                    resolved_source: None,
+                },
+            )
+        } else {
+            let tables = &mut typed.tables;
+            tables.runtime_callable_lowering.requirement(
+                &mut tables.runtime_callable_contracts,
+                operation.symbol,
+                *declaring_trait,
+            )
+        };
         let type_reference = typed
             .type_reference_table
             .insert(typed::types::TypeReferenceNode::Callable { contract });
@@ -528,8 +590,21 @@ fn collect_closed_operation_record_requirements<'source>(
     if !owner.lifetime_parameters.is_empty()
         || !allowed_parameters
         || !owner.conformance_bounds.is_empty()
-        || owner.refines.is_some()
-        || !owner.refinement_clauses.is_empty()
+    {
+        return false;
+    }
+    if let Some(base) = &owner.refines
+        && (!base.symbol.is_valid()
+            || !base.lifetime_arguments.is_empty()
+            || !base.arguments.is_empty()
+            || !collect_closed_operation_record_requirements(
+                source,
+                base.symbol,
+                false,
+                visited,
+                out,
+                out_fields,
+            ))
     {
         return false;
     }

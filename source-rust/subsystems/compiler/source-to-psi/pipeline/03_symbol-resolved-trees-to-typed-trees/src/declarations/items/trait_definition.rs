@@ -26,6 +26,8 @@ pub(crate) fn lower_trait_definition(
         requires: HandleSpan::empty(),
         machines: HandleSpan::empty(),
         fields: HandleSpan::empty(),
+        predicate_subject_symbol: trait_definition.predicate_subject_symbol,
+        requires_facts: HandleSpan::empty(),
         refines: None,
         refinement_clauses: Vec::new(),
     };
@@ -92,6 +94,8 @@ pub(crate) fn lower_trait_definition(
             .typed_trees
             .push_trait_field(&mut typed_trait, lowered);
     }
+    typed_trait.requires_facts =
+        crate::contracts::proof_facts::lower_proof_facts(lowerer, trait_definition.requires_facts)?;
 
     if let Some(base) = &trait_definition.refines {
         let base_definition = lowerer.source_trees.roots.trait_definition(base.symbol);
@@ -194,10 +198,11 @@ pub(crate) fn lower_trait_definition(
             }
             if !clause.service_reaches.is_empty()
                 && let Some(machine) = covered.iter().find(|machine| {
-                    machine.service_reach_row
-                        == crate::source_tables::ServiceReachRowTable::EMPTY_ROW
-                        || machine.service_reach_row
-                            == semantic_vocabulary::ServiceReachRowId::default()
+                    !machine.contract_axes.reaches.is_open()
+                        && (machine.service_reach_row
+                            == crate::source_tables::ServiceReachRowTable::EMPTY_ROW
+                            || machine.service_reach_row
+                                == semantic_vocabulary::ServiceReachRowId::default())
                 })
             {
                 return Err(Diagnostic::error(format!(

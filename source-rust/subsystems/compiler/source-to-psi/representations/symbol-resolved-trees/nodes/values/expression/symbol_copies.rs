@@ -536,6 +536,14 @@ impl SymbolCopy<'_, '_> {
                 self.expression_payloads(range.start);
                 self.expression_payloads(range.end);
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.expression_payloads(binding.machine);
+                binding.trait_symbol = self.symbol(binding.trait_symbol);
+                binding.requirement_symbol = self.symbol(binding.requirement_symbol);
+                for reference in binding.trait_arguments.handles() {
+                    let _ = self.type_reference(reference);
+                }
+            }
             ExpressionNode::StructLiteral(literal) => {
                 literal.application_type = self.type_reference(literal.application_type);
                 literal.type_symbol = self.symbol(literal.type_symbol);

@@ -1390,8 +1390,6 @@ fn schema_local_shape(
         .map_err(|reason| crate::read::unavailable(context, reason))?;
     if !typed.symbols.symbols().nodes().is_valid(schema.symbol)
         || !schema.lifetime_parameters.is_empty()
-        || schema.refines.is_some()
-        || !schema.refinement_clauses.is_empty()
     {
         let resolved = typed.symbols.symbols().nodes().is_valid(schema.symbol);
         let declaration = if resolved {

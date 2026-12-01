@@ -399,7 +399,8 @@ impl<'p> CallableValueView<'p> {
                                 id,
                                 scalar_type: ScalarType::Callable(actual),
                             } if *actual == contract
-                                || package.admits_write(producer, written, contract, *actual) =>
+                                || package.admits_write(producer, written, contract, *actual)
+                                || self.catalog.structural_widens_from(contract, *actual) =>
                             {
                                 Some((written.clone(), (*id, *actual)))
                             }
@@ -475,6 +476,7 @@ impl<'p> CallableValueView<'p> {
                     };
                     if actual != contract
                         && !package.admits_write(*producer, &arrival, contract, actual)
+                        && !self.catalog.structural_widens_from(contract, actual)
                     {
                         return Err("callable storage write changes its exact contract");
                     }

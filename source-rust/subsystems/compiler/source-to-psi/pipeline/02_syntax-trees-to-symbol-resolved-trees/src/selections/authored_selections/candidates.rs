@@ -143,6 +143,9 @@ fn collect_expression_subtree(
             );
             collect_expression_subtree(program, saved.pattern_head, handles);
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            collect_expression_subtree(program, binding.machine, handles);
+        }
         ExpressionNode::Name(_)
         | ExpressionNode::Integer(_)
         | ExpressionNode::Float(_)

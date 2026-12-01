@@ -497,6 +497,11 @@ impl<'program> ResolvedSignatureInputs<'program> {
                 self.expression(program, range.start, scope);
                 self.expression(program, range.end, scope);
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.expression(program, binding.machine, scope);
+                self.symbol(scope, binding.trait_symbol);
+                self.symbol(scope, binding.requirement_symbol);
+            }
             ExpressionNode::StructLiteral(literal) => {
                 self.symbol(scope, literal.type_symbol);
                 if let Some(case) = literal.case_symbol {

@@ -826,6 +826,7 @@ impl ExpressionTable {
                 .iter()
                 .copied()
                 .for_each(visit),
+            ExpressionNode::RequirementBinding(binding) => visit(binding.machine),
             ExpressionNode::StructLiteral(literal) => self
                 .struct_fields(literal.fields)
                 .iter()
@@ -942,6 +943,7 @@ pub enum ExpressionNode {
     Borrow(TableBorrowExpression),
     Name(TableNamePath),
     Range(TableRangeExpression),
+    RequirementBinding(TableRequirementBinding),
     StructLiteral(TableStructLiteral),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
@@ -953,6 +955,17 @@ pub enum ExpressionNode {
 pub struct TableBorrowExpression {
     pub target: ExpressionHandle,
     pub access: language_core::ReferenceAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct TableRequirementBinding {
+    pub machine: ExpressionHandle,
+    pub trait_name: DiagnosticName,
+    pub trait_symbol: SymbolHandle,
+    pub trait_lifetime_arguments: Vec<DiagnosticName>,
+    pub trait_arguments: HandleSpan<crate::source_resolved::types::TypeReference>,
+    pub requirement: DiagnosticName,
+    pub requirement_symbol: SymbolHandle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]

@@ -573,6 +573,7 @@ impl Capture<'_> {
                 case_type: self.declaration(value.case_type_symbol),
                 case: self.declaration(value.case_symbol),
             },
+            Source::RequirementBinding(binding) => return self.expression(binding.machine),
             Source::ZeroValue(value) => ProductExpressionKind::ZeroValue(self.ty_handle(*value)?),
             Source::TypeExpression(value) => {
                 ProductExpressionKind::TypeExpression(self.ty_handle(*value)?)
