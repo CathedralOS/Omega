@@ -2530,7 +2530,6 @@ fn match_contract_expression_retains_destructuring_and_saved_subject_in_review()
 
             public machine step(input: u64) -> Outcome
             reaches none
-            crashes none
             requires input < 100
             ensures (match result {
                 Outcome::Ok { value as out } -> embed(out) == embed(input) + 1,

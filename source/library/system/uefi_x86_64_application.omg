@@ -35,7 +35,6 @@ public data ValidatedUefiApplicationGrants {
 machine address_to_u64(value: address) -> u64
     requires address::Bound == 18446744073709551616
     reaches none
-    terminates
 {
     let origin: address = 0;
     value - origin
@@ -57,7 +56,6 @@ public machine validate_uefi_application_grants(
 ) -> ValidatedUefiApplicationGrants
     requires address::Bound == 18446744073709551616
     reaches none
-    terminates
 {
     transition image_mapping.status == |boot|::EFI_SUCCESS {
         true -> check_storage_status(
@@ -281,7 +279,7 @@ machine enter_application(
 )
     reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
     invokes |firmware|::UefiApplicationEntry
-    crashes Trap crashes Abort
+    crashes? Trap crashes? Abort
 {
     |firmware|::UefiApplicationEntry::enter(image, initial_storage, console_output);
 }
@@ -301,7 +299,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
         invokes |firmware|::UefiApplicationEntry
         invokes |storage|::ExtentRootProvider
         invokes |program_image|::ProgramImage
-        crashes Trap crashes Abort
+        crashes? Trap crashes? Abort
     {
         let stack_marker: u64 = 0u64;
         let live_stack: address = address_of(@stack_marker);
