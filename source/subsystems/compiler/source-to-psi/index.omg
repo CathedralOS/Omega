@@ -530,12 +530,65 @@ machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, seen_non_
         let s: u64 = ts.tokens[i].start;
         let l: u64 = ts.tokens[i].len;
         let nk: u16 = tok_kind(ts, i + 1);
-        // Reject colon property bounds (`T: copy`/`T: linear`) per ownership.md; allow `Step: CallableAlias` (M11)!
+        // Reject colon property bounds (`T: copy`/`T: linear`) per ownership.md; allow `Step: CallableAlias` (M11);
+        // accept positional/named conformance evidence binders `Order satisfies Trait<...>`.
         transition {
+            nk == |lex|::TOK_SATISFIES && i < 4091 -> parse_sat_gp(src, ts, i, i + 2, prog),
+            nk == |lex|::TOK_SATISFIES -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, i + 1)),
             nk == |lex|::TOK_COLON && i < 4091 -> parse_callable_gp(src, ts, i, s, l, prog),
             nk == |lex|::TOK_COLON -> fail_gp(prog, tok_start(ts, i + 1)),
             nk == |lex|::TOK_LBRACKET && i < 4091 -> parse_bound(src, ts, i, s, l, prog),
             _ -> push_tp(i + 1, |arena|::BOUND_NONE, s, l, prog)
+        }
+    }
+
+    machine parse_sat_gp(src: @[u8], ts: @|lex|::TokenStream, n_i: u64, t_start_i: u64, prog: @mutable |arena|::ProgramArena) -> OneGParamRes
+    requires n_i < 4091, t_start_i < 4093 terminates? {
+        transition tok_kind(ts, t_start_i) == |lex|::TOK_IDENT {
+            true -> scan_sat_ty(src, ts, n_i, t_start_i, t_start_i + 1, 0, 0, prog),
+            _ -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, t_start_i))
+        }
+    }
+
+    machine scan_sat_ty(src: @[u8], ts: @|lex|::TokenStream, n_i: u64, t_start_i: u64, cur: u64, depth: u64, seen_non_lt: u8, prog: @mutable |arena|::ProgramArena) -> OneGParamRes
+    requires n_i < 4091, t_start_i < 4093 terminates? {
+        let k: u16 = tok_kind(ts, cur);
+        let nk: u16 = match cur < 4095 { true -> tok_kind(ts, cur + 1), _ -> |lex|::TOK_EOF };
+        let is_inline_call: bool = k == |lex|::TOK_MACHINE && (nk == |lex|::TOK_LPAREN || nk == |lex|::TOK_LT);
+        transition {
+            is_inline_call -> fail_gp_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, tok_start(ts, cur)),
+            depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_GT) && cur > t_start_i && cur < 4096 -> push_sat_gp(src, ts, n_i, t_start_i, cur, 0, prog),
+            depth == 0 && k == |lex|::TOK_LT && cur == t_start_i + 1 && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, 1, 0, prog),
+            depth == 0 -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, cur)),
+            depth == 1 && k == |lex|::TOK_SHR && cur > t_start_i + 1 && cur < 4095 -> push_sat_gp(src, ts, n_i, t_start_i, cur, 1, prog),
+            depth == 1 && k == |lex|::TOK_GT && cur > t_start_i + 1 && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, 0, 0, prog),
+            depth == 1 && k == |lex|::TOK_TICK_IDENT && seen_non_lt != 0 -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, cur)),
+            depth == 1 && k == |lex|::TOK_TICK_IDENT && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, 1, 0, prog),
+            depth == 1 && k == |lex|::TOK_COMMA && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, 1, seen_non_lt, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 8 && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, depth + 1, 1, prog),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 1 && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, depth - 1, 1, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, depth - 2, 1, prog),
+            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4095 -> scan_sat_ty(src, ts, n_i, t_start_i, cur + 1, depth, 1, prog),
+            _ -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, n_i))
+        }
+    }
+
+    machine push_sat_gp(src: @[u8], ts: @|lex|::TokenStream, n_i: u64, t_start_i: u64, end_i: u64, split_shr: u8, prog: @mutable |arena|::ProgramArena) -> OneGParamRes
+    requires n_i < 4091, t_start_i < 4093, end_i > t_start_i, end_i < 4096 terminates? {
+        let ns: u64 = ts.tokens[n_i].start;
+        let nl: u64 = ts.tokens[n_i].len;
+        let ts_s: u64 = tok_start(ts, t_start_i);
+        let end_s: u64 = tok_start(ts, end_i);
+        let ts_e: u64 = match split_shr != 0 && end_s < 1000000000 { true -> end_s + 1, _ -> tok_end(ts, end_i - 1) };
+        let t_len: u64 = match ts_e >= ts_s { true -> ts_e - ts_s, _ -> 0 };
+        let next_i: u64 = match split_shr != 0 { true -> end_i + 1, _ -> end_i };
+        let gp: |arena|::GenericParam = |arena|::GenericParam {
+            kind: |arena|::GPARAM_TRAIT_IMPL, prop_bound: 0, const_ty_id: 0,
+            name_start: ns, name_len: nl, trait_decl_id: 0, trait_args_start: ts_s, trait_args_len: t_len
+        };
+        transition |arena|::push_gparam(prog, gp, ns) {
+            true -> OneGParamRes { next_tok: next_i, pending_gt: split_shr, is_lt: 0 },
+            _ -> OneGParamRes { next_tok: 0, pending_gt: 0, is_lt: 0 }
         }
     }
 
@@ -546,11 +599,13 @@ machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, seen_non_
         let k_lin: [u8; 6] = "linear";
         let as_s: u64 = tok_start(ts, a_i);
         let as_l: u64 = ts.tokens[a_i].len;
+        let is_subj_sat: bool = tok_kind(ts, a_i) == |lex|::TOK_IDENT && tok_kind(ts, a_i + 1) == |lex|::TOK_SATISFIES;
         let is_bad: bool = tok_kind(ts, a_i) != |lex|::TOK_IDENT
             || span_eq_lit(src, as_s, as_l, @k_copy[..])
             || span_eq_lit(src, as_s, as_l, @k_lin[..]);
-        transition is_bad {
-            true -> fail_gp(prog, tok_start(ts, i + 1)),
+        transition {
+            is_subj_sat -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, i + 1)),
+            is_bad -> fail_gp(prog, tok_start(ts, i + 1)),
             _ -> push_call_gp(a_i + 1, s, l, as_s, as_l, prog)
         }
     }
@@ -598,12 +653,12 @@ machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, seen_non_
         let c_i: u64 = i + 2;
         let t_i: u64 = i + 3;
         transition tok_kind(ts, n_i) == |lex|::TOK_IDENT && tok_kind(ts, c_i) == |lex|::TOK_COLON {
-            true -> scan_const_ty(src, ts, n_i, t_i, t_i, 0, prog),
+            true -> scan_const_ty(src, ts, n_i, t_i, t_i, 0, 0, prog),
             _ -> fail_gp(prog, tok_start(ts, n_i))
         }
     }
 
-    machine scan_const_ty(src: @[u8], ts: @|lex|::TokenStream, n_i: u64, t_start_i: u64, cur: u64, depth: u64, prog: @mutable |arena|::ProgramArena) -> OneGParamRes
+    machine scan_const_ty(src: @[u8], ts: @|lex|::TokenStream, n_i: u64, t_start_i: u64, cur: u64, depth: u64, seen_non_lt: u8, prog: @mutable |arena|::ProgramArena) -> OneGParamRes
     requires n_i < 4091, t_start_i < 4094 terminates? {
         let k: u16 = tok_kind(ts, cur);
         let nk: u16 = match cur < 4095 { true -> tok_kind(ts, cur + 1), _ -> |lex|::TOK_EOF };
@@ -612,10 +667,14 @@ machine scan_one_gparam(src: @[u8], ts: @|lex|::TokenStream, cur: u64, seen_non_
             is_inline_call -> fail_gp_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, tok_start(ts, cur)),
             depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_GT) && cur > t_start_i && cur < 4096 -> push_cp(src, ts, n_i, t_start_i, cur, 0, prog),
             depth == 1 && k == |lex|::TOK_SHR && cur > t_start_i && cur < 4095 -> push_cp(src, ts, n_i, t_start_i, cur, 1, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 8 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth + 1, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth - 1, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth - 2, prog),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth, prog),
+            depth == 1 && k == |lex|::TOK_TICK_IDENT && seen_non_lt != 0 -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, tok_start(ts, cur)),
+            depth == 1 && k == |lex|::TOK_TICK_IDENT && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, 1, 0, prog),
+            depth == 1 && k == |lex|::TOK_COMMA && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, 1, seen_non_lt, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth == 0 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, 1, 0, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth > 0 && depth < 8 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth + 1, 1, prog),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth - 1, match depth == 1 { true -> 0, _ -> 1 }, prog),
+            k == |lex|::TOK_SHR && depth >= 2 && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth - 2, match depth == 2 { true -> 0, _ -> 1 }, prog),
+            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4095 -> scan_const_ty(src, ts, n_i, t_start_i, cur + 1, depth, match depth == 1 { true -> 1, _ -> seen_non_lt }, prog),
             _ -> fail_gp(prog, tok_start(ts, n_i))
         }
     }
@@ -4885,6 +4944,57 @@ machine type_spans_match_subst(
     }
 }
 
+// Check that `req_did` and `impl_did` declare matching ordered non-lifetime generic parameters (kinds, const carriers, and evidence-binder target traits; binder names need not match).
+machine check_op_gparams_conform(prog: @|arena|::ProgramArena, req_did: u64, impl_did: u64) -> bool
+requires req_did < 512, impl_did < 512 terminates? {
+    let rd: |arena|::Decl = prog.decls[req_did];
+    let id: |arena|::Decl = prog.decls[impl_did];
+    let r_ok: bool = rd.first_gparam <= 256 && rd.gparam_count <= 256 && rd.first_gparam + rd.gparam_count <= 256;
+    let i_ok: bool = id.first_gparam <= 256 && id.gparam_count <= 256 && id.first_gparam + id.gparam_count <= 256;
+    transition r_ok && i_ok {
+        true -> walk(prog, rd.first_gparam, rd.gparam_count, 0, id.first_gparam, id.gparam_count, 0),
+        _ -> false
+    }
+    machine walk(prog: @|arena|::ProgramArena, rf: u64, rc: u64, rk: u64, ifg: u64, ic: u64, ik: u64) -> bool
+    requires rf <= 256, rc <= 256, rf + rc <= 256, ifg <= 256, ic <= 256, ifg + ic <= 256 terminates? {
+        let nr: u64 = next_nl(prog, rf, rc, rk);
+        let ni: u64 = next_nl(prog, ifg, ic, ik);
+        transition {
+            nr >= rc && ni >= ic -> true,
+            nr >= rc || ni >= ic -> false,
+            nr < 256 && ni < 256 && rf + nr < 256 && ifg + ni < 256 -> cmp_one(prog, rf, rc, nr, ifg, ic, ni, rf + nr, ifg + ni),
+            _ -> false
+        }
+    }
+    machine next_nl(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> u64
+    requires fg <= 256, gc <= 256, fg + gc <= 256 terminates? {
+        transition k < gc && fg + k < 256 {
+            true -> chk_nl(prog, fg, gc, k, fg + k),
+            _ -> gc
+        }
+    }
+    machine chk_nl(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64) -> u64
+    requires fg <= 256, gc <= 256, fg + gc <= 256, k < gc, slot < 256 terminates? {
+        let gk: u8 = prog.gparams[slot].kind;
+        transition gk != |arena|::GPARAM_LIFETIME && gk != |arena|::GPARAM_NONE {
+            true -> k,
+            _ -> next_nl(prog, fg, gc, k + 1)
+        }
+    }
+    machine cmp_one(prog: @|arena|::ProgramArena, rf: u64, rc: u64, nr: u64, ifg: u64, ic: u64, ni: u64, r_slot: u64, i_slot: u64) -> bool
+    requires rf <= 256, rc <= 256, rf + rc <= 256, ifg <= 256, ic <= 256, ifg + ic <= 256, nr < 256, ni < 256, r_slot < 256, i_slot < 256 terminates? {
+        let rgp: |arena|::GenericParam = prog.gparams[r_slot];
+        let igp: |arena|::GenericParam = prog.gparams[i_slot];
+        let ok: bool = rgp.kind == igp.kind
+            && (rgp.kind != |arena|::GPARAM_CONST || rgp.const_ty_id == igp.const_ty_id)
+            && (rgp.kind != |arena|::GPARAM_TRAIT_IMPL || rgp.trait_decl_id == igp.trait_decl_id);
+        transition ok {
+            true -> walk(prog, rf, rc, nr + 1, ifg, ic, ni + 1),
+            _ -> false
+        }
+    }
+}
+
 // Check that one requirement op signature and contracts are refined by impl_decl (acyclic).
 machine check_op_conformance(
     src: @[u8],
@@ -4904,35 +5014,45 @@ machine check_op_conformance(
     requires req_did < 512, impl_did < 512 terminates? {
         let rd: |arena|::Decl = prog.decls[req_did];
         let id: |arena|::Decl = prog.decls[impl_did];
-        let ret_ok: bool = rd.param_count == id.param_count
-            && type_spans_match_subst(src, prog, rd.ret_type_start, rd.ret_type_len, id.ret_type_start, id.ret_type_len, trait_did, t_args_s, t_args_l);
+        let gp_ok: bool = check_op_gparams_conform(prog, req_did, impl_did);
+        let ret_ok: bool = gp_ok && rd.param_count == id.param_count
+            && (type_spans_match_subst(src, prog, rd.ret_type_start, rd.ret_type_len, id.ret_type_start, id.ret_type_len, trait_did, t_args_s, t_args_l)
+                || op_gparam_type_match(src, prog, req_did, impl_did, rd.ret_type_start, rd.ret_type_len, id.ret_type_start, id.ret_type_len));
         transition ret_ok && rd.first_param <= 1024 && id.first_param <= 1024 && rd.param_count <= 255 {
             true -> do_params_and_contracts(src, prog, req_did, impl_did, rd.first_param, id.first_param, rd.param_count, trait_did, t_args_s, t_args_l),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, id.name_start)
         }
     }
 
+    machine op_gparam_type_match(src: @[u8], prog: @|arena|::ProgramArena, req_did: u64, impl_did: u64, rs: u64, rl: u64, is: u64, il: u64) -> bool terminates? {
+        let r_slot: u64 = find_trait_gparam_slot(src, prog, req_did, rs, rl);
+        let i_slot: u64 = find_trait_gparam_slot(src, prog, impl_did, is, il);
+        r_slot < 8 && r_slot == i_slot
+    }
+
     machine do_params_and_contracts(src: @[u8], prog: @mutable |arena|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64) -> bool
     requires req_did < 512, impl_did < 512 terminates? {
-        transition check_params(src, prog, rfp, ifp, pc, trait_did, t_args_s, t_args_l, 0) {
+        transition check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, 0) {
             true -> check_contracts(prog, req_did, impl_did),
             _ -> false
         }
     }
 
-    machine check_params(src: @[u8], prog: @mutable |arena|::ProgramArena, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64) -> bool terminates? {
+    machine check_params(src: @[u8], prog: @mutable |arena|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64) -> bool terminates? {
         transition k < pc && rfp <= 1024 && ifp <= 1024 && k < 255 && rfp + k < 1024 && ifp + k < 1024 {
-            true -> step_p(src, prog, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k, rfp + k, ifp + k),
+            true -> step_p(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k, rfp + k, ifp + k),
             _ -> true
         }
     }
 
-    machine step_p(src: @[u8], prog: @mutable |arena|::ProgramArena, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64, r_slot: u64, i_slot: u64) -> bool
+    machine step_p(src: @[u8], prog: @mutable |arena|::ProgramArena, req_did: u64, impl_did: u64, rfp: u64, ifp: u64, pc: u64, trait_did: u64, t_args_s: u64, t_args_l: u64, k: u64, r_slot: u64, i_slot: u64) -> bool
     requires k < 255, r_slot < 1024, i_slot < 1024 terminates? {
         let rp: |arena|::Param = prog.params[r_slot];
         let ip: |arena|::Param = prog.params[i_slot];
-        transition type_spans_match_subst(src, prog, rp.type_start, rp.type_len, ip.type_start, ip.type_len, trait_did, t_args_s, t_args_l) {
-            true -> check_params(src, prog, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k + 1),
+        let matched: bool = type_spans_match_subst(src, prog, rp.type_start, rp.type_len, ip.type_start, ip.type_len, trait_did, t_args_s, t_args_l)
+            || op_gparam_type_match(src, prog, req_did, impl_did, rp.type_start, rp.type_len, ip.type_start, ip.type_len);
+        transition matched {
+            true -> check_params(src, prog, req_did, impl_did, rfp, ifp, pc, trait_did, t_args_s, t_args_l, k + 1),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, ip.name_start)
         }
     }
@@ -5050,7 +5170,7 @@ requires i < 256 terminates? {
         let tdid: u64 = lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l);
         transition tdid > 0 {
             true -> write_gp(prog, i, tdid, sp.args_s, sp.args_l),
-            _ -> |arena|::fail_program(prog, s)
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, s)
         }
     }
     machine bind_call_gp(src: @[u8], prog: @mutable |arena|::ProgramArena, i: u64, s: u64, l: u64) -> bool
@@ -5202,7 +5322,7 @@ requires i < 256 terminates? {
 machine resolve_trait_refs(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let ok1: bool = prog.gparam_count == 0 || res_gparams(src, prog, 1);
     let ok2: bool = ok1 && (prog.trait_parent_count == 0 || res_parents(src, prog, 1));
-    let ok3: bool = ok2 && ((prog.trait_op_count == 0 && prog.trait_parent_count == 0 && prog.sat_row_count == 0) || res_decls(src, prog, 1));
+    let ok3: bool = ok2 && (prog.decl_count == 0 || res_decls(src, prog, 1));
     ok3 && (prog.sat_row_count == 0 || res_select_rows(src, prog, 1))
 
     machine res_gparams(src: @[u8], prog: @mutable |arena|::ProgramArena, i: u64) -> bool terminates? {
@@ -5343,6 +5463,107 @@ machine check_trait_ops(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_di
     }
 }
 
+// Validate trait-header generic arguments (arity and positional/named evidence-binder conformance) on a concrete DECL_SATISFIES.
+machine validate_sat_trait_args(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64, tdid: u64, a_s: u64, a_l: u64) -> bool
+requires sat_did < 512 terminates? {
+    transition tdid > 0 && tdid < 512 {
+        true -> start_chk(src, prog, sat_did, tdid, a_s, a_l),
+        _ -> true
+    }
+
+    machine start_chk(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64, tdid: u64, a_s: u64, a_l: u64) -> bool
+    requires sat_did < 512, tdid < 512 terminates? {
+        let td: |arena|::Decl = prog.decls[tdid];
+        let sat_pos: u64 = prog.decls[sat_did].name_start;
+        transition td.first_gparam <= 256 && td.gparam_count <= 256 && td.first_gparam + td.gparam_count <= 256 {
+            true -> walk_gp(src, prog, sat_pos, td.first_gparam, td.gparam_count, 0, 0, a_s, a_l),
+            _ -> true
+        }
+    }
+
+    machine walk_gp(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_pos: u64, fg: u64, gc: u64, k: u64, arg_idx: u64, a_s: u64, a_l: u64) -> bool
+    requires fg <= 256, gc <= 256, fg + gc <= 256, arg_idx < 256 terminates? {
+        transition k < gc && fg + k < 256 && arg_idx < 255 {
+            true -> step_gp(src, prog, sat_pos, fg, gc, k, fg + k, arg_idx, a_s, a_l),
+            _ -> check_no_extra(src, prog, a_s, a_l, arg_idx)
+        }
+    }
+
+    machine check_no_extra(src: @[u8], prog: @mutable |arena|::ProgramArena, a_s: u64, a_l: u64, arg_idx: u64) -> bool terminates? {
+        let extra: NameArgsSpan = nth_non_lt_arg(src, a_s, a_l, arg_idx);
+        transition extra.name_l > 0 {
+            true -> |arena|::fail_program_kind(prog, |arena|::CHK_GENERIC_ARITY, extra.name_s),
+            _ -> true
+        }
+    }
+
+    machine step_gp(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_pos: u64, fg: u64, gc: u64, k: u64, slot: u64, arg_idx: u64, a_s: u64, a_l: u64) -> bool
+    requires fg <= 256, gc <= 256, fg + gc <= 256, k < gc, slot < 256, arg_idx < 255 terminates? {
+        let gp: |arena|::GenericParam = prog.gparams[slot];
+        let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE;
+        transition is_nl {
+            true -> check_one_arg(src, prog, sat_pos, fg, gc, k, gp, arg_idx, a_s, a_l),
+            _ -> walk_gp(src, prog, sat_pos, fg, gc, k + 1, arg_idx, a_s, a_l)
+        }
+    }
+
+    machine check_one_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_pos: u64, fg: u64, gc: u64, k: u64, gp: |arena|::GenericParam, arg_idx: u64, a_s: u64, a_l: u64) -> bool
+    requires fg <= 256, gc <= 256, fg + gc <= 256, k < gc, arg_idx < 255 terminates? {
+        let arg: NameArgsSpan = nth_non_lt_arg(src, a_s, a_l, arg_idx);
+        let miss_pos: u64 = match a_l > 0 { true -> a_s, _ -> sat_pos };
+        transition {
+            arg.name_l == 0 && gp.kind == |arena|::GPARAM_TRAIT_IMPL -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, miss_pos),
+            arg.name_l == 0 -> |arena|::fail_program_kind(prog, |arena|::CHK_GENERIC_ARITY, miss_pos),
+            gp.kind == |arena|::GPARAM_TRAIT_IMPL -> check_ev_arg(src, prog, sat_pos, fg, gc, k, gp.trait_decl_id, arg.name_s, arg.name_l, arg_idx, a_s, a_l),
+            _ -> walk_gp(src, prog, sat_pos, fg, gc, k + 1, arg_idx + 1, a_s, a_l)
+        }
+    }
+
+    machine check_ev_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_pos: u64, fg: u64, gc: u64, k: u64, want_trait: u64, as0: u64, al0: u64, arg_idx: u64, a_s: u64, a_l: u64) -> bool
+    requires fg <= 256, gc <= 256, fg + gc <= 256, k < gc, arg_idx < 255 terminates? {
+        let sp: NameArgsSpan = split_name_and_args(src, as0, al0);
+        let sd: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, sp.name_s, sp.name_l);
+        let bd: u64 = match sd == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, sp.name_s, sp.name_l), _ -> 0 };
+        let ok: bool = match sd > 0 && sd < 512 {
+            true -> impl_trait_has_ancestor(prog, prog.decls[sd].const_val, prog.decls[sd].alias_type_start, prog.decls[sd].alias_type_len, want_trait),
+            _ -> match bd > 0 && bd < 512 {
+                true -> impl_trait_has_ancestor(prog, bd, 0, 0, want_trait),
+                _ -> false
+            }
+        };
+        transition ok {
+            true -> walk_gp(src, prog, sat_pos, fg, gc, k + 1, arg_idx + 1, a_s, a_l),
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, as0)
+        }
+    }
+
+    machine impl_trait_has_ancestor(prog: @|arena|::ProgramArena, start_trait: u64, s_as: u64, s_al: u64, want_trait: u64) -> bool terminates? {
+        let mutable anc: |arena|::TraitAncestorList;
+        |arena|::collect_trait_ancestors(prog, start_trait, s_as, s_al, @mutable anc);
+        scan_anc(@anc, want_trait, 0)
+        machine scan_anc(anc: @|arena|::TraitAncestorList, want_trait: u64, h: u64) -> bool terminates? {
+            transition h < anc.count && h < 8 {
+                true -> match anc.did[h] == want_trait { true -> true, _ -> scan_anc(anc, want_trait, h + 1) },
+                _ -> false
+            }
+        }
+    }
+
+    machine nth_non_lt_arg(src: @[u8], s0: u64, l0: u64, target_idx: u64) -> NameArgsSpan terminates? {
+        walk_a(src, s0, l0, 0, 0, target_idx)
+        machine walk_a(src: @[u8], s0: u64, l0: u64, raw: u64, seen_nl: u64, target_idx: u64) -> NameArgsSpan terminates? {
+            let sp: NameArgsSpan = nth_comma_span(src, s0, l0, raw);
+            let is_lt: bool = sp.name_l > 0 && sp.name_s < src.length && src[sp.name_s] == 39;
+            transition {
+                sp.name_l == 0 || raw >= 16 || seen_nl >= 16 -> NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 },
+                is_lt -> walk_a(src, s0, l0, raw + 1, seen_nl, target_idx),
+                seen_nl == target_idx -> sp,
+                _ -> walk_a(src, s0, l0, raw + 1, seen_nl + 1, target_idx)
+            }
+        }
+    }
+}
+
 // Validate complete row coverage, duplicate rows, defaults, signatures, and contracts for one DECL_SATISFIES.
 public machine validate_one_conformance(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64) -> bool terminates? {
     transition sat_did > 0 && sat_did <= prog.decl_count && sat_did < 512 {
@@ -5353,8 +5574,16 @@ public machine validate_one_conformance(src: @[u8], prog: @mutable |arena|::Prog
     machine start_v(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64) -> bool
     requires sat_did < 512 terminates? {
         let sd: |arena|::Decl = prog.decls[sat_did];
+        transition validate_sat_trait_args(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len) {
+            true -> check_ancestors(src, prog, sat_did, sd.const_val, sd.alias_type_start, sd.alias_type_len),
+            _ -> false
+        }
+    }
+
+    machine check_ancestors(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64, tdid: u64, a_s: u64, a_l: u64) -> bool
+    requires sat_did < 512 terminates? {
         let mutable anc: |arena|::TraitAncestorList;
-        |arena|::collect_trait_ancestors(prog, sd.const_val, sd.alias_type_start, sd.alias_type_len, @mutable anc);
+        |arena|::collect_trait_ancestors(prog, tdid, a_s, a_l, @mutable anc);
         walk_traits(src, prog, sat_did, @anc, 0)
     }
 
@@ -5376,7 +5605,7 @@ public machine validate_one_conformance(src: @[u8], prog: @mutable |arena|::Prog
 }
 
 machine validate_conformances(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    transition prog.trait_op_count == 0 && prog.sat_row_count == 0 {
+    transition prog.decl_count == 0 {
         true -> true,
         _ -> walk(src, prog, 1)
     }

@@ -3864,6 +3864,95 @@ machine lower_path_call(
     }
 }
 
+// Lower `Trait::op::<Impl>(args)` (explicit evidence dispatch) or `Impl::op::<Args>(args)` (generic requirement call).
+machine lower_path_tf_call(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> ExprResult
+requires i < 4087 terminates? {
+    let pos: u64 = tok_abs_start(ts, i, base);
+    let base_l: u64 = tok_len(ts, i);
+    let op_s: u64 = tok_abs_start(ts, i + 2, base);
+    let op_l: u64 = tok_len(ts, i + 2);
+    let ac: AngleCloseRes = scan_angle_close(ts, i + 4, base);
+    let lt_b: u64 = tok_abs_start(ts, i + 4, base);
+    let args_s: u64 = match lt_b < 1000000000 { true -> lt_b + 1, _ -> 0 };
+    let tr_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_TRAIT, false, pos, base_l);
+    transition {
+        ac.next_tok > i + 4 && ac.next_tok < 4094 && tok_kind(ts, ac.next_tok) == |lex|::TOK_LPAREN && args_s > 0 && args_s <= ac.end_byte && tr_did > 0 && tr_did < 512
+            -> do_trait_ev_call(src, prog, mono, prov, ts, tr_did, op_s, op_l, args_s, ac.end_byte, ac.next_tok + 1, pos, base, expected_ty, ir),
+        ac.next_tok > i + 4 && ac.next_tok < 4094 && tok_kind(ts, ac.next_tok) == |lex|::TOK_LPAREN && args_s > 0 && args_s <= ac.end_byte
+            -> do_generic_member_call(src, prog, mono, prov, ts, pos, base_l, op_s, op_l, args_s, ac.end_byte, ac.next_tok + 1, base, expected_ty, ir),
+        _ -> err_expr(ir, pos)
+    }
+
+    machine trim_s(src: @[u8], s: u64, e: u64) -> u64 terminates? {
+        transition s < e && s < src.length && (src[s] == 32 || src[s] == 9 || src[s] == 10 || src[s] == 13) {
+            true -> trim_s(src, s + 1, e),
+            _ -> s
+        }
+    }
+
+    machine trim_e(src: @[u8], s: u64, e: u64) -> u64 terminates? {
+        transition e > s && e <= src.length && (src[e - 1] == 32 || src[e - 1] == 9 || src[e - 1] == 10 || src[e - 1] == 13) {
+            true -> trim_e(src, s, e - 1),
+            _ -> e
+        }
+    }
+
+    machine do_trait_ev_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, tr_did: u64, op_s: u64, op_l: u64, args_s: u64, args_e: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires tr_did < 512 terminates? {
+        let ts0: u64 = trim_s(src, args_s, args_e);
+        let te0: u64 = trim_e(src, ts0, args_e);
+        let tl0: u64 = match te0 >= ts0 { true -> te0 - ts0, _ -> 0 };
+        let cur_s: |mono|::TypeSubst = mono.cur_subst;
+        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+        let cur_d: u64 = mono.cur_depth;
+        let gp: |arena|::GenericParam = |arena|::GenericParam {
+            kind: |arena|::GPARAM_TRAIT_IMPL, prop_bound: 0, const_ty_id: 0,
+            name_start: 0, name_len: 0, trait_decl_id: tr_did, trait_args_start: 0, trait_args_len: 0
+        };
+        let res: |mono|::TraitImplArgRes = |mono|::resolve_trait_impl_arg(src, prog, mono, gp, ts0, tl0, @cur_s, @empty_s, cur_d);
+        transition res.ok && res.decl_id > 0 && res.decl_id < 512 {
+            true -> call_resolved_impl(src, prog, mono, prov, ts, res.decl_id, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+            _ -> err_expr(ir, ts0)
+        }
+    }
+
+    machine call_resolved_impl(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, impl_did: u64, op_s: u64, op_l: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires impl_did < 512 terminates? {
+        let id: |arena|::Decl = prog.decls[impl_did];
+        lower_path_call(src, prog, mono, prov, ts, id.name_start, id.name_len, op_s, op_l, arg_i, 0, pos, base, expected_ty, ir)
+    }
+
+    machine do_generic_member_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, base_s: u64, base_l: u64, op_s: u64, op_l: u64, args_s: u64, args_e: u64, arg_i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let tgt: PathCallTarget = resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, 0, base_s);
+        transition tgt.kind == 1 && tgt.callee_id > 0 && tgt.callee_id < 512 {
+            true -> inst_member(src, prog, mono, prov, ts, tgt, args_s, args_e, arg_i, base_s, base, expected_ty, ir),
+            _ -> err_expr(ir, base_s)
+        }
+    }
+
+    machine inst_member(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, tgt: PathCallTarget, args_s: u64, args_e: u64, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let mutable sub: |mono|::TypeSubst = |mono|::empty_subst();
+        let cur_s: |mono|::TypeSubst = mono.cur_subst;
+        let cur_d: u64 = mono.cur_depth;
+        let next_d: u64 = match cur_d < 64 { true -> cur_d + 1, _ -> 64 };
+        let ok_g: bool = |mono|::parse_explicit_gargs(src, prog, mono, tgt.callee_id, args_s, args_e, @cur_s, cur_d, @mutable sub);
+        let cdid: u64 = match ok_g { true -> |mono|::instantiate_decl(src, prog, mono, tgt.callee_id, @sub, next_d), _ -> 0 };
+        let res: ExprResult = lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, cdid, tgt.contract_id, tgt.allow_bnd, pos, base, expected_ty, ir);
+        stamp_inst_invoke(ir, res.val_id, tgt.invoke_bit);
+        res
+    }
+}
+
 data FieldPathResult [copy] {
     ok: bool;
     next_tok: u64;
@@ -5511,9 +5600,12 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
                 true -> lower_turbofish_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                 _ -> match i < 4091 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_LPAREN {
                     true -> lower_path_call(src, prog, mono, prov, ts, tok_abs_start(ts, i, base), tok_len(ts, i), tok_abs_start(ts, i + 2, base), tok_len(ts, i + 2), i + 4, 0, tok_abs_start(ts, i, base), base, expected_ty, ir),
-                    _ -> match i < 4092 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && is_sum_decl(prog, lookup_data_decl(src, prog, tok_abs_start(ts, i, base), tok_len(ts, i))) {
-                        true -> lower_inline_sum_case(src, prog, ts, i, base, expected_ty, ir),
-                        _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
+                    _ -> match i < 4087 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && tok_kind(ts, i + 4) == |lex|::TOK_LT {
+                        true -> lower_path_tf_call(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                        _ -> match i < 4092 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && is_sum_decl(prog, lookup_data_decl(src, prog, tok_abs_start(ts, i, base), tok_len(ts, i))) {
+                            true -> lower_inline_sum_case(src, prog, ts, i, base, expected_ty, ir),
+                            _ -> ident_leaf_or_const(src, prog, mono, ts, i, base, expected_ty, ir)
+                        }
                     }
                 }
             },
@@ -5551,9 +5643,12 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
             true -> lower_turbofish_atom(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
             _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4091 && tok_kind(ts, next_i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, next_i + 2) == |lex|::TOK_IDENT && tok_kind(ts, next_i + 3) == |lex|::TOK_LPAREN {
                 true -> lower_path_call(src, prog, mono, prov, ts, tok_abs_start(ts, next_i, base), tok_len(ts, next_i), tok_abs_start(ts, next_i + 2, base), tok_len(ts, next_i + 2), next_i + 4, 0, tok_abs_start(ts, next_i, base), base, expected_ty, ir),
-                _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4094 && tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
-                    true -> lower_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
-                    _ -> err_expr(ir, tok_abs_start(ts, next_i, base))
+                _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4087 && tok_kind(ts, next_i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, next_i + 2) == |lex|::TOK_IDENT && tok_kind(ts, next_i + 3) == |lex|::TOK_COLON2 && tok_kind(ts, next_i + 4) == |lex|::TOK_LT {
+                    true -> lower_path_tf_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
+                    _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4094 && tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
+                        true -> lower_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
+                        _ -> err_expr(ir, tok_abs_start(ts, next_i, base))
+                    }
                 }
             }
         };
