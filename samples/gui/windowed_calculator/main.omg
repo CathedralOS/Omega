@@ -223,14 +223,22 @@ machine run_calculator(main: @mutable Main) reaches
         transition main.hdc > 0 { true -> frame_loop(main, window), _ -> bad(main, window) }
     }
 
-    machine frame_loop(main: @mutable Main, window: |macos_gui|::Window) {
+    machine frame_loop(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.frame < 16384 { true -> pump_init(main, window), _ -> wrap_frame(main, window) }
     }
-    machine wrap_frame(main: @mutable Main, window: |macos_gui|::Window) { main.frame = 0; transition { _ -> pump_init(main, window) } }
+    machine wrap_frame(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    { main.frame = 0; transition { _ -> pump_init(main, window) } }
 
     // Drain at most 16 messages so the title bar, move loop, and close button stay alive.
-    machine pump_init(main: @mutable Main, window: |macos_gui|::Window) { main.pumped = 0; transition { _ -> pump_loop(main, window) } }
-    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) {
+    machine pump_init(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    { main.pumped = 0; transition { _ -> pump_loop(main, window) } }
+    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window)
+    requires true
+    {
         main.have = Gui::msg_peek(@mutable window, main.message);
         transition main.have > 0 { true -> pump_check_close(main, window), _ -> liveness(main, window) }
     }
@@ -253,7 +261,9 @@ machine run_calculator(main: @mutable Main) reaches
     machine pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) {
         transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> pump_handle(main, window) }
     }
-    machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) {
+    machine pump_handle(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
         transition main.pumped < 16 { true -> pump_next(main, window), _ -> liveness(main, window) }
@@ -265,14 +275,18 @@ machine run_calculator(main: @mutable Main) reaches
         transition { _ -> pump_loop(main, window) }
     }
 
-    machine liveness(main: @mutable Main, window: |macos_gui|::Window) {
+    machine liveness(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.alive = Gui::is_window(@window, main.hwnd);
         transition main.alive > 0 { true -> focus_check(main, window), _ -> closed(main, window) }
     }
 
     // Key-state polling is global: without this gate, typing digits (or ESC --
     // even the Ctrl+Shift+Esc chord) in ANY app would drive this calculator.
-    machine focus_check(main: @mutable Main, window: |macos_gui|::Window) {
+    machine focus_check(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.fw = Gui::foreground_window(@window);
         transition main.fw == main.hwnd { true -> input_escape(main, window), _ -> render_prepare(main, window) }
     }
@@ -402,7 +416,9 @@ machine run_calculator(main: @mutable Main) reaches
 
     // Turn the current display value into sign + four decimal digits before
     // the framebuffer loop reads it.
-    machine render_prepare(main: @mutable Main, window: |macos_gui|::Window) {
+    machine render_prepare(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.typing > 0 { true -> prepare_current(main, window), _ -> prepare_accumulator(main, window) }
     }
     machine prepare_current(main: @mutable Main, window: |macos_gui|::Window) {
@@ -413,7 +429,9 @@ machine run_calculator(main: @mutable Main) reaches
         main.display_value = main.accumulator;
         transition { _ -> prepare_sign(main, window) }
     }
-    machine prepare_sign(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_sign(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.display_value < 0 { true -> prepare_negative(main, window), _ -> prepare_positive(main, window) }
     }
     machine prepare_negative(main: @mutable Main, window: |macos_gui|::Window) {
@@ -426,7 +444,9 @@ machine run_calculator(main: @mutable Main) reaches
         main.display_work = main.display_value;
         transition { _ -> prepare_digits(main, window) }
     }
-    machine prepare_digits(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_digits(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.display_work = main.display_work % 10000;
         main.digit0 = main.display_work % 10;
         main.display_work = main.display_work / 10;
@@ -439,7 +459,9 @@ machine run_calculator(main: @mutable Main) reaches
         transition { _ -> fill_loop(main, window) }
     }
 
-    machine fill_loop(main: @mutable Main, window: |macos_gui|::Window) {
+    machine fill_loop(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.i >= 0 && main.i < 4096 { true -> fill_cell(main, window), _ -> present(main, window) }
     }
     machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) {
@@ -467,7 +489,9 @@ machine run_calculator(main: @mutable Main) reaches
             _ -> write_pixel_guard(main, window)
         }
     }
-    machine display_mark(main: @mutable Main, window: |macos_gui|::Window) {
+    machine display_mark(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.px = 0xffbb40;
         transition { _ -> write_pixel_guard(main, window) }
     }
@@ -489,7 +513,9 @@ machine run_calculator(main: @mutable Main) reaches
     machine use_digit1(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit1; transition { _ -> segment_a(main, window) } }
     machine use_digit0(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit0; transition { _ -> segment_a(main, window) } }
 
-    machine segment_a(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_a(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.local_y == 0 && main.local_x >= 2 && main.local_x <= 5 {
             true -> segment_set_a(main, window),
             _ -> segment_b(main, window)
@@ -539,7 +565,9 @@ machine run_calculator(main: @mutable Main) reaches
     }
     machine segment_set_g(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 6; transition { _ -> segment_apply(main, window) } }
 
-    machine segment_apply(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_apply(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.draw_digit == 0 { true -> digit0_segment(main, window), _ -> digit1_check(main, window) }
     }
     machine digit1_check(main: @mutable Main, window: |macos_gui|::Window) {
@@ -609,7 +637,9 @@ machine run_calculator(main: @mutable Main) reaches
     machine digit9_segment(main: @mutable Main, window: |macos_gui|::Window) {
         transition main.segment != 4 { true -> segment_on(main, window), _ -> write_pixel_guard(main, window) }
     }
-    machine segment_on(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_on(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.px = 0x00ceff;
         transition { _ -> write_pixel_guard(main, window) }
     }
@@ -701,7 +731,9 @@ machine run_calculator(main: @mutable Main) reaches
     machine button_code_clear(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 22; transition { _ -> button_paint(main, window) } }
     machine button_code_backspace(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 23; transition { _ -> button_paint(main, window) } }
 
-    machine button_paint(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_paint(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.px = 0x212121;
         transition main.button_code == main.last_key { true -> button_active(main, window), _ -> button_border(main, window) }
     }
@@ -709,7 +741,9 @@ machine run_calculator(main: @mutable Main) reaches
         main.px = 0x5167ff;
         transition { _ -> button_border(main, window) }
     }
-    machine button_border(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_border(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.button_lx == 0 || main.button_lx == 15 || main.button_ly == 0 || main.button_ly == 8 {
             true -> button_border_paint(main, window),
             _ -> button_label(main, window)
@@ -842,15 +876,21 @@ machine run_calculator(main: @mutable Main) reaches
             _ -> write_pixel_guard(main, window)
         }
     }
-    machine label_paint(main: @mutable Main, window: |macos_gui|::Window) {
+    machine label_paint(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.px = 0xf0ffff;
         transition { _ -> write_pixel_guard(main, window) }
     }
 
-    machine write_pixel_guard(main: @mutable Main, window: |macos_gui|::Window) {
+    machine write_pixel_guard(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.i >= 0 && main.i < 4096 { true -> write_pixel(main, window), _ -> bad(main, window) }
     }
-    machine write_pixel(main: @mutable Main, window: |macos_gui|::Window) {
+    machine write_pixel(main: @mutable Main, window: |macos_gui|::Window)
+    requires main.i >= 0 && main.i < 4096
+    {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
         transition main.col == 63 { true -> render_pump_peek(main, window), _ -> fill_loop(main, window) }
@@ -869,7 +909,9 @@ machine run_calculator(main: @mutable Main) reaches
     machine render_pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) {
         transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> render_pump_handle(main, window) }
     }
-    machine render_pump_handle(main: @mutable Main, window: |macos_gui|::Window) {
+    machine render_pump_handle(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
         transition { _ -> render_pump_liveness(main, window) }
@@ -879,7 +921,9 @@ machine run_calculator(main: @mutable Main) reaches
         transition main.alive > 0 { true -> fill_loop(main, window), _ -> closed(main, window) }
     }
 
-    machine present(main: @mutable Main, window: |macos_gui|::Window) {
+    machine present(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.copied = Gui::blit(@window, main.hdc, 512, 512, 64, 64, main.pixels, main.info);
         transition main.copied == 64 { true -> pace(main, window), _ -> present_failed(main, window) }
     }
@@ -887,24 +931,34 @@ machine run_calculator(main: @mutable Main) reaches
         main.alive = Gui::is_window(@window, main.hwnd);
         transition main.alive > 0 { true -> bad(main, window), _ -> closed(main, window) }
     }
-    machine pace(main: @mutable Main, window: |macos_gui|::Window) {
+    machine pace(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         block Clock::sleep(16);
         transition main.frame >= 0 && main.frame < 16384 { true -> advance(main, window), _ -> wrap_frame(main, window) }
     }
-    machine advance(main: @mutable Main, window: |macos_gui|::Window) {
+    machine advance(main: @mutable Main, window: |macos_gui|::Window)
+    requires main.frame >= 0 && main.frame < 16384
+    {
         main.frame = main.frame + 1;
         transition { _ -> frame_loop(main, window) }
     }
 
-    machine quit_self(main: @mutable Main, window: |macos_gui|::Window) {
+    machine quit_self(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition { _ -> closed(main, window) }
     }
-    machine closed(main: @mutable Main, window: |macos_gui|::Window) {
+    machine closed(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         Gui::window_destroy(window);
         |console|::Console::write_line("windowed calculator closed (exit 0)");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main, window: |macos_gui|::Window) {
+    machine bad(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         Gui::window_destroy(window);
         |console|::Console::write_line("FAIL: windowed_calculator hit a renderer or host assertion (exit 1)");
         |process_exit|::ProcessExit::exit_process(1);
@@ -1018,7 +1072,7 @@ requires
         transition main.current == 0 { true -> divide_error(main), _ -> eval_div(main, op) }
     }
     machine eval_div(main: @mutable Main, op: i32)
-    requires op >= 0 && op <= 4
+    requires op >= 0 && op <= 4 && main.current != 0
     {
         main.accumulator = main.accumulator / main.current;
         transition { _ -> finish_operator(main, op) }

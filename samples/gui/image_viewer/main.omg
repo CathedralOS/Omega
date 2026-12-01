@@ -453,7 +453,9 @@ machine run_viewer(main: @mutable Main) reaches
     }
     // Key-state polling is global: without this gate, an ESC (or arrow) pressed
     // in ANY app -- even the Ctrl+Shift+Esc chord -- would drive this window.
-    machine focus_check(main: @mutable Main, window: |macos_gui|::Window) {
+    machine focus_check(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.fw = Gui::foreground_window(@window);
         transition main.fw == main.hwnd { true -> esc_check(main, window), _ -> present(main, window) }
     }
@@ -493,7 +495,9 @@ machine run_viewer(main: @mutable Main) reaches
         main.prev_key = Input::key_state(37);
         transition main.prev_key > 0 && main.prev_held == 0 { true -> prev_edge(main, window), _ -> prev_level(main, window) }
     }
-    machine prev_edge(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prev_edge(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         main.prev_held = 1;
         transition main.current > 0 { true -> prev_down(main, window), _ -> prev_wrap(main, window) }
     }
@@ -505,7 +509,9 @@ machine run_viewer(main: @mutable Main) reaches
         main.current = 2;
         transition { _ -> load(main, window) }
     }
-    machine prev_level(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prev_level(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    {
         transition main.prev_key > 0 { true -> present(main, window), _ -> prev_release(main, window) }
     }
     machine prev_release(main: @mutable Main, window: |macos_gui|::Window) {
