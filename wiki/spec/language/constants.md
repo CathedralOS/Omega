@@ -82,7 +82,10 @@ canonical form: stable serialization, public ABI representation, canonical
 const-index identity, structural hashing/interning, or reproducible raw bytes.
 The distinction does not expose the opaque representative to source code.
 
-Addressable immutable image storage would require a separate storage contract;
-it is not implied by `const`. Likewise, there is no ambient mutable `static`.
+Addressable immutable image storage is not implied by `const`; emitting an
+immutable `CLayout<T>` or `LayoutStorage` value as a named image symbol uses
+the separate Build-declared export contract under
+[foreign shared-library exports](../build/foreign_bindings.md#foreign-shared-library-exports).
+Likewise, there is no ambient mutable `static`.
 Long-lived entry state is [one explicitly borrowed, provisioned occurrence](../build/entry_roots.md#entry-shape-and-arrival-bridge),
 not a globally nameable object.

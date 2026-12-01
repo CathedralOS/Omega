@@ -58,7 +58,10 @@ Exact contract, lifetime, memory-access, calling-policy, native applicability,
 foreign admission, provenance, and runtime-authority obligations remain.
 There is no source `via` clause or per-symbol forwarding realization, and no
 author API for manufacturing trusted plan rows.
-`Build::bind(builder, slot, entry)` selects the product entry.
+`Build::bind(builder, slot, entry)` selects the product entry; for a
+`BuildProduct::SharedLibrary`, `Build::export_native` records target-keyed
+foreign symbol and optional section export intent under
+[foreign shared-library exports](foreign_bindings.md#foreign-shared-library-exports).
 
 ## Project role
 
@@ -91,6 +94,7 @@ or an ordinary helper assigns the product before returning.
 | --- | --- |
 | `BuildProduct::Package { name: "kit" }` | Publish the named package. |
 | `BuildProduct::Application { name: "editor" }` | Build the named application. |
+| `BuildProduct::SharedLibrary { name: "synth" }` | Build the named foreign-facing shared library (`.dll`, `.so`, or `.dylib`). |
 | `BuildProduct::Workspace { members: paths }` | Declare the workspace's member paths. |
 | `BuildProduct::InterpretedBuild { entry: "configure.omg" }` | Run another Build in the selected package source. |
 
@@ -150,7 +154,8 @@ legacy lock can supply a missing edge.
 purpose-specific scheduling, acquisition reuse and provenance.
 
 Applications default to executable output. The Build activation may
-request `artifact_only` once for an application, never a package/workspace. It
+request `artifact_only` once for an application, never a package, shared
+library, or workspace. It
 requires at least one completed required artifact and rejects executable
 root/provider selections. It is not a new role or target profile.
 [Staged products](scoped_execution.md#staged-products-and-failure) defines

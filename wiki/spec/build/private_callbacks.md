@@ -95,7 +95,13 @@ Materialization uses only a fully validated outbound plan. The private function'
 artifact-local machine identity stays nested in its source artifact; it cannot
 impersonate a machine in the enclosing program. Object construction and image
 emission must bind the private symbol, relocation, executable region and patched
-address to the same function and native argument destination.
+address to the same function and native argument destination. When an immutable
+`LayoutStorage` record carrying `PrivateCallbackSlot` demands is exported by a
+shared library through
+[`Build::export_native`](foreign_bindings.md#foreign-shared-library-exports),
+image emission fills those slots directly with target base relocations and pins
+each bound callback as a process-lifetime external root instead of waiting for
+a runtime registrar call.
 
 Independent receiving validation needs both authenticated plan-application
 identity and replayable authored-use-to-Terminal-operation correspondence.
