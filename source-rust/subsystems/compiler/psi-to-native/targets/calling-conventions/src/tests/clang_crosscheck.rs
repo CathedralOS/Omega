@@ -38,7 +38,7 @@ struct HostedTarget {
     native: fn() -> target::NativeTarget,
 }
 
-const TARGETS: [HostedTarget; 4] = [
+const TARGETS: [HostedTarget; 5] = [
     HostedTarget {
         name: "linux_arm64",
         clang_triple: "aarch64-linux-gnu",
@@ -58,6 +58,11 @@ const TARGETS: [HostedTarget; 4] = [
         name: "windows_x86_64",
         clang_triple: "x86_64-pc-windows-msvc",
         native: target::NativeTarget::windows_x64,
+    },
+    HostedTarget {
+        name: "windows_arm64",
+        clang_triple: "aarch64-pc-windows-msvc",
+        native: target::NativeTarget::windows_arm64,
     },
 ];
 

@@ -10,7 +10,9 @@ validated Win32 wrappers so `terminal-runtime` remains `#![forbid(unsafe_code)]`
 */
 
 use runtime_abi::NativeBorrowedStorageLayout;
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+#[cfg(windows)]
+use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -21,6 +23,7 @@ use terminal_interpreter::{
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, StructuralAccess};
 
 use super::TerminalRuntimeError;
+#[cfg(windows)]
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +110,9 @@ impl WindowsGuiOp {
 
 pub(super) struct WindowsGuiImport {
     signature: TerminalImportSignature,
+    #[cfg_attr(not(windows), allow(dead_code))]
     op: WindowsGuiOp,
+    #[cfg_attr(not(windows), allow(dead_code))]
     layouts: Vec<NativeBorrowedStorageLayout>,
     aggregate_arguments: Vec<usize>,
 }

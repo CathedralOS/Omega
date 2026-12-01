@@ -20,6 +20,7 @@ const PROFILES: &[TargetProfile] = &[
     TargetProfile::CrossPlatformCli,
     TargetProfile::LocalUnchecked,
     TargetProfile::AlphaBootstrap,
+    TargetProfile::WindowsArm64,
 ];
 
 impl Record for InstallationEnvironmentAssumption {

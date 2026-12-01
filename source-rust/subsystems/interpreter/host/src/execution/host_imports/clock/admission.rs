@@ -36,7 +36,7 @@ pub(super) fn select(
         return Ok(None);
     };
     let target = locator.target();
-    if target == TargetProfile::WindowsX64 {
+    if target.imports_through_pe() {
         return windows::select(locator);
     }
     if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
