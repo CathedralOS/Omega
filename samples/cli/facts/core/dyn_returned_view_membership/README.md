@@ -2,8 +2,7 @@
 
 **Fact: A selected implementation returns one of its Utf8 inputs, and the returned view keeps the Utf8 membership its consumer requires.**
 
-Owning task: **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY** in [TASKS.md](../../../../../TASKS.md),
-the Omega realization and native execution requirement. Contract: [dynamic
+Contract: [dynamic
 dispatch](../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md#call-and-forwarding-roles)
 (structured results keep the requirement's exact type and qualifications) and [byte
 views](../../../../../wiki/spec/terminal-psi/byte_views.md).

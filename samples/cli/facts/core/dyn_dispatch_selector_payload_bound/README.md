@@ -5,10 +5,9 @@ result bound that makes later arithmetic safe. These examples call two lawful
 implementations, check their distinct results, and use the same public
 `result <= 88u64` guarantee to prove `88u64 - result` safe.
 
-Owning tasks: Build-owned target selection, replacing the remaining target
-prefixes with ordinary named implementations chosen in Build; and
-**RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**, preserving dynamic selection
-and the complete callable table through compilation and execution.
+This row exercises Build-owned target selection (replacing target prefixes with
+ordinary named implementations chosen in Build) and dynamic selection with
+callable contracts through compilation and execution.
 
 Fact: Dispatching a trait method through a dynamic trait carrier (dyn / trait conformance) whose contract establishes result <= 88u64 preserves the return bound across the selector and data lanes, discharging exact subtraction 88u64 - result.
 

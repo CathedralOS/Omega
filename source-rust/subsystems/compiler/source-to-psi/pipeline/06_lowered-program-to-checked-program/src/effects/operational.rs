@@ -359,6 +359,52 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
         .iter()
         .map(|(machine, _)| declared(machine).map(|bound| bound.unwrap_or(false)))
         .collect();
+    let has_selected = machines.iter().any(|(_, calls)| {
+        calls
+            .iter()
+            .any(|call| matches!(call.callee, Callee::Selected { .. }))
+    });
+    let callable_values = if has_selected {
+        let first = machines
+            .first()
+            .map(|(machine, _)| machine.id)
+            .expect("selected call belongs to a machine");
+        Some(
+            terminal_semantics::callable_values::terminal_callable_values(module)
+                .map_err(|reason| fault(first, Construct::Machine, &reason))?,
+        )
+    } else {
+        None
+    };
+    let resolve_selected = |caller, callable, contract, site| {
+        let values = callable_values.as_ref().ok_or_else(|| {
+            fault(
+                caller,
+                site,
+                "callable origins were not prepared for operational checking",
+            )
+        })?;
+        let possibilities = terminal_semantics::callable_values::resolve_callable_value(
+            values,
+            terminal_semantics::callable_values::CallableValueQuery::Scalar {
+                machine: caller,
+                value: callable,
+                contract,
+            },
+        )
+        .map_err(|reason| fault(caller, site, reason))?;
+        if possibilities.descriptors.is_empty()
+            && possibilities.inputs.is_empty()
+            && possibilities.unresolved_ceilings.is_empty()
+        {
+            return Err(fault(
+                caller,
+                site,
+                "invoked callable has no value origin or explicit ceiling",
+            ));
+        }
+        Ok(possibilities)
+    };
     let envelope = |call: &Call, summaries: &[[bool; 2]], caller, site| -> Checked<[bool; 2]> {
         if let (Callee::Declared(TargetMachineCallable::Machine(body)), Some(required)) =
             (call.callee, call.required_contract)
@@ -400,17 +446,64 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                         )
                     })
             }
-            Callee::Selected { .. } => call
-                .contract
-                .and_then(|contract| module.execution.callables.contract(contract))
-                .map(|contract| [contract.envelope.suspends, contract.envelope.blocks])
-                .ok_or_else(|| {
+            Callee::Selected { callable } => {
+                let contract = call.contract.ok_or_else(|| {
                     fault(
                         caller,
                         site,
                         "selected call has no complete operational contract",
                     )
-                }),
+                })?;
+                let possibilities = resolve_selected(caller, callable, contract, site)?;
+                let mut flags = [false; 2];
+                for descriptor_id in &possibilities.descriptors {
+                    let descriptor = module
+                        .execution
+                        .callables
+                        .descriptor(*descriptor_id)
+                        .ok_or_else(|| {
+                            fault(caller, site, "invoked value names no exact descriptor")
+                        })?;
+                    let position = index(descriptor.machine).ok_or_else(|| {
+                        fault(caller, site, "invoked descriptor machine is unavailable")
+                    })?;
+                    flags[0] |= summaries[position][0];
+                    flags[1] |= summaries[position][1];
+                }
+                for input in &possibilities.inputs {
+                    let env = &module
+                        .execution
+                        .callables
+                        .contract(input.contract)
+                        .ok_or_else(|| {
+                            fault(
+                                caller,
+                                site,
+                                "selected call has no complete operational contract",
+                            )
+                        })?
+                        .envelope;
+                    flags[0] |= env.suspends;
+                    flags[1] |= env.blocks;
+                }
+                for ceiling in &possibilities.unresolved_ceilings {
+                    let env = &module
+                        .execution
+                        .callables
+                        .contract(*ceiling)
+                        .ok_or_else(|| {
+                            fault(
+                                caller,
+                                site,
+                                "selected call has no complete operational contract",
+                            )
+                        })?
+                        .envelope;
+                    flags[0] |= env.suspends;
+                    flags[1] |= env.blocks;
+                }
+                Ok(flags)
+            }
         }
     };
     loop {

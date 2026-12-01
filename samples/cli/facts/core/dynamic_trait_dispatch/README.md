@@ -6,11 +6,10 @@ that choice passes through every place below.
 
 Fact: Calling a selected conformance member through a machine value preserves its guarantee of 100u64 for exact subtraction of 100u64.
 
-Build-owned target selection owns replacing the remaining platform-prefixed
-functions with ordinary named implementations chosen in Build.
-**RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY** owns preserving the chosen
-implementation, explicit arguments and public contract through both engines.
-Neither parent task closes with this migration.
+Build-owned target selection replaces platform-prefixed functions with ordinary
+named implementations chosen in Build, while machine-value dispatch preserves
+the chosen implementation, explicit arguments and public contract through both
+engines.
 
 `WeightedCombine` requires exactly 60 and 40 and guarantees exactly 100.
 `UnitCombine` and `OtherCombine` both meet that contract. To observe which

@@ -465,6 +465,16 @@ pub(crate) fn publish(
             Some((boundary.id, work_pos))
         })
         .collect();
+    let has_callable_calls = elaboration
+        .module
+        .machines
+        .iter()
+        .any(|machine| machine.callable_invocations().next().is_some());
+    let callable_values = has_callable_calls
+        .then(|| {
+            terminal_semantics::callable_values::terminal_callable_values(&elaboration.module).ok()
+        })
+        .flatten();
     loop {
         let mut changed = false;
         for machine in &elaboration.module.machines {
@@ -486,15 +496,88 @@ pub(crate) fn publish(
                 union(&mut contributed, row);
             }
             for call in machine.callable_invocations() {
-                let contract = elaboration
-                    .module
-                    .execution
-                    .callables
-                    .contract(call.inputs.contract)
-                    .ok_or_else(|| {
-                        unavailable(machine.id, "reach call lost its retained callable contract")
-                    })?;
-                union(&mut contributed, &contract.envelope.service_reach);
+                let narrowed = callable_values.as_ref().and_then(|values| {
+                    let possibilities =
+                        terminal_semantics::callable_values::resolve_callable_value(
+                            values,
+                            terminal_semantics::callable_values::CallableValueQuery::Scalar {
+                                machine: machine.id,
+                                value: call.inputs.callee,
+                                contract: call.inputs.contract,
+                            },
+                        )
+                        .ok()?;
+                    (!possibilities.descriptors.is_empty()
+                        || !possibilities.inputs.is_empty()
+                        || !possibilities.unresolved_ceilings.is_empty())
+                    .then_some(possibilities)
+                });
+                if let Some(possibilities) = narrowed {
+                    for descriptor_id in &possibilities.descriptors {
+                        let descriptor = elaboration
+                            .module
+                            .execution
+                            .callables
+                            .descriptor(*descriptor_id)
+                            .ok_or_else(|| {
+                                unavailable(
+                                    machine.id,
+                                    "reach call lost its retained callable descriptor",
+                                )
+                            })?;
+                        let row =
+                            published
+                                .get(position(descriptor.machine)?)
+                                .ok_or_else(|| {
+                                    unavailable(
+                                        machine.id,
+                                        "reach descriptor names a machine outside the module",
+                                    )
+                                })?;
+                        union(&mut contributed, row);
+                    }
+                    for input in &possibilities.inputs {
+                        let contract = elaboration
+                            .module
+                            .execution
+                            .callables
+                            .contract(input.contract)
+                            .ok_or_else(|| {
+                                unavailable(
+                                    machine.id,
+                                    "reach call lost its retained callable contract",
+                                )
+                            })?;
+                        union(&mut contributed, &contract.envelope.service_reach);
+                    }
+                    for ceiling in &possibilities.unresolved_ceilings {
+                        let contract = elaboration
+                            .module
+                            .execution
+                            .callables
+                            .contract(*ceiling)
+                            .ok_or_else(|| {
+                                unavailable(
+                                    machine.id,
+                                    "reach call lost its retained callable contract",
+                                )
+                            })?;
+                        union(&mut contributed, &contract.envelope.service_reach);
+                    }
+                } else {
+                    let contract = elaboration
+                        .module
+                        .execution
+                        .callables
+                        .contract(call.inputs.contract)
+                        .ok_or_else(|| {
+                            unavailable(
+                                machine.id,
+                                "reach call lost its retained callable contract",
+                            )
+                        })?;
+                    union(&mut contributed, &contract.envelope.service_reach);
+                }
             }
             for call in machine.boundary_invocations() {
                 let boundary = elaboration
@@ -569,12 +652,27 @@ pub(crate) fn publish(
             .machine_envelopes
             .get_mut(at)
             .and_then(Option::as_mut)
-            && (named.machine != machine.id || named.envelope.service_reach != *row)
         {
-            return Err(unavailable(
-                machine.id,
-                "source and lowered reach projections disagree",
-            ));
+            if named.machine != machine.id {
+                return Err(unavailable(
+                    machine.id,
+                    "source and lowered reach projections disagree",
+                ));
+            }
+            if named.envelope.service_reach != *row {
+                if ceiling.is_none()
+                    && row
+                        .iter()
+                        .all(|service| named.envelope.service_reach.binary_search(service).is_ok())
+                {
+                    named.envelope.service_reach = row.clone();
+                } else {
+                    return Err(unavailable(
+                        machine.id,
+                        "source and lowered reach projections disagree",
+                    ));
+                }
+            }
         }
     }
     if let Some(entry) = entry {
