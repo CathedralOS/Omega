@@ -1,6 +1,6 @@
 # Crash-entry signed zero
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization
+Specification: crash-contract entry-operand normalization
 (`TASKS.md`). The board sentence this row closes: an entry `f32` proved equal to
 `-0.0` discharges `maybe_nonzero`'s `value != 0.0` Trap guard across all nine
 places of `facts/crash_entry_signed_zero`, because the guard reads recorded IEEE
@@ -133,7 +133,7 @@ has an uncovered Trap crash route; publish a same-cause route whose guard covers
 this invocation `` for `local`, `statement 3` for `field`, and
 `` call from `read_zero` to `forward` `` for `other_machine`.
 
-## Remaining open under CRASH-CONTRACT
+## Scope notes
 
 `TASKS.md`'s entry-operand normalization keeps nonempty-path lengths and policy
 casts open; this row establishes the signed-zero equality sentence and its

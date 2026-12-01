@@ -640,14 +640,12 @@ impl Lowering<'_> {
         source: SourceOrigin,
     ) -> Evaluation<(
         Vec<ValueId>,
+        Vec<semantic_vocabulary::ScalarTerm>,
         Vec<StructuralArgument>,
         Vec<terminal_psi::TerminalAffineCleanupAction>,
     )> {
         let signature = self.member_signature(callee)?;
         let captured = continuing!(self.arguments(&signature, arguments));
-        if !captured.erased.is_empty() {
-            return Err(self.internal("a loop transfer carries erased arguments"));
-        }
         let structural = self.structural_arguments(
             captured.structural,
             ExecutionSite::Block(self.current()?),
@@ -658,7 +656,12 @@ impl Lowering<'_> {
             .into_iter()
             .map(terminal_psi::TerminalAffineCleanupAction::RetireHome)
             .collect();
-        Ok(Reached::Value((captured.scalars, structural, cleanup)))
+        Ok(Reached::Value((
+            captured.scalars,
+            captured.erased,
+            structural,
+            cleanup,
+        )))
     }
 
     pub(super) fn structural_arguments(
@@ -1175,6 +1178,20 @@ impl Lowering<'_> {
                 forwarded_binders,
             )?;
             return Ok(Reached::Ended(source));
+        }
+        if let EvaluatedCallTarget::Machine(callee_id) = target
+            && self.non_tail_component.binary_search(&callee_id).is_ok()
+        {
+            let rank_structural = if arguments.structural.is_empty() {
+                Vec::new()
+            } else {
+                self.structural_arguments(
+                    arguments.structural.clone(),
+                    ExecutionSite::Block(self.current()?),
+                    source,
+                )?
+            };
+            self.check_non_tail_rank(callee_id, &arguments.scalars, &rank_structural, source)?;
         }
         let before = self.here()?;
         let operation = self.operation_identity(source);

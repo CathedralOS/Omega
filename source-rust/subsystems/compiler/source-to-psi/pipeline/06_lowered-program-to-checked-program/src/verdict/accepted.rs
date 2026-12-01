@@ -261,6 +261,7 @@ pub(super) fn accept_proof_callables(
     use terminal_psi::{ProofCallableAssociation, ProofScopeDeclaration, TargetMachineCallable};
 
     let bodies_source = &elaboration.module.machines;
+    let sources_machines = &elaboration.sources;
     let scope = &mut elaboration.module.scalars.scalar_applications.proof_scope;
     let invalid = |machine, detail: &str| {
         refusal(
@@ -315,6 +316,7 @@ pub(super) fn accept_proof_callables(
             ));
         }
     }
+    let mut non_tail_ranked_decls = Vec::new();
     for (declaration, handle) in headers {
         let header = scope.callable_headers.get_mut(handle);
         let Ok(position) =
@@ -358,12 +360,82 @@ pub(super) fn accept_proof_callables(
                 "proof callable differs from this closure's accepted declaration",
             ));
         }
+        let has_checked_non_tail_rank = body.contract.termination
+            == semantic_vocabulary::Termination::Terminates
+            && sources_machines.get(machine).is_some_and(|source| {
+                source.predicate_establishments.iter().any(|(_, kind)| {
+                    matches!(
+                        kind,
+                        terminal_check_tables::program::EstablishedCondition::RankDecrease
+                    )
+                })
+            });
         header.supplies_checked_body = true;
         if let Ok(facts) = &mut header.compiler_evaluation {
             // The accepted ranking covers every reachable local cycle and
-            // has discharged every rank comparison. Separate machine-call
-            // cycles still need their exact invocation-edge proof.
-            facts.local_terminates |= body.ranked_scc.is_some();
+            // has discharged every rank comparison. Checked non-tail ranked
+            // compile-time machines also discharge strict descent at each call.
+            facts.local_terminates |= body.ranked_scc.is_some() || has_checked_non_tail_rank;
+        }
+        if has_checked_non_tail_rank {
+            non_tail_ranked_decls.push(declaration);
+        }
+    }
+    if !non_tail_ranked_decls.is_empty() {
+        non_tail_ranked_decls.sort_unstable();
+        non_tail_ranked_decls.dedup();
+        let mut already_recorded = std::collections::BTreeSet::new();
+        for (_, component) in scope.recursive_components.iter() {
+            for &member in scope.recursive_members.span_or_empty(component.members) {
+                already_recorded.insert(member);
+            }
+        }
+        let fresh: Vec<_> = non_tail_ranked_decls
+            .into_iter()
+            .filter(|decl| !already_recorded.contains(decl))
+            .collect();
+        if !fresh.is_empty() {
+            let mut recorded_calls = Vec::new();
+            for &caller in &fresh {
+                let Some(machine_row) = scope
+                    .calls
+                    .machines()
+                    .iter()
+                    .find_map(|(_, row)| (row.machine == caller).then_some(row))
+                else {
+                    continue;
+                };
+                let edges = scope.calls.calls.span_or_empty(machine_row.calls);
+                for (ordinal, edge) in edges.iter().enumerate() {
+                    let Some(callee) = scope.plan.machines.iter().find_map(|(_, row)| {
+                        (row.machine == edge.callee
+                            || scope
+                                .plan
+                                .symbols
+                                .span_or_empty(row.states)
+                                .contains(&edge.callee))
+                        .then_some(row.machine)
+                    }) else {
+                        continue;
+                    };
+                    if fresh.binary_search(&callee).is_ok()
+                        && let Ok(call_ordinal) = u32::try_from(ordinal)
+                    {
+                        recorded_calls.push(terminal_psi::ProofCheckedRecursiveCall {
+                            caller,
+                            call_ordinal,
+                            callee,
+                        });
+                    }
+                }
+            }
+            if !recorded_calls.is_empty() {
+                let members = scope.recursive_members.insert_many(fresh);
+                let calls = scope.recursive_calls.insert_many(recorded_calls);
+                scope
+                    .recursive_components
+                    .insert(terminal_psi::ProofCheckedRecursiveComponent { members, calls });
+            }
         }
     }
     Ok(())

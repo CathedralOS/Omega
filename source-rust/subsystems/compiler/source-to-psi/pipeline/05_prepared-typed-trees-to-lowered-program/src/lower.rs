@@ -133,6 +133,7 @@ struct Head {
     member: MachineId,
     block: BlockId,
     parameters: Vec<ValueId>,
+    erased_parameters: Vec<ValueDeclaration>,
     structural_parameters: Vec<StructuralParameterDeclaration>,
     /// Each authored formal keeps its own slot, whichever runtime lane it uses.
     bindings: Vec<Option<Bound>>,
@@ -162,6 +163,7 @@ pub(crate) fn machine(
         contract,
         bodies,
         component,
+        &[],
         separate_entry,
         &Default::default(),
         &Default::default(),
@@ -184,6 +186,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     contract: ContractId,
     bodies: &IdTable<MachineId, Body>,
     component: &[MachineId],
+    non_tail_component: &[MachineId],
     separate_entry: bool,
     forwarded_consts: &crate::components::ForwardedConsts,
     frame_types: &crate::components::FoldedFrameTypes,
@@ -223,6 +226,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         structural_types,
     )?;
     lowering.frame_types = Some(frame_types);
+    lowering.non_tail_component = non_tail_component.to_vec();
     // A requirement is its formals, its result and its contract. It has no
     // block: the entry block opened above for those identities is dropped.
     if requirement {
@@ -659,6 +663,7 @@ impl<'a> Lowering<'a> {
             active_rank: None,
             member_rank_bounds: Vec::new(),
             successor_ranks: Vec::new(),
+            non_tail_component: Vec::new(),
         }
     }
 }
@@ -804,19 +809,37 @@ impl Lowering<'_> {
             }
         }
         if let Some(block) = block {
-            self.blocks
-                .get_mut(block)
-                .ok_or_else(|| Refusal {
-                    reason: RefusalReason::ForeignIdentity,
-                    site: terminal_check_tables::RefusalSite::Machine(
+            for &position in &signature.erased {
+                let Some(ValueType::Scalar(scalar_type, _)) =
+                    signature.parameters.get(position).copied()
+                else {
+                    return Err(refuse(
                         self.id,
-                        Construct::Block(block),
-                    ),
-                    source_span: None,
-                    detail: String::from("a parameter block is missing"),
-                    obligation: None,
-                })?
-                .structural_parameters = formals.records.clone();
+                        Construct::Machine,
+                        Unserved::Parameter("erased parameter of a data type"),
+                    ));
+                };
+                let lane = self.position(formals.scalars.len() + formals.erased.len())?;
+                let value = self.value(
+                    scalar_type,
+                    ValueOrigin::BlockParameter {
+                        block,
+                        position: lane,
+                    },
+                );
+                formals.erased.push(declaration(value, scalar_type));
+                self.qualify(value, signature.parameters[position].qualification())?;
+                *self.slot_mut(position)? = Some(Bound::Erased(Witness::Value(value, scalar_type)));
+            }
+            let target = self.blocks.get_mut(block).ok_or_else(|| Refusal {
+                reason: RefusalReason::ForeignIdentity,
+                site: terminal_check_tables::RefusalSite::Machine(self.id, Construct::Block(block)),
+                source_span: None,
+                detail: String::from("a parameter block is missing"),
+                obligation: None,
+            })?;
+            target.erased_scalar_formals = formals.erased.clone();
+            target.structural_parameters = formals.records.clone();
         }
         Ok(formals)
     }
@@ -1024,6 +1047,9 @@ struct Lowering<'a> {
         MachineId,
         Vec<terminal_psi::TerminalIntegerRankValue>,
     )>,
+    /// Members of this machine's non-tail ranked recursive component during
+    /// compile-time evaluation. Empty for runtime lowering and acyclic machines.
+    non_tail_component: Vec<MachineId>,
 }
 
 /// What lowering an evaluation reached: its result, or the expression with
@@ -1050,6 +1076,7 @@ impl<T> Reached<T> {
 struct Draft {
     assembly_exit: Option<terminal_psi::AssemblyExitConstraint>,
     parameters: Vec<ValueDeclaration>,
+    erased_scalar_formals: Vec<ValueDeclaration>,
     structural_parameters: Vec<StructuralParameterDeclaration>,
     operations: Vec<Operation>,
     terminator: Option<Terminator>,
@@ -1314,6 +1341,19 @@ impl<'a> Lowering<'a> {
             self.slots = vec![None; signature.parameters.len()];
             let parameters = self.parameter_formals(&signature, Some(block))?;
             let scalars: Vec<_> = parameters.scalars.iter().map(|formal| formal.id).collect();
+            let clause_scalars = if parameters.erased.is_empty() {
+                scalars.clone()
+            } else {
+                let mut mapped = scalars.clone();
+                if matches!(
+                    signature.result,
+                    Some(ValueType::Scalar(..) | ValueType::Rigid(_))
+                ) {
+                    mapped.push(ValueId::new(1).expect("nonzero placeholder value id"));
+                }
+                mapped.extend(parameters.erased.iter().map(|formal| formal.id));
+                mapped
+            };
             let roots: Vec<_> = parameters
                 .records
                 .iter()
@@ -1324,7 +1364,7 @@ impl<'a> Lowering<'a> {
                 for clause in &signature.requires {
                     clauses.push(canonical::substitute_parameters(
                         clause,
-                        &scalars,
+                        &clause_scalars,
                         &roots,
                         &self.tables.values,
                         id,
@@ -1364,6 +1404,7 @@ impl<'a> Lowering<'a> {
                 member: *member,
                 block,
                 parameters: scalars,
+                erased_parameters: parameters.erased,
                 structural_parameters: parameters.records,
                 bindings: self.slots.clone(),
             });
@@ -1386,6 +1427,11 @@ impl<'a> Lowering<'a> {
                 self.name_contents(actual, ValueType::record(formal.structural_type))?;
             }
             let entered = formals.scalars.iter().map(|formal| formal.id).collect();
+            let erased = formals
+                .erased
+                .iter()
+                .map(|formal| semantic_vocabulary::ScalarTerm::value(formal.id, formal.scalar_type))
+                .collect();
             let structural = formals
                 .records
                 .iter()
@@ -1394,6 +1440,7 @@ impl<'a> Lowering<'a> {
             self.arrive(
                 id,
                 entered,
+                erased,
                 structural,
                 Vec::new(),
                 SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
@@ -1621,6 +1668,7 @@ impl<'a> Lowering<'a> {
                 return Err(self.internal("a block was left without a terminator"));
             };
             let mut block = Block::plain(block, block_parameters, terminator);
+            block.erased_scalar_formals = std::mem::take(&mut draft.erased_scalar_formals);
             block.structural_parameters = std::mem::take(&mut draft.structural_parameters);
             block.assembly_exit = draft.assembly_exit.take();
             block.operations = operations;
@@ -1763,7 +1811,11 @@ pub(crate) fn apply_machine_qualifications(
         &mut lowered.machine.contract,
     )?;
     for block in &mut lowered.machine.blocks {
-        for value in &mut block.parameters {
+        for value in block
+            .parameters
+            .iter_mut()
+            .chain(&mut block.erased_scalar_formals)
+        {
             qualify_declaration_value(qualifications, id, &lowered.value_qualifications, value)?;
         }
         for operation in &mut block.operations {

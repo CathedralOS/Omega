@@ -313,7 +313,7 @@ fn a_record_domain_catalog_keeps_the_declared_predicate_and_its_presence() {
             complete_predicate_theory: false,
         }));
     let bodies = arena::IdTable::default();
-    let components = program.prepare_call_components(&bodies).unwrap();
+    let components = program.prepare_call_components(&bodies, None).unwrap();
     program.prepare_domain_predicates(machine()).unwrap();
     let elaboration = crate::lower_program(
         None,

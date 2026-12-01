@@ -14,7 +14,7 @@ simply returns its input; that harmless body cannot weaken the interface's
 published conditions. The final equality check observes the returned value;
 it does not prove that the call is safe.
 
-Owning tasks: **CRASH-CONTRACT**, checking the chosen interface's crash conditions
+Specification: checking the chosen interface's crash conditions
 against the actual input; and Build-owned target selection, choosing a
 platform implementation in Build configuration while preserving those conditions.
 
@@ -111,7 +111,7 @@ and saved-actual positives wrongly reject with an uncovered Trap call route.
 The version that permits the crash passes source checking, but package review
 rejects the named constant argument instead of treating it as its checked value.
 
-This row does not close **CRASH-CONTRACT**. The task still includes selected
+This row covers selected-interface crash conditions; related items include selected
 implementations with record arguments, other compiler-provided operations,
 opaque calls and content ownership, and sequences of calls with different
 possible outcomes. An exploratory implementation whose crash condition depends
@@ -144,4 +144,4 @@ govern the preserved selection and call obligations.
 [Generic requirement evidence](../../../../../wiki/spec/language/generics.md#generic-machine-requirements)
 permits the member's caller-supplied implementation binder; Build selects its
 platform implementation without filling that binder. Other target-prefix
-migration and the remaining CRASH-CONTRACT acceptance remain open.
+migration and related crash-contract checks.

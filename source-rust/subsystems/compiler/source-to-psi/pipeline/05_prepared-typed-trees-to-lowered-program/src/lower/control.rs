@@ -166,10 +166,12 @@ impl Lowering<'_> {
     /// control_flow.md: "Every arrival proves the predicate under
     /// simultaneous destination-parameter to actual-argument substitution,
     /// before destination hypotheses become available."
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn arrive(
         &mut self,
         member: MachineId,
         arguments: Vec<ValueId>,
+        erased_arguments: Vec<semantic_vocabulary::ScalarTerm>,
         structural_arguments: Vec<StructuralArgument>,
         cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
         source: SourceOrigin,
@@ -181,6 +183,7 @@ impl Lowering<'_> {
         };
         let target = head.block;
         if head.parameters.len() != arguments.len()
+            || head.erased_parameters.len() != erased_arguments.len()
             || head.structural_parameters.len() != structural_arguments.len()
         {
             return Err(self.internal("an arrival does not match the head's parameters"));
@@ -212,7 +215,7 @@ impl Lowering<'_> {
             edge,
             target,
             arguments,
-            erased_arguments: Vec::new(),
+            erased_arguments,
             erased_proof_arguments: Vec::new(),
             structural_arguments,
             cleanup_actions,
@@ -786,7 +789,7 @@ impl Lowering<'_> {
             return Ok(());
         }
         if let Some((member, arguments, forwarded_binders)) = self.loops(expression) {
-            let (values, structural, mut cleanup) =
+            let (values, erased, structural, mut cleanup) =
                 match self.tail_arguments(member, arguments, expression.source)? {
                     Reached::Value(arguments) => arguments,
                     Reached::Ended(_) => return Ok(()),
@@ -799,6 +802,7 @@ impl Lowering<'_> {
             return self.arrive(
                 member,
                 values,
+                erased,
                 structural,
                 cleanup,
                 expression.source,

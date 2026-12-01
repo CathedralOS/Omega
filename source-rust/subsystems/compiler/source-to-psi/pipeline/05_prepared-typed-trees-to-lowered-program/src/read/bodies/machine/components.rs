@@ -4,6 +4,7 @@ impl<'t> Program<'t> {
     pub(crate) fn prepare_call_components(
         &mut self,
         bodies: &arena::IdTable<MachineId, Body>,
+        runtime_entry: Option<MachineId>,
     ) -> Checked<crate::components::Components> {
         self.settle_callback_termination_signatures(bodies)?;
         crate::prepare_call_components(
@@ -13,6 +14,8 @@ impl<'t> Program<'t> {
             self.machine_rows
                 .iter()
                 .map(|(machine, row)| (machine, row.context.const_scope.as_slice())),
+            self.publication,
+            runtime_entry,
         )
     }
 

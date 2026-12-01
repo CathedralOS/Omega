@@ -1508,7 +1508,12 @@ fn values_are_declared(
         declare(*result, ValueOrigin::MachineResult)?;
     }
     for block in &lowered.blocks {
-        for (position, parameter) in block.parameters.iter().enumerate() {
+        for (position, parameter) in block
+            .parameters
+            .iter()
+            .chain(&block.erased_scalar_formals)
+            .enumerate()
+        {
             declare(
                 *parameter,
                 ValueOrigin::BlockParameter {

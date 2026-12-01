@@ -93,6 +93,8 @@ pub enum EstablishedCondition {
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
     FixedRankBound,
+    /// A ranked non-tail recursive call must strictly decrease its measure.
+    RankDecrease,
 }
 
 /// One machine's source correspondence: one row per lowered identity, indexed

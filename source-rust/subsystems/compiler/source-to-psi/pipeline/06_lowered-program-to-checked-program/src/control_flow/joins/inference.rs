@@ -460,6 +460,35 @@ fn recurrence_input_invariant(
         return None;
     }
     let mut candidates = Vec::new();
+    // A loop-invariant scalar parameter (entry passes machine formal `m`, every
+    // other incoming edge forwards the head parameter `p` unchanged) preserves
+    // `p == m`, allowing `ensures` clauses that reference `m` to discharge at
+    // loop exits. Every arrival still proves the equality via the kernel.
+    for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
+        let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
+            terminal_psi::Terminator::Jump {
+                target: dst,
+                arguments: args,
+                ..
+            } if *dst == head.id && block.id != machine.entry => args.get(pos) == Some(&param.id),
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => [when_true, when_false].into_iter().all(|succ| {
+                succ.target != head.id
+                    || block.id == machine.entry
+                    || succ.arguments.get(pos) == Some(&param.id)
+            }),
+            _ => true,
+        });
+        if forwarded_everywhere && param.id != entry_arg {
+            candidates.push(Proposition::Equal(
+                ScalarTerm::value(param.id, param.scalar_type),
+                ScalarTerm::value(entry_arg, param.scalar_type),
+            ));
+        }
+    }
     for clause in &machine.ensures {
         let Proposition::Equal(left, right) = &clause.proposition else {
             continue;
@@ -626,6 +655,32 @@ pub(crate) fn arrival_goal<'a>(
             "the arrival's arguments do not match the join's parameters",
         ));
     }
+    let erased_arguments = storage.arrival_erased(edge, concerns)?;
+    if join.erased_scalar_formals.len() != erased_arguments.len() {
+        return Err(refusal(
+            RefusalReason::ForeignIdentity,
+            id,
+            concerns,
+            "the arrival's erased arguments do not match the join's erased formals",
+        ));
+    }
+    let erased_bindings = join
+        .erased_scalar_formals
+        .iter()
+        .zip(erased_arguments)
+        .map(|(formal, term)| match term {
+            ScalarTerm::Value { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::DeclarationApplication { .. } => Ok((formal.id, term.clone())),
+            _ => Err(refusal(
+                RefusalReason::Unsupported,
+                id,
+                concerns,
+                "erased arrival actual outside values, literals, and declaration applications",
+            )),
+        })
+        .collect::<Checked<Vec<_>>>()?;
     let renaming: Vec<(ValueId, ValueId)> = join
         .parameters
         .iter()
@@ -651,7 +706,15 @@ pub(crate) fn arrival_goal<'a>(
         );
         refused
     };
-    let stated = crate::substitute_goal(&predicate, &mut bindings).map_err(explain)?;
+    let stated = if erased_bindings.is_empty() {
+        crate::substitute_goal(&predicate, &mut bindings).map_err(explain)?
+    } else {
+        let mut with_erased = crate::discharge::ErasedTerms {
+            terms: &erased_bindings,
+            runtime: &mut bindings,
+        };
+        crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
+    };
     // The original contract remains an arrival goal after its header's
     // storage observations have been stated over exact logical values.
     let original = invariants
@@ -661,12 +724,14 @@ pub(crate) fn arrival_goal<'a>(
         // The entry-to-head transfer can forward a whole requirement even
         // when no scalar read names one of its fields. On any changed input,
         // the ordinary binders must reestablish the contract at this edge.
-        let forwarded = if structural.iter().all(|actual| {
-            actual.path.is_empty()
-                && lowered
-                    .signature_structural_parameter(actual.place)
-                    .is_some()
-        }) && bindings.preserves_entry_storage(edge)?
+        let forwarded = if erased_bindings.is_empty()
+            && structural.iter().all(|actual| {
+                actual.path.is_empty()
+                    && lowered
+                        .signature_structural_parameter(actual.place)
+                        .is_some()
+            })
+            && bindings.preserves_entry_storage(edge)?
         {
             let roots = join
                 .structural_parameters
@@ -697,7 +762,16 @@ pub(crate) fn arrival_goal<'a>(
                 .map_err(explain)?,
                 true,
             ),
-            None => crate::substitute_goal(&original.predicate, &mut bindings).map_err(explain)?,
+            None if erased_bindings.is_empty() => {
+                crate::substitute_goal(&original.predicate, &mut bindings).map_err(explain)?
+            }
+            None => {
+                let mut with_erased = crate::discharge::ErasedTerms {
+                    terms: &erased_bindings,
+                    runtime: &mut bindings,
+                };
+                crate::substitute_goal(&original.predicate, &mut with_erased).map_err(explain)?
+            }
         };
         Ok(connective(vec![stated, original], true))
     } else {

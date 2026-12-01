@@ -1,6 +1,6 @@
 # Crash-entry NaN equality
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization
+Specification: crash-contract entry-operand normalization
 (`TASKS.md`). The board sentence this row closes: an entry `f32` that is NaN
 makes `value == value` false, so `maybe_ordered`'s Trap guard drops across all
 nine places of `facts/crash_entry_nan_equality`; the guard reads that unordered
@@ -136,7 +136,7 @@ this invocation `` for `local`, `statement 3` for `field`, and
 
 `crash_entry_signed_zero` owns the signed-zero equality sentence; this row is NaN unorderedness only.
 
-## Remaining open under CRASH-CONTRACT
+## Scope notes
 
 `TASKS.md`'s entry-operand normalization keeps nonempty-path lengths and
 policy casts open; this row establishes the NaN-equality sentence and its

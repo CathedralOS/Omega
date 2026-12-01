@@ -126,11 +126,11 @@ fn conjuncts_share_only_their_own_whole_premise() {
     let axioms = [root.clone()];
     let known = Known::new(&context, &assumptions, &axioms, &IdTable::default());
     let parent = |fact: &Fact| {
-        let ProofRule::ConjunctionElimination { conjunction, .. } = fact.proof(&known.facts).rule
+        let ProofRule::ConjunctionElimination { conjunction, .. } = &fact.proof(&known.facts).rule
         else {
             panic!("expected a citation of the compound premise");
         };
-        conjunction
+        Arc::clone(conjunction)
     };
     let first = parent(&known.facts[0]);
     assert!(Arc::ptr_eq(&first, &parent(&known.facts[1])));

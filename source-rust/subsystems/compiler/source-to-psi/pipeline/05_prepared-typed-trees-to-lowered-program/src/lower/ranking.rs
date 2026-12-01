@@ -157,6 +157,111 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// A ranked non-tail recursive call during compile-time evaluation must
+    /// strictly decrease its measure and preserve any fixed `IncreasingTo`
+    /// bound before the call runs.
+    pub(super) fn check_non_tail_rank(
+        &mut self,
+        callee: MachineId,
+        scalars: &[ValueId],
+        structural: &[StructuralArgument],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        use semantic_vocabulary::{Proposition, ScalarTerm};
+
+        let signature = self.member_signature(callee)?;
+        let Some(ranking) = &signature.ranking else {
+            return Err(self.unserved_rank("non-tail recursive callee has no ranking witness"));
+        };
+        let Some(before) = self.active_rank.clone() else {
+            return Err(self.unserved_rank("non-tail recursive caller has no ranking observation"));
+        };
+        let inputs = self.rank_inputs(&signature, scalars, structural)?;
+        let after = self.observe_ranks(&ranking.measures, &inputs)?;
+        if before.len() != after.len() || before.is_empty() {
+            return Err(self.unserved_rank("non-tail recursive call changes rank arity"));
+        }
+        if self.member_rank_bounds.len() != ranking.fixed_bounds.len() {
+            return Err(
+                self.unserved_rank("recursive transfers must share the fixed ranking bound")
+            );
+        }
+        let before_bounds = self.member_rank_bounds.clone();
+        let after_bounds = self.observe_ranks(&ranking.fixed_bounds, &inputs)?;
+        for (before_bound, after_bound) in before_bounds.into_iter().zip(after_bounds) {
+            self.establish_fixed_rank_bound(before_bound, after_bound, source)?;
+        }
+        let established = self.block(source);
+        self.sources.predicate_establishments.push((
+            established,
+            terminal_check_tables::program::EstablishedCondition::RankDecrease,
+        ));
+        let count = before.len();
+        let mut before_terms = Vec::with_capacity(count);
+        let mut after_terms = Vec::with_capacity(count);
+        let mut args = Vec::with_capacity(count * 2);
+        for (index, (left, right)) in before.iter().zip(&after).enumerate() {
+            if left.integer_type != right.integer_type {
+                return Err(self.unserved_rank("non-tail recursive call changes rank carrier"));
+            }
+            let scalar_type = ScalarType::Integer(left.integer_type);
+            let before_id = self.value(
+                scalar_type,
+                ValueOrigin::BlockParameter {
+                    block: established,
+                    position: self.position(index)?,
+                },
+            );
+            self.parameter(established, before_id, scalar_type)?;
+            before_terms.push(ScalarTerm::Value {
+                id: before_id,
+                scalar_type,
+            });
+            args.push(left.value);
+        }
+        for (index, right) in after.iter().enumerate() {
+            let scalar_type = ScalarType::Integer(right.integer_type);
+            let after_id = self.value(
+                scalar_type,
+                ValueOrigin::BlockParameter {
+                    block: established,
+                    position: self.position(count + index)?,
+                },
+            );
+            self.parameter(established, after_id, scalar_type)?;
+            after_terms.push(ScalarTerm::Value {
+                id: after_id,
+                scalar_type,
+            });
+            args.push(right.value);
+        }
+        let last = count - 1;
+        let mut predicate =
+            Proposition::LessThan(after_terms[last].clone(), before_terms[last].clone());
+        for index in (0..last).rev() {
+            predicate = Proposition::Disjunction(vec![
+                Proposition::LessThan(after_terms[index].clone(), before_terms[index].clone()),
+                Proposition::Conjunction(vec![
+                    crate::canonical::equal(
+                        after_terms[index].clone(),
+                        before_terms[index].clone(),
+                        self.id,
+                    )?,
+                    predicate,
+                ]),
+            ]);
+        }
+        self.invariants.push(terminal_psi::ScalarBlockInvariant {
+            machine: self.id,
+            header: established,
+            predicate,
+            arrivals: Vec::new(),
+        });
+        self.jump_with_structural(established, args, Vec::new(), source)?;
+        self.enter(established);
+        Ok(())
+    }
+
     fn establish_fixed_rank_bound(
         &mut self,
         before: TerminalIntegerRankValue,
@@ -217,6 +322,9 @@ impl Lowering<'_> {
             .iter()
             .enumerate()
             .map(|(position, ty)| {
+                if signature.is_erased(position) {
+                    return Ok(Input::Unavailable);
+                }
                 if signature.borrowed(position).is_some() || matches!(ty, ValueType::Record(..)) {
                     places.next().cloned().map(Input::Structural)
                 } else {
@@ -330,12 +438,35 @@ impl Lowering<'_> {
             .and_then(ValueType::scalar)
             .ok_or_else(|| self.unserved_rank("ranking expression has no scalar carrier"))?;
         let emitted = match &expression.kind {
-            ExpressionKind::Slot(slot) => {
-                return match inputs.get(*slot) {
-                    Some(Input::Scalar(value)) => Ok(*value),
-                    _ => Err(self
-                        .unserved_rank("integer ranking subject does not name a scalar argument")),
-                };
+            ExpressionKind::Slot(slot) => match inputs.get(*slot) {
+                Some(Input::Scalar(value)) => return Ok(*value),
+                Some(Input::Structural(argument)) => {
+                    let root_record = self
+                        .roots
+                        .get(argument.place)
+                        .map(|(_, record)| *record)
+                        .ok_or_else(|| {
+                            self.internal("ranking scalar home has no root declaration")
+                        })?;
+                    let exact = self.exact_root(argument.place)?;
+                    self.name_contents(exact, ValueType::record(root_record))?;
+                    let operation = self.operation_identity(expression.source);
+                    self.emit(
+                        operation,
+                        Some(scalar_type),
+                        OperationKind::PrimitiveScalarRead {
+                            source: argument.place,
+                            path: argument.path.clone(),
+                        },
+                    )?
+                }
+                _ => {
+                    return Err(self
+                        .unserved_rank("integer ranking subject does not name a scalar argument"));
+                }
+            },
+            ExpressionKind::Referent(inner) => {
+                return self.rank_expression(inner, inputs);
             }
             ExpressionKind::Integer(value) => {
                 let operation = self.operation_identity(expression.source);
