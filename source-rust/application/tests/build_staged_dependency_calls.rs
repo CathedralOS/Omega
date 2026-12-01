@@ -1054,8 +1054,11 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     machine extract_file(result: |fs|::OpenResult) -> |fs|::File {
         transition result {
             |fs|::OpenResult::Ok { file } -> file,
-            |fs|::OpenResult::Error { kind } -> |fs|::File { handle: 0u64 }
+            |fs|::OpenResult::Error { kind } -> invalid_file()
         }
+    }
+    machine invalid_file() -> |fs|::File {
+        |fs|::File { handle: 0u64 }
     }
     machine read_is_one(result: |fs|::IoResult) -> bool {
         transition result {

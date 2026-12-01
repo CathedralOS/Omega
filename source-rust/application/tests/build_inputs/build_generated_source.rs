@@ -59,10 +59,10 @@ fn handwritten_product_calls_a_generated_file() {
     let main = r#"use generated.omg;
 use unused.omg;
 public machine preparing() -> u8 { 1u8 }
-public machine launch() crashes Trap {
+public machine launch() crashes? Trap {
     transition |generated|::read() == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }"#;
     let entry = format!(
         r#"use main.omg as app;
@@ -238,7 +238,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
         fs::copy(sample.join(name), root.join(name)).unwrap();
     }
     for command in ["run", "build"] {
-        let result = run(root, command, &[]);
+        let result = run(root, command, &["build.omg", "main.omg"]);
         assert!(result.status.success(), "{}", report(&result));
         assert_returned(root, command);
     }
@@ -255,7 +255,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
         ),
     )
     .unwrap();
-    let result = run(root, "run", &[]);
+    let result = run(root, "run", &["build.omg", "main.omg"]);
     assert!(!result.status.success());
     assert!(
         report(&result).contains("Build path is not a canonical relative path"),
