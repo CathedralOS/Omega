@@ -605,6 +605,7 @@ fn extract_closed_scalar_value(
                 crate::source_state::const_integer::closed_literal(&program.expression_table, expression)?;
             if let Some(existing) = literal.landing()
                 && existing.landed_type != landed
+                && !matches!(existing.landed_type, LandedIntegerType::Unbounded(_))
             {
                 return None;
             }
