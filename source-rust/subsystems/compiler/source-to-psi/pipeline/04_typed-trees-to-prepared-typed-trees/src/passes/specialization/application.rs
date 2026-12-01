@@ -361,9 +361,53 @@ pub(super) fn specialize_application(
     Ok(Some((entry.machine, entry.state)))
 }
 
+pub(super) fn prepare_native_code_layout(
+    program: &mut TypedTrees,
+    holder: SymbolHandle,
+    site: Site,
+    generated: &mut GeneratedMachines,
+) -> Served<()> {
+    let Site::Expression(handle) = site else {
+        return Ok(());
+    };
+    let crate::source_state::expression::ExpressionNode::Call(call) =
+        program.expression_table.expression(handle)
+    else {
+        return Ok(());
+    };
+    let Some(request) = call.native_code_layout.as_ref() else {
+        return Ok(());
+    };
+    if request.operand.application.is_none() {
+        return Ok(());
+    }
+    let mut operand = request.operand.clone();
+    close_machine_argument_with_owner(program, holder, &mut operand, generated)?;
+    if let crate::source_state::expression::ExpressionNode::Call(call) =
+        program.expression_table.expression_mut(handle)
+        && let Some(request) = call.native_code_layout.as_mut()
+    {
+        request.operand = operand;
+    }
+    Ok(())
+}
+
 pub(super) fn close_machine_argument(
     program: &mut TypedTrees,
     supplying: StaticMachineApplicationHandle,
+    argument: &mut StaticMachineArgument,
+    generated: &mut GeneratedMachines,
+) -> Served<bool> {
+    let owner = program
+        .expression_table
+        .static_machine_application(supplying)
+        .lexical_owner;
+    close_machine_argument_with_owner(program, owner, argument, generated)
+}
+
+pub(super) fn close_machine_argument_with_owner(
+    program: &mut TypedTrees,
+    owner: SymbolHandle,
     argument: &mut StaticMachineArgument,
     generated: &mut GeneratedMachines,
 ) -> Served<bool> {
@@ -421,10 +465,6 @@ pub(super) fn close_machine_argument(
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
         return Ok(true);
     }
-    let owner = program
-        .expression_table
-        .static_machine_application(supplying)
-        .lexical_owner;
     let target = argument.path.last().cloned().unwrap_or(selected_name);
     let application = program.expression_table.retain_static_machine_application(
         argument.symbol,

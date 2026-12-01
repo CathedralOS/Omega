@@ -726,7 +726,10 @@ pub(crate) fn validate_native_code_layout(
         return malformed("native code layout has no structural result");
     };
     if module.machine(selected).is_none()
-        || result.multiplicity != StructuralMultiplicity::Affine
+        || !matches!(
+            result.multiplicity,
+            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+        )
         || !result.claims.is_empty()
         || !result.qualifications.is_empty()
         || !result.projected_qualifications.is_empty()

@@ -192,6 +192,80 @@ impl<'t> Program<'t> {
         })
     }
 
+    /// `code_layout::<SelectedMachine<Arguments>>()` creates an executable
+    /// demand on the exact closed machine application and returns its late
+    /// native `CodeLayout` record without invoking the body.
+    pub(in crate::read) fn native_code_layout_query(
+        &mut self,
+        id: MachineId,
+        handle: ExpressionHandle,
+        call: &TableCallExpression,
+        request: &crate::source_state::expression::NativeCodeLayoutRequest,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        if !call.arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.receiver.is_valid()
+        {
+            return unserved("code_layout requires no value, receiver, or evidence arguments");
+        }
+        if request.operand.application.is_some() {
+            return unserved("code_layout requires a closed executable machine application");
+        }
+        if !request.operand.symbol.is_valid()
+            || self
+                .typed
+                .machine_by_own_or_state_symbol(request.operand.symbol)
+                .is_none()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "`code_layout` requires one exact executable machine application; data and proof-only declarations have no native realization",
+            ));
+        }
+        let target = self.call_target_symbol(id, request.operand.symbol)?;
+        self.visible_to(id, target)?;
+        let machine = self.machine(target)?;
+        let result_reference = self
+            .typed
+            .expression_table
+            .constructed_value_type_reference(handle);
+        if !result_reference.is_valid() {
+            return unserved("code_layout lost its canonical CodeLayout result type");
+        }
+        let result = match self.value_type(id, result_reference)? {
+            ValueType::Record(record, qualification, regions) => {
+                // `CodeLayout<'code>` points at immutable program code regions,
+                // so it satisfies any expected `'code` lifetime on the same
+                // carrier (mirroring quoted byte literals).
+                let regions = match expected {
+                    Some(ValueType::Record(expected_record, _, expected_regions))
+                        if expected_record == record
+                            && expected_regions != crate::body::Regions::NONE =>
+                    {
+                        expected_regions
+                    }
+                    _ if regions == crate::body::Regions::NONE => {
+                        let lifetime = self.fresh_region();
+                        self.intern_regions(vec![lifetime])
+                    }
+                    _ => regions,
+                };
+                ValueType::Record(record, qualification, regions)
+            }
+            other => other,
+        };
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::NativeCodeLayout { machine },
+            result: Some(result),
+            source,
+        })
+    }
+
     /// A sealed ordinary borrow returns the source's existing permission.
     /// Its closed result belongs to the actual application, never to the
     /// type a caller hopes to receive. Other interpretations still need

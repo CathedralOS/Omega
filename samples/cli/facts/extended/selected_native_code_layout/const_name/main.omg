@@ -19,5 +19,5 @@ machine witness() -> bool {
 machine main() crashes? Trap {
     transition witness() { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

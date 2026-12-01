@@ -885,6 +885,9 @@ impl Lowering<'_> {
             ExpressionKind::NativeBorrow { .. } => {
                 Err(self.internal("a native reference requires structural result storage"))
             }
+            ExpressionKind::NativeCodeLayout { .. } => {
+                Err(self.internal("a native code layout requires structural result storage"))
+            }
             ExpressionKind::Referent(_) => self.read_referent(expression),
             ExpressionKind::Field { base, field } => self.read_field(base, *field, expression),
             ExpressionKind::StorageLocation {

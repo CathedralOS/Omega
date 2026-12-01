@@ -534,6 +534,10 @@ pub enum ExpressionKind {
         operand: Box<Expression>,
         services: Vec<semantic_vocabulary::ServiceReachId>,
     },
+    /// Late-native code-layout query (`code_layout::<SelectedMachine<Args>>()`).
+    NativeCodeLayout {
+        machine: MachineId,
+    },
     /// Evaluate the selected callable first, then arguments in authored order.
     Call {
         callee: CallTarget,

@@ -597,6 +597,7 @@ impl<'a> Storage<'a> {
             }
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
+            | OperationKind::EstablishNativeCodeLayout { .. }
             | OperationKind::EstablishReference { .. }
             | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }

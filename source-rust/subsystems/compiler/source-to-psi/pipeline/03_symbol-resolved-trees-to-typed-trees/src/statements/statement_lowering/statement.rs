@@ -403,6 +403,7 @@ fn lower_statement_node(
             )?;
             request.discards_result = true;
             let result = result_type(Some(lowerer.source_trees), &mut lowerer.typed_trees)?;
+            let discards_result = request.discards_result;
             let expression = lowerer.typed_trees.expression_table.insert(
                 typed::expression::ExpressionNode::Call(typed::expression::TableCallExpression {
                     runtime_call: None,
@@ -433,7 +434,10 @@ fn lower_statement_node(
                 .set_constructed_value_type_reference(expression, result);
             expression_table_mut(&mut lowerer.typed_trees)
                 .set_source_span(expression, call.target.source_span());
-            Ok(typed::statement::StatementNode::Expression(expression))
+            Ok(typed::statement::StatementNode::Evaluate {
+                expression,
+                discards_result,
+            })
         }
         resolved::statement::StatementNode::Call(call) => lower_call_statement(lowerer, call),
         resolved::statement::StatementNode::ProofOutputBindingStatement(_) => {

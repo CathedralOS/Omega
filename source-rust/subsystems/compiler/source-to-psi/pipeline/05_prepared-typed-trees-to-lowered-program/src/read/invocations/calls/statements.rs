@@ -224,6 +224,9 @@ impl<'t> Program<'t> {
             }
             return self.layout_query(id, call, query, source);
         }
+        if let Some(request) = &call.native_code_layout {
+            return self.native_code_layout_query(id, handle, call, request, expected, source);
+        }
         if call.target_symbol.is_valid()
             && self
                 .typed

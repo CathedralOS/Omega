@@ -74,10 +74,11 @@ pub fn layout_target_scopes(
                 if !entries.contains(&binding.implementation_symbol) {
                     entries.push(binding.implementation_symbol);
                 }
-                if let Some(schema) =
-                    super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
-                        typed, profile,
-                    )
+                if checked_targets.contains(&profile.name)
+                    && let Some(schema) =
+                        super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
+                            typed, profile,
+                        )
                     && !entries.contains(&schema)
                 {
                     entries.push(schema);

@@ -154,7 +154,7 @@ impl PreparedBuildMachineEntry {
         let layouts = self.layout_supplies(produced, &providers, target)?;
         let requirements = program
             .execution_requirements(Some(&layouts))
-            .map_err(|error| format!("source invocation demands: {error:?}"))?;
+            .map_err(|error| map_terminal_interpret_error("source invocation demands", error))?;
         if !requirements.imports.is_empty()
             || !requirements.missing_providers.is_empty()
             || !requirements.external_completions.is_empty()
@@ -241,7 +241,9 @@ impl PreparedBuildMachineEntry {
                 target_machines: selected,
                 target_layouts: layouts,
             })
-            .map_err(|error| format!("source invocation target supplies: {error:?}"))
+            .map_err(|error| {
+                map_terminal_interpret_error("source invocation target supplies", error)
+            })
     }
 
     fn execute_invocation(
@@ -334,4 +336,16 @@ pub(crate) fn pure_terminal_invocation_account()
             build_time_evaluation::scalars::PURE_PSI_WORK_BUDGET,
         )
         .map_err(|error| format!("pure invocation account: {error:?}"))
+}
+
+fn map_terminal_interpret_error(
+    context: &str,
+    error: terminal_interpreter::TerminalInterpretError,
+) -> String {
+    match error {
+        terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
+            terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
+        ) => "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation".to_owned(),
+        other => format!("{context}: {other:?}"),
+    }
 }

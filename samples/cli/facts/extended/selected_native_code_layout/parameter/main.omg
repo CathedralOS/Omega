@@ -16,5 +16,5 @@ machine witness() -> bool { carry(code_layout::<selected<u64, 7>>()) }
 machine main() crashes? Trap {
     transition witness() { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
