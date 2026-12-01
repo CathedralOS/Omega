@@ -30,7 +30,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // Count this step, then branch on parity.
     machine advance(value: i32 in |numeric_policy|::Wrapping, steps: i32 in |numeric_policy|::Wrapping) blocks? {
         let next_steps: i32 in |numeric_policy|::Wrapping = steps + 1;
-        let remainder: i32 = (value % 2) as i32;
+        let remainder: i32 = (value % 2) as - |numeric_policy|::Wrapping;
         transition remainder == 0 {
             true -> blocks? halve(value, next_steps),
             _ -> blocks? climb(value, next_steps)

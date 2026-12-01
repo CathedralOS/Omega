@@ -39,7 +39,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine store(bytes: @mutable [u8; 21],
                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
-        let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as i64);
+        let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
         bytes[position] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
@@ -94,7 +94,7 @@ crashes? Trap
         }
     }
     machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as i32); |console|::Console::write("=");
+        |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.endpoint_sse[position]);
         transition { _ -> endpoints(observations, fit, position + 1) }
     }
@@ -105,11 +105,11 @@ crashes? Trap
         }
     }
     machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as i32);
-        |console|::Console::write_byte((position % 10 + 48) as i32); |console|::Console::write("=");
+        |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.reconstruction[position]);
-        |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as i32);
-        |console|::Console::write_byte((position % 10 + 48) as i32); |console|::Console::write("=");
+        |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.residual[position]);
         transition { _ -> samples(observations, fit, position + 1) }
     }

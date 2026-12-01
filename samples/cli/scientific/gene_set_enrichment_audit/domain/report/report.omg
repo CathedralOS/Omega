@@ -23,7 +23,7 @@ invokes |console|::Console
         }
     }
     machine high(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((count % 10 + 48) as i32);
+        |console|::Console::write_byte((count % 10 + 48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> tens(left, 0, true) }
     }
     machine tens(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping, high: bool) {
@@ -39,11 +39,11 @@ invokes |console|::Console
         }
     }
     machine low(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((count % 10 + 48) as i32);
+        |console|::Console::write_byte((count % 10 + 48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> units(left) }
     }
     machine units(left: u64 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((left % 10 + 48) as i32);
+        |console|::Console::write_byte((left % 10 + 48) as - |numeric_policy|::Wrapping as i32);
     }
 }
 
@@ -68,7 +68,7 @@ invokes |console|::Console
  }
     }
     machine emit(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((gene + 65) as i32);
+        |console|::Console::write_byte((gene + 65) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> step(mask, gene + 1) }
     }
     machine done() { }

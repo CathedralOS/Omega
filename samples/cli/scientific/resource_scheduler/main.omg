@@ -100,8 +100,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The public caller prints only IDs and verified times (0..20). Two digits
 // make output comparisons unambiguous without a shared formatting dependency.
 machine print_number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_byte((48 + value / 10) as i32);
-    |console|::Console::write_byte((48 + value % 10) as i32);
+    |console|::Console::write_byte((48 + value / 10) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte((48 + value % 10) as - |numeric_policy|::Wrapping);
 }
 
 // The entry owns ordinary local state; selection supplies no context.

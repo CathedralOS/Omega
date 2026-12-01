@@ -39,14 +39,14 @@ data Main {
 }
 
 machine main(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     fill(@mutable main.sink, @mutable main.buf[..]);
     transition main.sink.filled == 4 && main.buf[0] == 9 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

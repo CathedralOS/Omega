@@ -77,7 +77,7 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
     main.buffer[42] = 0;
     main.buffer[43] = 0;
 
-    main.i = 0;
+    main.i = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? fill(main) }
 
     machine fill(main: @mutable Main) blocks? {
@@ -85,7 +85,7 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
     }
     machine sample(main: @mutable Main) blocks? {
         main.byte = match (main.i % 18) < 9 { true -> 192, _ -> 64 };
-        main.buffer[main.i + 44] = main.byte;
+        main.buffer[(main.i + 44) as - |numeric_policy|::Wrapping] = main.byte;
         main.i = main.i + 1;
         transition { _ -> blocks? fill(main) }
     }

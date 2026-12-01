@@ -25,7 +25,7 @@ invokes |console|::Console
         }
     }
     machine emit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, number: i64 in |numeric_policy|::Saturating) {
-        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((number + 48) as i64));
+        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((number + 48) as - |numeric_policy|::Saturating));
         transition { _ -> next(value, place, true) }
     }
     machine next(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool) {

@@ -111,7 +111,7 @@ machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) 
     }
     machine write(main: @mutable Main) {
         let digit: u64 in |numeric_policy|::Wrapping = (main.number / main.divisor) % 10;
-        |console|::Console::write_byte((digit as i32) + 48);
+        |console|::Console::write_byte((digit as - |numeric_policy|::Wrapping as i32) + 48);
         main.divisor = main.divisor / 10;
         transition { _ -> digit(main) }
     }

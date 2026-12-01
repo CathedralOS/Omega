@@ -53,7 +53,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     }
     machine digit(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                 remaining: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping) {
-        result.genotypes[person] = (remaining % 3) as i32;
+        result.genotypes[person] = (remaining % 3) as - |numeric_policy|::Wrapping;
         transition { _ -> decode(pedigree, result, code, remaining / 3, person + 1) }
     }
     machine weigh(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
@@ -131,7 +131,7 @@ public machine enumerate(pedigree: @|model|::Pedigree, result: @mutable Inferenc
     machine accumulate(pedigree: @|model|::Pedigree, result: @mutable Inference, code: i32 in |numeric_policy|::Wrapping,
                      weight: i32 in |numeric_policy|::Wrapping, person: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         let previous: i32 in |numeric_policy|::Wrapping = result.marginals[position] as i32 + |numeric_policy|::Wrapping;
-        result.marginals[position] = (previous + weight) as i32;
+        result.marginals[position] = (previous + weight) as - |numeric_policy|::Wrapping;
         transition { _ -> marginal(pedigree, result, code, weight, person + 1) }
     }
     machine done() { }

@@ -39,11 +39,11 @@ machine accept(scalar: u64 in Nested, bounded: u64 in Below<5>,
 }
 
 machine main(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     // SCALAR/RECORD literals re-prove their nested requires; Below<5>
     // needs an explicit `as` grant (literal/const args can't prove it).
     accept(SCALAR, 3 as u64 +Below<5>, RECORD);
-    main.hits = 1;
+    main.hits = (1i32) as + |numeric_policy|::Wrapping;
 }
 
 // The entry owns ordinary local state; selection supplies no context.

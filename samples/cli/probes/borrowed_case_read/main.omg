@@ -43,11 +43,11 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    let left: Duo = Duo::Left { a: 30 };
-    let mutable right: Duo = Duo::Right { b: 10, c: 4 };
+    let left: Duo = Duo::Left { a: 30 as + |numeric_policy|::Wrapping };
+    let mutable right: Duo = Duo::Right { b: 10 as + |numeric_policy|::Wrapping, c: 4 as + |numeric_policy|::Wrapping };
     let a: u64 in |numeric_policy|::Wrapping = code(@left);
     let bc: u64 in |numeric_policy|::Wrapping = code_mutable(@mutable right);
-    transition (a + bc) as u64 == 44 {
+    transition ((a + bc) as - |numeric_policy|::Wrapping) == 44 {
         true -> pass(main),
         _ -> fail(main)
     }

@@ -13,7 +13,7 @@ data Main { }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable occupancy: Occupancy;
-    occupancy.cells = [0, 0, 0, 0];
+    occupancy.cells = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
     let ready: bool = true;
     transition ready {
         true -> field_windows(main, @mutable occupancy.cells[0..2], @mutable occupancy.cells[2..4]),
@@ -22,26 +22,26 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine field_windows(main: @mutable Main, left: @mutable [i32 in |numeric_policy|::Wrapping], right: @mutable [i32 in |numeric_policy|::Wrapping])
     requires left.length >= 1 && right.length >= 1
     {
-        left[0] = 3;
-        right[0] = 9;
-        |console|::Console::write_byte((48 + left[0]) as i32);
+        left[0] = 3 as + |numeric_policy|::Wrapping;
+        right[0] = 9 as + |numeric_policy|::Wrapping;
+        |console|::Console::write_byte((48 + left[0]) as - |numeric_policy|::Wrapping);
         |console|::Console::write(" ");
-        |console|::Console::write_byte((48 + right[0]) as i32);
+        |console|::Console::write_byte((48 + right[0]) as - |numeric_policy|::Wrapping);
         |console|::Console::write(" ");
         transition { _ -> build(main) }
     }
     machine build(main: @mutable Main) {
-        let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 0];
+        let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
         transition { _ -> local_windows(main, @mutable row[0..2], @mutable row[2..4]) }
     }
     machine local_windows(main: @mutable Main, left: @mutable [i32 in |numeric_policy|::Wrapping], right: @mutable [i32 in |numeric_policy|::Wrapping])
     requires left.length >= 1 && right.length >= 1
     {
-        left[0] = 5;
-        right[0] = 7;
-        |console|::Console::write_byte((48 + left[0]) as i32);
+        left[0] = 5 as + |numeric_policy|::Wrapping;
+        right[0] = 7 as + |numeric_policy|::Wrapping;
+        |console|::Console::write_byte((48 + left[0]) as - |numeric_policy|::Wrapping);
         |console|::Console::write(" ");
-        |console|::Console::write_byte((48 + right[0]) as i32);
+        |console|::Console::write_byte((48 + right[0]) as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
     }

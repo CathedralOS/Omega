@@ -30,7 +30,7 @@ reaches |process_authority|::StandardOutput {
     machine emit(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         let mantissa: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000000000.0);
         integer64(mantissa as - |numeric_policy|::Saturating); |console|::Console::write("e");
-        integer((exponent - 18) as i32);
+        integer((exponent - 18) as - |numeric_policy|::Wrapping);
     }
 }
 public machine integer(value: i32)

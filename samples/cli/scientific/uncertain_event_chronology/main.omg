@@ -97,7 +97,7 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) re
     machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
     requires divisor > 0
     {
-        |console|::Console::write_byte((digit + 48) as i32);
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digit(main, value % divisor, divisor / 10, true) }
     }
     machine done() { }

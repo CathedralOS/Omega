@@ -51,11 +51,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.o1 = main.o + 1;
         main.tens = main.d / 10;
         main.ones = main.d % 10;
-        main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as i32);
+        main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as - |numeric_policy|::Wrapping);
         transition main.tens > 0 { true -> blocks? place_tens(main), _ -> blocks? place_space(main) }
     }
     machine place_tens(main: @mutable Main) blocks? {
-        main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as i32);
+        main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> blocks? place_guard(main) }
     }
     machine place_space(main: @mutable Main) blocks? {

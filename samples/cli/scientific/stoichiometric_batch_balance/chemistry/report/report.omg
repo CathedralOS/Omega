@@ -25,7 +25,7 @@ invokes |console|::Console
     }
     machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
     requires divisor > 0 {
-        let byte: i32 = |numeric_conversion|::narrow_i64_to_i32_wrapping((digit + 48) as i64);
+        let byte: i32 = |numeric_conversion|::narrow_i64_to_i32_wrapping((digit + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte(byte);
         transition { _ -> place(value % divisor, divisor / 10, true) }
     }

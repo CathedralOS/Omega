@@ -15,7 +15,7 @@ machine decimal(value: u64 in |numeric_policy|::Wrapping) reaches |process_autho
     }
     machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping)
     requires divisor > 0 {
-        |console|::Console::write_byte((value/divisor%10+48) as i32);
+        |console|::Console::write_byte((value/divisor%10+48) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> emit(value%divisor, divisor/10) }
     }
     machine done() {}

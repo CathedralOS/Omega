@@ -25,8 +25,8 @@ machine composed(flag: bool) -> u64 {
 machine qualified(flag: bool, value: u64 in |numeric_policy|::Wrapping) -> u64 {
     ((match flag {
         true -> value + 1,
-        false -> 18446744073709551616 / 18446744073709551616
-    }) + 1) as u64
+        false -> (18446744073709551616 / 18446744073709551616) as u64 + |numeric_policy|::Wrapping
+    }) + 1) as - |numeric_policy|::Wrapping
 }
 
 machine combine(flag: bool) -> u64 {

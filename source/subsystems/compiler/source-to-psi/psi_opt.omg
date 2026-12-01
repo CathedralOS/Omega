@@ -32,6 +32,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use check.omg as chk;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // --- Canonical Psi Optimization Pass Bitmask ---
 

@@ -15,7 +15,7 @@ machine decimal(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numer
         }
     }
     machine emit(remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((count + 48) as i32);
+        |console|::Console::write_byte((count + 48) as - |numeric_policy|::Wrapping);
         transition divisor {
             10000 -> decimal(remainder, 1000),
             1000 -> decimal(remainder, 100),

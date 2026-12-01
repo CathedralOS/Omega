@@ -185,7 +185,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the RPN evaluation, 35 for this program (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.stack[0] as i32);
+        |process_exit|::ProcessExit::exit_process(main.stack[0] as - |numeric_policy|::Wrapping);
     }
 }
 

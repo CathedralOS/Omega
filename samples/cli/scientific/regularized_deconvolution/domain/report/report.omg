@@ -61,7 +61,7 @@ public machine field(reader: @mutable |input|::Reader, name: @[u8], value: f64) 
         let narrowed: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000.0);
         integer(reader, narrowed as - |numeric_policy|::Saturating);
         |console|::Console::write_byte(101);
-        integer(reader, (exponent - 12) as i64);
+        integer(reader, (exponent - 12) as - |numeric_policy|::Wrapping as i64);
         |console|::Console::write_byte(10);
     }
 }

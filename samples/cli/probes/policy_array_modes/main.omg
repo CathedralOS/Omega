@@ -51,7 +51,7 @@ data Main {
 }
 
 machine main(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.table.count = 3;
     main.table.modes[1] = Mode::Busy;
     let busy: u64 = weigh(@main.table, 1) as u64;
@@ -61,8 +61,8 @@ machine main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

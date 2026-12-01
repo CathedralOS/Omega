@@ -96,7 +96,7 @@ machine append(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping
         }
     }
     machine minus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool {
-        packet.values[packet.count] = (0 - value) as i32;
+        packet.values[packet.count] = (0 - value) as - |numeric_policy|::Wrapping;
         packet.count = packet.count + 1;
         true
     }

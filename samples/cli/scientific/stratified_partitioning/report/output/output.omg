@@ -10,7 +10,7 @@ invokes |console|::Console
 {
     |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
     |console|::Console::write_byte(((value / 10) % 10 + 48) as i32);
-    |console|::Console::write_byte((value % 10 + 48) as i32);
+    |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Saturating);
 }
 public machine report(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit)
 reaches |process_authority|::StandardOutput

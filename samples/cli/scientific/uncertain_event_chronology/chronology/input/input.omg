@@ -35,7 +35,7 @@ public machine parse(bytes: @[u8; 32], count: u64, model: @mutable |model|::Chro
     requires index < 19
     {
         let value: i32 in |numeric_policy|::Wrapping = byte as i32 + |numeric_policy|::Wrapping;
-        digits.values[index] = (value - 48) as i32;
+        digits.values[index] = (value - 48) as - |numeric_policy|::Wrapping;
         transition { _ -> digit(bytes, model, digits, index + 1) }
     }
     machine intervals(model: @mutable |model|::Chronology, digits: @Digits) -> bool {

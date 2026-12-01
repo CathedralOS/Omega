@@ -11,7 +11,7 @@ machine number(number: u64 in |numeric_policy|::Wrapping) reaches |process_autho
     |console|::Console::write_byte(((number / 1000) % 10 + 48) as i32);
     |console|::Console::write_byte(((number / 100) % 10 + 48) as i32);
     |console|::Console::write_byte(((number / 10) % 10 + 48) as i32);
-    |console|::Console::write_byte((number % 10 + 48) as i32);
+    |console|::Console::write_byte((number % 10 + 48) as - |numeric_policy|::Wrapping as i32);
 }
 
 public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority|::StandardOutput {

@@ -45,7 +45,7 @@ machine dyn_selector_dispatch() {
     let mutable item: Item = Item { sides: 4 };
     let a: i32 = pick(CircleShape::code, @mutable item);
     let b: i32 = pick(SquareShape::code, @mutable item);
-    let n: i32 in |numeric_policy|::Wrapping = (a as +Wrapping) * 10 + (b as +Wrapping);
+    let n: i32 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * 10 + (b as + |numeric_policy|::Wrapping);
     transition n == 94 {
         true -> done(70),
         _ -> done(71)

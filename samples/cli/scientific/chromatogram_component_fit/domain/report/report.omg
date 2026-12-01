@@ -38,7 +38,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine store(bytes: @mutable [u8; 21],
                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
-        let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as i64);
+        let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
         bytes[position] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
@@ -64,7 +64,7 @@ crashes? Trap
     machine mask(fit: @|model|::Fit) {
         |console|::Console::write("mask=");
         let code: i32 in |numeric_policy|::Wrapping = fit.mask as i32 + |numeric_policy|::Wrapping;
-        |console|::Console::write_byte((code + 48) as i32);
+        |console|::Console::write_byte((code + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         |console|::Console::write("a_amount="); number(fit.amount_a);
         |console|::Console::write("b_amount="); number(fit.amount_b);
@@ -80,9 +80,9 @@ crashes? Trap
         }
     }
     machine sample(fit: @|model|::Fit, index: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write("reconstruction_"); |console|::Console::write_byte((index + 48) as i32); |console|::Console::write("=");
+        |console|::Console::write("reconstruction_"); |console|::Console::write_byte((index + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.reconstruction[index]);
-        |console|::Console::write("residual_"); |console|::Console::write_byte((index + 48) as i32); |console|::Console::write("=");
+        |console|::Console::write("residual_"); |console|::Console::write_byte((index + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.residual[index]);
         transition { _ -> samples(fit, index + 1) }
     }

@@ -14,7 +14,7 @@ machine exercise(main: @mutable Main) {
             _ -> checked(main)
         }
     }
-    machine checked(main: @mutable Main) { let value: i32 = (main.hits + 11) as i32; }
+    machine checked(main: @mutable Main) { let value: i32 = (main.hits + 11) as - |numeric_policy|::Wrapping; }
     machine silent(main: @mutable Main) { let value: i32 = 0; }
 }
 

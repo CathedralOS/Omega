@@ -107,7 +107,7 @@ crashes? Trap
     }
     machine signed_value(magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token {
         transition negative {
-            true -> Token::Number { value: (0 - magnitude) as i32 },
+            true -> Token::Number { value: (0 - magnitude) as - |numeric_policy|::Wrapping },
             _ -> Token::Number { value: magnitude as - |numeric_policy|::Wrapping }
         }
     }

@@ -39,7 +39,7 @@ machine repair(inventory: @mutable Inventory) -> i32 {
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let mutable stock: Inventory = Inventory { slots: 41 };
     let observed: i32 = repair(@mutable stock);
     let outcome: bool = observed == 42 && stock.slots == 42;
@@ -48,8 +48,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

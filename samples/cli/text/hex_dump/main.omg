@@ -69,14 +69,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine hi_num(main: @mutable Main) blocks? {
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 48) as u32);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_hi(main)
         }
     }
 
     machine hi_alpha(main: @mutable Main) blocks? {
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 87) as u32);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 87) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_hi(main)
         }
@@ -97,14 +97,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine lo_num(main: @mutable Main) blocks? {
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 48) as u32);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 48) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_lo(main)
         }
     }
 
     machine lo_alpha(main: @mutable Main) blocks? {
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 87) as u32);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 87) as - |numeric_policy|::Wrapping);
         transition {
             _ -> blocks? write_lo(main)
         }

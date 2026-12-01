@@ -41,7 +41,7 @@ requires Degree >= 1 && Degree <= 2
 data Main { }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let setting: i64 in |numeric_policy|::Wrapping = 10;
+    let setting: i64 in |numeric_policy|::Wrapping = 10 as + |numeric_policy|::Wrapping;
     let constant: i64 in |numeric_policy|::Wrapping = step::<0>(setting);
     let linear: Basis<1> = Basis { setting: setting };
     let linear_power: i64 in |numeric_policy|::Wrapping = from_field(@linear);
@@ -83,7 +83,7 @@ machine show(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) reac
     machine emit(main: @mutable Main, digit: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping)
     requires digit >= 0 && digit <= 9
     {
-        |console|::Console::write_byte((digit as i32) + 48);
+        |console|::Console::write_byte((digit as - |numeric_policy|::Wrapping as i32) + 48);
         transition place == 100 { true -> tens(main, (value / 10) % 10, value), _ -> ones(main, value) }
     }
     machine ones(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) {
@@ -96,7 +96,7 @@ machine show(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) reac
     machine finish(main: @mutable Main, digit: i64 in |numeric_policy|::Wrapping)
     requires digit >= 0 && digit <= 9
     {
-        |console|::Console::write_byte((digit as i32) + 48);
+        |console|::Console::write_byte((digit as - |numeric_policy|::Wrapping as i32) + 48);
     }
 }
 
