@@ -870,6 +870,242 @@ machine build(plan: @mutable BuildPlan) {
     );
 }
 
+fn minimal_windows_x64_r10_stack_dll() -> Vec<u8> {
+    // Minimal 3-sector PE32+ x86-64 DLL exporting `sub_r10_stack`:
+    //   mov rax, [rsp + 8]  ; 48 8b 44 24 08
+    //   sub r10, rax        ; 49 29 c2
+    //   mov rax, r10        ; 4c 89 d0
+    //   ret                 ; c3
+    let mut bytes = vec![0u8; 0x600];
+    let put_u16 =
+        |buf: &mut [u8], off: usize, v: u16| buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
+    let put_u32 =
+        |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    let put_u64 =
+        |buf: &mut [u8], off: usize, v: u64| buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+
+    // DOS header
+    bytes[0..2].copy_from_slice(b"MZ");
+    put_u32(&mut bytes, 0x3c, 0x40); // e_lfanew
+
+    // PE signature + COFF header at 0x40
+    let pe = 0x40;
+    bytes[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    put_u16(&mut bytes, pe + 4, 0x8664); // Machine: AMD64
+    put_u16(&mut bytes, pe + 6, 2); // NumberOfSections (.text, .rdata)
+    put_u16(&mut bytes, pe + 20, 0xF0); // SizeOfOptionalHeader (PE32+)
+    put_u16(&mut bytes, pe + 22, 0x2022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE | DLL
+
+    // Optional header (PE32+) at 0x58
+    let opt = pe + 24;
+    put_u16(&mut bytes, opt, 0x20B); // Magic: PE32+
+    put_u32(&mut bytes, opt + 4, 0x200); // SizeOfCode
+    put_u32(&mut bytes, opt + 8, 0x200); // SizeOfInitializedData
+    put_u32(&mut bytes, opt + 16, 0); // AddressOfEntryPoint (none needed for data/leaf DLL)
+    put_u32(&mut bytes, opt + 20, 0x1000); // BaseOfCode
+    put_u64(&mut bytes, opt + 24, 0x1_8000_0000); // ImageBase
+    put_u32(&mut bytes, opt + 32, 0x1000); // SectionAlignment
+    put_u32(&mut bytes, opt + 36, 0x200); // FileAlignment
+    put_u16(&mut bytes, opt + 40, 6); // MajorOperatingSystemVersion
+    put_u16(&mut bytes, opt + 48, 6); // MajorSubsystemVersion
+    put_u32(&mut bytes, opt + 56, 0x3000); // SizeOfImage
+    put_u32(&mut bytes, opt + 60, 0x200); // SizeOfHeaders
+    put_u16(&mut bytes, opt + 68, 3); // Subsystem: WINDOWS_CUI
+    put_u16(&mut bytes, opt + 70, 0x0160); // HIGH_ENTROPY_VA | DYNAMIC_BASE | NX_COMPAT
+    put_u64(&mut bytes, opt + 72, 0x10_0000); // SizeOfStackReserve
+    put_u64(&mut bytes, opt + 80, 0x1000); // SizeOfStackCommit
+    put_u64(&mut bytes, opt + 88, 0x10_0000); // SizeOfHeapReserve
+    put_u64(&mut bytes, opt + 96, 0x1000); // SizeOfHeapCommit
+    put_u32(&mut bytes, opt + 108, 16); // NumberOfRvaAndSizes
+    // DataDirectory[0]: Export Table at RVA 0x2000, size 0x4F
+    put_u32(&mut bytes, opt + 112, 0x2000);
+    put_u32(&mut bytes, opt + 116, 0x4F);
+
+    // Section headers at 0x148 (2 * 40 bytes = 80 bytes -> ends at 0x198 <= 0x200)
+    let sec1 = opt + 0xF0;
+    bytes[sec1..sec1 + 5].copy_from_slice(b".text");
+    put_u32(&mut bytes, sec1 + 8, 12); // VirtualSize
+    put_u32(&mut bytes, sec1 + 12, 0x1000); // VirtualAddress
+    put_u32(&mut bytes, sec1 + 16, 0x200); // SizeOfRawData
+    put_u32(&mut bytes, sec1 + 20, 0x200); // PointerToRawData
+    put_u32(&mut bytes, sec1 + 36, 0x6000_0020); // CODE | EXECUTE | READ
+
+    let sec2 = sec1 + 40;
+    bytes[sec2..sec2 + 6].copy_from_slice(b".rdata");
+    put_u32(&mut bytes, sec2 + 8, 0x4F); // VirtualSize
+    put_u32(&mut bytes, sec2 + 12, 0x2000); // VirtualAddress
+    put_u32(&mut bytes, sec2 + 16, 0x200); // SizeOfRawData
+    put_u32(&mut bytes, sec2 + 20, 0x400); // PointerToRawData
+    put_u32(&mut bytes, sec2 + 36, 0x4000_0040); // INITIALIZED_DATA | READ
+
+    // .text at 0x200 (RVA 0x1000)
+    let code: [u8; 12] = [
+        0x48, 0x8b, 0x44, 0x24, 0x08, // mov rax, [rsp + 8]
+        0x49, 0x29, 0xc2, // sub r10, rax
+        0x4c, 0x89, 0xd0, // mov rax, r10
+        0xc3, // ret
+    ];
+    bytes[0x200..0x200 + code.len()].copy_from_slice(&code);
+
+    // .rdata at 0x400 (RVA 0x2000): IMAGE_EXPORT_DIRECTORY (40 bytes)
+    let exp = 0x400;
+    put_u32(&mut bytes, exp + 12, 0x2032); // Name RVA ("custom_sub.dll")
+    put_u32(&mut bytes, exp + 16, 1); // Base ordinal
+    put_u32(&mut bytes, exp + 20, 1); // NumberOfFunctions
+    put_u32(&mut bytes, exp + 24, 1); // NumberOfNames
+    put_u32(&mut bytes, exp + 28, 0x2028); // AddressOfFunctions
+    put_u32(&mut bytes, exp + 32, 0x202C); // AddressOfNames
+    put_u32(&mut bytes, exp + 36, 0x2030); // AddressOfNameOrdinals
+    put_u32(&mut bytes, exp + 0x28, 0x1000); // EAT[0] -> sub_r10_stack
+    put_u32(&mut bytes, exp + 0x2C, 0x2041); // ENT[0] -> "sub_r10_stack"
+    put_u16(&mut bytes, exp + 0x30, 0); // EOT[0] -> ordinal index 0
+    bytes[exp + 0x32..exp + 0x41].copy_from_slice(b"custom_sub.dll\0");
+    bytes[exp + 0x41..exp + 0x4F].copy_from_slice(b"sub_r10_stack\0");
+    bytes
+}
+
+#[test]
+fn independently_authored_windows_x86_64_r10_stack_policy_executes_and_duplicate_r10_rejects() {
+    let library_root = support::repository_root().join("source/library");
+    let make_program = |second_location: &str| {
+        format!(
+            r#"use {{system}}/calling.omg as abi;
+
+public R10StackPolicy satisfies |abi|::CallingPolicy {{
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
+        let mutable plan: |abi|::BoundaryEntryPlan;
+        plan.call.parameter_count = 2;
+        plan.call.parameters[0].shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.parameters[0].location_count = 1;
+        plan.call.parameters[0].locations[0] = |abi|::ValueLocation::Register {{
+            register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8
+        }};
+        plan.call.parameters[1].shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.parameters[1].location_count = 1;
+        plan.call.parameters[1].locations[0] = {second_location};
+        plan.call.has_result = true;
+        plan.call.result.shape = |abi|::AbiValueShape {{
+            class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
+        }};
+        plan.call.result.location_count = 1;
+        plan.call.result.locations[0] = |abi|::ValueLocation::Register {{
+            register: |abi|::MachineRegister::X86Rax, value_byte_offset: 0, byte_size: 8
+        }};
+        plan.call.stack_alignment = 16;
+        plan.call.shadow_bytes = 0;
+        plan.call.entry_control = |abi|::EntryControl::CallReturn;
+        plan.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::X86Rax;
+        plan.call.ordinary_clobbers.registers[1] = |abi|::MachineRegister::X86R10;
+        plan.call.ordinary_clobbers.registers[2] = |abi|::MachineRegister::X86R11;
+        plan.call.ordinary_clobbers.register_count = 3;
+        plan.state.initial_regime = |abi|::MachineRegime::X86Long64;
+        plan.state.permitted_transitive_use.general_registers = true;
+        plan.state.permitted_transitive_use.flags = true;
+        plan.state.stack = |abi|::EntryStack::ProviderSelected;
+        plan.state.preemption = |abi|::Preemption::NotApplicable;
+        |abi|::BoundaryPlanResult::Accepted {{ plan: plan }}
+    }}
+}}
+
+boundary trait CustomSub: |abi|::Calling<R10StackPolicy> {{
+    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none;
+}}
+
+public machine main() crashes? Trap {{
+    let result: i64 = CustomSub::sub_r10_stack(37, 5);
+    transition result == 32 {{ true -> done(), false -> bad() }}
+    machine done() {{}}
+    machine bad() crashes? Trap {{ crash Trap; }}
+}}
+"#
+        )
+    };
+    let build_omg = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "r10_stack_win_probe" };
+    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::CustomSub::sub_r10_stack>(plan, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "custom_sub.dll", export: "sub_r10_stack"
+        } });
+}
+"#;
+
+    // 1. Valid independently authored r10 + stack policy builds (and executes on windows_x86_64).
+    let valid = TemporaryDirectory::create("authored-r10-stack-win-valid", false).unwrap();
+    let valid_source = make_program(
+        "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
+    );
+    fs::write(valid.path().join("main.omg"), &valid_source).unwrap();
+    fs::write(valid.path().join("build.omg"), build_omg).unwrap();
+    let build_dir = valid.path().join("out");
+    let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(valid.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args([
+            "build",
+            "--target",
+            "windows_x86_64",
+            "--build-dir",
+            build_dir.to_str().unwrap(),
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "independently authored windows_x86_64 r10 + stack policy build failed:\n{}\n{}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        fs::write(
+            build_dir.join("custom_sub.dll"),
+            minimal_windows_x64_r10_stack_dll(),
+        )
+        .unwrap();
+        let run = Command::new(build_dir.join("omega-program.exe"))
+            .current_dir(&build_dir)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "native windows_x86_64 r10 + stack execution (37 - 5 == 32) failed: {run:?}\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
+    // 2. Assigning both live arguments to r10 must reject on windows_x86_64 too.
+    let duplicate = TemporaryDirectory::create("authored-r10-stack-win-duplicate", false).unwrap();
+    let duplicate_source = make_program(
+        "|abi|::ValueLocation::Register { register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8 }",
+    );
+    fs::write(duplicate.path().join("main.omg"), &duplicate_source).unwrap();
+    fs::write(duplicate.path().join("build.omg"), build_omg).unwrap();
+    let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(duplicate.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args(["build", "--target", "windows_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !rejected.status.success(),
+        "assigning both live arguments to r10 must reject on windows_x86_64"
+    );
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        stderr.contains("reuses a register occupied by another parameter"),
+        "expected duplicate r10 rejection, got:\n{stderr}"
+    );
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn closed_callback_registrar_executes_natively_across_package_boundary_and_rejects_substitution() {

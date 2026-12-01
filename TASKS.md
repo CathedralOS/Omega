@@ -26,7 +26,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations, `dropped by` and [callback reach](wiki/drafts/designs/deferred_callback_reach.md).
   - Finish const-expression closure, package projection, calling policies and Omega-written frontend evidence-binder parity.
-  - Exercise an independently authored x86-64 policy and native callee. Passing 37 in `r10` and 5 on the stack must return 32. Assigning both live arguments to `r10` must reject. [Authorship contract](wiki/spec/build/calling_plans.md#authorship-and-evaluation)
   - Qualify `positional_implementation_binder`/`open_const_implementation`/`open_record_const_implementation`/`named_conformance_dispatch`/`generic_calling_policy`/`domain_selected_cleanup` on all hosts.
   - Keep live loans and their backing valid across suspension.
   - Migrate remaining attached machines in samples, targets and system fixtures with their original execution oracles.

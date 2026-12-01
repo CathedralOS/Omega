@@ -750,10 +750,13 @@ fn validate_frame_layout_plan(
                     slot.reserved_byte_size(call_site.stack_alignment_bytes)
                         .ok_or(Error::GeometryOverflow)?,
                 );
+            // Each call's own calling policy validates its stack offsets against
+            // its own `shadow_bytes`; an authored policy on Windows x86-64 may
+            // place outgoing arguments below 32 while `outgoing` still reserves
+            // at least the caller ABI's shadow area.
             if !calls
                 || slot.byte_size == 0
                 || !slot.alignment.is_power_of_two()
-                || u64::from(slot.abi_stack_byte_offset) < shadow
                 || !slot.abi_stack_byte_offset.is_multiple_of(u32::from(
                     slot.reservation_alignment(call_site.stack_alignment_bytes),
                 ))
