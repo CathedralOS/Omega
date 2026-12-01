@@ -5,7 +5,10 @@
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "windows", target_arch = "x86_64")
+    all(
+        target_os = "windows",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 ))]
 
 use platform_custody::temporary_directory::TemporaryDirectory;
@@ -503,6 +506,10 @@ machine main() {}
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(
+        target_os = "windows",
+        any(target_arch = "x86_64", target_arch = "aarch64")
     )
 ))]
 mod delegated_filesystem_targets {
@@ -522,8 +529,12 @@ mod delegated_filesystem_targets {
             "macos_arm64"
         } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             "linux_x86_64"
-        } else {
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
             "linux_arm64"
+        } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            "windows_x86_64"
+        } else {
+            "windows_arm64"
         }
     }
 
@@ -783,10 +794,13 @@ crashes? Trap
             .join("source/library/system")
             .to_string_lossy()
             .into_owned();
+        let host = host_target();
 
-        // Exercise both Linux (including glibc `realpath` + `__errno_location`)
-        // and macOS ARM64 (`libSystem` `_realpath`, `___error`, metadata, dirs, I/O).
-        for target in ["linux_x86_64", "macos_arm64"] {
+        // Exercise all three POSIX hosted targets in Psi:
+        // - `linux_x86_64` (syscalls + glibc `realpath@GLIBC_2.3` + `__errno_location@GLIBC_2.2.5`)
+        // - `linux_arm64` (syscalls + glibc `realpath@GLIBC_2.17` + `__errno_location@GLIBC_2.17`)
+        // - `macos_arm64` (`libSystem.B.dylib` `_realpath`, `___error`, metadata, dirs, I/O)
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
             let build = system_private_build(&system_path, target, "");
             let available = run_system_private(
                 &build,
@@ -797,33 +811,100 @@ crashes? Trap
             );
             let report = String::from_utf8_lossy(&available.stderr);
             assert!(available.status.success(), "target={target}\n{report}");
+            let native_unavailable = if target != host {
+                Some("its target does not execute on this host")
+            } else if target == "macos_arm64" {
+                Some("the target has no private filesystem adapter")
+            } else {
+                None
+            };
             for test in ["first_file", "second_file"] {
                 let row = report
                     .lines()
                     .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
                     .unwrap_or_else(|| panic!("target={target}\n{report}"));
                 assert!(row.contains("passed on Psi interpreter"), "{row}");
-                if target == "macos_arm64" {
-                    assert!(
-                        row.contains("the target has no private filesystem adapter")
-                            || row.contains("its target does not execute on this host"),
-                        "{row}"
-                    );
-                } else if cfg!(target_os = "macos") {
-                    assert!(
-                        row.contains("its target does not execute on this host"),
-                        "{row}"
-                    );
+                if let Some(reason) = native_unavailable {
+                    assert!(row.contains(reason), "{row}");
                 }
             }
 
-            // On macOS, --compare-tests must explicitly report unavailable native comparison
-            // rather than silently passing.
-            if cfg!(target_os = "macos") {
+            let compared = run_system_private(
+                &build,
+                SYSTEM_PRIVATE_MAIN,
+                SYSTEM_PRIVATE_TESTS,
+                target,
+                &["--compare-tests"],
+            );
+            let compare_report = String::from_utf8_lossy(&compared.stderr);
+            if let Some(reason) = native_unavailable {
+                assert!(
+                    !compared.status.success(),
+                    "target={target}\n{compare_report}"
+                );
+                for test in ["first_file", "second_file"] {
+                    let row = compare_report
+                        .lines()
+                        .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                        .unwrap_or_else(|| panic!("target={target}\n{compare_report}"));
+                    assert!(
+                        row.contains("passed on Psi interpreter")
+                            && row.contains(reason)
+                            && row.contains("native/Psi comparison unavailable"),
+                        "{row}"
+                    );
+                }
+            } else {
+                for test in ["first_file", "second_file"] {
+                    let row = compare_report
+                        .lines()
+                        .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                        .unwrap_or_else(|| panic!("target={target}\n{compare_report}"));
+                    assert!(row.contains("passed on Psi interpreter"), "{row}");
+                    if compared.status.success() {
+                        assert!(row.contains("native/Psi comparison agrees"), "{row}");
+                    } else {
+                        assert!(
+                            row.contains("native: cannot start the test")
+                                && row.contains("native/Psi comparison unavailable"),
+                            "{row}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Exercise both Windows hosted targets (`windows_x86_64`, `windows_arm64`).
+        // On a matching Windows host, Psi executes `system`'s `Filesystem` against
+        // the confined mapped private directory while native reports no private adapter.
+        // On non-matching hosts, both engines report their unavailability explicitly
+        // after isolated-execution admission checks the Windows bindings.
+        let windows_tests_src = SYSTEM_PRIVATE_TESTS.replace(
+            "// Expect \"/sub/note.txt\\0\"\n        transition canonical[0] == 47u8\n            && canonical[1] == 115u8\n            && canonical[2] == 117u8\n            && canonical[3] == 98u8\n            && canonical[4] == 47u8\n            && canonical[5] == 110u8\n            && canonical[6] == 111u8\n            && canonical[7] == 116u8\n            && canonical[8] == 101u8\n            && canonical[9] == 46u8\n            && canonical[10] == 116u8\n            && canonical[11] == 120u8\n            && canonical[12] == 116u8\n            && canonical[13] == 0u8",
+            "// Windows canonicalize returns a non-empty NUL-terminated normalized path.\n        transition canonical[0] != 0u8",
+        );
+        for target in ["windows_x86_64", "windows_arm64"] {
+            let build = system_private_build(&system_path, target, "");
+            let available =
+                run_system_private(&build, SYSTEM_PRIVATE_MAIN, &windows_tests_src, target, &[]);
+            let report = String::from_utf8_lossy(&available.stderr);
+            if target == host {
+                assert!(available.status.success(), "target={target}\n{report}");
+                for test in ["first_file", "second_file"] {
+                    let row = report
+                        .lines()
+                        .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                        .unwrap_or_else(|| panic!("target={target}\n{report}"));
+                    assert!(
+                        row.contains("passed on Psi interpreter")
+                            && row.contains("the target has no private filesystem adapter"),
+                        "{row}"
+                    );
+                }
                 let compared = run_system_private(
                     &build,
                     SYSTEM_PRIVATE_MAIN,
-                    SYSTEM_PRIVATE_TESTS,
+                    &windows_tests_src,
                     target,
                     &["--compare-tests"],
                 );
@@ -839,11 +920,61 @@ crashes? Trap
                         .unwrap_or_else(|| panic!("target={target}\n{compare_report}"));
                     assert!(
                         row.contains("passed on Psi interpreter")
+                            && row.contains("the target has no private filesystem adapter")
                             && row.contains("native/Psi comparison unavailable"),
                         "{row}"
                     );
                 }
+            } else {
+                assert!(!available.status.success(), "target={target}\n{report}");
+                for test in ["first_file", "second_file"] {
+                    let row = report
+                        .lines()
+                        .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                        .unwrap_or_else(|| panic!("target={target}\n{report}"));
+                    assert!(
+                        row.contains("has no runnable engine")
+                            && row.contains(
+                                "Psi interpreter: the target has no private filesystem adapter"
+                            )
+                            && row.contains("native: its target does not execute on this host"),
+                        "target={target}\n{row}"
+                    );
+                }
             }
+        }
+
+        // Requiring an unavailable native private-filesystem engine must fail as incomplete.
+        let required_native_build = system_private_build(
+            &system_path,
+            "macos_arm64",
+            "    TestGroup::engine(group, macos_arm64, TestEngine::Native, TestEnginePolicy::Required);",
+        );
+        let required_native = run_system_private(
+            &required_native_build,
+            SYSTEM_PRIVATE_MAIN,
+            SYSTEM_PRIVATE_TESTS,
+            "macos_arm64",
+            &[],
+        );
+        assert!(!required_native.status.success());
+        let required_report = String::from_utf8_lossy(&required_native.stderr);
+        let expected_native_reason = if host == "macos_arm64" {
+            "the target has no private filesystem adapter"
+        } else {
+            "its target does not execute on this host"
+        };
+        for test in ["first_file", "second_file"] {
+            let row = required_report
+                .lines()
+                .find(|row| row.contains(&format!("test `{test}` in group `Checks::file`")))
+                .unwrap_or_else(|| panic!("{required_report}"));
+            assert!(
+                row.contains("passed on Psi interpreter")
+                    && row.contains("required by the Build group but unavailable")
+                    && row.contains(expected_native_reason),
+                "{row}"
+            );
         }
 
         // A sibling group without `private_filesystem = true` requesting raw host backing

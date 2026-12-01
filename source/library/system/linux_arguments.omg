@@ -1,0 +1,31 @@
+// Checked Linux process argument view supplied by a static ELF entry
+// (`wiki/drafts/designs/structured_program_entry.md#how-linux-supplies-the-editors-pathname`).
+//
+// `ArgumentTable` is an opaque boundary type with no source constructor, so
+// ordinary code cannot fabricate an `Arguments` value from a count and address.
+// `ProcessArguments::count` returns `args.count`, and `ProcessArguments::argument`
+// requires `index < args.count` and returns a shared NUL-free byte slice tied
+// to the borrow of `args`.
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+
+public boundary data ArgumentTable;
+
+public data Arguments {
+    table: ArgumentTable;
+    count: u64;
+}
+
+public boundary trait ProcessArguments {
+    machine count(args: @Arguments) -> u64
+    ensures result == args.count
+    reaches none
+    crashes none
+    terminates;
+
+    machine argument<'a>(args: @'a Arguments, index: u64) -> @'a [u8]
+    requires index < args.count
+    ensures |bytes|::no_nul(result)
+    reaches none
+    crashes none
+    terminates;
+}

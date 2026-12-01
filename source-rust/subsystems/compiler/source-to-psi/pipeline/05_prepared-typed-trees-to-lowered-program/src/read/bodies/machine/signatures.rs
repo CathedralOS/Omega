@@ -403,6 +403,18 @@ impl<'t> Program<'t> {
             if !self.conformance_witnesses.contains(&witness) {
                 self.conformance_witnesses.push(witness);
             }
+        } else if matches!(reading, Reading::GenericEntry)
+            && let Some((owner, requirement)) = self.conformer_requirement(id, machine)?
+        {
+            let witness = crate::ConformanceWitness {
+                declaring_trait: owner,
+                requirement: requirement.symbol,
+                implementation: machine.symbol,
+                value_arguments: Vec::new(),
+            };
+            if !self.conformance_witnesses.contains(&witness) {
+                self.conformance_witnesses.push(witness);
+            }
         }
         Ok((
             signature,

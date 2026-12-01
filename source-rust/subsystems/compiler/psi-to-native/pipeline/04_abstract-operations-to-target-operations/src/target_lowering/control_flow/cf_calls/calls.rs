@@ -1,6 +1,7 @@
 use super::primitive_storage::retain_result;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::function_signature::{
     PreparedFunctionSignature, prepare_function_signature,
 };
@@ -41,10 +42,10 @@ pub(crate) fn lower_no_normal(
     operation: &AbstractOperation,
     function: &AbstractFunction,
     target: NativeTarget,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     live: &LiveDefinitions,
     operations: &[TargetUnitOperation],
     provenance: &mut target_operations::TerminalPsiProvenance,
@@ -155,12 +156,12 @@ pub(crate) fn lower_call(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,
     target: NativeTarget,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
-    scalar_abis: &BTreeMap<MachineId, ScalarFunctionAbi>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     prepared: &PreparedFunctionSignature,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let published_result;
@@ -513,7 +514,7 @@ fn published_scalar_contract(
     call: &Invocation<'_>,
     callee_function: &AbstractFunction,
     target: NativeTarget,
-    scalar_abis: &BTreeMap<MachineId, ScalarFunctionAbi>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
 ) -> Result<PreparedFunctionSignature, LoweringError> {
     let callee = call.diagnostic_owner;
     let unsupported = || LoweringError::UnitScalarCallTargetShapeUnsupported(callee);
@@ -766,7 +767,7 @@ pub(crate) fn structural_argument(
     function: &AbstractFunction,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     live: &LiveDefinitions,
     operations: &[TargetUnitOperation],
 ) -> Result<TargetStructuralArgument, LoweringError> {
@@ -983,7 +984,7 @@ pub(crate) fn lower_cleanup_calls(
     terminator: &AbstractOperation,
     function: &AbstractFunction,
     target: NativeTarget,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,

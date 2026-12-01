@@ -135,8 +135,93 @@ fn infer<'a>(
         } else {
             None
         };
+        let mut precomputed_bounds = if let Some(knowledge) = &mut knowledge
+            && worker_budget::current_workers() > 1
+            && activity.has_constant_search_budget()
+        {
+            let int_params: Vec<(usize, ValueId, semantic_vocabulary::IntegerType)> = join
+                .parameters
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, parameter)| match parameter.scalar_type {
+                    ScalarType::Integer(integer) => Some((pos, parameter.id, integer)),
+                    _ => None,
+                })
+                .collect();
+            if incoming.len().saturating_mul(int_params.len()) >= 2 {
+                use rayon::prelude::*;
+                let mut edge_known = Vec::with_capacity(incoming.len());
+                let mut jobs = Vec::with_capacity(incoming.len() * int_params.len());
+                for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
+                    let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
+                        .expect("the prepared arrival belongs to this body");
+                    let int_args: Vec<ValueId> = int_params
+                        .iter()
+                        .map(|&(pos, _, _)| arguments[pos])
+                        .collect();
+                    let known = knowledge
+                        .narrowed_for_values(
+                            graph,
+                            tables,
+                            id,
+                            Construct::Edge(edge),
+                            ProgramPoint::Edge(edge),
+                            &int_args,
+                        )
+                        .ok();
+                    if known.is_some() {
+                        for &(pos, param_id, integer) in &int_params {
+                            jobs.push((edge_idx, param_id, arguments[pos], integer));
+                        }
+                    }
+                    edge_known.push(known);
+                }
+                let mut done: Vec<_> = jobs
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|(edge_idx, param_id, arg_id, integer)| {
+                        let known = edge_known[edge_idx].as_ref().expect("queued with Some");
+                        let mut local_activity = activity.continuation();
+                        let mut prover = crate::prove::Prover::new(
+                            context,
+                            &known.assumptions,
+                            &known.axioms,
+                            &tables.values,
+                            &mut local_activity,
+                        );
+                        let (lower, upper) = prover.literal_bounds(arg_id);
+                        (edge_idx, param_id, integer, lower, upper, local_activity)
+                    })
+                    .collect();
+                for (_, _, _, _, _, local_activity) in &mut done {
+                    activity.record_continuation_work(local_activity);
+                }
+                let mut all_bounds = vec![Vec::new(); incoming.len()];
+                for (edge_idx, param_id, integer, lower, upper, local_activity) in done {
+                    activity.finish_continuation(local_activity);
+                    let subject = ScalarTerm::value(param_id, ScalarType::Integer(integer));
+                    let literal = |value| ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value,
+                    };
+                    if let Some(lower) = lower {
+                        all_bounds[edge_idx]
+                            .push(Proposition::LessOrEqual(literal(lower), subject.clone()));
+                    }
+                    if let Some(upper) = upper {
+                        all_bounds[edge_idx]
+                            .push(Proposition::LessOrEqual(subject, literal(upper)));
+                    }
+                }
+                Some(all_bounds)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut disjuncts = Vec::new();
-        for &(edge, source) in incoming {
+        for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
@@ -184,7 +269,9 @@ fn infer<'a>(
             if skip {
                 continue;
             }
-            let bounds = if let Some(knowledge) = &mut knowledge {
+            let bounds = if let Some(all_bounds) = &mut precomputed_bounds {
+                std::mem::take(&mut all_bounds[edge_idx])
+            } else if let Some(knowledge) = &mut knowledge {
                 argument_bounds(
                     id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
                 )

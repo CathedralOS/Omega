@@ -957,7 +957,7 @@ fn syntax_signature_copy_preserves_operational_keyword_sources() {
         contracts: HandleSpan::empty(),
         default_body: Some(Default::default()),
         terminates_guarantee: false,
-        declares_no_crash_route: false,
+        contract_axes: language_core::CallableContractAxes::OPEN,
     });
 
     let mut copied_trees = SyntaxTrees::new(Default::default());

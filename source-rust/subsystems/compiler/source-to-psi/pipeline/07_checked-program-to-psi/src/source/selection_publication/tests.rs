@@ -4,6 +4,7 @@ use super::*;
 use crate::source_state::TypedTrees;
 use crate::source_state::references::StaticArgumentRole;
 use application_identity::type_identity::encoding::callable_declaration_path;
+use diagnostics::{CheckingRefusalKind, PublicationRefusalKind, RefusalKind};
 use numerics::intrinsics::CoreIntegerOperatorSignature;
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 use semantic_vocabulary::source_selections::{SelectionJoin, SelectionPurpose, SelectionReference};
@@ -88,10 +89,12 @@ mod symbol_rows_tests {
                 StaticArgumentRole::ValueDependency,
             )
             .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("no retained source/package provenance")
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::DeclarationSelectionMissingProvenance
+            )),
+            "{error:?}"
         );
         assert!(declarations.sources.is_empty());
         assert!(output.declarations.is_empty());
@@ -621,10 +624,9 @@ machine entry() -> u32 reaches none {
         let errors = accept_formation_program(program).err().unwrap();
         assert_eq!(errors.len(), 1, "{errors:?}");
         let refused = &errors[0];
-        assert!(
-            refused
-                .message
-                .contains("this call has no visible declaration in its source scope"),
+        assert_eq!(
+            refused.refusal_kind,
+            Some(RefusalKind::Checking(CheckingRefusalKind::RuleViolation)),
             "{refused:?}"
         );
         assert_eq!(sources.text_at(refused.source_span.unwrap()), "build");
@@ -1242,8 +1244,11 @@ machine entry() reaches Input {}
                 StaticArgumentRole::ValueDependency,
             )
             .unwrap_err();
-        assert!(
-            error.message.contains("outside its actual lexical context"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext
+            )),
             "{error:?}"
         );
     }
@@ -1317,10 +1322,11 @@ machine entry() reaches Input {}
             let refusal = declarations
                 .local_binding(&mut questions, sibling.symbol, *symbol, owner)
                 .unwrap_err();
-            assert!(
-                refusal
-                    .message
-                    .contains("outside its actual lexical context"),
+            assert_eq!(
+                refusal.refusal_kind,
+                Some(RefusalKind::Publication(
+                    PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext
+                )),
                 "{refusal:?}"
             );
             checked.push(typed.symbols.name(machine));
@@ -1399,10 +1405,11 @@ machine entry() reaches Input {}
             let refusal = declarations
                 .local_binding(&mut questions, owner, foreign, state)
                 .unwrap_err();
-            assert!(
-                refusal
-                    .message
-                    .contains("outside its actual lexical context"),
+            assert_eq!(
+                refusal.refusal_kind,
+                Some(RefusalKind::Publication(
+                    PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext
+                )),
                 "{refusal:?}"
             );
         }
@@ -1446,8 +1453,11 @@ machine entry() reaches Input {}
         let error = declarations
             .local_binding(&mut questions, scope, binder(sibling), sibling.symbol)
             .unwrap_err();
-        assert!(
-            error.message.contains("outside its actual lexical context"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext
+            )),
             "{error:?}"
         );
     }
@@ -1581,10 +1591,12 @@ machine entry() reaches Input {}
                 SelectionCallTarget::Declared(TargetMachineCallable::Boundary(requirement)),
             )
             .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("differs from its exact source selection")
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::DeclarationSelectionTargetMismatch
+            )),
+            "{error:?}"
         );
 
         validated(&source);
@@ -1627,12 +1639,13 @@ machine entry() reaches Input {}
             }
             let error = refuse_changed_requirement(&source, call, &changed);
             let expected = if changed_field < 2 {
-                "changes its retained implementation operand or supplier"
+                PublicationRefusalKind::RequirementCallOperandChanged
             } else {
-                "changes its retained record parameter or schema"
+                PublicationRefusalKind::RequirementCallRecordSchemaChanged
             };
-            assert!(
-                error.message.contains(expected),
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Publication(expected)),
                 "{changed_field}: {error:?}"
             );
         }
@@ -1698,10 +1711,11 @@ machine entry() reaches Input {}
                 operand.identity.push_str("different operand");
             }
             let error = refuse_changed_requirement(&source, calls[0], &changed);
-            assert!(
-                error
-                    .message
-                    .contains("changes its retained implementation operand or supplier"),
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Publication(
+                    PublicationRefusalKind::RequirementCallOperandChanged
+                )),
                 "{error:?}"
             );
         }
@@ -1735,10 +1749,11 @@ machine entry() reaches Input {}
                 operation.required_contract = Some(other_header);
             }
             let error = prepare(&source, &changed, None).err().unwrap();
-            assert!(
-                error
-                    .message
-                    .contains("exact caller, public header and body association"),
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Publication(
+                    PublicationRefusalKind::RequirementCallAssociationLost
+                )),
                 "{error:?}"
             );
         }

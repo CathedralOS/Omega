@@ -28,7 +28,8 @@ impl ExpressionTableLowerer<'_, '_> {
             for arm in self.source.match_arms(dispatch.arms) {
                 let components = self.source.match_patterns(arm.patterns);
                 if !components.is_empty() && components.len() != captures.len() {
-                    return Err(Diagnostic::error("resolved match row lost a subject"));
+                    return Err(Diagnostic::error("resolved match row lost a subject")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
                 }
                 let mut patterns = Vec::with_capacity(components.len());
                 for (&component, &(_, subject, capture)) in components.iter().zip(&captures) {
@@ -83,11 +84,13 @@ impl ExpressionTableLowerer<'_, '_> {
             Diagnostic::error(
                 "structural match predicates require their resolved declaration context",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
         })?;
         if !pattern.condition.is_valid() {
-            return Err(Diagnostic::error(
-                "structural match has no resolved executable predicate",
-            ));
+            return Err(
+                Diagnostic::error("structural match has no resolved executable predicate")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect),
+            );
         }
         let application_type =
             self.lower_application_type(pattern.application_type, pattern.head)?;
@@ -243,7 +246,8 @@ impl ExpressionTableLowerer<'_, '_> {
             ) {
                 return Err(Diagnostic::error(
                     "transition case component lost its completed subject local",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
             }
             let copy = self.target().insert_copy(subject);
             self.target().set_pattern_component(copy, saved.component);
@@ -256,6 +260,7 @@ impl ExpressionTableLowerer<'_, '_> {
             .find_map(|(source, target)| (*source == saved.capture).then_some(*target))
             .ok_or_else(|| {
                 Diagnostic::error("saved subject has no enclosing typed match capture")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
             })?;
         let pattern_head = self.lower_value(saved.pattern_head)?;
         Ok(self

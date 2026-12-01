@@ -25,9 +25,23 @@ pub(crate) fn machine_contract(
             trait_arguments,
             instantiated,
         } => {
-            let signature = instantiated
-                .as_deref()
-                .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?;
+            let signature = match instantiated.as_deref() {
+                Some(signature) => signature,
+                None => {
+                    let definition = program
+                        .trait_definition_by_symbol(*trait_definition)
+                        .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?;
+                    if !definition.type_parameters.is_empty()
+                        || !definition.lifetime_parameters.is_empty()
+                        || !trait_arguments.is_empty()
+                    {
+                        return Err(RuntimeCallableIdentityError::UnresolvedStaticContract);
+                    }
+                    program
+                        .trait_machine_signature_by_symbol(definition, *requirement)
+                        .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?
+                }
+            };
             if context.callable_operand_shape {
                 return Ok(record(
                     "machine-binder",
@@ -177,19 +191,15 @@ pub(super) fn clauses(
         .state_signature_contracts(signature)
         .iter()
         .any(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }));
-    if routes && signature.declares_no_crash_route {
-        return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
-    }
-    clauses.push(scalar(
-        "crash-interface",
-        if signature.declares_no_crash_route {
-            "none"
-        } else if routes {
+    let crash_interface = match (signature.contract_axes.crashes, routes) {
+        (language_core::CrashAxis::Closed(language_core::CrashClauseBound::None), false) => "none",
+        (language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes), true) => {
             "routes"
-        } else {
-            "open"
-        },
-    ));
+        }
+        (language_core::CrashAxis::Open, false) => "open",
+        _ => return Err(RuntimeCallableIdentityError::UnresolvedContractFact),
+    };
+    clauses.push(scalar("crash-interface", crash_interface));
     Ok(record("clauses", clauses))
 }
 
@@ -592,7 +602,7 @@ pub(super) fn reach(
 ) -> IdentityResult<String> {
     let mut row = signature.service_reach_row;
     let mut visited = Vec::new();
-    let open = row.0 == 0;
+    let open = signature.contract_axes.reaches.is_open() || row.0 == 0;
     while let Some(bound) = program.service_reach_rows.abstract_bound(row) {
         if visited.contains(&row) {
             return Err(RuntimeCallableIdentityError::UnresolvedServiceReach);

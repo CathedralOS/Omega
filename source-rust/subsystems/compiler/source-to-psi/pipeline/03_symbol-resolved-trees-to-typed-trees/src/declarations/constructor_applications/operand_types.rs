@@ -103,11 +103,19 @@ pub(super) fn unify(
                 visited_calls.push(pair);
                 let required = &program
                     .declared_callable_contract(*formal)
-                    .map_err(Diagnostic::error)?
+                    .map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::TypingRefusalKind::ConstructorInferenceInvalid,
+                        )
+                    })?
                     .signature;
                 let actual = &program
                     .declared_callable_contract(*actual)
-                    .map_err(Diagnostic::error)?
+                    .map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::TypingRefusalKind::ConstructorInferenceInvalid,
+                        )
+                    })?
                     .signature;
                 let pairs = signature_operands(
                     program,
@@ -141,7 +149,8 @@ fn bind(
     {
         return Err(Diagnostic::error(
             "constructor or call arguments determine conflicting generic arguments",
-        ));
+        )
+        .with_refusal_kind(diagnostics::TypingRefusalKind::ConflictingGenericArguments));
     }
     inferred[position] = Some(actual);
     Ok(())

@@ -1,0 +1,730 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
+~12 KiB leaf-allocated):
+  - Explicit capability token bitmask (`HOST_CAP_*`) with deterministic refusal
+    (`CHK_HOST_DENIED`) on unauthorized calls.
+  - Console stdin/stdout/stderr with inclusive output ceilings (`CHK_HOST_LIMIT`).
+  - Monotonic clock & bounded wait budget (`CHK_HOST_LIMIT`).
+  - Deterministic environment key/value lookup (`HOST_CAP_ENV`).
+  - Virtual mapped filesystem (`--run-directories-readonly` / `readwrite`)
+    with strict path confinement and escape refusal (`CHK_HOST_FS_ESCAPE`).
+  - Dynamic extent allocation/free bridged to `psi_memory.omg`.
+  - IEEE-754 numeric host imports (`f32`/`f64` FMA via `psi_wire.omg` +
+    5-case `Classify`: Zero, Subnormal, Normal, Infinite, NaN).
+*/
+
+use psi_wire.omg as psi;
+use psi_memory.omg as pmem;
+
+// --- Capability Token Bits ---
+
+public const HOST_CAP_STDIN: u64   = 1;
+public const HOST_CAP_STDOUT: u64  = 2;
+public const HOST_CAP_STDERR: u64  = 4;
+public const HOST_CAP_CLOCK: u64   = 8;
+public const HOST_CAP_FS_READ: u64 = 16;
+public const HOST_CAP_FS_WRITE: u64 = 32;
+public const HOST_CAP_ENV: u64     = 64;
+public const HOST_CAP_ALLOC: u64   = 128;
+public const HOST_CAP_NUMERIC: u64 = 256;
+public const HOST_CAP_PROCESS: u64 = 512;
+public const HOST_CAP_ALL: u64     = 1023;
+
+// --- Host Error Codes ---
+
+public const CHK_HOST_OK: u8           = 0;
+public const CHK_HOST_DENIED: u8       = 216;
+public const CHK_HOST_LIMIT: u8        = 217;
+public const CHK_HOST_FS_ESCAPE: u8    = 218;
+public const CHK_HOST_FS_NOT_FOUND: u8 = 219;
+public const CHK_HOST_ALLOC_FAIL: u8   = 220;
+
+// --- IEEE-754 5-Case Classification ---
+
+public const FP_CLASS_ZERO: u8      = 1;
+public const FP_CLASS_SUBNORMAL: u8 = 2;
+public const FP_CLASS_NORMAL: u8    = 3;
+public const FP_CLASS_INFINITE: u8  = 4;
+public const FP_CLASS_NAN: u8       = 5;
+
+// --- `PsiHostEnv` (~11.5 KiB leaf-allocated) ---
+
+public data PsiHostEnv {
+    dirty: u8;
+    cap_mask: u64;
+
+    // Console stdin / stdout / stderr with ceilings
+    stdin_buf: [u8; 1024];
+    stdin_len: u64;
+    stdin_pos: u64;
+
+    stdout_buf: [u8; 2048];
+    stdout_len: u64;
+    stdout_limit: u64;
+
+    stderr_buf: [u8; 1024];
+    stderr_len: u64;
+    stderr_limit: u64;
+
+    // Monotonic clock & wait budget (nanoseconds)
+    clock_ns: u64;
+    wait_budget_ns: u64;
+    waited_ns: u64;
+
+    // Environment table (up to 8 entries in 512B pool)
+    env_pool: [u8; 512];
+    env_pool_len: u64;
+    env_count: u64;
+    env_k_start: [u16; 8];
+    env_k_len: [u16; 8];
+    env_v_start: [u16; 8];
+    env_v_len: [u16; 8];
+
+    // Virtual mapped filesystem (8 mounts, 16 files in 4 KiB data pool)
+    mount_pool: [u8; 512];
+    mount_pool_len: u64;
+    mount_count: u64;
+    mount_start: [u16; 8];
+    mount_len: [u16; 8];
+    mount_writable: [u8; 8];
+
+    vfs_paths: [u8; 1024];
+    vfs_paths_len: u64;
+    vfs_data: [u8; 4096];
+    vfs_data_len: u64;
+    vfs_file_count: u64;
+    vfs_p_start: [u16; 16];
+    vfs_p_len: [u16; 16];
+    vfs_d_start: [u16; 16];
+    vfs_d_len: [u16; 16];
+    vfs_active: [u8; 16];
+
+    // Process / build callback counter
+    process_exit_code: u64;
+    process_exited: bool;
+}
+
+// --- Initialization & Capability Checking ---
+
+public machine reset_psi_host_env(env: @mutable PsiHostEnv, cap_mask: u64) {
+    env.dirty = 0;
+    env.cap_mask = cap_mask;
+    env.stdin_len = 0;
+    env.stdin_pos = 0;
+    env.stdout_len = 0;
+    env.stdout_limit = 2048;
+    env.stderr_len = 0;
+    env.stderr_limit = 1024;
+    env.clock_ns = 1000;
+    env.wait_budget_ns = 1000000;
+    env.waited_ns = 0;
+    env.env_pool_len = 0;
+    env.env_count = 0;
+    env.mount_pool_len = 0;
+    env.mount_count = 0;
+    env.vfs_paths_len = 0;
+    env.vfs_data_len = 0;
+    env.vfs_file_count = 0;
+    env.process_exit_code = 0;
+    env.process_exited = false;
+    zero_vfs_active(env, 0);
+    machine zero_vfs_active(env: @mutable PsiHostEnv, i: u64) {
+        transition i < 16 { true -> step(env, i), _ -> {} }
+    }
+    machine step(env: @mutable PsiHostEnv, i: u64)
+    requires i < 16 {
+        env.vfs_active[i] = 0;
+        transition { _ -> zero_vfs_active(env, i + 1) }
+    }
+}
+
+public machine host_has_cap(env: @PsiHostEnv, cap: u64) -> bool {
+    (env.cap_mask & cap) == cap
+}
+
+// --- Console Services (stdin / stdout / stderr + ceilings) ---
+
+public machine host_console_seed_stdin(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 {
+    transition bytes.length <= 1024 {
+        true -> copy_in(env, bytes, 0),
+        _ -> CHK_HOST_LIMIT
+    }
+    machine copy_in(env: @mutable PsiHostEnv, bytes: @[u8], i: u64) -> u8
+    requires bytes.length <= 1024 {
+        transition i < bytes.length {
+            true -> step(env, bytes, i),
+            _ -> { env.stdin_len = bytes.length; env.stdin_pos = 0; env.dirty = 1; CHK_HOST_OK }
+        }
+    }
+    machine step(env: @mutable PsiHostEnv, bytes: @[u8], i: u64) -> u8
+    requires bytes.length <= 1024, i < bytes.length {
+        env.stdin_buf[i] = bytes[i];
+        transition { _ -> copy_in(env, bytes, i + 1) }
+    }
+}
+
+public machine host_console_read_stdin(env: @mutable PsiHostEnv, dst: @mutable [u8], max_n: u64, out_read: @mutable u64) -> u8 {
+    out_read = 0;
+    transition host_has_cap(env, HOST_CAP_STDIN) {
+        true -> do_read(env, dst, max_n, out_read),
+        _ -> CHK_HOST_DENIED
+    }
+    machine do_read(env: @mutable PsiHostEnv, dst: @mutable [u8], max_n: u64, out_read: @mutable u64) -> u8 {
+        let avail: u64 = match env.stdin_pos <= env.stdin_len && env.stdin_len <= 1024 {
+            true -> env.stdin_len - env.stdin_pos,
+            _ -> 0
+        };
+        let cap1: u64 = match max_n < avail { true -> max_n, _ -> avail };
+        let n: u64 = match dst.length < cap1 { true -> dst.length, _ -> cap1 };
+        let base: u64 = env.stdin_pos;
+        transition base <= 1024 && n <= 1024 - base && n <= dst.length {
+            true -> copy_out(env, dst, base, n, 0, out_read),
+            _ -> CHK_HOST_OK
+        }
+    }
+    machine copy_out(
+        env: @mutable PsiHostEnv, dst: @mutable [u8], base: u64, n: u64, i: u64, out_read: @mutable u64
+    ) -> u8
+    requires base <= 1024, n <= 1024 - base, n <= dst.length {
+        transition i < n {
+            true -> step(env, dst, base, n, i, out_read),
+            _ -> { env.stdin_pos = base + n; out_read = n; CHK_HOST_OK }
+        }
+    }
+    machine step(
+        env: @mutable PsiHostEnv, dst: @mutable [u8], base: u64, n: u64, i: u64, out_read: @mutable u64
+    ) -> u8
+    requires base <= 1024, n <= 1024 - base, n <= dst.length, i < n {
+        dst[i] = env.stdin_buf[base + i];
+        transition { _ -> copy_out(env, dst, base, n, i + 1, out_read) }
+    }
+}
+
+public machine host_console_write_stdout(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 {
+    let lim: u64 = match env.stdout_limit <= 2048 { true -> env.stdout_limit, _ -> 2048 };
+    let cur_len: u64 = env.stdout_len;
+    transition {
+        !host_has_cap(env, HOST_CAP_STDOUT) -> CHK_HOST_DENIED,
+        cur_len > 2048 || bytes.length > 2048 - cur_len -> CHK_HOST_LIMIT,
+        cur_len > lim || bytes.length > lim - cur_len -> CHK_HOST_LIMIT,
+        _ -> copy_out(env, bytes, cur_len, 0)
+    }
+    machine copy_out(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
+    requires base <= 2048, bytes.length <= 2048 - base {
+        transition i < bytes.length {
+            true -> step(env, bytes, base, i),
+            _ -> { env.stdout_len = base + bytes.length; env.dirty = 1; CHK_HOST_OK }
+        }
+    }
+    machine step(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
+    requires base <= 2048, bytes.length <= 2048 - base, i < bytes.length {
+        env.stdout_buf[base + i] = bytes[i];
+        transition { _ -> copy_out(env, bytes, base, i + 1) }
+    }
+}
+
+public machine host_console_write_stderr(env: @mutable PsiHostEnv, bytes: @[u8]) -> u8 {
+    let lim: u64 = match env.stderr_limit <= 1024 { true -> env.stderr_limit, _ -> 1024 };
+    let cur_len: u64 = env.stderr_len;
+    transition {
+        !host_has_cap(env, HOST_CAP_STDERR) -> CHK_HOST_DENIED,
+        cur_len > 1024 || bytes.length > 1024 - cur_len -> CHK_HOST_LIMIT,
+        cur_len > lim || bytes.length > lim - cur_len -> CHK_HOST_LIMIT,
+        _ -> copy_err(env, bytes, cur_len, 0)
+    }
+    machine copy_err(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
+    requires base <= 1024, bytes.length <= 1024 - base {
+        transition i < bytes.length {
+            true -> step(env, bytes, base, i),
+            _ -> { env.stderr_len = base + bytes.length; env.dirty = 1; CHK_HOST_OK }
+        }
+    }
+    machine step(env: @mutable PsiHostEnv, bytes: @[u8], base: u64, i: u64) -> u8
+    requires base <= 1024, bytes.length <= 1024 - base, i < bytes.length {
+        env.stderr_buf[base + i] = bytes[i];
+        transition { _ -> copy_err(env, bytes, base, i + 1) }
+    }
+}
+
+// --- Monotonic Clock & Wait Budget ---
+
+public machine host_clock_now(env: @PsiHostEnv, out_ns: @mutable u64) -> u8 {
+    out_ns = 0;
+    transition host_has_cap(env, HOST_CAP_CLOCK) {
+        true -> { out_ns = env.clock_ns; CHK_HOST_OK },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+public machine host_clock_wait(env: @mutable PsiHostEnv, delta_ns: u64) -> u8 {
+    transition {
+        !host_has_cap(env, HOST_CAP_CLOCK) -> CHK_HOST_DENIED,
+        env.waited_ns > env.wait_budget_ns || delta_ns > env.wait_budget_ns - env.waited_ns -> CHK_HOST_LIMIT,
+        delta_ns > 18446744073709551615u64 - env.clock_ns -> CHK_HOST_LIMIT,
+        _ -> {
+            env.waited_ns = env.waited_ns + delta_ns;
+            env.clock_ns = env.clock_ns + delta_ns;
+            env.dirty = 1;
+            CHK_HOST_OK
+        }
+    }
+}
+
+// --- Environment Key/Value Service ---
+
+machine pool_eq(pool: @[u8], start: u64, len: u64, key: @[u8]) -> bool {
+    transition len == key.length && start <= pool.length && len <= pool.length - start {
+        true -> walk(pool, start, len, key, 0),
+        _ -> false
+    }
+    machine walk(pool: @[u8], start: u64, len: u64, key: @[u8], i: u64) -> bool
+    requires start <= pool.length, len <= pool.length - start, len == key.length {
+        transition i < len { true -> step(pool, start, len, key, i), _ -> true }
+    }
+    machine step(pool: @[u8], start: u64, len: u64, key: @[u8], i: u64) -> bool
+    requires start <= pool.length, len <= pool.length - start, len == key.length, i < len {
+        transition pool[start + i] == key[i] { true -> walk(pool, start, len, key, i + 1), _ -> false }
+    }
+}
+
+public machine host_env_set(env: @mutable PsiHostEnv, key: @[u8], val: @[u8]) -> u8 {
+    let idx: u64 = env.env_count;
+    let p: u64 = env.env_pool_len;
+    transition {
+        idx >= 8 || key.length == 0 -> CHK_HOST_LIMIT,
+        p > 512 || key.length > 512 || val.length > 512 || key.length > 512 - p || val.length > 512 - p - key.length -> CHK_HOST_LIMIT,
+        _ -> wr_env(env, idx, p, key, val)
+    }
+    machine wr_env(env: @mutable PsiHostEnv, idx: u64, p: u64, key: @[u8], val: @[u8]) -> u8
+    requires idx < 8, p <= 512, key.length <= 512, val.length <= 512, key.length <= 512 - p, val.length <= 512 - p - key.length {
+        copy_k(env, p, key, 0);
+        let vp: u64 = p + key.length;
+        copy_v(env, vp, val, 0);
+        env.env_k_start[idx] = p as u16;
+        env.env_k_len[idx] = key.length as u16;
+        env.env_v_start[idx] = vp as u16;
+        env.env_v_len[idx] = val.length as u16;
+        env.env_pool_len = vp + val.length;
+        env.env_count = idx + 1;
+        env.dirty = 1;
+        CHK_HOST_OK
+    }
+    machine copy_k(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base {
+        transition i < s.length { true -> step_k(env, base, s, i), _ -> {} }
+    }
+    machine step_k(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base, i < s.length {
+        env.env_pool[base + i] = s[i];
+        transition { _ -> copy_k(env, base, s, i + 1) }
+    }
+    machine copy_v(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base {
+        transition i < s.length { true -> step_v(env, base, s, i), _ -> {} }
+    }
+    machine step_v(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base, i < s.length {
+        env.env_pool[base + i] = s[i];
+        transition { _ -> copy_v(env, base, s, i + 1) }
+    }
+}
+
+public machine host_env_get(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 {
+    out_len = 0;
+    transition host_has_cap(env, HOST_CAP_ENV) {
+        true -> scan(env, key, dst, 0, out_len),
+        _ -> CHK_HOST_DENIED
+    }
+    machine scan(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8 {
+        transition i < env.env_count && i < 8 {
+            true -> step(env, key, dst, i, out_len),
+            _ -> CHK_HOST_FS_NOT_FOUND
+        }
+    }
+    machine step(env: @PsiHostEnv, key: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8
+    requires i < 8 {
+        let ks: u64 = env.env_k_start[i] as u64;
+        let kl: u64 = env.env_k_len[i] as u64;
+        transition pool_eq(@env.env_pool[..], ks, kl, key) {
+            true -> copy_val(env, env.env_v_start[i] as u64, env.env_v_len[i] as u64, dst, out_len),
+            _ -> scan(env, key, dst, i + 1, out_len)
+        }
+    }
+    machine copy_val(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], out_len: @mutable u64) -> u8 {
+        transition vs <= 512 && vl <= 512 - vs && vl <= dst.length {
+            true -> copy_loop(env, vs, vl, dst, 0, out_len),
+            _ -> CHK_HOST_LIMIT
+        }
+    }
+    machine copy_loop(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
+    requires vs <= 512, vl <= 512 - vs, vl <= dst.length {
+        transition j < vl {
+            true -> step_c(env, vs, vl, dst, j, out_len),
+            _ -> { out_len = vl; CHK_HOST_OK }
+        }
+    }
+    machine step_c(env: @PsiHostEnv, vs: u64, vl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
+    requires vs <= 512, vl <= 512 - vs, vl <= dst.length, j < vl {
+        dst[j] = env.env_pool[vs + j];
+        transition { _ -> copy_loop(env, vs, vl, dst, j + 1, out_len) }
+    }
+}
+
+// --- Virtual Mapped Filesystem (`--run-directories-readonly`/`readwrite`) ---
+
+// Reject relative paths, NUL bytes, backslashes, and `..` traversal components.
+public machine host_vfs_path_is_confined(path: @[u8]) -> bool {
+    transition path.length > 0 && path.length <= 256 {
+        true -> check_first(path),
+        _ -> false
+    }
+    machine check_first(p: @[u8]) -> bool
+    requires p.length > 0, p.length <= 256 {
+        transition p[0] == 47 { // '/'
+            true -> walk(p, 0),
+            _ -> false
+        }
+    }
+    machine walk(p: @[u8], i: u64) -> bool
+    requires p.length <= 256 {
+        transition i < p.length { true -> step(p, i), _ -> true }
+    }
+    machine step(p: @[u8], i: u64) -> bool
+    requires p.length <= 256, i < p.length {
+        let c: u8 = p[i];
+        let is_bad_char: bool = c == 0 || c == 92; // NUL or '\'
+        let is_dotdot: bool = c == 46 && i + 1 < p.length && p[i + 1] == 46;
+        transition is_bad_char || is_dotdot {
+            true -> false,
+            _ -> walk(p, i + 1)
+        }
+    }
+}
+
+machine path_matches_mount(pool: @[u8], ms: u64, ml: u64, path: @[u8]) -> bool {
+    transition ml > 0 && ms <= pool.length && ml <= pool.length - ms && ml <= path.length {
+        true -> walk(pool, ms, ml, path, 0),
+        _ -> false
+    }
+    machine walk(pool: @[u8], ms: u64, ml: u64, path: @[u8], i: u64) -> bool
+    requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length {
+        transition i < ml { true -> step(pool, ms, ml, path, i), _ -> check_boundary(ml, path) }
+    }
+    machine step(pool: @[u8], ms: u64, ml: u64, path: @[u8], i: u64) -> bool
+    requires ms <= pool.length, ml <= pool.length - ms, ml <= path.length, i < ml {
+        transition pool[ms + i] == path[i] { true -> walk(pool, ms, ml, path, i + 1), _ -> false }
+    }
+    machine check_boundary(ml: u64, path: @[u8]) -> bool
+    requires ml <= path.length {
+        transition ml == path.length {
+            true -> true,
+            _ -> (path[ml] == 47) // '/'
+        }
+    }
+}
+
+public machine host_vfs_add_mount(env: @mutable PsiHostEnv, guest_prefix: @[u8], writable: bool) -> u8 {
+    let idx: u64 = env.mount_count;
+    let p: u64 = env.mount_pool_len;
+    transition {
+        !host_vfs_path_is_confined(guest_prefix) -> CHK_HOST_FS_ESCAPE,
+        idx >= 8 || p > 512 || guest_prefix.length > 512 || guest_prefix.length > 512 - p -> CHK_HOST_LIMIT,
+        _ -> wr_mnt(env, idx, p, guest_prefix, writable)
+    }
+    machine wr_mnt(env: @mutable PsiHostEnv, idx: u64, p: u64, pref: @[u8], writable: bool) -> u8
+    requires idx < 8, p <= 512, pref.length <= 512, pref.length <= 512 - p {
+        copy_m(env, p, pref, 0);
+        env.mount_start[idx] = p as u16;
+        env.mount_len[idx] = pref.length as u16;
+        env.mount_writable[idx] = match writable { true -> 1, _ -> 0 };
+        env.mount_pool_len = p + pref.length;
+        env.mount_count = idx + 1;
+        env.dirty = 1;
+        CHK_HOST_OK
+    }
+    machine copy_m(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base {
+        transition i < s.length { true -> step_m(env, base, s, i), _ -> {} }
+    }
+    machine step_m(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 512, s.length <= 512 - base, i < s.length {
+        env.mount_pool[base + i] = s[i];
+        transition { _ -> copy_m(env, base, s, i + 1) }
+    }
+}
+
+// Returns 0 if unmapped, 1 if readonly mount, 2 if readwrite mount.
+machine find_mount_mode(env: @PsiHostEnv, path: @[u8]) -> u8 {
+    walk(env, path, 0)
+    machine walk(env: @PsiHostEnv, path: @[u8], i: u64) -> u8 {
+        transition i < env.mount_count && i < 8 { true -> step(env, path, i), _ -> 0 }
+    }
+    machine step(env: @PsiHostEnv, path: @[u8], i: u64) -> u8
+    requires i < 8 {
+        let ms: u64 = env.mount_start[i] as u64;
+        let ml: u64 = env.mount_len[i] as u64;
+        transition path_matches_mount(@env.mount_pool[..], ms, ml, path) {
+            true -> match env.mount_writable[i] != 0 { true -> 2, _ -> 1 },
+            _ -> walk(env, path, i + 1)
+        }
+    }
+}
+
+public machine host_vfs_write(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 {
+    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+    transition {
+        !host_has_cap(env, HOST_CAP_FS_WRITE) -> CHK_HOST_DENIED,
+        mode != 2 -> CHK_HOST_FS_ESCAPE,
+        _ -> store_file(env, path, bytes)
+    }
+    machine store_file(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 {
+        let fi: u64 = env.vfs_file_count;
+        let pp: u64 = env.vfs_paths_len;
+        let dp: u64 = env.vfs_data_len;
+        transition {
+            fi >= 16 -> CHK_HOST_LIMIT,
+            pp > 1024 || path.length > 1024 || path.length > 1024 - pp -> CHK_HOST_LIMIT,
+            dp > 4096 || bytes.length > 4096 || bytes.length > 4096 - dp -> CHK_HOST_LIMIT,
+            _ -> wr_file(env, fi, pp, dp, path, bytes)
+        }
+    }
+    machine wr_file(env: @mutable PsiHostEnv, fi: u64, pp: u64, dp: u64, path: @[u8], bytes: @[u8]) -> u8
+    requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp {
+        copy_p(env, pp, path, 0);
+        copy_d(env, dp, bytes, 0);
+        env.vfs_p_start[fi] = pp as u16;
+        env.vfs_p_len[fi] = path.length as u16;
+        env.vfs_d_start[fi] = dp as u16;
+        env.vfs_d_len[fi] = bytes.length as u16;
+        env.vfs_active[fi] = 1;
+        env.vfs_paths_len = pp + path.length;
+        env.vfs_data_len = dp + bytes.length;
+        env.vfs_file_count = fi + 1;
+        env.dirty = 1;
+        CHK_HOST_OK
+    }
+    machine copy_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 1024, s.length <= 1024 - base {
+        transition i < s.length { true -> step_p(env, base, s, i), _ -> {} }
+    }
+    machine step_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 1024, s.length <= 1024 - base, i < s.length {
+        env.vfs_paths[base + i] = s[i];
+        transition { _ -> copy_p(env, base, s, i + 1) }
+    }
+    machine copy_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 4096, s.length <= 4096 - base {
+        transition i < s.length { true -> step_d(env, base, s, i), _ -> {} }
+    }
+    machine step_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 4096, s.length <= 4096 - base, i < s.length {
+        env.vfs_data[base + i] = s[i];
+        transition { _ -> copy_d(env, base, s, i + 1) }
+    }
+}
+
+// Seed a file directly into a mounted readonly/readwrite directory (host harness setup).
+public machine host_vfs_seed_file(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 {
+    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+    transition mode == 0 {
+        true -> CHK_HOST_FS_ESCAPE,
+        _ -> store_seed(env, path, bytes)
+    }
+    machine store_seed(env: @mutable PsiHostEnv, path: @[u8], bytes: @[u8]) -> u8 {
+        let fi: u64 = env.vfs_file_count;
+        let pp: u64 = env.vfs_paths_len;
+        let dp: u64 = env.vfs_data_len;
+        transition {
+            fi >= 16 -> CHK_HOST_LIMIT,
+            pp > 1024 || path.length > 1024 || path.length > 1024 - pp -> CHK_HOST_LIMIT,
+            dp > 4096 || bytes.length > 4096 || bytes.length > 4096 - dp -> CHK_HOST_LIMIT,
+            _ -> wr_seed(env, fi, pp, dp, path, bytes)
+        }
+    }
+    machine wr_seed(env: @mutable PsiHostEnv, fi: u64, pp: u64, dp: u64, path: @[u8], bytes: @[u8]) -> u8
+    requires fi < 16, pp <= 1024, path.length <= 1024, path.length <= 1024 - pp, dp <= 4096, bytes.length <= 4096, bytes.length <= 4096 - dp {
+        copy_p(env, pp, path, 0);
+        copy_d(env, dp, bytes, 0);
+        env.vfs_p_start[fi] = pp as u16;
+        env.vfs_p_len[fi] = path.length as u16;
+        env.vfs_d_start[fi] = dp as u16;
+        env.vfs_d_len[fi] = bytes.length as u16;
+        env.vfs_active[fi] = 1;
+        env.vfs_paths_len = pp + path.length;
+        env.vfs_data_len = dp + bytes.length;
+        env.vfs_file_count = fi + 1;
+        env.dirty = 1;
+        CHK_HOST_OK
+    }
+    machine copy_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 1024, s.length <= 1024 - base {
+        transition i < s.length { true -> step_p(env, base, s, i), _ -> {} }
+    }
+    machine step_p(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 1024, s.length <= 1024 - base, i < s.length {
+        env.vfs_paths[base + i] = s[i];
+        transition { _ -> copy_p(env, base, s, i + 1) }
+    }
+    machine copy_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 4096, s.length <= 4096 - base {
+        transition i < s.length { true -> step_d(env, base, s, i), _ -> {} }
+    }
+    machine step_d(env: @mutable PsiHostEnv, base: u64, s: @[u8], i: u64)
+    requires base <= 4096, s.length <= 4096 - base, i < s.length {
+        env.vfs_data[base + i] = s[i];
+        transition { _ -> copy_d(env, base, s, i + 1) }
+    }
+}
+
+public machine host_vfs_read(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> u8 {
+    out_len = 0;
+    let mode: u8 = match host_vfs_path_is_confined(path) { true -> find_mount_mode(env, path), _ -> 0 };
+    transition {
+        !host_has_cap(env, HOST_CAP_FS_READ) -> CHK_HOST_DENIED,
+        mode == 0 -> CHK_HOST_FS_ESCAPE,
+        _ -> scan(env, path, dst, 0, out_len)
+    }
+    machine scan(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8 {
+        transition i < env.vfs_file_count && i < 16 {
+            true -> step(env, path, dst, i, out_len),
+            _ -> CHK_HOST_FS_NOT_FOUND
+        }
+    }
+    machine step(env: @PsiHostEnv, path: @[u8], dst: @mutable [u8], i: u64, out_len: @mutable u64) -> u8
+    requires i < 16 {
+        let ps: u64 = env.vfs_p_start[i] as u64;
+        let pl: u64 = env.vfs_p_len[i] as u64;
+        transition env.vfs_active[i] != 0 && pool_eq(@env.vfs_paths[..], ps, pl, path) {
+            true -> copy_data(env, env.vfs_d_start[i] as u64, env.vfs_d_len[i] as u64, dst, out_len),
+            _ -> scan(env, path, dst, i + 1, out_len)
+        }
+    }
+    machine copy_data(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], out_len: @mutable u64) -> u8 {
+        transition ds <= 4096 && dl <= 4096 - ds && dl <= dst.length {
+            true -> copy_loop(env, ds, dl, dst, 0, out_len),
+            _ -> CHK_HOST_LIMIT
+        }
+    }
+    machine copy_loop(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
+    requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length {
+        transition j < dl {
+            true -> step_d(env, ds, dl, dst, j, out_len),
+            _ -> { out_len = dl; CHK_HOST_OK }
+        }
+    }
+    machine step_d(env: @PsiHostEnv, ds: u64, dl: u64, dst: @mutable [u8], j: u64, out_len: @mutable u64) -> u8
+    requires ds <= 4096, dl <= 4096 - ds, dl <= dst.length, j < dl {
+        dst[j] = env.vfs_data[ds + j];
+        transition { _ -> copy_loop(env, ds, dl, dst, j + 1, out_len) }
+    }
+}
+
+// --- Dynamic Extent Alloc/Free Host Imports ---
+
+public machine host_alloc_extent(
+    env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64
+) -> u8 {
+    out_slot = 0;
+    transition host_has_cap(env, HOST_CAP_ALLOC) {
+        true -> do_alloc(mem, size, perm, out_slot),
+        _ -> CHK_HOST_DENIED
+    }
+    machine do_alloc(mem: @mutable |pmem|::PsiMemArena, size: u64, perm: u8, out_slot: @mutable u64) -> u8 {
+        let s: u64 = |pmem|::psi_mem_issue_root(mem, size, perm);
+        transition s > 0 {
+            true -> { out_slot = s; CHK_HOST_OK },
+            _ -> CHK_HOST_ALLOC_FAIL
+        }
+    }
+}
+
+public machine host_free_extent(env: @PsiHostEnv, mem: @mutable |pmem|::PsiMemArena, slot: u64) -> u8 {
+    transition host_has_cap(env, HOST_CAP_ALLOC) {
+        true -> |pmem|::psi_mem_free_extent(mem, slot),
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+// --- IEEE-754 Numeric Host Imports (`f32`/`f64` FMA + 5-case `Classify`) ---
+
+public machine host_f32_classify(env: @PsiHostEnv, bits: u32, out_class: @mutable u8) -> u8 {
+    out_class = 0;
+    transition host_has_cap(env, HOST_CAP_NUMERIC) {
+        true -> do_cls(bits, out_class),
+        _ -> CHK_HOST_DENIED
+    }
+    machine do_cls(bits: u32, out_class: @mutable u8) -> u8 {
+        let exp: u32 = (bits >> 23) & 255;
+        let frac: u32 = bits & 8388607;
+        let cls: u8 = match {
+            exp == 0 && frac == 0 -> FP_CLASS_ZERO,
+            exp == 0 -> FP_CLASS_SUBNORMAL,
+            exp == 255 && frac == 0 -> FP_CLASS_INFINITE,
+            exp == 255 -> FP_CLASS_NAN,
+            _ -> FP_CLASS_NORMAL
+        };
+        out_class = cls;
+        CHK_HOST_OK
+    }
+}
+
+public machine host_f64_classify(env: @PsiHostEnv, bits: u64, out_class: @mutable u8) -> u8 {
+    out_class = 0;
+    transition host_has_cap(env, HOST_CAP_NUMERIC) {
+        true -> do_cls(bits, out_class),
+        _ -> CHK_HOST_DENIED
+    }
+    machine do_cls(bits: u64, out_class: @mutable u8) -> u8 {
+        let exp: u64 = (bits >> 52) & 2047;
+        let frac: u64 = bits & 4503599627370495u64;
+        let cls: u8 = match {
+            exp == 0 && frac == 0 -> FP_CLASS_ZERO,
+            exp == 0 -> FP_CLASS_SUBNORMAL,
+            exp == 2047 && frac == 0 -> FP_CLASS_INFINITE,
+            exp == 2047 -> FP_CLASS_NAN,
+            _ -> FP_CLASS_NORMAL
+        };
+        out_class = cls;
+        CHK_HOST_OK
+    }
+}
+
+public machine host_f64_fma(env: @PsiHostEnv, a_bits: u64, b_bits: u64, c_bits: u64, out_bits: @mutable u64) -> u8 {
+    out_bits = 0;
+    transition host_has_cap(env, HOST_CAP_NUMERIC) {
+        true -> { out_bits = |psi|::ieee_f64_fma(a_bits, b_bits, c_bits); CHK_HOST_OK },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+public machine host_f32_fma(env: @PsiHostEnv, a_bits: u32, b_bits: u32, c_bits: u32, out_bits: @mutable u32) -> u8 {
+    out_bits = 0;
+    transition host_has_cap(env, HOST_CAP_NUMERIC) {
+        true -> {
+            let a64: u64 = |psi|::ieee_f32_to_f64(a_bits as u64);
+            let b64: u64 = |psi|::ieee_f32_to_f64(b_bits as u64);
+            let c64: u64 = |psi|::ieee_f32_to_f64(c_bits as u64);
+            let r64: u64 = |psi|::ieee_f64_fma(a64, b64, c64);
+            let r32: u64 = |psi|::ieee_f64_to_f32(r64) & 4294967295u64;
+            out_bits = r32 as u32;
+            CHK_HOST_OK
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+// --- Process Exit Host Callback ---
+
+public machine host_process_exit(env: @mutable PsiHostEnv, code: u64) -> u8 {
+    transition host_has_cap(env, HOST_CAP_PROCESS) {
+        true -> {
+            env.process_exit_code = code;
+            env.process_exited = true;
+            env.dirty = 1;
+            CHK_HOST_OK
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}

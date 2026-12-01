@@ -1835,7 +1835,7 @@ impl Program<'_> {
                         && ((runs
                         && (!matches!(envelope.service_reach, crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row) if row.is_empty())
                             || !envelope.invocations.is_empty()
-                            || !signature.declares_no_crash_route))
+                            || !signature.contract_axes.declares_no_crash_route()))
                         || !matches!(envelope.termination, terminal_psi::TerminalCallableTermination::Terminates { ref premises } if premises.is_empty())
                         || envelope.suspends
                         || envelope.blocks)
@@ -2406,7 +2406,7 @@ impl Program<'_> {
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };
-        let unfolded = self.unfold(id, scope, call)?;
+        let unfolded = self.unfold(id, scope, expression, call)?;
         let actual_places = unfolded.actual_places;
         let remap_prop = |proposition: Proposition| -> Checked<Proposition> {
             if actual_places.is_empty() {
@@ -2550,10 +2550,13 @@ impl Program<'_> {
                             unfolded.body,
                             ClauseUse::Value(Some(unfolded.result)),
                         )?;
-                        // The fields describe the value. The ordinary checked body
-                        // proves the record invariant at its return, including when
+                        // The fields or scalar expression describe the value.
+                        // The ordinary checked body proves any record invariant
+                        // or result qualification at its return, including when
                         // this private helper is called only from a predicate.
-                        if matches!(value, ClauseTerm::Constructed(..)) {
+                        if matches!(value, ClauseTerm::Constructed(..))
+                            || unfolded.result.qualification() != Qualification::NONE
+                        {
                             program.machine(unfolded.machine)?;
                         }
                         Ok(value)

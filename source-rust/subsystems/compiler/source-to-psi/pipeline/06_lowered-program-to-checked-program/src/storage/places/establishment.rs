@@ -3,6 +3,104 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum StepMatch {
+    Field(terminal_psi::TerminalIdentityIndex),
+    Case(StructuralCaseId),
+    FixedIndex(u64),
+    AnyIndex,
+    Referent,
+}
+
+/// Adapts a domain predicate whose subject is `subject` to bindings that expect
+/// `terminal_check_tables::program::self_place()`.
+pub(super) struct SubjectBindings<'b, B> {
+    pub(super) subject: PlaceId,
+    pub(super) inner: &'b mut B,
+}
+
+impl<B: crate::Bindings<Error = crate::Unbound>> SubjectBindings<'_, B> {
+    fn remap(&self, root: PlaceId) -> Result<PlaceId, crate::Unbound> {
+        if root == self.subject {
+            terminal_check_tables::program::self_place().ok_or(crate::Unbound::Unsupported(
+                "domain predicate has no self place coordinate",
+            ))
+        } else {
+            Err(crate::Unbound::Unsupported(
+                "a domain predicate names storage other than its subject",
+            ))
+        }
+    }
+}
+
+impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBindings<'_, B> {
+    type Error = crate::Unbound;
+
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.whole_input(root)
+    }
+
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        self.inner.value(id, scalar_type)
+    }
+
+    fn field(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.field(version, root, path, scalar_type)
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.structural_read(root, path, ty)
+    }
+
+    fn extent(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: semantic_vocabulary::IntegerType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.extent(root, path, scalar_type)
+    }
+
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.byte_predicate(predicate, root, path)
+    }
+
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, Self::Error> {
+        let root = self.remap(root)?;
+        self.inner.case(root, path, case)
+    }
+
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.inner.validate_float_meaning_source(source)
+    }
+}
+
 impl<'a> Storage<'a> {
     /// Whether `operation` writes into storage that already holds a value: a
     /// scalar field store or a replacement of a field. A construction and a
@@ -36,6 +134,160 @@ impl<'a> Storage<'a> {
             .declaration(structural_type, concerns)?
             .requires
             .as_slice())
+    }
+
+    /// The declared structural-domain predicates attached to `owner` on its
+    /// root parameter or producer result (matching `AllElements` against any
+    /// concrete or runtime array index step).
+    pub(super) fn declared_domain_predicates(
+        &self,
+        owner: &Lineage,
+        carrier: StructuralTypeId,
+        concerns: Construct,
+    ) -> Checked<Vec<&'a terminal_psi::StructuralDomainPredicate>> {
+        let (whole, projected): (
+            &[semantic_vocabulary::StructuralDomainId],
+            &[terminal_psi::StructuralPathQualification],
+        ) = match self.root_kind(owner.root, concerns)? {
+            StructuralPlaceKind::Parameter { .. } => {
+                let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
+                    &self.lowered.structural_parameters,
+                    owner.root,
+                ) else {
+                    return Ok(Vec::new());
+                };
+                (&formal.qualifications, &formal.projected_qualifications)
+            }
+            StructuralPlaceKind::BlockParameter { block, .. } => {
+                let Some(formal) = terminal_psi::StructuralParameterDeclaration::find_by_place(
+                    &self.block(block)?.structural_parameters,
+                    owner.root,
+                ) else {
+                    return Ok(Vec::new());
+                };
+                (&formal.qualifications, &formal.projected_qualifications)
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                let Some(result) = self.operation(producer, concerns)?.result.as_structural()
+                else {
+                    return Ok(Vec::new());
+                };
+                (&result.qualifications, &result.projected_qualifications)
+            }
+            _ => return Ok(Vec::new()),
+        };
+        let mut domains = Vec::new();
+        if owner.segments.is_empty() {
+            domains.extend_from_slice(whole);
+        } else if !projected.is_empty() {
+            let mut steps = Vec::with_capacity(owner.segments.len());
+            let mut current = self.root_type(owner.root, concerns)?;
+            let mut active_case: Option<StructuralCaseId> = None;
+            for segment in &owner.segments {
+                let decl = self.declaration(current, concerns)?;
+                match (segment, &decl.shape) {
+                    (Segment::Field(field_id), StructuralTypeShape::Record { fields, .. }) => {
+                        let Some(field) = fields.iter().find(|f| f.id == *field_id) else {
+                            return Ok(Vec::new());
+                        };
+                        let StructuralFieldType::Structural(next) = field.field_type else {
+                            return Ok(Vec::new());
+                        };
+                        steps.push(StepMatch::Field(field.identity));
+                        current = next;
+                        active_case = None;
+                    }
+                    (Segment::Case(case_id), StructuralTypeShape::Sum { cases }) => {
+                        if !cases.iter().any(|c| c.id == *case_id) {
+                            return Ok(Vec::new());
+                        }
+                        steps.push(StepMatch::Case(*case_id));
+                        active_case = Some(*case_id);
+                    }
+                    (Segment::Field(field_id), StructuralTypeShape::Sum { cases }) => {
+                        let Some(case_id) = active_case else {
+                            return Ok(Vec::new());
+                        };
+                        let Some(case) = cases.iter().find(|c| c.id == case_id) else {
+                            return Ok(Vec::new());
+                        };
+                        let Some(field) = case.fields.iter().find(|f| f.id == *field_id) else {
+                            return Ok(Vec::new());
+                        };
+                        let StructuralFieldType::Structural(next) = field.field_type else {
+                            return Ok(Vec::new());
+                        };
+                        steps.push(StepMatch::Field(field.identity));
+                        current = next;
+                        active_case = None;
+                    }
+                    (
+                        Segment::FixedIndex(index),
+                        StructuralTypeShape::FixedArray { element, .. },
+                    ) => {
+                        steps.push(StepMatch::FixedIndex(*index));
+                        current = *element;
+                        active_case = None;
+                    }
+                    (
+                        Segment::RuntimeIndex { .. },
+                        StructuralTypeShape::FixedArray { element, .. },
+                    ) => {
+                        steps.push(StepMatch::AnyIndex);
+                        current = *element;
+                        active_case = None;
+                    }
+                    (Segment::Referent, StructuralTypeShape::Reference { referent, .. }) => {
+                        steps.push(StepMatch::Referent);
+                        current = *referent;
+                        active_case = None;
+                    }
+                    _ => return Ok(Vec::new()),
+                }
+            }
+            for row in projected {
+                if row.path.len() != steps.len() {
+                    continue;
+                }
+                let matches =
+                    steps
+                        .iter()
+                        .zip(&row.path)
+                        .all(|(step, declared)| match (step, declared) {
+                            (StepMatch::Field(a), StructuralPathSegment::Field(b)) => a == b,
+                            (StepMatch::Case(a), StructuralPathSegment::Case(b)) => a == b,
+                            (StepMatch::FixedIndex(a), StructuralPathSegment::FixedIndex(b)) => {
+                                a == b
+                            }
+                            (
+                                StepMatch::FixedIndex(_) | StepMatch::AnyIndex,
+                                StructuralPathSegment::AllElements,
+                            ) => true,
+                            (StepMatch::Referent, StructuralPathSegment::Referent) => true,
+                            _ => false,
+                        });
+                if matches {
+                    domains.push(row.domain);
+                }
+            }
+        }
+        domains.sort_unstable();
+        domains.dedup();
+        let mut predicates = Vec::new();
+        for id in domains {
+            let Some(decl) = self.module.structural_domain(id) else {
+                continue;
+            };
+            if decl.carrier != carrier {
+                continue;
+            }
+            if let Some(predicate) = &decl.predicate
+                && predicate.proposition != Proposition::Truth
+            {
+                predicates.push(predicate);
+            }
+        }
+        Ok(predicates)
     }
 
     /// The `requires` clauses of a declared structural type, or `None` when

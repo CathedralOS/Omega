@@ -63,8 +63,10 @@ pub use contracts::{
     PackageReviewContractKind, PackageReviewContractOperatorMeaning,
     PackageReviewContractStaticArgument, PackageReviewContractUnaryOperator,
     PackageReviewEvidenceInterface, PackageReviewEvidenceRequirement, PackageReviewFloatLiteral,
-    PackageReviewLayoutQueryKind, PackageReviewOperatorCoordinate, PackageReviewReferenceAccess,
-    PackageReviewResultCaseIdentity, PackageReviewSynchronousInvocation,
+    PackageReviewLayoutQueryKind, PackageReviewMatchArm, PackageReviewMatchField,
+    PackageReviewMatchFieldAction, PackageReviewMatchPattern, PackageReviewOperatorCoordinate,
+    PackageReviewReferenceAccess, PackageReviewResultCaseIdentity,
+    PackageReviewSynchronousInvocation,
 };
 pub(crate) use contracts::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
@@ -76,7 +78,7 @@ pub(crate) use contracts::{
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use contracts::{
-    PackageReviewConstructorField, PackageReviewContractEvidenceTerm, PackageReviewMatchArm,
+    PackageReviewConstructorField, PackageReviewContractEvidenceTerm,
     PackageReviewPropositionBinderArgument,
 };
 pub(crate) use package::{
@@ -105,8 +107,7 @@ pub use policy_rows::{
     PACKAGE_POLICY_ROW_VERSION, PackagePolicyRow, PackagePolicyRowKind, PackagePolicyRowLimits,
     PackagePolicyRowUsage,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use public_policy::PackagePolicyMachineParameterSignature;
+pub use public_policy::PackagePolicyMachineParameterSignature;
 pub(crate) use public_policy::PackagePolicyOperatorShape;
 pub(in crate::record) use public_policy::validation;
 pub use public_policy::{

@@ -44,19 +44,31 @@ pub(crate) fn validate_in_cohort(program: &TypedTrees, first: usize) -> Result<(
             .collect();
         let mut visiting = Traversal::default();
         for field in program.stored_data_fields(data) {
-            let reason = match storage(program, field.type_reference, &bound, &mut visiting) {
-                Storage::Inline => "has a witness-dependent inline layout",
-                Storage::Unsized => "has a witness-dependent unsized element type",
-                Storage::Invalid => "requires a witness-dependent layout or calling convention",
-                Storage::Owned if data.properties.multiplicity != Multiplicity::Linear => {
-                    "owns the hidden state and requires a [linear] package"
-                }
+            let (reason, kind) = match storage(program, field.type_reference, &bound, &mut visiting)
+            {
+                Storage::Inline => (
+                    "has a witness-dependent inline layout",
+                    diagnostics::TypingRefusalKind::PackageFieldLayoutDependent,
+                ),
+                Storage::Unsized => (
+                    "has a witness-dependent unsized element type",
+                    diagnostics::TypingRefusalKind::PackageFieldLayoutDependent,
+                ),
+                Storage::Invalid => (
+                    "requires a witness-dependent layout or calling convention",
+                    diagnostics::TypingRefusalKind::PackageFieldLayoutDependent,
+                ),
+                Storage::Owned if data.properties.multiplicity != Multiplicity::Linear => (
+                    "owns the hidden state and requires a [linear] package",
+                    diagnostics::TypingRefusalKind::PackageFieldRequiresLinearity,
+                ),
                 _ => continue,
             };
             let mut error = Diagnostic::error(format!(
                 "package field '{}' in '{}' {reason}",
                 field.name, data.name
-            ));
+            ))
+            .with_refusal_kind(kind);
             if let Some(span) = program.symbols.symbol_source_span(field.symbol) {
                 error = error.with_source_span(span);
             }
@@ -281,7 +293,8 @@ fn constant_storage(
 
 #[cfg(test)]
 mod tests {
-    use crate::qualified_operator_home_tests::checked;
+    use crate::qualified_operator_home_tests::{checked, checked_diagnostic};
+    use diagnostics::{RefusalKind, TypingRefusalKind};
 
     #[test]
     fn unused_package_rejects_witness_sized_fields_and_callable_abi() {
@@ -305,11 +318,15 @@ mod tests {
             ("data Op<T> = machine() -> T reaches none;", "Op<S>"),
         ] {
             let text = format!("{prefix} data Hidden<some S> {{ state: {field}; }}");
-            let error = checked(&[("main.omg", &text)]).unwrap_err();
-            assert!(
-                error.contains("package field 'state'") && error.contains("witness-dependent"),
-                "{field}: {error}"
+            let error = checked_diagnostic(&[("main.omg", &text)]).unwrap_err();
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Typing(
+                    TypingRefusalKind::PackageFieldLayoutDependent
+                )),
+                "{field}: {error:?}"
             );
+            assert!(error.source_span.is_some(), "{field}: {error:?}");
         }
     }
 
@@ -328,7 +345,7 @@ mod tests {
     }
     #[test]
     fn resident_custody_through_a_provider_record_requires_a_linear_package() {
-        use crate::qualified_operator_home_tests::{bundled_core_sources, packages};
+        use crate::qualified_operator_home_tests::{bundled_core_sources, packages_diagnostic};
 
         let files = bundled_core_sources();
         let owner = r#"
@@ -347,15 +364,18 @@ mod tests {
                 .map(|(path, text)| (0, path.as_str(), text.as_str()))
                 .collect();
             units.push((31, "client.omg", text));
-            packages(&units, &[])
+            packages_diagnostic(&units, &[])
         };
         check(owner).expect("owned fields and by-value consuming operations have uniform layout");
         let affine = owner.replace("Job<P, some S> [linear]", "Job<P, some S>");
         let error = check(&affine).expect_err("the owner field requires linearity");
-        assert!(
-            error.contains("package field 'owner'")
-                && error.contains("requires a [linear] package"),
-            "{error}"
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::PackageFieldRequiresLinearity
+            )),
+            "{error:?}"
         );
+        assert!(error.source_span.is_some(), "{error:?}");
     }
 }

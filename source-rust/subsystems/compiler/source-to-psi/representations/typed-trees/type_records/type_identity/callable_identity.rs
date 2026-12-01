@@ -393,6 +393,13 @@ impl TypedTrees {
         length(&mut bytes, requirement.lifetime_parameters.len())?;
         length(&mut bytes, parameters.len())?;
         let mut kinds = Vec::with_capacity(parameters.len());
+        let binders: Vec<(symbols::SymbolHandle, String)> = self
+            .trait_type_parameters(owner)
+            .iter()
+            .chain(parameters.iter())
+            .enumerate()
+            .map(|(ordinal, parameter)| (parameter.symbol, format!("$T{ordinal}")))
+            .collect();
         for parameter in parameters {
             let (kind, contract) = match &parameter.kind {
                 TypeParameterKind::Type => (1, String::new()),
@@ -415,8 +422,33 @@ impl TypedTrees {
                     };
                     (kind, identity)
                 }
+                TypeParameterKind::Machine { contract } => {
+                    use crate::source_state::type_identity::identity_context::{
+                        TypeIdentityContext, TypeIdentityQualification,
+                    };
+                    let invalid = std::cell::Cell::new(false);
+                    let context = TypeIdentityContext {
+                        application_owner: requirement.symbol,
+                        application_argument_owner: requirement.symbol,
+                        invalid_application: Some(&invalid),
+                        qualification: TypeIdentityQualification::PackageQualified,
+                        binders: &binders,
+                        ..Default::default()
+                    };
+                    let identity = crate::source_state::runtime_callable_identity::machine_contract(
+                        self, contract, &context,
+                    )
+                    .map_err(|_| {
+                        "requirement schema needs its complete higher-order parameter contract"
+                    })?;
+                    if invalid.get() || identity.is_empty() {
+                        return Err(
+                            "requirement schema needs its complete higher-order parameter contract",
+                        );
+                    }
+                    (4, identity)
+                }
                 TypeParameterKind::Proof { .. }
-                | TypeParameterKind::Machine { .. }
                 | TypeParameterKind::Implementation
                 | TypeParameterKind::Proposition { .. } => {
                     return Err(

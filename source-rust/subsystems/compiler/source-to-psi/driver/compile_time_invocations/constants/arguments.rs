@@ -591,6 +591,9 @@ impl DemandedValues for Arguments<'_> {
                 let job = &self.jobs[value];
                 vec![
                     Diagnostic::error(format!("{}: {reason}", job.description(program)))
+                        .with_refusal_kind(
+                            diagnostics::DriverRefusalKind::ConstArgumentEvaluationFailed,
+                        )
                         .with_source_span(program.expression_table.source_span(job.expression)),
                 ]
             })

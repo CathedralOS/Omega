@@ -194,10 +194,13 @@ pub(crate) fn validate_direct_const_arguments(
     let selection = selection.ok_or_else(|| {
         Diagnostic::error("direct constant argument has no declaration selection context")
             .with_source_span(base_name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
     })?;
-    let definition = selection
-        .data(syntax, base_name)
-        .map_err(|message| Diagnostic::error(message).with_source_span(base_name.source_span()))?;
+    let definition = selection.data(syntax, base_name).map_err(|message| {
+        Diagnostic::error(message)
+            .with_source_span(base_name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
+    })?;
     let parameters = syntax
         .items
         .type_parameters(definition.type_parameters)
@@ -206,7 +209,8 @@ pub(crate) fn validate_direct_const_arguments(
     if parameters.clone().count() != arguments.len() {
         return Err(
             Diagnostic::error("direct constant argument lost its exact template slot")
-                .with_source_span(base_name.source_span()),
+                .with_source_span(base_name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid),
         );
     }
     for (argument, parameter) in arguments.iter().zip(parameters) {
@@ -223,7 +227,8 @@ pub(crate) fn validate_direct_const_arguments(
             return Err(Diagnostic::error(
                 "direct constant argument no longer selects a const parameter",
             )
-            .with_source_span(normalization.reference));
+            .with_source_span(normalization.reference)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         };
         let value = canonicalize_selected_index_expression(
             syntax,
@@ -236,12 +241,17 @@ pub(crate) fn validate_direct_const_arguments(
             },
             Some(selection),
         )
-        .map_err(|message| Diagnostic::error(message).with_source_span(normalization.reference))?;
+        .map_err(|message| {
+            Diagnostic::error(message)
+                .with_source_span(normalization.reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument)
+        })?;
         if value.encoding != normalization.canonical_result_encoding {
             return Err(Diagnostic::error(
                 "direct constant expression differs from its normalized value",
             )
-            .with_source_span(normalization.reference));
+            .with_source_span(normalization.reference)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
     }
     Ok(())

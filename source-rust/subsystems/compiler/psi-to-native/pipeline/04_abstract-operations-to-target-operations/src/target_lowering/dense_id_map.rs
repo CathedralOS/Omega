@@ -1,0 +1,408 @@
+//! Flat dense-ID indexed map and canonical bitset for Stage 04 lowering tables.
+//!
+//! Replaces `BTreeMap`/`BTreeSet` keyed by dense `semantic_id!` identifiers
+//! (`ValueId`, `PlaceId`, `MachineId`, `BoundaryMachineId`) with contiguous
+//! direct-indexed storage that preserves ascending-ID iteration order and
+//! canonical structural equality.
+
+use std::fmt;
+use std::marker::PhantomData;
+
+use arena::NumericId;
+
+pub(crate) struct DenseIdMap<Id, T> {
+    first: u64,
+    slots: Vec<Option<T>>,
+    len: usize,
+    identity: PhantomData<fn() -> Id>,
+}
+
+impl<Id, T> DenseIdMap<Id, T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            first: 0,
+            slots: Vec::new(),
+            len: 0,
+            identity: PhantomData,
+        }
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl<Id: NumericId, T> DenseIdMap<Id, T> {
+    #[inline]
+    fn slot_index(&self, id: Id) -> Option<usize> {
+        let offset = id.get().checked_sub(self.first)?;
+        usize::try_from(offset)
+            .ok()
+            .filter(|&index| index < self.slots.len())
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, id: &Id) -> Option<&T> {
+        let index = self.slot_index(*id)?;
+        self.slots[index].as_ref()
+    }
+
+    #[inline]
+    pub(crate) fn contains_key(&self, id: &Id) -> bool {
+        self.get(id).is_some()
+    }
+
+    pub(crate) fn insert(&mut self, id: Id, value: T) -> Option<T> {
+        let raw = id.get();
+        if self.slots.is_empty() {
+            self.first = raw;
+            self.slots.push(Some(value));
+            self.len = 1;
+            return None;
+        }
+        if raw < self.first {
+            let shift =
+                usize::try_from(self.first - raw).expect("dense ID map span exceeds address space");
+            let new_len = shift
+                .checked_add(self.slots.len())
+                .expect("dense ID map span overflows");
+            let mut grown = Vec::with_capacity(new_len);
+            grown.push(Some(value));
+            grown.resize_with(shift, || None);
+            grown.append(&mut self.slots);
+            self.slots = grown;
+            self.first = raw;
+            self.len += 1;
+            return None;
+        }
+        let index =
+            usize::try_from(raw - self.first).expect("dense ID map span exceeds address space");
+        if index >= self.slots.len() {
+            self.slots.resize_with(index + 1, || None);
+        }
+        let previous = self.slots[index].replace(value);
+        if previous.is_none() {
+            self.len += 1;
+        }
+        previous
+    }
+
+    pub(crate) fn remove(&mut self, id: &Id) -> Option<T> {
+        let index = self.slot_index(*id)?;
+        let removed = self.slots[index].take()?;
+        self.len -= 1;
+        Some(removed)
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = Id> + '_ {
+        let first = self.first;
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(move |(offset, slot)| {
+                slot.as_ref().map(|_| {
+                    Id::new(first + offset as u64).expect("dense ID map key must be valid")
+                })
+            })
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> + '_ {
+        self.slots.iter().filter_map(Option::as_ref)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Id, &T)> + '_ {
+        let first = self.first;
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(move |(offset, slot)| {
+                slot.as_ref().map(|value| {
+                    let id =
+                        Id::new(first + offset as u64).expect("dense ID map key must be valid");
+                    (id, value)
+                })
+            })
+    }
+}
+
+impl<Id, T> Default for DenseIdMap<Id, T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id, T: Clone> Clone for DenseIdMap<Id, T> {
+    fn clone(&self) -> Self {
+        Self {
+            first: self.first,
+            slots: self.slots.clone(),
+            len: self.len,
+            identity: PhantomData,
+        }
+    }
+}
+
+impl<Id: NumericId, T: PartialEq> PartialEq for DenseIdMap<Id, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl<Id: NumericId, T: Eq> Eq for DenseIdMap<Id, T> {}
+
+impl<Id: NumericId + fmt::Debug, T: fmt::Debug> fmt::Debug for DenseIdMap<Id, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl<Id: NumericId, T> FromIterator<(Id, T)> for DenseIdMap<Id, T> {
+    fn from_iter<I: IntoIterator<Item = (Id, T)>>(iter: I) -> Self {
+        let mut map = Self::new();
+        for (id, value) in iter {
+            map.insert(id, value);
+        }
+        map
+    }
+}
+
+impl<Id: NumericId, T> Extend<(Id, T)> for DenseIdMap<Id, T> {
+    fn extend<I: IntoIterator<Item = (Id, T)>>(&mut self, iter: I) {
+        for (id, value) in iter {
+            self.insert(id, value);
+        }
+    }
+}
+
+pub(crate) struct DenseIdMapIter<'a, Id, T> {
+    first: u64,
+    inner: std::iter::Enumerate<std::slice::Iter<'a, Option<T>>>,
+    identity: PhantomData<fn() -> Id>,
+}
+
+impl<'a, Id: NumericId, T> Iterator for DenseIdMapIter<'a, Id, T> {
+    type Item = (Id, &'a T);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for (offset, slot) in self.inner.by_ref() {
+            if let Some(value) = slot {
+                let id =
+                    Id::new(self.first + offset as u64).expect("dense ID map key must be valid");
+                return Some((id, value));
+            }
+        }
+        None
+    }
+}
+
+pub(crate) struct DenseIdMapIterMut<'a, Id, T> {
+    first: u64,
+    inner: std::iter::Enumerate<std::slice::IterMut<'a, Option<T>>>,
+    identity: PhantomData<fn() -> Id>,
+}
+
+impl<'a, Id: NumericId, T> Iterator for DenseIdMapIterMut<'a, Id, T> {
+    type Item = (Id, &'a mut T);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for (offset, slot) in self.inner.by_ref() {
+            if let Some(value) = slot {
+                let id =
+                    Id::new(self.first + offset as u64).expect("dense ID map key must be valid");
+                return Some((id, value));
+            }
+        }
+        None
+    }
+}
+
+pub(crate) struct DenseIdMapIntoIter<Id, T> {
+    first: u64,
+    inner: std::iter::Enumerate<std::vec::IntoIter<Option<T>>>,
+    identity: PhantomData<fn() -> Id>,
+}
+
+impl<Id: NumericId, T> Iterator for DenseIdMapIntoIter<Id, T> {
+    type Item = (Id, T);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for (offset, slot) in self.inner.by_ref() {
+            if let Some(value) = slot {
+                let id =
+                    Id::new(self.first + offset as u64).expect("dense ID map key must be valid");
+                return Some((id, value));
+            }
+        }
+        None
+    }
+}
+
+impl<'a, Id: NumericId, T> IntoIterator for &'a DenseIdMap<Id, T> {
+    type Item = (Id, &'a T);
+    type IntoIter = DenseIdMapIter<'a, Id, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        DenseIdMapIter {
+            first: self.first,
+            inner: self.slots.iter().enumerate(),
+            identity: PhantomData,
+        }
+    }
+}
+
+impl<'a, Id: NumericId, T> IntoIterator for &'a mut DenseIdMap<Id, T> {
+    type Item = (Id, &'a mut T);
+    type IntoIter = DenseIdMapIterMut<'a, Id, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        DenseIdMapIterMut {
+            first: self.first,
+            inner: self.slots.iter_mut().enumerate(),
+            identity: PhantomData,
+        }
+    }
+}
+
+impl<Id: NumericId, T> IntoIterator for DenseIdMap<Id, T> {
+    type Item = (Id, T);
+    type IntoIter = DenseIdMapIntoIter<Id, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        DenseIdMapIntoIter {
+            first: self.first,
+            inner: self.slots.into_iter().enumerate(),
+            identity: PhantomData,
+        }
+    }
+}
+
+/// Canonical bitset over dense numeric IDs supporting set intersection and
+/// exact structural equality without trailing zero words.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DenseIdSet<Id> {
+    words: Vec<u64>,
+    identity: PhantomData<fn() -> Id>,
+}
+
+impl<Id> Default for DenseIdSet<Id> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id> DenseIdSet<Id> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            words: Vec::new(),
+            identity: PhantomData,
+        }
+    }
+
+    fn trim(&mut self) {
+        while self.words.last() == Some(&0) {
+            self.words.pop();
+        }
+    }
+}
+
+impl<Id: NumericId> DenseIdSet<Id> {
+    fn coordinate(id: Id) -> (usize, u64) {
+        let bit = id.get();
+        (
+            usize::try_from(bit / 64).expect("identity exceeds address space"),
+            1u64 << (bit % 64),
+        )
+    }
+
+    pub(crate) fn contains(&self, id: &Id) -> bool {
+        let (word, mask) = Self::coordinate(*id);
+        self.words.get(word).is_some_and(|bits| bits & mask != 0)
+    }
+
+    pub(crate) fn insert(&mut self, id: Id) -> bool {
+        let (word, mask) = Self::coordinate(id);
+        if word >= self.words.len() {
+            self.words.resize(word + 1, 0);
+        }
+        let absent = self.words[word] & mask == 0;
+        self.words[word] |= mask;
+        absent
+    }
+
+    pub(crate) fn intersect_with(&mut self, other: &Self) {
+        let common = self.words.len().min(other.words.len());
+        self.words.truncate(common);
+        for (left, right) in self.words.iter_mut().zip(&other.words) {
+            *left &= *right;
+        }
+        self.trim();
+    }
+}
+
+impl<Id: NumericId + fmt::Debug> fmt::Debug for DenseIdSet<Id> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut set = formatter.debug_set();
+        for (word_index, &bits) in self.words.iter().enumerate() {
+            let mut remaining = bits;
+            while remaining != 0 {
+                let bit = remaining.trailing_zeros() as usize;
+                let raw = (word_index * 64 + bit) as u64;
+                if let Some(id) = Id::new(raw) {
+                    set.entry(&id);
+                }
+                remaining &= remaining - 1;
+            }
+        }
+        set.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DenseIdMap, DenseIdSet};
+    use semantic_vocabulary::PlaceId;
+
+    fn place(raw: u64) -> PlaceId {
+        PlaceId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn dense_id_map_handles_forward_backward_insert_remove_and_canonical_eq() {
+        let mut a = DenseIdMap::new();
+        assert!(a.is_empty());
+        assert_eq!(a.insert(place(5), "five"), None);
+        assert_eq!(a.insert(place(2), "two"), None);
+        assert_eq!(a.insert(place(7), "seven"), None);
+        assert_eq!(a.insert(place(5), "FIVE"), Some("five"));
+        assert_eq!(a.get(&place(2)), Some(&"two"));
+        assert_eq!(a.get(&place(5)), Some(&"FIVE"));
+        assert_eq!(a.get(&place(3)), None);
+        assert_eq!(
+            a.iter().map(|(k, v)| (k, *v)).collect::<Vec<_>>(),
+            vec![(place(2), "two"), (place(5), "FIVE"), (place(7), "seven")]
+        );
+        assert_eq!(a.remove(&place(2)), Some("two"));
+
+        let mut b = DenseIdMap::new();
+        b.insert(place(5), "FIVE");
+        b.insert(place(7), "seven");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn dense_id_set_intersection_keeps_canonical_equality() {
+        let mut a = DenseIdSet::new();
+        assert!(a.insert(place(1)));
+        assert!(a.insert(place(70)));
+        let mut b = DenseIdSet::new();
+        b.insert(place(1));
+        b.insert(place(130));
+        a.intersect_with(&b);
+        assert!(a.contains(&place(1)));
+        assert!(!a.contains(&place(70)));
+
+        let mut expected = DenseIdSet::new();
+        expected.insert(place(1));
+        assert_eq!(a, expected);
+    }
+}

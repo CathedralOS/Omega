@@ -289,6 +289,21 @@ fn parses_an_access_policy_applied_at_static_arguments() {
     assert!(policy.application.is_some());
 }
 
+#[test]
+fn parses_issued_by_any_access_policy_with_array_literal_argument() {
+    for source in [
+        "domain Handle::Open access |layout|::IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>;",
+        "domain Sealed::Closed access |layout|::IssuedByAny<0, []>;",
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let domain = crate::tests::root_domain(&parsed, "domain");
+        let policy = domain.access_policy.as_ref().expect("the access policy");
+        let application = policy.application.as_ref().expect("static arguments");
+        assert_eq!(application.arguments.len(), 2);
+        assert!(application.arguments[1].type_reference.is_valid());
+    }
+}
+
 /// The retired `established by` list and a policy are two statements of
 /// one thing, the issuance; a domain writes one.
 #[test]
@@ -820,7 +835,11 @@ fn callable_alias_owns_its_complete_contract() {
     let contract = parsed.items.state_signature(*signature);
     assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
     assert!(contract.return_type.is_valid());
-    assert!(contract.suspends && contract.blocks);
+    assert!(
+        contract.suspends
+            && contract.blocks
+            && contract.contract_axes == language_core::CallableContractAxes::CLOSED_NONE
+    );
     assert_eq!(
         contract.suspend_modality,
         language_core::OperationalModality::Must
@@ -894,6 +913,63 @@ fn parses_machine_parameter_with_mandatory_contract() {
     assert_eq!(
         parsed.items.capability_contracts(contract.contracts).len(),
         1
+    );
+}
+
+#[test]
+fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
+    let source = r#"
+        boundary trait CallbackApply {
+            machine apply<machine Selected>(value: u64) -> u64
+                requires machine Selected(input: u64) -> u64
+                    reaches none requires input <= 64 ensures result <= 64 && result >= input;
+                reaches none requires value <= 64 ensures result <= 64;
+        }
+        SharedApply satisfies CallbackApply {
+            machine apply<machine Action>(value: u64) -> u64
+                requires value <= 64
+                requires machine Action(input: u64) -> u64
+                    reaches none requires input <= 64 ensures result <= 64 && result >= input;
+                ensures result <= 64
+            { Action(value) }
+        }
+    "#;
+    let parsed = crate::tests::parse_source(source);
+    let requirement = parsed
+        .root_items()
+        .find_map(|item| match item {
+            Item::Trait(definition) => Some(definition),
+            _ => None,
+        })
+        .expect("CallbackApply trait");
+    let apply = parsed
+        .items
+        .state_signature(parsed.items.state_signatures(requirement.machines)[0]);
+    let [selected] = parsed.items.type_parameters(apply.type_parameters) else {
+        panic!("expected one Selected machine parameter");
+    };
+    let syntax_trees::item::TypeParameterKind::Machine {
+        contract: Some(syntax_trees::item::MachineParameterContract::Structural(nested)),
+    } = &selected.kind
+    else {
+        panic!("Selected must retain its nested structural contract");
+    };
+    // Nested clauses stay on Selected; outer clauses stay on apply.
+    assert_eq!(parsed.items.capability_contracts(nested.contracts).len(), 2);
+    assert_eq!(parsed.items.capability_contracts(apply.contracts).len(), 2);
+
+    // An extra same-level terminator before the body is refused under machine header delimiters.
+    let extra_semicolon = r#"
+        machine apply<machine Action>(value: u64) -> u64
+            requires machine Action(input: u64) -> u64
+                reaches none requires input <= 64 ensures result <= 64 crashes none;
+            requires value <= 64;
+        { Action(value) }
+    "#;
+    let error = crate::tests::parse_error(extra_semicolon);
+    assert!(
+        !error.message.is_empty(),
+        "extra same-level terminator before body must be refused"
     );
 }
 

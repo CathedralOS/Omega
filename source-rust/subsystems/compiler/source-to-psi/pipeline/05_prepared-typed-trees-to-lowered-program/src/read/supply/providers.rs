@@ -197,6 +197,10 @@ impl Program<'_> {
                 "native provider header contains a body or separate state contract",
             ));
         }
+        let has_crash_routes = typed
+            .machine_contracts(machine)
+            .iter()
+            .any(|contract| contract.is_crashes());
         let declared = StateSignature {
             symbol: state.symbol,
             name: machine.name.clone(),
@@ -225,7 +229,18 @@ impl Program<'_> {
                 .published()
                 .cloned()
                 .unwrap_or(TerminationGuarantee::NoGuarantee),
-            declares_no_crash_route: machine.declares_no_crash_route,
+            // A native provider realization need not repeat `crashes none` on
+            // its own header; an omitted `crashes` clause on a public leaf
+            // declares no crash route (`effects.md`).
+            contract_axes: language_core::CallableContractAxes::from_clauses(
+                typed
+                    .authored_service_reach_rows_for(machine.symbol)
+                    .next()
+                    .is_some(),
+                !has_crash_routes,
+                has_crash_routes,
+            )
+            .unwrap_or(language_core::CallableContractAxes::OPEN),
         };
         let mut operational = declared.clone();
         if operational.service_reach_row == ServiceReachRowId::NULL {

@@ -93,9 +93,7 @@ impl<'t> Program<'t> {
         self.requirement_termination(id, requirement)?;
         // A parent edge leaves the requirement's own contract as declared;
         // its application is judged with the trait (`served_trait_header`).
-        if !definition.conformance_bounds.is_empty()
-            || crate::read::subjects::served_trait_header(typed, definition).is_err()
-        {
+        if crate::read::subjects::served_trait_header(typed, definition).is_err() {
             return Err(unserved(
                 "declared requirement needs its complete trait application",
             ));

@@ -2870,3 +2870,456 @@ machine main() {
         "core TypeSchema::root must be removed and refused by resolution"
     );
 }
+
+#[test]
+fn issued_by_and_issued_by_any_policies_enforce_exact_issuers() {
+    let positive = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Folder { id: u64; }
+public domain Folder::Writable
+    access |layout|::IssuedBy<|reflect|::callable(choose_folder)>;
+public domain Folder::Readable
+    access |layout|::IssuedBy<|reflect|::callable(read_folder)>;
+
+public data Handle { fd: u64; }
+public domain Handle::Open
+    access |layout|::IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>;
+
+public data Sealed { tag: u64; }
+public domain Sealed::Empty
+    access |layout|::IssuedByAny<0, []>;
+
+public machine choose_folder() -> Folder in Writable ensures result.id == 1 {
+    Folder { id: 1 } as +Writable
+}
+
+public machine read_folder() -> Folder in Readable ensures result.id == 2 {
+    Folder { id: 2 } as +Readable
+}
+
+public machine open_file() -> Handle in Open ensures result.fd == 3 {
+    Handle { fd: 3 } as +Open
+}
+
+public machine open_dir() -> Handle in Open ensures result.fd == 4 {
+    Handle { fd: 4 } as +Open
+}
+
+public machine forward_sealed(value: Sealed in Empty) -> Sealed in Empty {
+    value
+}
+
+public machine main() -> u64 {
+    let folder: Folder in Writable = choose_folder();
+    let readable: Folder in Readable = read_folder();
+    let file: Handle in Open = open_file();
+    let dir: Handle in Open = open_dir();
+    folder.id + readable.id + file.fd + dir.fd
+}
+"#;
+    let typed = evaluate_domain_plans(positive, "main");
+    let writable = match domain_plan(&typed, "Folder::Writable") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("IssuedBy plan must evaluate cleanly: {other:?}"),
+    };
+    let crate::source_state::domain::CheckedIssuance::Only(writable_routes) = &writable.issuance
+    else {
+        panic!("IssuedBy must produce Issuance::Only");
+    };
+    assert_eq!(writable_routes.len(), 1);
+
+    let readable = match domain_plan(&typed, "Folder::Readable") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("second IssuedBy plan must evaluate cleanly: {other:?}"),
+    };
+    let crate::source_state::domain::CheckedIssuance::Only(readable_routes) = &readable.issuance
+    else {
+        panic!("second IssuedBy must produce Issuance::Only");
+    };
+    assert_eq!(readable_routes.len(), 1);
+    assert_ne!(
+        writable_routes, readable_routes,
+        "distinct IssuedBy static arguments must not collide"
+    );
+
+    let open = match domain_plan(&typed, "Handle::Open") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("IssuedByAny plan must evaluate cleanly: {other:?}"),
+    };
+    let crate::source_state::domain::CheckedIssuance::Only(open_routes) = &open.issuance else {
+        panic!("IssuedByAny must produce Issuance::Only");
+    };
+    assert_eq!(open_routes.len(), 2);
+
+    // Negative twin 0: cross-domain issuance between two IssuedBy specializations is rejected.
+    let cross_issue = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Folder { id: u64; }
+public domain Folder::Writable
+    access |layout|::IssuedBy<|reflect|::callable(choose_folder)>;
+public domain Folder::Readable
+    access |layout|::IssuedBy<|reflect|::callable(read_folder)>;
+
+public machine choose_folder() -> Folder in Writable { Folder { id: 1 } as +Writable }
+public machine read_folder() -> Folder in Writable { Folder { id: 2 } as +Writable }
+"#;
+    let cross_typed = evaluate_domain_plans(cross_issue, "read_folder");
+    let cross_entries = [cross_typed
+        .realized_machine_named("read_folder")
+        .unwrap()
+        .symbol];
+    let cross_prepared = preparation::prepare_typed_trees(cross_typed, &[], &[]).unwrap();
+    let cross_err = judge_lowered_source::judge_terminal_source(
+        cross_prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &cross_entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("read_folder must not issue Folder::Writable");
+    assert!(
+        diagnostics::join_messages(&cross_err)
+            .contains("not one of the domain's establishment routes")
+    );
+
+    let entries = [typed.realized_machine_named("main").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("authorized issuers under IssuedBy and IssuedByAny must pass checking");
+
+    // Negative twin 1: unauthorized machine cannot issue Folder::Writable.
+    let forge_writable = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Folder { id: u64; }
+public domain Folder::Writable
+    access |layout|::IssuedBy<|reflect|::callable(choose_folder)>;
+
+public machine choose_folder() -> Folder in Writable {
+    Folder { id: 1 } as +Writable
+}
+
+public machine forge_folder() -> Folder in Writable {
+    Folder { id: 2 } as +Writable
+}
+"#;
+    let typed = evaluate_domain_plans(forge_writable, "forge_folder");
+    let entries = [typed.realized_machine_named("forge_folder").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let error = judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("forger under IssuedBy must be rejected");
+    let text = diagnostics::join_messages(&error);
+    assert!(
+        text.contains("not one of the domain's establishment routes"),
+        "{text}"
+    );
+
+    // Negative twin 2: unauthorized machine cannot issue Handle::Open under IssuedByAny.
+    let forge_open = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Handle { fd: u64; }
+public domain Handle::Open
+    access |layout|::IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>;
+
+public machine open_file() -> Handle in Open { Handle { fd: 3 } as +Open }
+public machine open_dir() -> Handle in Open { Handle { fd: 4 } as +Open }
+public machine forge_handle() -> Handle in Open { Handle { fd: 9 } as +Open }
+"#;
+    let typed = evaluate_domain_plans(forge_open, "forge_handle");
+    let entries = [typed.realized_machine_named("forge_handle").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let error = judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("forger under IssuedByAny must be rejected");
+    let text = diagnostics::join_messages(&error);
+    assert!(
+        text.contains("not one of the domain's establishment routes"),
+        "{text}"
+    );
+
+    // Negative twin 3: IssuedByAny<0, []> admits nobody.
+    let forge_empty = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Sealed { tag: u64; }
+public domain Sealed::Empty access |layout|::IssuedByAny<0, []>;
+public machine forge_sealed() -> Sealed in Empty { Sealed { tag: 1 } as +Empty }
+"#;
+    let typed = evaluate_domain_plans(forge_empty, "forge_sealed");
+    let entries = [typed.realized_machine_named("forge_sealed").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let error = judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("IssuedByAny<0, []> must deny every issuer");
+    let text = diagnostics::join_messages(&error);
+    assert!(
+        text.contains("not one of the domain's establishment routes"),
+        "{text}"
+    );
+
+    // Negative twin 4: IssuedByAny with wrong array length is unjudged and rejected.
+    let wrong_length = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Handle { fd: u64; }
+public domain Handle::Bad
+    access |layout|::IssuedByAny<2, [|reflect|::callable(open_file)]>;
+
+public machine open_file() -> Handle in Bad { Handle { fd: 3 } as +Bad }
+"#;
+    let typed = evaluate_domain_plans(wrong_length, "open_file");
+    assert!(
+        matches!(
+            domain_plan(&typed, "Handle::Bad"),
+            crate::source_state::domain::AccessPlanJudgment::Unjudged(_)
+        ),
+        "length mismatch in IssuedByAny must fail plan evaluation"
+    );
+}
+
+#[test]
+fn custom_generic_access_policy_sets_issuance_and_reader_rules() {
+    let source = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public CustomPolicy<
+    const Issuer: |reflect|::CallableInfo,
+    const Reader: |reflect|::CallableInfo
+> satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none
+    crashes none
+    terminates
+    {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [Issuer] }
+        );
+        |access|::allow_readers(@mutable plan, schema, [Reader]);
+        plan
+    }
+}
+
+public data Secret { code: u64; }
+public domain Secret::Vaulted
+    access CustomPolicy<|reflect|::callable(seal), |reflect|::callable(audit)>;
+
+public machine seal() -> Secret in Vaulted { Secret { code: 42 } as +Vaulted }
+public machine audit(value: Secret in Vaulted) -> u64 { value.code }
+public machine main() -> u64 { audit(seal()) }
+"#;
+    let typed = evaluate_domain_plans(source, "main");
+    let plan = match domain_plan(&typed, "Secret::Vaulted") {
+        crate::source_state::domain::AccessPlanJudgment::Checked(plan) => plan,
+        other => panic!("custom generic policy must evaluate cleanly: {other:?}"),
+    };
+    let crate::source_state::domain::CheckedIssuance::Only(routes) = &plan.issuance else {
+        panic!("custom generic policy must produce Issuance::Only");
+    };
+    assert_eq!(routes.len(), 1);
+    assert_eq!(plan.normalized.readers.len(), 1);
+    assert_eq!(plan.normalized.readers[0].1.len(), 1);
+}
+
+#[test]
+fn domain_casts_settle_on_calls_matches_annotated_locals_and_references_end_to_end() {
+    let positive = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Flag { case A; case B; }
+public data Cell { value: u32; }
+public domain u32::Positive requires self > 0;
+public domain u32::Even requires self % 2 == 0;
+public domain Cell::NonZero requires self.value > 0;
+
+public machine produce() -> u32 in Positive ensures (result as -Positive) == 4u32 { 4u32 as +Positive }
+
+public machine exercise(flag: Flag, input: @Cell in NonZero) -> u32 {
+    let from_call: u32 = produce() as -Positive;
+    let from_match: u32 = match flag {
+        Flag::A -> 2u32 as +Positive,
+        Flag::B -> 6u32 as +Positive,
+    } as -Positive;
+    let plain_local: u32 = 8u32 as +Even as -Even;
+    let ref_val: @Cell = input as -NonZero;
+    match ref_val.value > 0u32 {
+        true -> from_call + from_match + plain_local,
+        false -> 0u32,
+    }
+}
+"#;
+    let typed = evaluate_domain_plans(positive, "exercise");
+    let entries = [typed.realized_machine_named("exercise").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("domain casts on calls, matches, annotated locals and references must check cleanly");
+}
+
+#[test]
+fn zero_initialized_locals_enforce_issued_by_access_policies() {
+    let positive = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Token { id: u64; }
+public domain Token::Issued
+    access |layout|::IssuedBy<|reflect|::callable(make_holder)>;
+public domain u64::ZeroCount
+    requires self == 0
+    access |layout|::IssuedBy<|reflect|::callable(make_holder)>;
+public data Holder {
+    token: Token in Issued;
+    count: u64 in ZeroCount;
+}
+
+public machine make_holder() -> Holder {
+    let h: Holder;
+    h
+}
+
+public machine main() -> u64 {
+    let holder: Holder = make_holder();
+    holder.token.id
+}
+"#;
+    let typed = evaluate_domain_plans(positive, "main");
+    let entries = [typed.realized_machine_named("main").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("zero-initialized local with IssuedBy fields must check inside authorized issuer");
+
+    let forge = positive.replace("let holder: Holder = make_holder();", "let holder: Holder;");
+    let typed = evaluate_domain_plans(&forge, "main");
+    let entries = [typed.realized_machine_named("main").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let error = judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("unauthorized zero-initialized local with IssuedBy fields must be rejected");
+    let text = diagnostics::join_messages(&error);
+    assert!(
+        text.contains("not one of the domain's establishment routes"),
+        "{text}"
+    );
+}

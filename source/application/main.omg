@@ -23,6 +23,11 @@ use m20_test.omg as m20_test;
 use m21_test.omg as m21_test;
 use m22_test.omg as m22_test;
 use m23_test.omg as m23_test;
+use module_resolution_test.omg as mod_test;
+use m25_test.omg as m25_test;
+use m26_test.omg as m26_test;
+use m27_test.omg as m27_test;
+use m28_test.omg as m28_test;
 use {compiler_math_kernel}/math_kernel_test.omg as math_kernel_test;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -53,7 +58,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     }
 
     machine run_layer3(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
-        |console|::Console::write_line("PASS [Layer 2 — pass1_index/index_test.omg]: 5/5 groups passed");
+        |console|::Console::write_line("PASS [Layer 2 — pass1_index/index_test.omg]: 6/6 groups passed");
         transition |lower_test|::run_all(ts, prog, mono, ir) {
             true -> run_layer4(ts, prog, mono, ir, cs, out, img),
             _ -> fail("FAIL: Layer 3 (pass2_lower/lower_test.omg)")
@@ -201,7 +206,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine run_layer14(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
         |console|::Console::write_line("PASS [Layer 13 — m20_test.omg (100M LOC Slabs, Psi Sec6 Summaries, Dynamic PE64/ELF64, __chkstk, Build DAG, SHA-256 Fixed-Point)]: 8/8 groups passed");
         transition |m21_test|::run_all_diag(ts, prog, mono, ir, cs, out) {
-            0 -> run_layer15(ts, prog, ir, cs, out),
+            0 -> run_layer15(ts, prog, mono, ir, cs, out),
             1 -> fail("FAIL: Layer 14 (m21_test.omg G1)"),
             2 -> fail("FAIL: Layer 14 (m21_test.omg G2)"),
             3 -> fail("FAIL: Layer 14 (m21_test.omg G3)"),
@@ -213,10 +218,10 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine run_layer15(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
+    machine run_layer15(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) {
         |console|::Console::write_line("PASS [Layer 14 — m21_test.omg (Linear-Scan RegAlloc, Peepholes, Fused Cmp+Branch, RSL Self-Tail Loop, XMM/AArch64)]: 8/8 groups passed");
         transition |m22_test|::run_all_diag(ts, prog, ir, cs, out) {
-            0 -> run_layer16(),
+            0 -> run_layer16(ts, prog, mono, ir, cs),
             1 -> fail("FAIL: Layer 15 (m22_test.omg G1)"),
             2 -> fail("FAIL: Layer 15 (m22_test.omg G2)"),
             3 -> fail("FAIL: Layer 15 (m22_test.omg G3)"),
@@ -228,10 +233,10 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine run_layer16() {
+    machine run_layer16(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) {
         |console|::Console::write_line("PASS [Layer 15 — m22_test.omg (Target-Neutral Unwind/Debug Info, PE64/ELF64/Mach-O, RC-DIAGNOSTICS, Parallel Waves)]: 8/8 groups passed");
         transition |m23_test|::run_all_diag() {
-            0 -> run_layer17(),
+            0 -> run_layer17(ts, prog, mono, ir, cs),
             1 -> fail("FAIL: Layer 16 (m23_test.omg G1)"),
             2 -> fail("FAIL: Layer 16 (m23_test.omg G2)"),
             3 -> fail("FAIL: Layer 16 (m23_test.omg G3)"),
@@ -243,10 +248,10 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine run_layer17() {
+    machine run_layer17(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) {
         |console|::Console::write_line("PASS [Layer 16 — m23_test.omg (System Network, Program Launch & Hardened Git Acquisition)]: 8/8 groups passed");
         transition |math_kernel_test|::run_all_diag() {
-            0  -> all_pass(),
+            0  -> run_layer18(ts, prog, mono, ir, cs),
             1  -> fail("FAIL: Layer 17 (math_kernel_test.omg G1)"),
             2  -> fail("FAIL: Layer 17 (math_kernel_test.omg G2)"),
             3  -> fail("FAIL: Layer 17 (math_kernel_test.omg G3)"),
@@ -262,9 +267,90 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine all_pass() {
+    machine run_layer18(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) {
         |console|::Console::write_line("PASS [Layer 17 — math_kernel_test.omg (1:1 sMLTT Mathematical Proof Kernel, 3 Layers)]: 12/12 groups passed");
-        |console|::Console::write_line("ALL 17 MARK III LAYERS PASSED (239/239 groups).");
+        transition |mod_test|::run_all_diag(ts, prog, mono, ir, cs) {
+            0 -> run_layer19(),
+            1 -> fail("FAIL: Layer 18 (module_resolution_test.omg G1: direct_file_imports)"),
+            2 -> fail("FAIL: Layer 18 (module_resolution_test.omg G2: visibility_and_direct_deps)"),
+            3 -> fail("FAIL: Layer 18 (module_resolution_test.omg G3: public_addresses_across_moves)"),
+            _ -> fail("FAIL: Layer 18 (module_resolution_test.omg G4: generated_file_imports)")
+        }
+    }
+
+    machine run_layer19() {
+        |console|::Console::write_line("PASS [Layer 18 — module_resolution_test.omg (Exact-File Imports, Visibility/Deps, Public Addresses, Generated Files)]: 4/4 groups passed");
+        transition |m25_test|::run_all_diag() {
+            0  -> run_layer20(),
+            1  -> fail("FAIL: Layer 19 (m25_test.omg G1)"),
+            2  -> fail("FAIL: Layer 19 (m25_test.omg G2)"),
+            3  -> fail("FAIL: Layer 19 (m25_test.omg G3)"),
+            4  -> fail("FAIL: Layer 19 (m25_test.omg G4)"),
+            5  -> fail("FAIL: Layer 19 (m25_test.omg G5)"),
+            6  -> fail("FAIL: Layer 19 (m25_test.omg G6)"),
+            7  -> fail("FAIL: Layer 19 (m25_test.omg G7)"),
+            8  -> fail("FAIL: Layer 19 (m25_test.omg G8)"),
+            9  -> fail("FAIL: Layer 19 (m25_test.omg G9)"),
+            10 -> fail("FAIL: Layer 19 (m25_test.omg G10)"),
+            11 -> fail("FAIL: Layer 19 (m25_test.omg G11)"),
+            _  -> fail("FAIL: Layer 19 (m25_test.omg G12)")
+        }
+    }
+
+    machine run_layer20() {
+        |console|::Console::write_line("PASS [Layer 19 — m25_test.omg (6 Core Psi Opts, Static Deadlock Soundness, Interpreted build.omg, Published-Object Verify)]: 12/12 groups passed");
+        transition |m26_test|::run_all_diag() {
+            0  -> run_layer21(),
+            1  -> fail("FAIL: Layer 20 (m26_test.omg G1)"),
+            2  -> fail("FAIL: Layer 20 (m26_test.omg G2)"),
+            3  -> fail("FAIL: Layer 20 (m26_test.omg G3)"),
+            4  -> fail("FAIL: Layer 20 (m26_test.omg G4)"),
+            5  -> fail("FAIL: Layer 20 (m26_test.omg G5)"),
+            6  -> fail("FAIL: Layer 20 (m26_test.omg G6)"),
+            7  -> fail("FAIL: Layer 20 (m26_test.omg G7)"),
+            8  -> fail("FAIL: Layer 20 (m26_test.omg G8)"),
+            9  -> fail("FAIL: Layer 20 (m26_test.omg G9)"),
+            _  -> fail("FAIL: Layer 20 (m26_test.omg G10)")
+        }
+    }
+
+    machine run_layer21() {
+        |console|::Console::write_line("PASS [Layer 20 — m26_test.omg (Dynamic ELF64/ET_DYN, Mach-O/MH_DYLIB, Multi-DLL PE64, GUI/UEFI, .dll Exports, Callback Trampolines)]: 10/10 groups passed");
+        transition |m27_test|::run_all_diag() {
+            0  -> run_layer22(),
+            1  -> fail("FAIL: Layer 21 (m27_test.omg G1)"),
+            2  -> fail("FAIL: Layer 21 (m27_test.omg G2)"),
+            3  -> fail("FAIL: Layer 21 (m27_test.omg G3)"),
+            4  -> fail("FAIL: Layer 21 (m27_test.omg G4)"),
+            5  -> fail("FAIL: Layer 21 (m27_test.omg G5)"),
+            6  -> fail("FAIL: Layer 21 (m27_test.omg G6)"),
+            7  -> fail("FAIL: Layer 21 (m27_test.omg G7)"),
+            8  -> fail("FAIL: Layer 21 (m27_test.omg G8)"),
+            9  -> fail("FAIL: Layer 21 (m27_test.omg G9)"),
+            _  -> fail("FAIL: Layer 21 (m27_test.omg G10)")
+        }
+    }
+
+    machine run_layer22() {
+        |console|::Console::write_line("PASS [Layer 21 — m27_test.omg (Byte-Addressable Psi Memory, Host Services, Complete Spec CLI)]: 10/10 groups passed");
+        transition |m28_test|::run_all_diag() {
+            0  -> all_pass(),
+            1  -> fail("FAIL: Layer 22 (m28_test.omg G1)"),
+            2  -> fail("FAIL: Layer 22 (m28_test.omg G2)"),
+            3  -> fail("FAIL: Layer 22 (m28_test.omg G3)"),
+            4  -> fail("FAIL: Layer 22 (m28_test.omg G4)"),
+            5  -> fail("FAIL: Layer 22 (m28_test.omg G5)"),
+            6  -> fail("FAIL: Layer 22 (m28_test.omg G6)"),
+            7  -> fail("FAIL: Layer 22 (m28_test.omg G7)"),
+            8  -> fail("FAIL: Layer 22 (m28_test.omg G8)"),
+            9  -> fail("FAIL: Layer 22 (m28_test.omg G9)"),
+            _  -> fail("FAIL: Layer 22 (m28_test.omg G10)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 22 — m28_test.omg (Exact BigInt/BigRational/ExactFloat, Bounded Affine/IEEE Proofs, Backend Verifiers, Crash-Safe Pkg Txns)]: 10/10 groups passed");
+        |console|::Console::write_line("ALL 22 MARK III LAYERS PASSED (286/286 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

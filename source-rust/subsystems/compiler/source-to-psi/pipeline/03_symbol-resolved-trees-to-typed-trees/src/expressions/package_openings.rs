@@ -127,7 +127,8 @@ impl NamedOpenings {
                     || source.symbols.get(binding.symbol).parent != owner
                 {
                     return Err(Diagnostic::error("named opening lost its annotated value")
-                        .with_source_span(binding.name.source_span()));
+                        .with_source_span(binding.name.source_span())
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid));
                 }
                 names.push((binding.position as usize, binding.symbol));
             }
@@ -146,9 +147,10 @@ impl NamedOpenings {
             .windows(2)
             .any(|pair| pair[0].owner == pair[1].owner && pair[0].witnesses != pair[1].witnesses)
         {
-            return Err(Diagnostic::error(
-                "one annotated value has conflicting package openings",
-            ));
+            return Err(
+                Diagnostic::error("one annotated value has conflicting package openings")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid),
+            );
         }
         result.0.dedup_by_key(|binding| binding.owner);
         Ok(result)
@@ -217,10 +219,10 @@ impl OpeningScope<'_> {
                     .as_ref()
                     .is_some_and(|place| !write_replaces(program, self.state, place, &subject))
         });
-        self.version = self
-            .version
-            .checked_add(1)
-            .ok_or_else(|| Diagnostic::error("package storage version exhausted"))?;
+        self.version = self.version.checked_add(1).ok_or_else(|| {
+            Diagnostic::error("package storage version exhausted")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
+        })?;
         Ok(())
     }
 
@@ -303,9 +305,10 @@ impl OpeningScope<'_> {
             return Ok(());
         }
         if self.active.contains(&expression) {
-            return Err(Diagnostic::error(
-                "cyclic expression while opening a package",
-            ));
+            return Err(
+                Diagnostic::error("cyclic expression while opening a package")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid),
+            );
         }
         self.active.push(expression);
         let node = program.expression_table.expression(expression);
@@ -468,7 +471,10 @@ impl OpeningScope<'_> {
             receiver,
             Some(state),
         )?
-        .ok_or_else(|| Diagnostic::error("a package projection needs its receiver type"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("a package projection needs its receiver type")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
+        })?;
         let mut substitutions = Vec::new();
         let field_type = typed::type_system::source_projections::field_type_reference(
             program,
@@ -478,6 +484,7 @@ impl OpeningScope<'_> {
         )
         .ok_or_else(|| {
             Diagnostic::error("the selected package field does not belong to its receiver")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
         })?;
         if !program.type_reference_mentions_any(field_type, &binders) {
             return Ok(());
@@ -499,7 +506,8 @@ impl OpeningScope<'_> {
             {
                 return Err(Diagnostic::error(
                     "one projected value is used under incompatible package openings",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid));
             }
             if !self.facts.openings.contains(&handle) {
                 self.facts.openings.push(handle);
@@ -579,7 +587,10 @@ impl OpeningScope<'_> {
         substitutions.extend_from_slice(&program.package_opening(opening).witnesses);
         let result_type = program
             .substitute_type_parameters(field_type, state.symbol, &substitutions)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
+            })?;
         program
             .retain_package_projection(OpenedPackageField {
                 expression,
@@ -587,7 +598,10 @@ impl OpeningScope<'_> {
                 opening,
                 result_type,
             })
-            .map_err(Diagnostic::error)
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
+            })
     }
 }
 

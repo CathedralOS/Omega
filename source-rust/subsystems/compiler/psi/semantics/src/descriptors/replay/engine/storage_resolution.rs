@@ -179,7 +179,16 @@ impl<'a> Replay<'a> {
                                     )
                                     .is_some()
                             });
-                    if !valid_element_reference {
+                    let valid_within_region = self.slot_kind.tracks_references()
+                        && projection.is_within_region_enclosing_storage()
+                        && projection.original_descriptor_path().is_some_and(|path| {
+                            path.is_empty()
+                                || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
+                                    .is_some()
+                                || crate::runtime_structural_field(&*self.type_index, ty, path)
+                                    .is_some()
+                        });
+                    if !valid_element_reference && !valid_within_region {
                         return Err(error);
                     }
                 }
@@ -609,6 +618,13 @@ impl<'a> Replay<'a> {
                     };
                     (source, prefix.then(projection))
                 }
+                Origin::Provider(_) => {
+                    resolutions.push(StorageResolution::OpaqueLocation(
+                        current.clone(),
+                        "reference descriptor has no supported captured address account",
+                    ));
+                    continue;
+                }
                 _ => return None,
             };
             let origin = DescriptorCallOrigin::Argument {
@@ -859,7 +875,9 @@ impl<'a> Replay<'a> {
                                 return None;
                             }
                             let suffix = &full[prefix_path.len() + 1..];
-                            if projection.is_native_enclosing_storage() {
+                            if projection.is_native_enclosing_storage()
+                                || projection.is_within_region_enclosing_storage()
+                            {
                                 projected.push(StorageResolution::Projected(
                                     DescriptorCallOrigin::Argument {
                                         source: *source,

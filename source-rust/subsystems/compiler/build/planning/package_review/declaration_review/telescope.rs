@@ -143,6 +143,11 @@ impl PolicySource<'_> {
                     } => PackagePolicyTypeParameterKind::Machine(
                         PackagePolicyMachineParameterContract::RequirementIdentity,
                     ),
+                    TypeParameterKind::Machine {
+                        contract: MachineParameterContract::Structural(nested),
+                    } => PackagePolicyTypeParameterKind::Machine(
+                        self.structural_machine_parameter_contract(nested)?,
+                    ),
                     TypeParameterKind::Machine { .. }
                     | TypeParameterKind::Proof { .. }
                     | TypeParameterKind::Proposition { .. } => {
@@ -159,6 +164,102 @@ impl PolicySource<'_> {
                 })
             })
             .collect()
+    }
+
+    pub(in crate::planning::package_review) fn structural_machine_parameter_contract(
+        &self,
+        nested: &source_compiler::representations::source_state::signature::StateSignature,
+    ) -> Result<PackagePolicyMachineParameterContract, Vec<Diagnostic>> {
+        let source = self.typed();
+        let nested_authored_crashes = source
+            .state_signature_contracts(nested)
+            .iter()
+            .any(|clause| {
+                matches!(
+                    clause.kind,
+                    source_compiler::representations::source_state::signature::SignatureContractKind::Crashes { .. }
+                )
+            });
+        let nested_reach = source.service_reach_rows.services(nested.service_reach_row);
+        if !nested.lifetime_parameters.is_empty()
+            || !nested.type_parameters.is_empty()
+            || !nested.conformance_bounds.is_empty()
+            || !nested.invokes.is_empty()
+            || !nested.native_callback_parameters.is_empty()
+            || !nested_reach.is_empty()
+            || !nested.contract_axes.is_closed()
+            || !nested.contract_axes.declares_no_crash_route()
+            || nested_authored_crashes
+        {
+            return Err(unavailable(
+                "the requirement's complete static parameter contract",
+            ));
+        }
+        let termination = match &nested.termination_guarantee {
+            source_declarations::TerminationGuarantee::NoGuarantee => {
+                review_evidence::record::PackagePolicyTermination::NoGuarantee
+            }
+            source_declarations::TerminationGuarantee::Terminates { premises }
+                if premises.is_empty() =>
+            {
+                review_evidence::record::PackagePolicyTermination::Terminates {
+                    premises: Vec::new(),
+                }
+            }
+            _ => {
+                return Err(unavailable(
+                    "the requirement's complete static parameter contract",
+                ));
+            }
+        };
+        let nested_parameters = source
+            .state_signature_parameters(nested)
+            .iter()
+            .map(|parameter| {
+                Ok(review_evidence::record::PackageReviewSignatureParameter {
+                    name: parameter.name.as_str().to_owned(),
+                    type_identity: self.type_identity_for_private_contract(
+                        nested.symbol,
+                        parameter.type_reference,
+                    )?,
+                    is_const: parameter.is_const,
+                    is_mutable: parameter.is_mutable,
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let nested_return_type = nested
+            .return_type
+            .is_valid()
+            .then(|| self.type_identity_for_private_contract(nested.symbol, nested.return_type))
+            .transpose()?;
+        let nested_contracts = self.signature_contracts(
+            source.state_signature_contracts(nested).iter(),
+            crate::planning::package_review::contracts::ContractScope {
+                owner: nested.symbol,
+                subject: None,
+                statics: source.state_signature_type_parameters(nested),
+                parameters: source.state_signature_parameters(nested),
+                result: None,
+            },
+            nested.return_type,
+        )?;
+        Ok(PackagePolicyMachineParameterContract::Structural(
+            review_evidence::record::PackagePolicyMachineParameterSignature {
+                lifetime_parameter_count: 0,
+                type_parameters: Vec::new(),
+                conformance_bounds: Vec::new(),
+                parameters: nested_parameters,
+                return_type: nested_return_type,
+                contracts: nested_contracts,
+                published_crash: Vec::new(),
+                service_reach: Vec::new(),
+                service_reach_is_installation_bound: nested.service_reach_is_installation_bound,
+                synchronous_invocations: Vec::new(),
+                suspends: nested.suspends,
+                blocks: nested.blocks,
+                termination,
+            },
+        ))
     }
 
     pub(in crate::planning::package_review) fn conformance_bounds(

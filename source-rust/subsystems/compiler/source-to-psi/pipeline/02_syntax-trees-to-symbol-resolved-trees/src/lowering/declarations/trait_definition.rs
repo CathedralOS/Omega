@@ -78,7 +78,7 @@ pub(crate) fn lower_trait_definition(
                 admitted_same_stack_bytes: clause_signature.admitted_same_stack_bytes,
                 contracts: clause_signature.contracts,
                 terminates_guarantee: clause_signature.terminates_guarantee,
-                declares_no_crash_route: clause_signature.declares_no_crash_route,
+                contract_axes: clause_signature.contract_axes,
             },
         )?;
         refinement_clauses.push(TraitRefinementClause {
@@ -173,7 +173,8 @@ pub(in crate::lowering) fn lower_trait_requirement_node(
         _ => {
             return Err(Diagnostic::error(
                 "expected a named declaration, optionally with static arguments",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference));
         }
     };
     Ok(TraitRequirement {

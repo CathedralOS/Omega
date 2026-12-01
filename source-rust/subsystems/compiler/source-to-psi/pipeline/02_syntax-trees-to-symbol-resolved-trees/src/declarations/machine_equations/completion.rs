@@ -23,7 +23,8 @@ pub(super) fn complete_arguments(
         return Err(Diagnostic::error(
             "retained machine structural equation requires its original syntax for discharge",
         )
-        .with_source_span(target.source_span()));
+        .with_source_span(target.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
     };
     let all_parameters = syntax_items(syntax)
         .type_parameters(declaration.type_parameters)
@@ -33,7 +34,8 @@ pub(super) fn complete_arguments(
         return Err(Diagnostic::error(
             "machine equation application requires its explicit conformance arguments",
         )
-        .with_source_span(target.source_span()));
+        .with_source_span(target.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
     };
     let (supplied, evidence) = supplied.split_at(prefix_count);
     let original_equations = type_equations::classify_type_equations(
@@ -45,7 +47,8 @@ pub(super) fn complete_arguments(
         return Err(Diagnostic::error(
             "machine equation application supplies too many static arguments",
         )
-        .with_source_span(target.source_span()));
+        .with_source_span(target.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
     }
     let mut all_names = all_parameters
         .iter()
@@ -91,7 +94,8 @@ pub(super) fn complete_arguments(
             return Err(Diagnostic::error(format!(
             "machine structural inference cannot replace non-type binder `{name}` with a global declaration"
         ))
-        .with_source_span(target.source_span()));
+        .with_source_span(target.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
         }
     }
     let mut equation_positions = Vec::new();
@@ -109,7 +113,10 @@ pub(super) fn complete_arguments(
                     "machine equation application requires an explicit argument for `{}`",
                     all_names[index]
                 ))
-                .with_source_span(target.source_span()));
+                .with_source_span(target.source_span())
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                ));
             }
         }
     }
@@ -144,7 +151,10 @@ pub(super) fn complete_arguments(
                 return Err(Diagnostic::error(
                     "machine equation completion requires type or value binders",
                 )
-                .with_source_span(target.source_span()));
+                .with_source_span(target.source_span())
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                ));
             }
         });
     }
@@ -154,30 +164,59 @@ pub(super) fn complete_arguments(
             break;
         };
         let reference = match &parameter.kind {
-        TypeParameterKind::Type if argument.type_reference.is_valid() => argument.type_reference,
-        TypeParameterKind::Type if argument.application.is_some() => {
-            application_argument_reference(syntax, argument, &parameter.kind, selection)?
-        }
-        TypeParameterKind::Type if argument.const_literal.is_none() && argument.application.is_none() && argument.evidence_projection.is_none() && !argument.path.is_empty() => {
-            let name = argument.path.joined_path_in(syntax);
-            syntax.type_references.insert(TypeReferenceNode::Named(syntax_trees::identifier::Identifier::new(name, argument.path[0].source_span())))
-        }
-        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } if argument.const_literal.is_some() => {
-            let value = argument.const_literal.as_ref().and_then(IntegerLiteral::value_bignum).ok_or_else(|| Diagnostic::error("machine equation const argument is not an exact integer"))?;
-            syntax.type_references.insert(TypeReferenceNode::Named(syntax_trees::identifier::Identifier::generated(value.to_string())))
-        }
-        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
-            supplied_const_argument_reference(syntax, argument, selection)?
-        }
-        _ => return Err(Diagnostic::error("machine equation argument mixes type and value kinds or retains an open static argument").with_source_span(target.source_span())),
-    };
+            TypeParameterKind::Type if argument.type_reference.is_valid() => {
+                argument.type_reference
+            }
+            TypeParameterKind::Type if argument.application.is_some() => {
+                application_argument_reference(syntax, argument, &parameter.kind, selection)?
+            }
+            TypeParameterKind::Type
+                if argument.const_literal.is_none()
+                    && argument.application.is_none()
+                    && argument.evidence_projection.is_none()
+                    && !argument.path.is_empty() =>
+            {
+                let name = argument.path.joined_path_in(syntax);
+                syntax.type_references.insert(TypeReferenceNode::Named(
+                    syntax_trees::identifier::Identifier::new(name, argument.path[0].source_span()),
+                ))
+            }
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                if argument.const_literal.is_some() =>
+            {
+                let value = argument
+                    .const_literal
+                    .as_ref()
+                    .and_then(IntegerLiteral::value_bignum)
+                    .ok_or_else(|| {
+                        Diagnostic::error("machine equation const argument is not an exact integer")
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                            )
+                    })?;
+                syntax.type_references.insert(TypeReferenceNode::Named(
+                    syntax_trees::identifier::Identifier::generated(value.to_string()),
+                ))
+            }
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                supplied_const_argument_reference(syntax, argument, selection)?
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                "machine equation argument mixes type and value kinds or retains an open static argument",
+            )
+            .with_source_span(target.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
+            }
+        };
         if matches!(parameter.kind, TypeParameterKind::Type)
             && closed_argument_identity(syntax, Some(selection), reference, false).is_none()
         {
             return Err(Diagnostic::error(
                 "machine equation requires a closed explicit type argument",
             )
-            .with_source_span(target.source_span()));
+            .with_source_span(target.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
         }
         arguments.push(reference);
     }
@@ -248,6 +287,9 @@ pub(super) fn complete_arguments(
                 else {
                     return Err(Diagnostic::error(
                         "machine equation did not produce a closed const argument",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
                     ));
                 };
                 let text = value.as_str(syntax);
@@ -275,7 +317,11 @@ pub(super) fn complete_arguments(
                         IntegerRadix::Decimal,
                         text.trim_start_matches('-'),
                     )
-                    .map_err(Diagnostic::error)?,
+                    .map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                        )
+                    })?,
                 );
             }
             _ => unreachable!("parameter kinds were admitted above"),

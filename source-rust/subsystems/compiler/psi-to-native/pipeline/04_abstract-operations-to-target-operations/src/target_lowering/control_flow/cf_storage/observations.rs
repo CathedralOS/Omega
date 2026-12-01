@@ -1,6 +1,7 @@
 use super::aggregate_results::established_home;
 use super::{KnownUnitInteger, LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::try_lower_integer_operation;
 use crate::target_lowering::scalar::{
     KnownInteger, KnownScalar, byte_views, element_views, equal_boolean, equal_integer,
@@ -13,7 +14,6 @@ use abstract_operations::{
 };
 use calling_conventions::ValueShape;
 use semantic_vocabulary::{IntegerSign, PlaceId, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use target_operations::{
     ScalarAbiValue, TargetBooleanExpression, TargetIntegerExpression, TargetScalarExpression,
     TargetUnitOperation, TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
@@ -489,7 +489,7 @@ pub(crate) fn scalar_values(
     live: &LiveDefinitions,
     parameters: &[ScalarAbiValue],
     types: &StructuralTypeLookup<'_>,
-) -> Result<BTreeMap<ValueId, KnownScalar>, LoweringError> {
+) -> Result<DenseIdMap<ValueId, KnownScalar>, LoweringError> {
     let mut values = live
         .integers
         .iter()
@@ -511,21 +511,21 @@ pub(crate) fn scalar_values(
                     parameter_index, ..
                 } => {
                     let parameter_index = usize::try_from(parameter_index)
-                        .map_err(|_| LoweringError::UnknownValue(*value))?;
+                        .map_err(|_| LoweringError::UnknownValue(value))?;
                     let parameter = parameters
                         .get(parameter_index)
-                        .ok_or(LoweringError::UnknownValue(*value))?;
-                    if parameter.value != *value
+                        .ok_or(LoweringError::UnknownValue(value))?;
+                    if parameter.value != value
                         || parameter.scalar_type != ScalarType::Integer(scalar_type)
                     {
-                        return Err(LoweringError::ValueTypeMismatch(*value));
+                        return Err(LoweringError::ValueTypeMismatch(value));
                     }
                     TargetIntegerExpression::Parameter {
-                        source_value: *value,
+                        source_value: value,
                         parameter_index,
                         location: scalar_parameter_location(
                             &AbstractParameter {
-                                value: *value,
+                                value,
                                 scalar_type: parameter.scalar_type,
                             },
                             &parameter.placement,
@@ -535,21 +535,21 @@ pub(crate) fn scalar_values(
                 }
                 KnownUnitInteger::Immediate { value: literal, .. } => {
                     TargetIntegerExpression::Immediate {
-                        source_value: *value,
+                        source_value: value,
                         value: literal,
                     }
                 }
                 KnownUnitInteger::Home(home) => TargetIntegerExpression::ScalarHome(home),
             };
             Ok((
-                *value,
+                value,
                 KnownScalar::Integer {
                     scalar_type,
                     value: KnownInteger::Runtime(expression),
                 },
             ))
         })
-        .collect::<Result<BTreeMap<_, _>, LoweringError>>()?;
+        .collect::<Result<DenseIdMap<_, _>, LoweringError>>()?;
     for (parameter_index, parameter) in parameters.iter().enumerate() {
         if parameter.scalar_type == ScalarType::Boolean {
             values.insert(
@@ -570,12 +570,12 @@ pub(crate) fn scalar_values(
         }
     }
     for (value, (_, immediate)) in &live.booleans {
-        values.insert(*value, KnownScalar::Boolean(*immediate));
+        values.insert(value, KnownScalar::Boolean(*immediate));
     }
     for (value, home) in live.scalar_homes.iter() {
         if home.scalar_type == ScalarType::Boolean {
             values.insert(
-                *value,
+                value,
                 KnownScalar::BooleanRuntime(TargetBooleanExpression::ScalarHome(*home)),
             );
         }
@@ -584,11 +584,11 @@ pub(crate) fn scalar_values(
         if matches!(parameter.scalar_type, ScalarType::IeeeFloat(_)) {
             continue;
         }
-        if parameter.scalar_type != ScalarType::Boolean || parameter.value != *value {
-            return Err(LoweringError::ValueTypeMismatch(*value));
+        if parameter.scalar_type != ScalarType::Boolean || parameter.value != value {
+            return Err(LoweringError::ValueTypeMismatch(value));
         }
         values.insert(
-            *value,
+            value,
             KnownScalar::BooleanRuntime(TargetBooleanExpression::BlockParameter(*parameter)),
         );
     }
@@ -668,7 +668,7 @@ fn byte_sequence_operand_gate(
 }
 
 fn removed_scalar_expression(
-    values: &mut BTreeMap<ValueId, KnownScalar>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
     machine: semantic_vocabulary::MachineId,
     result_value: ValueId,
 ) -> Result<TargetScalarExpression, LoweringError> {

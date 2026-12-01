@@ -1980,6 +1980,7 @@ fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
         target: DescriptorInvocationTarget::Provider {
             results: Vec::new(),
             invalidates_contents: false,
+            write_effect: ProviderWriteEffect::Opaque,
             effects: vec![DescriptorStoredEffect {
                 parameter: 0,
                 steps: Vec::new(),

@@ -207,10 +207,15 @@ pub(crate) fn decide_instance_type_equalities(
                 let other_identity = single_name(other)
                     .and_then(|other| closed_name_identity(syntax, selection, &other));
                 let Some(other_identity) = other_identity else {
-                    return Err(vec![Diagnostic::error(format!(
-                        "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
-                        parameter.as_str(syntax),
-                    ))]);
+                    return Err(vec![
+                        Diagnostic::error(format!(
+                            "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
+                            parameter.as_str(syntax),
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                        ),
+                    ]);
                 };
                 let equal = *parameter_identity == other_identity;
                 let holds = match binary.operator {

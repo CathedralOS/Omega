@@ -778,6 +778,13 @@ public const OP_STRUCT_PRED_EQ: u8 = 166;    // arg0 = struct_pred_slot, arg1 = 
 public const OP_BEHAVIOR_EXCL_CHK: u8 = 167; // arg0 = preopt_slot, arg1 = excl_crash_mask, imm = (excl_phys_mask<<16)|excl_svc_mask
 public const OP_BOUNDARY_SHAPE_CHK: u8 = 168;// arg0 = BSHAPE_*, arg1 = non_erased_fields, imm = (has_custom_abi<<1)|is_darwin_int_agg
 public const OP_PHYS_AUTH_CHK: u8 = 169;     // arg0 = exercised_mask, arg1 = permitted_mask, imm = is_classified(0/1)
+// M25 Static Deadlock Soundness sync opcodes (170..=175):
+public const OP_LOCK_ACQUIRE: u8 = 170;      // arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = worker_id (0..=15)
+public const OP_LOCK_RELEASE: u8 = 171;      // arg0 = lock_id (1..=15)
+public const OP_SIGNAL_COMPLETE: u8 = 172;   // arg0 = sig_id (1..=15), arg1 = is_reset (0=complete, 1=reset!)
+public const OP_SIGNAL_WAIT: u8 = 173;       // arg0 = sig_id (1..=15), arg1 = 0
+public const OP_SYNC_CALLBACK: u8 = 174;     // arg0 = cb_id, arg1 = require_empty_held (1=runtime callback)
+public const OP_IRQ_LOCK_USE: u8 = 175;      // arg0 = lock_id (1..=15), arg1 = is_irq_handler (1=IRQ, 0=thread unmasked)
 
 // M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
 public const BSHAPE_SCALAR: u64          = 1;
@@ -1088,6 +1095,8 @@ public data FlatIR {
     has_m18_ops: u8;
     // M19 single-byte fast-path gate flag (0 new arrays in FlatIR!):
     has_m19_ops: u8;
+    // M25 single-byte fast-path gate flag for static deadlock soundness (0 new arrays in FlatIR!):
+    has_sync_ops: u8;
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
@@ -1326,6 +1335,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.has_bounded_growth = 0;
     ir.has_m18_ops = 0;
     ir.has_m19_ops = 0;
+    ir.has_sync_ops = 0;
     ir.crossing_count = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
@@ -1551,6 +1561,10 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         };
         match ins.op >= OP_QUOTIENT_PROJECT && ins.op <= OP_PHYS_AUTH_CHK {
             true -> { ir.has_m19_ops = 1; },
+            _ -> {}
+        };
+        match ins.op >= OP_LOCK_ACQUIRE && ins.op <= OP_IRQ_LOCK_USE {
+            true -> { ir.has_sync_ops = 1; },
             _ -> {}
         };
         next

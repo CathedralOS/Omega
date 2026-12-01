@@ -184,7 +184,8 @@ impl TypeEquation {
             return Err(Diagnostic::error(format!(
                 "{declaration} requires equation mixes type and value kinds: {description}"
             ))
-            .with_source_span(*span));
+            .with_source_span(*span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
         }
         Ok(())
     }
@@ -200,8 +201,13 @@ impl TypeEquation {
                 structure: Structure::Name { name, binder: None },
                 span,
                 ..
-            } => validate_closed_name_type(syntax, selection, name)
-                .map_err(|reason| Diagnostic::error(reason).with_source_span(*span)),
+            } => validate_closed_name_type(syntax, selection, name).map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_source_span(*span)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                    )
+            }),
             EquationShape::Boolean { operands, .. } => {
                 for operand in operands {
                     operand.validate_names(syntax, selection)?;
@@ -228,8 +234,13 @@ impl TypeEquation {
                 structure: Structure::Name { name, binder: None },
                 span,
                 ..
-            } => validate_closed_name_type(syntax, selection, name)
-                .map_err(|reason| Diagnostic::error(reason).with_source_span(*span)),
+            } => validate_closed_name_type(syntax, selection, name).map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_source_span(*span)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                    )
+            }),
             EquationShape::Boolean { operands, .. } => {
                 for operand in operands {
                     operand.reject_unclosed_names(syntax, selection)?;
@@ -285,6 +296,9 @@ pub(crate) fn template_type_equation_offsets(
                             definition.name.as_str(syntax),
                         ))
                         .with_source_span(span)
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                        )
                     })?;
                 }
                 offsets.push(equation.fact_offset);
@@ -295,7 +309,10 @@ pub(crate) fn template_type_equation_offsets(
                     "generic data `{}` requires equation mixes type and value kinds: {description}",
                     definition.name.as_str(syntax),
                 ))
-                .with_source_span(span));
+                .with_source_span(span)
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                ));
             }
         }
     }
@@ -366,7 +383,11 @@ pub(crate) fn validate_materialized_type_equations(
         return Err(Diagnostic::error(format!(
             "generic data `{}` retains unsolved type equations; its application requires closed instance specialization",
             definition.name.as_str(syntax),
-        )).with_source_span(base_name.source_span()));
+        ))
+        .with_source_span(base_name.source_span())
+        .with_refusal_kind(
+            diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+        ));
     }
     Ok(())
 }

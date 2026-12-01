@@ -26,6 +26,9 @@ machine build(builder: @mutable BuildPlan) {
     let math_kernel: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../subsystems/compiler/math-kernel"
     }));
+    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../foundation/bignum"
+    }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 2] = [
         Build::service::<|process_authority|::StandardOutput>(builder),

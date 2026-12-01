@@ -25,6 +25,7 @@ corrupting the host interpreter or replaying side effects.
 
 mod host_clock;
 mod host_filesystem;
+mod host_process;
 mod ipc;
 mod private_filesystem;
 mod runtime;
@@ -38,6 +39,7 @@ pub use host_clock::read_host_clock_nanoseconds;
 #[cfg(windows)]
 pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
+pub use host_process::{linux_getpgid, linux_getpid};
 pub use native_provider_runtime::{
     NativeAdapterId, NativeAdapterStorage, NativeArgument, NativeHomeId, NativeParameterStorage,
     NativeProviderCommand, NativeProviderError, NativeProviderOperation, NativeProviderProcess,

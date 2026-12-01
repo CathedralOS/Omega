@@ -299,15 +299,48 @@ pub enum PackageReviewContractExpression {
         operand: Box<PackageReviewContractExpression>,
     },
     Match {
-        subject: Box<PackageReviewContractExpression>,
+        subjects: Vec<PackageReviewContractExpression>,
         arms: Vec<PackageReviewMatchArm>,
+    },
+    SavedSubject {
+        depth: u32,
+        case_component: bool,
+        pattern_head: Option<PackageReviewNominalIdentity>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewMatchArm {
-    pub(crate) pattern: Option<PackageReviewContractExpression>, // `None` is the wildcard arm.
-    pub(crate) value: PackageReviewContractExpression,
+    pub patterns: Vec<PackageReviewMatchPattern>,
+    pub guard: Option<PackageReviewContractExpression>,
+    pub value: PackageReviewContractExpression,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewMatchPattern {
+    Wildcard,
+    Value(PackageReviewContractExpression),
+    Destructure {
+        head: Option<PackageReviewNominalIdentity>,
+        application_type: Option<PackageReviewTypeIdentity>,
+        fields: Vec<PackageReviewMatchField>,
+        has_rest: bool,
+        guard: Option<Box<PackageReviewContractExpression>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewMatchField {
+    pub field: PackageReviewNominalIdentity,
+    pub case_component: bool,
+    pub action: PackageReviewMatchFieldAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewMatchFieldAction {
+    Bind,
+    Equal(PackageReviewContractExpression),
+    Waive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

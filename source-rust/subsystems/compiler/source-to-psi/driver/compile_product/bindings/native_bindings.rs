@@ -2,7 +2,7 @@
 
 use crate::declaration_selection::CapturedNativeIntent;
 use build_model::receipts::NativeBuildEvaluation;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::{NativeBindingSelection, NativeBuildSupply};
 use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
@@ -51,9 +51,10 @@ fn attach(
         return Ok(());
     }
     let evaluation = evaluation.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "native Build selection lost its completed evaluation",
-        )]
+        vec![
+            Diagnostic::error("native Build selection lost its completed evaluation")
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+        ]
     })?;
     supplies.extend(selections.into_iter().map(|selection| NativeBuildSupply {
         selection,

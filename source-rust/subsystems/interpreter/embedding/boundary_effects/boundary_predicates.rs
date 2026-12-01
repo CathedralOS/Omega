@@ -131,6 +131,7 @@ pub(crate) fn validate_input_requirements(
         arguments: structural_arguments,
         values: structural_values,
         result: None,
+        byte_result: None,
         phase: ObservationPhase::Entry,
     };
     for requirement in &boundary.scalar_requires {
@@ -225,6 +226,12 @@ pub(crate) fn validate_output_guarantees(
             }
             _ => None,
         },
+        byte_result: match (boundary.structural_contract_result(), returned) {
+            (Some((place, _)), crate::TerminalEffectResult::ByteSequence(value)) => {
+                Some((place, value.bytes()))
+            }
+            _ => None,
+        },
         phase: ObservationPhase::Completion,
     };
     for guarantee in &boundary.scalar_ensures {
@@ -267,6 +274,7 @@ struct ArgumentObservations<'execution, 'artifact, 'call> {
     arguments: &'call [StructuralArgument],
     values: &'call [TerminalStructuralValue],
     result: Option<(PlaceId, &'call TerminalAggregateValue)>,
+    byte_result: Option<(PlaceId, &'call [u8])>,
     phase: ObservationPhase,
 }
 
@@ -410,29 +418,36 @@ impl ArgumentObservations<'_, '_, '_> {
                 root,
                 path,
             } => {
-                let Some(position) = self.observed_argument(*root)? else {
-                    return Ok(());
-                };
-                let parameter = &self.boundary.structural_parameters[position];
-                if parameter.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
-                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                        "boundary byte predicate cannot read a write-only argument",
-                    ));
+                if let Some((result_place, bytes)) = self.byte_result
+                    && *root == result_place
+                    && path.is_empty()
+                {
+                    Some(TerminalScalarValue::Boolean(predicate.holds_for(bytes)))
+                } else {
+                    let Some(position) = self.observed_argument(*root)? else {
+                        return Ok(());
+                    };
+                    let parameter = &self.boundary.structural_parameters[position];
+                    if parameter.access == terminal_psi::StructuralAccess::WriteOnlyBorrow {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "boundary byte predicate cannot read a write-only argument",
+                        ));
+                    }
+                    let mut source = self.arguments.get(position).ok_or(malformed())?.clone();
+                    source.path.extend(
+                        terminal_semantics::canonical_structural_storage_path(
+                            self.execution.program.structural_types().values(),
+                            parameter.structural_type,
+                            path,
+                        )
+                        .ok_or(malformed())?,
+                    );
+                    source.access = terminal_psi::StructuralAccess::SharedBorrow;
+                    let bytes = self.execution.observed_byte_sequence(&source)?;
+                    Some(TerminalScalarValue::Boolean(
+                        predicate.holds_for(bytes.bytes()),
+                    ))
                 }
-                let mut source = self.arguments.get(position).ok_or(malformed())?.clone();
-                source.path.extend(
-                    terminal_semantics::canonical_structural_storage_path(
-                        self.execution.program.structural_types().values(),
-                        parameter.structural_type,
-                        path,
-                    )
-                    .ok_or(malformed())?,
-                );
-                source.access = terminal_psi::StructuralAccess::SharedBorrow;
-                let bytes = self.execution.observed_byte_sequence(&source)?;
-                Some(TerminalScalarValue::Boolean(
-                    predicate.holds_for(bytes.bytes()),
-                ))
             }
             ScalarTerm::ViewExtent {
                 root,
@@ -704,6 +719,7 @@ pub(crate) mod tests {
                 arguments: &[],
                 values: &[],
                 result: None,
+                byte_result: None,
                 phase,
             };
             [1, 2, 3].map(|place| {
@@ -760,6 +776,7 @@ pub(crate) mod tests {
             arguments: &[],
             values: &[],
             result: None,
+            byte_result: None,
             phase: ObservationPhase::Entry,
         };
         let mut integers = ClosedIntegerEvaluator::default();

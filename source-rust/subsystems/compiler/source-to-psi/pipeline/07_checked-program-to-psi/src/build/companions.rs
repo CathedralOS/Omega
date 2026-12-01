@@ -84,6 +84,7 @@ fn classify(source: &TypedTrees, symbol: SymbolHandle) -> Option<BoundaryOperati
 
 fn refused(detail: impl std::fmt::Display) -> Diagnostic {
     Diagnostic::error(format!("no product route yet: {detail}"))
+        .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused)
 }
 
 pub(crate) fn produce(
@@ -685,7 +686,8 @@ fn provider_option(
     if !symbols.is_build_prelude_symbol(record.declaration)
         || !(name == "CompositionMode" || (!targeted && name == "BuildTarget"))
     {
-        return Err(Diagnostic::error(expected));
+        return Err(Diagnostic::error(expected)
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused));
     }
     let Some(StructuralTypeShape::Sum { cases }) = module
         .structural_type(structural_type)
@@ -736,10 +738,12 @@ fn owned_binding_operand<'a>(
         .boundary_machine(boundary)
         .ok_or_else(|| refused("Build selection lost its checked boundary signature"))?;
     let [parameter] = signature.structural_parameters.as_slice() else {
-        return Err(Diagnostic::error(expected));
+        return Err(Diagnostic::error(expected)
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused));
     };
     if parameter.access != terminal_psi::StructuralAccess::Owned {
-        return Err(Diagnostic::error(expected));
+        return Err(Diagnostic::error(expected)
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused));
     }
     let mut sources = accepted
         .correspondence()
@@ -748,7 +752,8 @@ fn owned_binding_operand<'a>(
         .filter(|row| row.record == parameter.structural_type);
     match (sources.next(), sources.next()) {
         (Some(record), None) => Ok(record),
-        (None, _) => Err(Diagnostic::error(expected)),
+        (None, _) => Err(Diagnostic::error(expected)
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused)),
         _ => Err(refused(
             "Build structural operand has no unique source declaration",
         )),
@@ -835,11 +840,15 @@ fn collect_shape(
         LocatorShapeState::Unread => {}
     }
     shapes.rows[position].1 = LocatorShapeState::Active;
+    let invalid_locator = |detail: &'static str| {
+        Diagnostic::error(detail)
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::InvalidNativeLocator)
+    };
     let row = module
         .structural_type(id)
-        .ok_or_else(|| Diagnostic::error("native locator child has no declaration"))?;
+        .ok_or_else(|| invalid_locator("native locator child has no declaration"))?;
     if row.owns_linear_claim || row.quotient_carrier.is_some() {
-        return Err(Diagnostic::error(
+        return Err(invalid_locator(
             "native locator cannot retain linear claims or quotient storage",
         ));
     }
@@ -875,27 +884,56 @@ fn collect_shape(
             TerminalBuildValueShape::Record { fields: retained }
         }
         StructuralTypeShape::FixedArray { element, length } => TerminalBuildValueShape::Array {
-            length: length.literal().ok_or_else(|| Diagnostic::error(
-                "native locator requires a closed array extent",
-            ))?,
+            length: length.literal().ok_or_else(|| {
+                invalid_locator("native locator requires a closed array extent")
+            })?,
             element: collect_shape(module, *element, shapes)?,
         },
         StructuralTypeShape::Sum { cases } => TerminalBuildValueShape::Sum {
-            cases: cases.iter().map(|case| Ok(TerminalBuildValueCase {
-                id: case.id,
-                name: label(module, case.identity)?.to_owned(),
-                fields: case.fields.iter().map(|field| {
-                    if field.relevance.is_erased() { return Err(Diagnostic::error("native locator cannot consume erased fields")); }
-                    let shape = match field.field_type {
-                        StructuralFieldType::Scalar(scalar) => Arc::new(TerminalBuildValueShape::Scalar(scalar)),
-                        StructuralFieldType::Structural(child) => collect_shape(module, child, shapes)?,
-                        _ => return Err(Diagnostic::error("native locator field is not an owned scalar or structural value")),
-                    };
-                    Ok(TerminalBuildValueField { id: field.id, name: label(module, field.identity)?.to_owned(), shape })
-                }).collect::<Result<_, Diagnostic>>()?,
-            })).collect::<Result<_, Diagnostic>>()?,
+            cases: cases
+                .iter()
+                .map(|case| {
+                    Ok(TerminalBuildValueCase {
+                        id: case.id,
+                        name: label(module, case.identity)?.to_owned(),
+                        fields: case
+                            .fields
+                            .iter()
+                            .map(|field| {
+                                if field.relevance.is_erased() {
+                                    return Err(invalid_locator(
+                                        "native locator cannot consume erased fields",
+                                    ));
+                                }
+                                let shape = match field.field_type {
+                                    StructuralFieldType::Scalar(scalar) => {
+                                        Arc::new(TerminalBuildValueShape::Scalar(scalar))
+                                    }
+                                    StructuralFieldType::Structural(child) => {
+                                        collect_shape(module, child, shapes)?
+                                    }
+                                    _ => {
+                                        return Err(invalid_locator(
+                                            "native locator field is not an owned scalar or structural value",
+                                        ));
+                                    }
+                                };
+                                Ok(TerminalBuildValueField {
+                                    id: field.id,
+                                    name: label(module, field.identity)?.to_owned(),
+                                    shape,
+                                })
+                            })
+                            .collect::<Result<_, Diagnostic>>()?,
+                    })
+                })
+                .collect::<Result<_, Diagnostic>>()?,
         },
-        _ => return Err(Diagnostic::error("native locator cannot retain references, views or opaque storage")),
+        _ => {
+            return Err(invalid_locator(
+                "native locator cannot retain references, views or opaque storage",
+            ));
+        }
     };
     let shape = Arc::new(shape);
     shapes.rows[position].1 = LocatorShapeState::Ready(Arc::clone(&shape));
@@ -905,8 +943,8 @@ fn label(
     module: &TerminalModule,
     identity: terminal_psi::TerminalIdentityIndex,
 ) -> Result<&str, Diagnostic> {
-    module
-        .identities
-        .text(identity)
-        .ok_or_else(|| Diagnostic::error("native locator descriptor label is absent"))
+    module.identities.text(identity).ok_or_else(|| {
+        Diagnostic::error("native locator descriptor label is absent")
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::InvalidNativeLocator)
+    })
 }

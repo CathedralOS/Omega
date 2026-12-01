@@ -303,6 +303,118 @@ crashes? Abort {
     assert_eq!(run.status.code(), Some(33), "unexpected QEMU exit code");
 }
 
+#[test]
+fn build_importing_assembly_for_dependency_reach_keeps_product_asm_unambiguous() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("source/library");
+    let system = library.join("system").to_string_lossy().replace('\\', "/");
+
+    let dep_build = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "asm_dep" };
+}
+"#;
+    let dep_main = r#"use {omega}/language/core/assembly.omg;
+
+public machine halt_once() reaches |assembly|::MachineControl {
+    asm { hlt; }
+}
+"#;
+    let root_build = |reach_lines: &str| {
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/assembly.omg;
+use {{system}}/uefi_x86_64_entry.omg as firmware;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "asm_scope_app" }};
+    builder.subsystem = Subsystem::EfiApplication;
+    let system: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {{ location: "{system}" }}),
+    );
+    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    |dependency|::with_alias(@mutable dep, "asm_dep");
+    {reach_lines}
+    Build::select_provider::<|firmware|::UefiPhysicalEntry, |app|::FirmwareBoot>(builder, uefi_x86_64);
+    Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::firmware_entry);
+}}
+"#
+        )
+    };
+    let root_main = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/extent.omg as memory;
+use {system}/uefi_x86_64_entry.omg as firmware;
+use {system}/uefi_x86_64_handoff.omg as boot;
+use {asm_dep}/main.omg as dep;
+
+FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
+    machine enter(
+        image_handle: |firmware|::EfiImageHandle,
+        system_table: @|firmware|::EfiSystemTable
+    ) -> |firmware|::EfiStatus
+    reaches |boot|::UefiBootServices
+    invokes |memory|::ProgramStorageEntry
+    crashes none {
+        |firmware|::EfiStatus { code: 0u64 }
+    }
+}
+
+machine firmware_entry(
+    image: |memory|::Extent in |memory|::Extent::Granted,
+    storage: |memory|::Extent in |memory|::Extent::Granted
+) reaches |assembly|::MachineControl crashes Abort {
+    |dep|::halt_once();
+    asm { hlt; }
+    crash Abort;
+}
+"#;
+
+    let granted = root_build(
+        r#"let reach: [BoundaryServiceReference; 1] = [Build::service::<|assembly|::MachineControl>(builder)];
+    _ = |dependency|::add(builder, dep, @reach[..]);"#,
+    );
+    let pos_dir = program::project::stage(
+        "asm-scope-positive",
+        &[
+            ("build.omg", &granted),
+            ("main.omg", root_main),
+            ("dep/build.omg", dep_build),
+            ("dep/main.omg", dep_main),
+        ],
+    );
+    let pos_out = omega_cmd(pos_dir.path())
+        .args(["build", "--target", "uefi_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        pos_out.status.success(),
+        "importing assembly.omg in build.omg must not make product asm ambiguous:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&pos_out.stdout),
+        String::from_utf8_lossy(&pos_out.stderr),
+    );
+
+    let denied = root_build("_ = Build::dependency(builder, dep);");
+    let neg_dir = program::project::stage(
+        "asm-scope-negative",
+        &[
+            ("build.omg", &denied),
+            ("main.omg", root_main),
+            ("dep/build.omg", dep_build),
+            ("dep/main.omg", dep_main),
+        ],
+    );
+    let neg_out = omega_cmd(neg_dir.path())
+        .args(["build", "--target", "uefi_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !neg_out.status.success(),
+        "dependency reaching MachineControl without Build reach ceiling must be rejected"
+    );
+}
+
 /// Build a minimal valid PE32+ EFI application (`Subsystem = 10`, `.text` at RVA `0x1000`).
 fn build_minimal_uefi_pe64(text: &[u8]) -> Vec<u8> {
     let mut img = vec![0u8; 0x400]; // 0x200 headers + 0x200 .text

@@ -476,6 +476,7 @@ pub(in crate::declarations::generic_data) fn normalize_generic_template_const_ex
                 Diagnostic::error(format!(
                     "const argument expression in generic data `{template}` is invalid: {reason}"
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument)
             })?;
         }
     }

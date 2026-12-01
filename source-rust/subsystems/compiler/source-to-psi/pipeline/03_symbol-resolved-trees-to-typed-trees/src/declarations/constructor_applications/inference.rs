@@ -69,7 +69,8 @@ pub(super) fn infer(
     if active.contains(&value) {
         return Err(Diagnostic::error(
             "constructor type inference encountered a cyclic expression",
-        ));
+        )
+        .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid));
     }
     active.push(value);
     let result = match program.expression_table.expression(value).clone() {
@@ -238,6 +239,21 @@ pub(super) fn infer(
             } else {
                 path.resolved_symbol().and_then(|binder| {
                     let owner = program.symbols.get(binder).parent;
+                    if program.symbols.get(binder).kind == symbols::SymbolKind::TypeParameter {
+                        return program.declaration_type_parameters(owner).iter().find_map(
+                            |parameter| {
+                                (parameter.symbol == binder)
+                                    .then_some(&parameter.kind)
+                                    .and_then(|kind| match kind {
+                                        TypeParameterKind::Const { type_reference }
+                                        | TypeParameterKind::Value { type_reference } => {
+                                            Some(*type_reference)
+                                        }
+                                        _ => None,
+                                    })
+                            },
+                        );
+                    }
                     let state = program.state_by_symbol(owner).or_else(|| {
                         program
                             .machine_by_symbol(owner)
@@ -300,7 +316,8 @@ pub(super) fn infer_at_destination(
             if active.contains(&value) {
                 return Err(Diagnostic::error(
                     "constructor type inference encountered a cyclic expression",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid));
             }
             active.push(value);
             let result = infer_array(program, value, Some(destination), active, mutated);
@@ -513,5 +530,8 @@ pub(super) fn call_result(
         .type_reference_table
         .instantiate(result, &substitutions, &program.tables.expression_table)
         .map(Some)
-        .map_err(Diagnostic::error)
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid)
+        })
 }

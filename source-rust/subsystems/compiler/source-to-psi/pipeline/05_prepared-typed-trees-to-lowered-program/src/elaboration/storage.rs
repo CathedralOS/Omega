@@ -66,7 +66,7 @@ pub(super) fn finish_storage(
     // blocks of no machine other than those in its descriptor graph
     // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
     // as reading every machine.
-    let (carried, dirty) = lower::machine_order::plan_then_apply_with_reusable(
+    let (carried, dirty) = lower::machine_order::plan_then_apply_speculative_outcomes(
         module,
         &elaboration.nominal_calls,
         parallel,
@@ -78,12 +78,12 @@ pub(super) fn finish_storage(
             _ => None,
         },
         |machine, plan| match plan? {
-            Ok(plan) => install_storage_plan(machine, &plan),
+            Ok(plan) => install_storage_plan_outcome(machine, &plan),
             // An unsupported walk is reported beside the first one and
             // the next machine is planned; any other refusal ends the loop.
             Err(refused) if refused.reason == RefusalReason::Unsupported => {
                 unsupported.push(refused);
-                Ok(false)
+                Ok(lower::machine_order::ApplyOutcome::Unchanged)
             }
             Err(refused) => Err(refused),
         },
@@ -218,13 +218,40 @@ fn storage_plan(
 /// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
 /// dispositions (`StoreStructuralField::disposition`) are never read by
 /// descriptor replay and cannot change another machine's plan.
+#[cfg(test)]
 pub(crate) fn install_storage_plan(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
 ) -> Checked<bool> {
+    let (_, rosters_changed, _) = install_storage_plan_detail(machine, plan)?;
+    Ok(rosters_changed)
+}
+
+fn install_storage_plan_outcome(
+    machine: &mut terminal_psi::TerminalMachine,
+    plan: &terminal_semantics::plain_affine::Plan,
+) -> Checked<lower::machine_order::ApplyOutcome> {
+    let (any_changed, _, invoke_owned_changed) = install_storage_plan_detail(machine, plan)?;
+    Ok(if invoke_owned_changed {
+        lower::machine_order::ApplyOutcome::AffectsCallers
+    } else if any_changed {
+        lower::machine_order::ApplyOutcome::LocalOnly
+    } else {
+        lower::machine_order::ApplyOutcome::Unchanged
+    })
+}
+
+/// Returns `(any_changed, rosters_changed, invoke_owned_changed)`.
+/// Only `InvokeOwned` cleanup actions are read by descriptor replay
+/// (`adapt_cleanup_rosters`) and call fences (`CallFences`); store dispositions
+/// and non-invoking `DiscardRoot` / `RetireHome` actions are local-only.
+fn install_storage_plan_detail(
+    machine: &mut terminal_psi::TerminalMachine,
+    plan: &terminal_semantics::plain_affine::Plan,
+) -> Checked<(bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
     if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
-        return Ok(false);
+        return Ok((false, false, false));
     }
     // Receiving storage may be intact or exactly vacated by a preceding
     // move. Install the mode reconstructed from the final ownership
@@ -232,7 +259,9 @@ pub(crate) fn install_storage_plan(
     // independently reconstructs these modes and the disposal schedule.
     let update_stores = !plan.stores.is_empty();
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
+    let mut stores_changed = false;
     let mut rosters_changed = false;
+    let mut invoke_owned_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -244,6 +273,7 @@ pub(crate) fn install_storage_plan(
                     && *disposition != plan.stores[position].1
                 {
                     *disposition = plan.stores[position].1;
+                    stores_changed = true;
                 }
             }
         }
@@ -251,6 +281,17 @@ pub(crate) fn install_storage_plan(
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
+                    if !invoke_owned_changed
+                        && actions.iter().any(|action| {
+                            plan.scheduled_roots.contains(action.place())
+                                && matches!(
+                                    action,
+                                    terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                                )
+                        })
+                    {
+                        invoke_owned_changed = true;
+                    }
                     actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
                     if actions.len() != before {
                         rosters_changed = true;
@@ -259,11 +300,25 @@ pub(crate) fn install_storage_plan(
                 if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
                     && !plan.cleanup[position].1.is_empty()
                 {
+                    if !invoke_owned_changed
+                        && plan.cleanup[position].1.iter().any(|action| {
+                            matches!(
+                                action,
+                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                            )
+                        })
+                    {
+                        invoke_owned_changed = true;
+                    }
                     actions.extend(plan.cleanup[position].1.iter().cloned());
                     rosters_changed = true;
                 }
             }
         }
     }
-    Ok(rosters_changed)
+    Ok((
+        stores_changed || rosters_changed,
+        rosters_changed,
+        invoke_owned_changed,
+    ))
 }

@@ -59,11 +59,15 @@ pub(in crate::names) fn validate_from(
                 .is_some()
         {
             let owner = symbols.name(receiver);
-            diagnostics.push(Diagnostic::error(format!(
-                "call `{owner}::{}` names a nested machine private to `{owner}`; a nested machine is \
-                 called by its bare name inside its enclosing machine and is unavailable outside it",
-                target.as_str(),
-            )).with_source_span(target.source_span()));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "call `{owner}::{}` names a nested machine private to `{owner}`; a nested machine is \
+                     called by its bare name inside its enclosing machine and is unavailable outside it",
+                    target.as_str(),
+                ))
+                .with_source_span(target.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidNestedMachine),
+            );
         }
     };
     for (_, node) in expressions.iter_expressions_from(first_expression) {

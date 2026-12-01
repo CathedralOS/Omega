@@ -9,7 +9,7 @@
 use super::declaration_selection::ConstantSelection;
 use super::static_type_arguments::{argument_type, joined_name};
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -40,7 +40,9 @@ pub(super) fn nominal_contract(
                 if parameters.is_some_and(|parameters| !parameters.is_empty()) {
                     return Err(Diagnostic::error(
                         "a nominal callable type must supply its trait arguments before `::requirement`; member arguments do not supply the trait telescope",
-                    ).with_source_span(base_name.source_span()));
+                    )
+                    .with_source_span(base_name.source_span())
+                    .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
                 }
                 return Err(applied_member_not_implemented(&base_name));
             }
@@ -54,20 +56,23 @@ pub(super) fn nominal_contract(
             let Some(application) = selected.application else {
                 return Err(
                     Diagnostic::error("a scoped callable type lost its trait application")
-                        .with_source_span(owner.source_span()),
+                        .with_source_span(owner.source_span())
+                        .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid),
                 );
             };
             if !application.lifetime_arguments.is_empty() {
                 return Err(Diagnostic::error(
                     "a nominal callable requirement trait application takes no lifetime arguments",
                 )
-                .with_source_span(owner.source_span()));
+                .with_source_span(owner.source_span())
+                .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
             }
             if !application.member.is_valid() {
                 return Err(Diagnostic::error(
                     "a nominal callable type must name one exact trait requirement",
                 )
-                .with_source_span(owner.source_span()));
+                .with_source_span(owner.source_span())
+                .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
             }
             let member = syntax
                 .expressions
@@ -75,10 +80,12 @@ pub(super) fn nominal_contract(
                 .ok_or_else(|| {
                     Diagnostic::error("a nominal callable type has an invalid requirement member")
                         .with_source_span(owner.source_span())
+                        .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid)
                 })?;
             let [name] = member.path.as_ref() else {
                 return Err(Diagnostic::error("a nominal callable type must name one exact trait requirement after its application")
-                    .with_source_span(owner.source_span()));
+                    .with_source_span(owner.source_span())
+                    .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid));
             };
             if member.application.is_some() {
                 return Err(applied_member_not_implemented(name));
@@ -114,6 +121,7 @@ fn applied_member_not_implemented(member: &Identifier) -> Diagnostic {
         "applying a nominal requirement member in a callable parameter type is not implemented",
     )
     .with_source_span(member.source_span())
+    .with_refusal_kind(ResolutionRefusalKind::CallableTypeInvalid)
 }
 
 fn is_trait_owner(

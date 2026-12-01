@@ -217,6 +217,25 @@ impl Operand {
                     StaticMachineBindingValue::Const(reference),
                 )
             }
+            // A `const` parameter of `|reflect|::CallableInfo` or
+            // `[|reflect|::CallableInfo; N]` carries checked reflection
+            // description expression(s) evaluated in the supplying author's
+            // scope (access.md, `IssuedBy` / `IssuedByAny`).
+            TypeParameterKind::Const { type_reference }
+                if is_callable_info_type(program, *type_reference)
+                    || callable_info_array_length(program, *type_reference, earlier).is_some() =>
+            {
+                let (identity, reference, value) = read_callable_info_operand(
+                    program,
+                    parameter,
+                    *type_reference,
+                    argument,
+                    supplying_owner,
+                    earlier,
+                )?;
+                closed_value = value;
+                (identity, StaticMachineBindingValue::Const(reference))
+            }
             // A value binder also admits a static argument, which selects its
             // specialization like a `const` one (generics.md, "Value binders
             // and const requirements"). A runtime argument has no static value
@@ -505,6 +524,14 @@ pub enum Value {
         carrier: TypeReferenceHandle,
         value: application_identity::const_value::CanonicalConstValue,
     },
+    /// A checked source expression (such as `|reflect|::callable(..)` or an
+    /// array of callable descriptions) whose substitution retains its exact
+    /// supplying author for visibility and reflection authentication.
+    SourceExpression {
+        expression: crate::expression::ExpressionHandle,
+        lexical_owner: SymbolHandle,
+        identity: String,
+    },
 }
 
 impl Value {
@@ -515,6 +542,7 @@ impl Value {
             Self::Integer(literal) => literal.canonical_spelling().to_string(),
             Self::Boolean(value) => value.to_string(),
             Self::Aggregate { value, .. } => value.atom(),
+            Self::SourceExpression { identity, .. } => identity.clone(),
         }
     }
 
@@ -532,8 +560,261 @@ impl Value {
                         "a static value could not be materialized in its declared carrier",
                     ))?
             }
+            Self::SourceExpression {
+                expression,
+                lexical_owner,
+                ..
+            } => {
+                let copy = program.expression_table.copy_graph(None, *expression);
+                for &(_, copied) in &copy.correspondence {
+                    if program.expression_table.call_node(copied).is_some() {
+                        program
+                            .retain_call_static_argument_context(copied, *lexical_owner)
+                            .map_err(unserved)?;
+                    }
+                }
+                program.expression_table.expression(copy.root).clone()
+            }
         })
     }
+}
+
+fn is_callable_info_type(program: &TypedTrees, reference: TypeReferenceHandle) -> bool {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if !program
+        .type_reference_table
+        .contains_type_reference(reference)
+    {
+        return false;
+    }
+    let symbol = match program.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. }
+        | TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } => *symbol,
+        _ => return false,
+    };
+    program.core_vocabulary(symbol)
+        == Some(CoreVocabulary::Reflection(
+            ReflectionDeclaration::CallableInfo,
+        ))
+}
+
+fn callable_info_array_length(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    earlier: &[Operand],
+) -> Option<usize> {
+    use crate::types::FixedArrayLength;
+    if !program
+        .type_reference_table
+        .contains_type_reference(reference)
+    {
+        return None;
+    }
+    let TypeReferenceNode::FixedArray {
+        element_type,
+        length,
+    } = program.type_reference_table.type_reference(reference)
+    else {
+        return None;
+    };
+    if !is_callable_info_type(program, *element_type) {
+        return None;
+    }
+    match *length {
+        FixedArrayLength::Literal(count) => Some(count),
+        FixedArrayLength::ConstParameter { symbol, .. } => earlier
+            .iter()
+            .find(|operand| operand.parameter == symbol)
+            .and_then(|operand| match &operand.closed_value {
+                Some(Value::Integer(literal)) => {
+                    literal.value_u64().and_then(|v| usize::try_from(v).ok())
+                }
+                _ => None,
+            }),
+        FixedArrayLength::Expression(length_ref) => {
+            if let Some(literal) = program.static_const_literal_from_type_reference(length_ref) {
+                return literal.value_u64().and_then(|v| usize::try_from(v).ok());
+            }
+            let binder = match program.type_reference_table.type_reference(length_ref) {
+                TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => *symbol,
+                TypeReferenceNode::ConstExpression(expr) => {
+                    match program.expression_table.expression(*expr) {
+                        ExpressionNode::Name(path) => path.resolved_symbol()?,
+                        ExpressionNode::Integer(literal) => {
+                            return literal.value_u64().and_then(|v| usize::try_from(v).ok());
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            earlier
+                .iter()
+                .find(|operand| operand.parameter == binder)
+                .and_then(|operand| match &operand.closed_value {
+                    Some(Value::Integer(literal)) => {
+                        literal.value_u64().and_then(|v| usize::try_from(v).ok())
+                    }
+                    _ => None,
+                })
+        }
+        _ => None,
+    }
+}
+
+fn validate_callable_info_expression(
+    program: &TypedTrees,
+    expression: crate::expression::ExpressionHandle,
+    supplying_owner: SymbolHandle,
+) -> Served<String> {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if !program.expression_table.expression_is_valid(expression) {
+        return Err(unserved(
+            "a callable description operand lost its retained expression",
+        ));
+    }
+    let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
+        return Err(Stop::Rejected(
+            "a `CallableInfo` static argument must be a `|reflect|::callable(..)` description"
+                .to_owned(),
+        ));
+    };
+    let query = program
+        .machine_by_symbol(call.target_symbol)
+        .or_else(|| program.machine_holding_state(call.target_symbol));
+    if !query.is_some_and(|query| {
+        program.core_vocabulary(query.symbol)
+            == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+    }) {
+        return Err(Stop::Rejected(
+            "a `CallableInfo` static argument must be a `|reflect|::callable(..)` description"
+                .to_owned(),
+        ));
+    }
+    let [operand] = program.expression_table.expression_handles(call.arguments) else {
+        return Err(Stop::Rejected(
+            "callable description requires exactly one declaration path".to_owned(),
+        ));
+    };
+    let selected = program
+        .declaration_operand_from_expression(*operand)
+        .map_err(|reason| Stop::Rejected(reason.to_owned()))?;
+    let author_span = program
+        .symbols
+        .symbol_provenance_source_span(supplying_owner)
+        .ok_or(unserved(
+            "callable description requires its retained lexical author",
+        ))?;
+    if !selected.symbol.is_valid()
+        || !program
+            .symbols
+            .source_reference_may_select_symbol(author_span, selected.symbol)
+    {
+        return Err(Stop::Rejected(
+            "callable description is outside its author's declaration scope".to_owned(),
+        ));
+    }
+    let (requirement, identities) = crate::reflection::construction::callable_description_identity(
+        program,
+        &selected,
+        supplying_owner,
+    )
+    .map_err(|reason| Stop::Rejected(reason.to_owned()))?;
+    let mut revision = String::with_capacity(identities[2].len() * 2);
+    for &byte in &identities[2] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut revision, "{byte:02x}");
+    }
+    Ok(format!(
+        "callable({},{},{},{revision})",
+        if requirement { "req" } else { "machine" },
+        String::from_utf8_lossy(&identities[0]),
+        String::from_utf8_lossy(&identities[1]),
+    ))
+}
+
+fn read_callable_info_operand(
+    program: &mut TypedTrees,
+    parameter: SymbolHandle,
+    carrier: TypeReferenceHandle,
+    argument: &StaticMachineArgument,
+    supplying_owner: SymbolHandle,
+    earlier: &[Operand],
+) -> Served<(Identity, TypeReferenceHandle, Option<Value>)> {
+    if only_a_name(program, argument)
+        && argument.symbol.is_valid()
+        && program.symbols.symbols().nodes().is_valid(argument.symbol)
+        && program.symbols.get(argument.symbol).kind == SymbolKind::TypeParameter
+    {
+        let reference = program
+            .static_operand_type_reference(argument)
+            .map_err(unserved)?;
+        return Ok((Identity::Declaration(argument.symbol), reference, None));
+    }
+    if !argument.type_reference.is_valid()
+        || !program
+            .type_reference_table
+            .contains_type_reference(argument.type_reference)
+    {
+        return Err(Stop::Rejected(format!(
+            "static argument for `{}` requires a checked callable description",
+            program.symbols.name(parameter),
+        )));
+    }
+    let TypeReferenceNode::ConstExpression(expression) = *program
+        .type_reference_table
+        .type_reference(argument.type_reference)
+    else {
+        return Err(Stop::Rejected(format!(
+            "static argument for `{}` requires a checked callable description expression",
+            program.symbols.name(parameter),
+        )));
+    };
+    let identity = if let Some(expected_len) = callable_info_array_length(program, carrier, earlier)
+    {
+        let ExpressionNode::ArrayLiteral(elements) =
+            program.expression_table.expression(expression)
+        else {
+            return Err(Stop::Rejected(format!(
+                "static argument for `{}` must be an array literal of `{expected_len}` callable descriptions",
+                program.symbols.name(parameter),
+            )));
+        };
+        let elements = program
+            .expression_table
+            .expression_handles(*elements)
+            .to_vec();
+        if elements.len() != expected_len {
+            return Err(Stop::Rejected(format!(
+                "static argument for `{}` supplies {} callable descriptions, but the declared length is {expected_len}",
+                program.symbols.name(parameter),
+                elements.len(),
+            )));
+        }
+        let mut keys = Vec::with_capacity(elements.len());
+        for element in elements {
+            keys.push(validate_callable_info_expression(
+                program,
+                element,
+                supplying_owner,
+            )?);
+        }
+        format!("callables([{}])", keys.join(","))
+    } else {
+        validate_callable_info_expression(program, expression, supplying_owner)?
+    };
+    Ok((
+        Identity::Value(identity.clone()),
+        argument.type_reference,
+        Some(Value::SourceExpression {
+            expression,
+            lexical_owner: supplying_owner,
+            identity,
+        }),
+    ))
 }
 
 /// A value argument as this pass reads one.

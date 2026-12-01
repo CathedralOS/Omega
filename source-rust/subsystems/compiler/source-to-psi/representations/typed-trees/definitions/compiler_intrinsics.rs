@@ -16,7 +16,7 @@ use crate::source_state::type_identity::{LifetimeParameterIdentity, NormalizedTy
 use application_identity::type_identity::vocabulary::Spelled;
 use diagnostics::Diagnostic;
 use language_core::sealed_intrinsics::{
-    CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive, SealedIntrinsic,
+    CollectionPrimitive, CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive, SealedIntrinsic,
 };
 use std::cell::Cell;
 use symbols::SymbolHandle;
@@ -74,6 +74,13 @@ impl TypedTrees {
                 "sealed native borrow differs from its generic reference or unsafe reach contract",
             ));
         }
+        if let CompilerPrimitive::Collection(primitive) = operation
+            && !collection_primitive_header(self, machine, primitive)
+        {
+            return Err(Diagnostic::error(
+                "sealed collection operation differs from its generic signature, lifetime or contract",
+            ));
+        }
         normalized_schema(
             self,
             machine,
@@ -90,7 +97,7 @@ fn native_borrow_header(program: &TypedTrees, machine: &Machine, operation: Nati
     use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
     use language_core::ReferenceAccess;
     use language_core::core_vocabulary::{CoreVocabulary, UnsafeAtom};
-    let Some(entry) = public_runtime_entry(program, machine) else {
+    let Some(entry) = public_runtime_entry(program, machine, None) else {
         return false;
     };
     let Some([formal]) = schema_span(|s| program.state_parameters.span(s), entry.parameters)
@@ -249,7 +256,7 @@ fn pure_runtime_entry<'p>(
     lifetime_count: usize,
     const_count: usize,
 ) -> Option<&'p crate::source_state::state::State> {
-    let entry = public_runtime_entry(program, machine)?;
+    let entry = public_runtime_entry(program, machine, None)?;
     if machine.type_parameters.len() != const_count
         || machine.lifetime_parameters.len() != lifetime_count
         || (const_count == 0
@@ -267,6 +274,7 @@ fn pure_runtime_entry<'p>(
 fn public_runtime_entry<'p>(
     program: &'p TypedTrees,
     machine: &Machine,
+    expected_spelling: Option<language_core::operator_spelling::OperatorSpelling>,
 ) -> Option<&'p crate::source_state::state::State> {
     use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
     if !program.symbols.symbols().nodes().is_valid(machine.symbol)
@@ -274,7 +282,7 @@ fn public_runtime_entry<'p>(
         || !machine.is_public
         || machine.interface_exposure != AuthoredDeclarationSelectionExposure::PublicInterface
         || machine.purpose != crate::source_state::machine::MachinePurpose::Runtime
-        || machine.spelling.is_some()
+        || machine.spelling != expected_spelling
         || machine.admitted_same_stack_bytes != 0
         || machine.assembly_target_requirement
             != language_core::inline_assembly::AsmTargetApplicability::Any
@@ -289,6 +297,429 @@ fn public_runtime_entry<'p>(
     let [entry] =
         schema_span(|span| program.machine_states.span(span), machine.states)?.as_array()?;
     (entry.statement_nodes == arena::HandleSpan::empty()).then_some(entry)
+}
+
+fn collection_primitive_header(
+    program: &TypedTrees,
+    machine: &Machine,
+    primitive: CollectionPrimitive,
+) -> bool {
+    use crate::source_state::data::DataProperties;
+    use crate::source_state::expression::{
+        BinaryOperator, CollectionMeasure, ExpressionHandle, ExpressionNode, MemberSelection,
+    };
+    use crate::source_state::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
+    use language_core::ReferenceAccess;
+    use language_core::operator_spelling::OperatorSpelling;
+
+    let expected_spelling = match primitive {
+        CollectionPrimitive::Read => Some(OperatorSpelling::Index),
+        CollectionPrimitive::Range => Some(OperatorSpelling::Range),
+        _ => None,
+    };
+    let Some(entry) = public_runtime_entry(program, machine, expected_spelling) else {
+        return false;
+    };
+    if machine.lifetime_parameters.len() != 1
+        || machine.service_reach_row != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
+        || !matches!(
+            &machine.termination_plan.interface,
+            source_declarations::TerminationInterface::Published(
+                source_declarations::TerminationGuarantee::Terminates { premises }
+            ) if premises.is_empty()
+        )
+    {
+        return false;
+    }
+    let Some(type_parameters) = schema_span(
+        |span| program.data_type_parameters.span(span),
+        machine.type_parameters,
+    ) else {
+        return false;
+    };
+    let Some(formals) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
+    else {
+        return false;
+    };
+    let collection_access = match primitive {
+        CollectionPrimitive::Read
+        | CollectionPrimitive::Borrow
+        | CollectionPrimitive::Range
+        | CollectionPrimitive::ArrayView
+        | CollectionPrimitive::ReadArray
+        | CollectionPrimitive::BorrowArray => ReferenceAccess::Shared,
+        CollectionPrimitive::BorrowMut
+        | CollectionPrimitive::Write
+        | CollectionPrimitive::RangeMut
+        | CollectionPrimitive::ArrayViewMut
+        | CollectionPrimitive::BorrowArrayMut
+        | CollectionPrimitive::WriteArray => ReferenceAccess::Mutable,
+    };
+    if formals.iter().enumerate().any(|(position, formal)| {
+        let expected_mutable = position == 0 && collection_access == ReferenceAccess::Mutable;
+        formal.is_const
+            || formal.is_mutable != expected_mutable
+            || formal.relevance != language_core::BindingRelevance::Relevant
+    }) {
+        return false;
+    }
+    let table = &program.type_reference_table;
+    let expected_region = LifetimeParameterIdentity {
+        declaration: machine.symbol,
+        ordinal: 0,
+    };
+    let backing_referee = |reference: TypeReferenceHandle, expected_access: ReferenceAccess| {
+        if !table.contains_type_reference(reference) {
+            return None;
+        }
+        let TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime: Some(lifetime),
+        } = table.type_reference(reference)
+        else {
+            return None;
+        };
+        if *access != expected_access
+            || lifetime.as_str() != machine.lifetime_parameters[0].as_str()
+        {
+            return None;
+        }
+        let retained_owner = table.operand_lifetime_owner(reference);
+        if retained_owner.is_valid() && !program.symbols.symbols().nodes().is_valid(retained_owner)
+        {
+            return None;
+        }
+        let owner = if retained_owner.is_valid() {
+            retained_owner
+        } else {
+            machine.symbol
+        };
+        let resolved = crate::source_state::type_identity::lifetime_parameter_identity(
+            program,
+            owner,
+            lifetime.as_str(),
+        );
+        let supplied = table.operand_lifetimes(reference);
+        if resolved != Some(expected_region)
+            || (!supplied.is_empty() && supplied != [expected_region])
+        {
+            return None;
+        }
+        table.contains_type_reference(*referee).then_some(*referee)
+    };
+    let is_named = |reference: TypeReferenceHandle, expected: SymbolHandle| {
+        table.contains_type_reference(reference)
+            && matches!(table.type_reference(reference), TypeReferenceNode::Named { symbol, .. } if *symbol == expected)
+    };
+    let is_u64 = |reference: TypeReferenceHandle| {
+        table.contains_type_reference(reference)
+            && matches!(
+                table.type_reference(reference),
+                TypeReferenceNode::Named { symbol, .. }
+                    if program.symbols.builtin_type_atom(*symbol)
+                        == Some(symbols::BuiltinTypeAtom::U64)
+            )
+    };
+    let is_slice_of = |reference: TypeReferenceHandle, element: SymbolHandle| {
+        table.contains_type_reference(reference)
+            && matches!(
+                table.type_reference(reference),
+                TypeReferenceNode::Slice { element_type } if is_named(*element_type, element)
+            )
+    };
+    let is_array_of =
+        |reference: TypeReferenceHandle, element: SymbolHandle, extent: SymbolHandle| {
+            table.contains_type_reference(reference)
+                && matches!(
+                    table.type_reference(reference),
+                    TypeReferenceNode::FixedArray {
+                        element_type,
+                        length: FixedArrayLength::ConstParameter { symbol, .. },
+                    } if *symbol == extent && is_named(*element_type, element)
+                )
+        };
+    let is_unit = |reference: TypeReferenceHandle| {
+        !reference.is_valid()
+            || (table.contains_type_reference(reference)
+                && matches!(table.type_reference(reference), TypeReferenceNode::Unit))
+    };
+
+    let copy_bounds = DataProperties {
+        multiplicity: language_core::Multiplicity::Unrestricted,
+    };
+    let default_bounds = DataProperties::default();
+    let needs_copy = matches!(
+        primitive,
+        CollectionPrimitive::Read | CollectionPrimitive::ReadArray
+    );
+    let expected_element_bounds = if needs_copy {
+        copy_bounds
+    } else {
+        default_bounds
+    };
+    let (element_symbol, extent_symbol, index_symbol) = match primitive {
+        CollectionPrimitive::Read
+        | CollectionPrimitive::Borrow
+        | CollectionPrimitive::BorrowMut
+        | CollectionPrimitive::Write
+        | CollectionPrimitive::Range
+        | CollectionPrimitive::RangeMut => {
+            let Some([element]) = type_parameters.as_array() else {
+                return false;
+            };
+            if element.kind != TypeParameterKind::Type || element.bounds != expected_element_bounds
+            {
+                return false;
+            }
+            (
+                element.symbol,
+                SymbolHandle::invalid(),
+                SymbolHandle::invalid(),
+            )
+        }
+        CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => {
+            let Some([element, extent]) = type_parameters.as_array() else {
+                return false;
+            };
+            let TypeParameterKind::Const { type_reference } = extent.kind else {
+                return false;
+            };
+            if element.kind != TypeParameterKind::Type
+                || element.bounds != expected_element_bounds
+                || extent.bounds != default_bounds
+                || !is_u64(type_reference)
+            {
+                return false;
+            }
+            (element.symbol, extent.symbol, SymbolHandle::invalid())
+        }
+        CollectionPrimitive::ReadArray
+        | CollectionPrimitive::BorrowArray
+        | CollectionPrimitive::BorrowArrayMut
+        | CollectionPrimitive::WriteArray => {
+            let Some([element, extent, index]) = type_parameters.as_array() else {
+                return false;
+            };
+            let TypeParameterKind::Const { type_reference } = extent.kind else {
+                return false;
+            };
+            if element.kind != TypeParameterKind::Type
+                || element.bounds != expected_element_bounds
+                || extent.bounds != default_bounds
+                || !is_u64(type_reference)
+                || index.kind != TypeParameterKind::Type
+                || index.bounds != default_bounds
+            {
+                return false;
+            }
+            (element.symbol, extent.symbol, index.symbol)
+        }
+    };
+
+    let parameters_and_return_ok = match primitive {
+        CollectionPrimitive::Read => {
+            let Some([items, index]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_slice_of(referee, element_symbol))
+                && is_u64(index.type_reference)
+                && is_named(entry.return_type, element_symbol)
+        }
+        CollectionPrimitive::Borrow | CollectionPrimitive::BorrowMut => {
+            let Some([items, index]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_slice_of(referee, element_symbol))
+                && is_u64(index.type_reference)
+                && backing_referee(entry.return_type, collection_access)
+                    .is_some_and(|referee| is_named(referee, element_symbol))
+        }
+        CollectionPrimitive::Write => {
+            let Some([items, index, value]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_slice_of(referee, element_symbol))
+                && is_u64(index.type_reference)
+                && is_named(value.type_reference, element_symbol)
+                && is_unit(entry.return_type)
+        }
+        CollectionPrimitive::Range | CollectionPrimitive::RangeMut => {
+            let Some([items, start, end]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_slice_of(referee, element_symbol))
+                && is_u64(start.type_reference)
+                && is_u64(end.type_reference)
+                && backing_referee(entry.return_type, collection_access)
+                    .is_some_and(|referee| is_slice_of(referee, element_symbol))
+        }
+        CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => {
+            let Some([items]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_array_of(referee, element_symbol, extent_symbol))
+                && backing_referee(entry.return_type, collection_access)
+                    .is_some_and(|referee| is_slice_of(referee, element_symbol))
+        }
+        CollectionPrimitive::ReadArray => {
+            let Some([items, index]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_array_of(referee, element_symbol, extent_symbol))
+                && is_named(index.type_reference, index_symbol)
+                && is_named(entry.return_type, element_symbol)
+        }
+        CollectionPrimitive::BorrowArray | CollectionPrimitive::BorrowArrayMut => {
+            let Some([items, index]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_array_of(referee, element_symbol, extent_symbol))
+                && is_named(index.type_reference, index_symbol)
+                && backing_referee(entry.return_type, collection_access)
+                    .is_some_and(|referee| is_named(referee, element_symbol))
+        }
+        CollectionPrimitive::WriteArray => {
+            let Some([items, index, value]) = formals.as_array() else {
+                return false;
+            };
+            backing_referee(items.type_reference, collection_access)
+                .is_some_and(|referee| is_array_of(referee, element_symbol, extent_symbol))
+                && is_named(index.type_reference, index_symbol)
+                && is_named(value.type_reference, element_symbol)
+                && is_unit(entry.return_type)
+        }
+    };
+    if !parameters_and_return_ok {
+        return false;
+    }
+
+    let exprs = &program.expression_table;
+    let Some(machine_clauses) = schema_span(
+        |span| program.signature_contracts.span(span),
+        machine.contracts,
+    ) else {
+        return false;
+    };
+    let Some(entry_clauses) = schema_span(
+        |span| program.signature_contracts.span(span),
+        entry.contracts,
+    ) else {
+        return false;
+    };
+    let mut clauses = machine_clauses.iter().chain(entry_clauses.iter());
+    let next_expr = |clauses: &mut dyn Iterator<Item = &SignatureContract>,
+                     expected_kind: SignatureContractKind|
+     -> Option<ExpressionHandle> {
+        let clause = clauses.next()?;
+        if clause.kind != expected_kind || clause.binding.is_some() {
+            return None;
+        }
+        let [ProofFact::Expression(term)] =
+            schema_span(|span| program.proof_facts.span(span), clause.facts)?.as_array()?
+        else {
+            return None;
+        };
+        exprs.expression_is_valid(*term).then_some(*term)
+    };
+    let exact_binary = |term: ExpressionHandle, expected: BinaryOperator| {
+        let ExpressionNode::Binary(binary) = exprs.expression(term) else {
+            return None;
+        };
+        (binary.operator == expected
+            && binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
+            && !binary.negation
+            && exprs.expression_is_valid(binary.left)
+            && exprs.expression_is_valid(binary.right))
+        .then_some((binary.left, binary.right))
+    };
+    let is_expr_name = |term: ExpressionHandle, expected: SymbolHandle| {
+        !exprs.names_reserved_result(term)
+            && matches!(exprs.expression(term), ExpressionNode::Name(name) if name.symbol == expected)
+    };
+    let is_param_length = |term: ExpressionHandle, expected: SymbolHandle| {
+        matches!(
+            exprs.expression(term),
+            ExpressionNode::Member(member)
+                if member.selection == MemberSelection::CollectionMeasure(CollectionMeasure::Length)
+                    && exprs.expression_is_valid(member.receiver)
+                    && is_expr_name(member.receiver, expected)
+        )
+    };
+    let is_result_length = |term: ExpressionHandle| {
+        matches!(
+            exprs.expression(term),
+            ExpressionNode::Member(member)
+                if member.selection == MemberSelection::CollectionMeasure(CollectionMeasure::Length)
+                    && exprs.expression_is_valid(member.receiver)
+                    && exprs.names_reserved_result(member.receiver)
+        )
+    };
+    let is_zero = |term: ExpressionHandle| matches!(exprs.expression(term), ExpressionNode::Integer(value) if value.value_u64() == Some(0));
+
+    let contracts_ok = match primitive {
+        CollectionPrimitive::Read
+        | CollectionPrimitive::Borrow
+        | CollectionPrimitive::BorrowMut
+        | CollectionPrimitive::Write => {
+            let items = formals[0].symbol;
+            let index = formals[1].symbol;
+            next_expr(&mut clauses, SignatureContractKind::Requires)
+                .and_then(|term| exact_binary(term, BinaryOperator::Less))
+                .is_some_and(|(left, right)| {
+                    is_expr_name(left, index) && is_param_length(right, items)
+                })
+        }
+        CollectionPrimitive::Range | CollectionPrimitive::RangeMut => {
+            let items = formals[0].symbol;
+            let start = formals[1].symbol;
+            let end = formals[2].symbol;
+            let requires_ok = next_expr(&mut clauses, SignatureContractKind::Requires)
+                .and_then(|term| exact_binary(term, BinaryOperator::And))
+                .is_some_and(|(lhs, rhs)| {
+                    exact_binary(lhs, BinaryOperator::LessOrEqual)
+                        .is_some_and(|(a, b)| is_expr_name(a, start) && is_expr_name(b, end))
+                        && exact_binary(rhs, BinaryOperator::LessOrEqual)
+                            .is_some_and(|(a, b)| is_expr_name(a, end) && is_param_length(b, items))
+                });
+            let ensures_ok = next_expr(&mut clauses, SignatureContractKind::Ensures)
+                .and_then(|term| exact_binary(term, BinaryOperator::Equal))
+                .is_some_and(|(lhs, rhs)| {
+                    is_result_length(lhs)
+                        && exact_binary(rhs, BinaryOperator::Subtract)
+                            .is_some_and(|(a, b)| is_expr_name(a, end) && is_expr_name(b, start))
+                });
+            requires_ok && ensures_ok
+        }
+        CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => {
+            next_expr(&mut clauses, SignatureContractKind::Ensures)
+                .and_then(|term| exact_binary(term, BinaryOperator::Equal))
+                .is_some_and(|(lhs, rhs)| is_result_length(lhs) && is_expr_name(rhs, extent_symbol))
+        }
+        CollectionPrimitive::ReadArray
+        | CollectionPrimitive::BorrowArray
+        | CollectionPrimitive::BorrowArrayMut
+        | CollectionPrimitive::WriteArray => {
+            let index = formals[1].symbol;
+            next_expr(&mut clauses, SignatureContractKind::Requires)
+                .and_then(|term| exact_binary(term, BinaryOperator::And))
+                .is_some_and(|(lhs, rhs)| {
+                    exact_binary(lhs, BinaryOperator::LessOrEqual)
+                        .is_some_and(|(a, b)| is_zero(a) && is_expr_name(b, index))
+                        && exact_binary(rhs, BinaryOperator::Less).is_some_and(|(a, b)| {
+                            is_expr_name(a, index) && is_expr_name(b, extent_symbol)
+                        })
+                })
+        }
+    };
+    contracts_ok && clauses.next().is_none()
 }
 
 fn packed_integer_header(
@@ -719,7 +1150,11 @@ fn normalized_schema(
     if let Some(elision) = elision.as_ref() {
         elision.enter_result(lifetimes.len(), 0);
     }
-    let result = type_identity(entry.return_type)?;
+    let result = if !entry.return_type.is_valid() {
+        normalize_type_reference(program, entry.return_type, &context)
+    } else {
+        type_identity(entry.return_type)?
+    };
     let lifetime_count = lifetimes.len() + elision.as_ref().map_or(0, SignatureElision::minted);
     let identity = compound(
         Tag::Schema,

@@ -234,7 +234,39 @@ impl<'t> Program<'t> {
         symbol: SymbolHandle,
         type_reference: TypeReferenceHandle,
     ) -> Checked<ValueBinder> {
-        let value_type = self.value_type(id, type_reference)?;
+        let is_callable_info = crate::read::type_parameters::is_reflection_callable_info_carrier(
+            self.typed,
+            type_reference,
+        );
+        // Reflection descriptors borrow immutable constant program storage, not
+        // a caller's runtime loan, so an elided `'text` on `const R: CallableInfo`
+        // must not mint an extra input lifetime on the enclosing machine.
+        let saved_elision = is_callable_info.then(|| {
+            std::mem::replace(
+                &mut self.elision,
+                crate::read::regions::Elision::Declaration,
+            )
+        });
+        let value_type = if is_callable_info
+            && let TypeReferenceNode::FixedArray { element_type, .. } = *self
+                .typed
+                .type_reference_table
+                .type_reference(type_reference)
+        {
+            // Validate the declared fixed-array extent (such as `const N: u64`),
+            // then expose the immutable compile-time reflection sequence as an
+            // unborrowed `[|reflect|::CallableInfo]` value for `Issuance::Only`
+            // and `allow_readers` / `allow_writers`.
+            self.value_type(id, type_reference).and_then(|_| {
+                self.unborrowed_element_sequence_type(id, type_reference, element_type)
+            })
+        } else {
+            self.value_type(id, type_reference)
+        };
+        if let Some(elision) = saved_elision {
+            self.elision = elision;
+        }
+        let value_type = value_type?;
         if !matches!(
             value_type.scalar(),
             Some(
@@ -244,7 +276,8 @@ impl<'t> Program<'t> {
         ) && !crate::source_state::canonical_const_carrier_is_supported(
             self.typed,
             type_reference,
-        ) {
+        ) && !is_callable_info
+        {
             return Err(refuse_at(
                 id,
                 Unserved::Parameter("value parameter without a supported static carrier"),

@@ -61,7 +61,8 @@ fn lower_proposition_binders(
                 return Err(Diagnostic::error(
                     "a `some` type binder belongs to a data declaration",
                 )
-                .with_source_span(binder.name.source_span()));
+                .with_source_span(binder.name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));
             }
             TypeParameterKind::Const { type_reference } => PropositionBinderKind::Const {
                 type_reference: lower_type_reference_handle(lowerer, syntax_trees, type_reference)?,
@@ -70,26 +71,30 @@ fn lower_proposition_binders(
                 return Err(Diagnostic::error(format!(
                     "proposition declaration binder `{}` cannot be a callable proof parameter; use the alias-typed parameter on a machine header",
                     binder.name.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));
             }
             TypeParameterKind::Value { .. } => {
                 return Err(Diagnostic::error(format!(
                     "proposition declaration binder `{}` cannot be a runtime-capable value binder; value binders are legal only on machine signature generics",
                     binder.name.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));
             }
             TypeParameterKind::Machine { .. } => PropositionBinderKind::Machine,
             TypeParameterKind::Implementation => {
                 return Err(Diagnostic::error(format!(
                     "proposition declaration binder `{}` cannot select an implementation; implementation slots belong to trait telescopes",
                     binder.name.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));
             }
             TypeParameterKind::Proposition { .. } => {
                 return Err(Diagnostic::error(format!(
                     "proposition declaration binder `{}` cannot itself be a generic proposition parameter; generic proposition signatures belong to trait abstraction surfaces",
                     binder.name.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));
             }
         };
         lowered.push(PropositionBinder {

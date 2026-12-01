@@ -12,6 +12,7 @@ use crate::record::{
     PackageReviewContractExpression, PackageReviewContractKind,
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewContractUnaryOperator, PackageReviewFloatLiteral, PackageReviewLayoutQueryKind,
+    PackageReviewMatchField, PackageReviewMatchFieldAction, PackageReviewMatchPattern,
     PackageReviewReferenceAccess,
 };
 
@@ -374,22 +375,86 @@ fn encode_contract_expression_body(
             })?;
             encoder.field_by("operand", &**operand, encode_contract_expression)?;
         }
-        PackageReviewContractExpression::Match { subject, arms } => {
+        PackageReviewContractExpression::Match { subjects, arms } => {
             encoder.tag("match", 24);
-            encoder.field_by("subject", &**subject, encode_contract_expression)?;
+            encoder.sequence_field("subjects", subjects, encode_contract_expression)?;
             encoder.field("arms", |encoder| {
                 encoder.sequence(arms, |encoder, arm| {
+                    encoder.sequence_field("patterns", &arm.patterns, encode_match_pattern)?;
                     encoder.option_field(
-                        "pattern",
-                        arm.pattern.as_ref(),
+                        "guard",
+                        arm.guard.as_ref(),
                         encode_contract_expression,
                     )?;
                     encoder.field_by("value", &arm.value, encode_contract_expression)
                 })
             })?;
         }
+        PackageReviewContractExpression::SavedSubject {
+            depth,
+            case_component,
+            pattern_head,
+        } => {
+            encoder.tag("saved_subject", 29);
+            encoder.u32_field("depth", *depth)?;
+            encoder.boolean_field("case_component", *case_component)?;
+            encoder.option_field("pattern_head", pattern_head.as_ref(), encode_nominal)?;
+        }
     }
     Ok(())
+}
+
+fn encode_match_pattern(
+    encoder: &mut Encoder,
+    pattern: &PackageReviewMatchPattern,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.nested(|encoder| {
+        match pattern {
+            PackageReviewMatchPattern::Wildcard => encoder.tag("wildcard", 0),
+            PackageReviewMatchPattern::Value(value) => {
+                encoder.tag("value", 1);
+                encoder.field_by("value", value, encode_contract_expression)?;
+            }
+            PackageReviewMatchPattern::Destructure {
+                head,
+                application_type,
+                fields,
+                has_rest,
+                guard,
+            } => {
+                encoder.tag("destructure", 2);
+                encoder.option_field("head", head.as_ref(), encode_nominal)?;
+                encoder.option_field(
+                    "application_type",
+                    application_type.as_ref(),
+                    encode_type_identity,
+                )?;
+                encoder.sequence_field("fields", fields, encode_match_field)?;
+                encoder.boolean_field("has_rest", *has_rest)?;
+                encoder.option_field("guard", guard.as_deref(), encode_contract_expression)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn encode_match_field(
+    encoder: &mut Encoder,
+    field: &PackageReviewMatchField,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field("field", |encoder| encode_nominal(encoder, &field.field))?;
+    encoder.boolean_field("case_component", field.case_component)?;
+    encoder.field("action", |encoder| {
+        match &field.action {
+            PackageReviewMatchFieldAction::Bind => encoder.tag("bind", 0),
+            PackageReviewMatchFieldAction::Equal(value) => {
+                encoder.tag("equal", 1);
+                encoder.field_by("value", value, encode_contract_expression)?;
+            }
+            PackageReviewMatchFieldAction::Waive => encoder.tag("waive", 2),
+        }
+        Ok(())
+    })
 }
 
 // Canonical encoding for contract evidence arguments and their source/parameter lane coordinates.

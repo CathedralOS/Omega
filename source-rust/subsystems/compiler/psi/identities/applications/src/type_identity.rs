@@ -191,6 +191,56 @@ pub fn closed_callable_matches_calling_abi(
     )
 }
 
+/// Compare a `CallingOperandKind::Machine` ABI operand (which carries the
+/// portable `static-application(const-name(nominal), const-name(entry),
+/// const-name(callable))` tuple) against a `ClosedReachArgument::Machine`
+/// semantic declaration (`package:<digest>::declaration(path(...),<callable>)`).
+pub fn machine_operand_matches_declaration(
+    operand: &str,
+    semantic_declaration: &str,
+) -> Result<bool, TypeIdentityVisitError> {
+    if operand == semantic_declaration {
+        return Ok(true);
+    }
+    let mut syntax = DeclarationIdentitySyntax::default();
+    let mut reader = framing::Reader::new(operand);
+    reader.callable_regions = true;
+    if reader
+        .expect_tag(vocabulary::IndexForm::StaticApplication)
+        .is_err()
+    {
+        return Ok(false);
+    }
+    let (nominal_text, callable_text) =
+        grammar::compound(&mut reader, &mut syntax, |reader, syntax| {
+            let nominal = reader.atom(vocabulary::IndexForm::ConstName, syntax)?;
+            reader.expect(b',')?;
+            let _entry = reader.atom(vocabulary::IndexForm::ConstName, syntax)?;
+            reader.expect(b',')?;
+            let callable = reader.atom(vocabulary::IndexForm::ConstName, syntax)?;
+            Ok((nominal, callable))
+        })?;
+    reader.finish()?;
+    let (callable_path, _) = callable_coordinates(&callable_text, &mut syntax)?;
+    if callable_path != nominal_text {
+        return Ok(false);
+    }
+    let mut nominal = framing::Reader::new(&nominal_text);
+    nominal.expect_tag(vocabulary::NameForm::Nominal)?;
+    let (owner, digest, declared_path) =
+        grammar::compound(&mut nominal, &mut syntax, grammar::nominal_coordinates)?;
+    nominal.finish()?;
+    let package = match (owner, digest) {
+        (vocabulary::OwnerForm::Package, Some(digest)) => {
+            semantic_vocabulary::PackageKeyIdentity::from_digest(digest)
+                .ok_or(Error::MalformedIdentity)?
+        }
+        _ => return Err(Error::UnsupportedEmbeddedName),
+    };
+    let declared_path = encoding::callable_declaration_path(&declared_path, &callable_text);
+    Ok(package_declaration_identity(package, &declared_path) == semantic_declaration)
+}
+
 fn trait_application(
     reader: &mut framing::Reader<'_>,
     syntax: &mut dyn TypeIdentityPackageOwnerVisitor,

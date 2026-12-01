@@ -174,7 +174,7 @@ fn a_generic_alias_supplies_an_open_static_machine_contract() {
     };
     assert_eq!(signature.name.as_str(&syntax), "Test");
     assert!(signature.service_reach_keyword_source_spans.is_empty());
-    assert!(signature.declares_no_crash_route);
+    assert!(signature.contract_axes.declares_no_crash_route());
     let argument = syntax.items.state_parameters(signature.parameters)[0];
     let reference = syntax.items.state_parameter(argument).type_reference;
     let TypeReferenceNode::Named(name) = syntax.type_references.type_reference(reference) else {
@@ -321,8 +321,6 @@ fn proof_header_resolution_retains_distinct_formal_namespaces() {
 /// substitutes `'capture` expands to the use site's own argument.
 #[test]
 fn an_alias_lifetime_is_bound_by_the_alias_not_by_its_use_site() {
-    let rule = "type alias `View` names the lifetime `'capture`, which it does not \
-                    declare: undeclared lifetime tags reject";
     for source in [
         "data View = @'capture [u8]; machine build_entry(view: View) { }",
         "data View = @'capture [u8]; machine build_entry<'capture>(view: View) { }",
@@ -331,10 +329,12 @@ fn an_alias_lifetime_is_bound_by_the_alias_not_by_its_use_site() {
         assert_eq!(
             errors
                 .iter()
-                .map(|error| error.message.as_str())
+                .map(|error| error.refusal_kind)
                 .collect::<Vec<_>>(),
-            [rule],
-            "{source}"
+            [Some(
+                diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid.into()
+            )],
+            "{source}: {errors:?}"
         );
         let span = errors[0].source_span.expect("the tag is authored").span;
         assert_eq!(&source[span.start..span.end], "capture", "{source}");

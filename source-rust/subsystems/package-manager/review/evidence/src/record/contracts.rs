@@ -16,16 +16,15 @@ pub use expressions::{
     PackageReviewContractExpression, PackageReviewContractKind,
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewContractUnaryOperator, PackageReviewFloatLiteral, PackageReviewLayoutQueryKind,
-    PackageReviewOperatorCoordinate, PackageReviewReferenceAccess,
+    PackageReviewMatchArm, PackageReviewMatchField, PackageReviewMatchFieldAction,
+    PackageReviewMatchPattern, PackageReviewOperatorCoordinate, PackageReviewReferenceAccess,
 };
 pub(crate) use expressions::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
     PackageReviewOperatorRealization,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use expressions::{
-    PackageReviewConstructorField, PackageReviewContractEvidenceTerm, PackageReviewMatchArm,
-};
+pub(crate) use expressions::{PackageReviewConstructorField, PackageReviewContractEvidenceTerm};
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use propositions::PackageReviewPropositionBinderArgument;
 pub use propositions::{PackageReviewEvidenceInterface, PackageReviewEvidenceRequirement};

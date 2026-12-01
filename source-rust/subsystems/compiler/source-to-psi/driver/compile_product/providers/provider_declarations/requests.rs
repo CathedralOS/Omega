@@ -13,7 +13,7 @@ use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::source_state::product_operand::ProductDeclarationLookup;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
@@ -43,10 +43,12 @@ fn operand(
     environment: Option<&ProductStaticEnvironment>,
 ) -> Result<Operand, Vec<Diagnostic>> {
     let typed = context.typed;
-    let symbol = declarations.resolve(&operand.path, operand.source_span, role)
+    let symbol = declarations
+        .resolve(&operand.path, operand.source_span, role)
         .ok_or_else(|| {
             refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 format!(
                     "cannot select provider operand `{}` here; it must name one visible declaration of the required kind",
                     operand.path,
@@ -72,13 +74,20 @@ fn operand(
         } else {
             Err(refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "executed provider choice lost the application of its operand",
             ))
         };
     };
     let text = typed
         .product_operand_application_identity(application)
-        .map_err(|reason| refusal(request, reason))?;
+        .map_err(|reason| {
+            refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        })?;
     identity.application = super::application_id(application);
     identity.applied = text.is_some();
     identity.application_identity = text;
@@ -98,12 +107,17 @@ fn formation(
     author: SymbolHandle,
     environment: Option<&ProductStaticEnvironment>,
 ) -> Result<Option<ProviderSelection>, Vec<Diagnostic>> {
-    request
-        .validate_shape()
-        .map_err(|reason| refusal(request, reason))?;
+    request.validate_shape().map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
     let [slot, provider] = request.operands.as_ref() else {
         return Err(refusal(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             "provider request needs an exact slot and provider",
         ));
     };
@@ -139,7 +153,13 @@ fn formation(
         span,
         None,
     )
-    .map_err(|reason| refusal(request, reason))?;
+    .map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
     form(
         context,
         slot.identity,
@@ -231,6 +251,7 @@ pub(crate) fn collect_provider_records(
         let mut selection = formed.ok_or_else(|| {
             refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "executed provider choice names a helper parameter with no value",
             )
         })?;
@@ -239,6 +260,7 @@ pub(crate) fn collect_provider_records(
             selection.composition_mode = event.composition.ok_or_else(|| {
                 refusal(
                     request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
                     "executed provider choice lost its evaluated composition mode",
                 )
             })?;
@@ -248,6 +270,7 @@ pub(crate) fn collect_provider_records(
         {
             return Err(refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "a supplier export does not choose its receiver or target",
             ));
         }
@@ -259,10 +282,20 @@ pub(crate) fn collect_provider_records(
                 author,
                 span,
                 Some(u64::try_from(ordinal).map_err(|_| {
-                    refusal(request, "provider event ordinal exceeds its representation")
+                    refusal(
+                        request,
+                        DriverRefusalKind::BuildRequestOperandInvalid,
+                        "provider event ordinal exceeds its representation",
+                    )
                 })?),
             )
-            .map_err(|reason| refusal(request, reason))?;
+            .map_err(|reason| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })?;
         // Preserve every choice and its order. Provider planning owns overlap,
         // composition, and complete coverage against the selected schemas.
         selections.push(selection);

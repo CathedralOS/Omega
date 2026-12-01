@@ -158,6 +158,7 @@ pub(super) fn form(
         let local_roles = header.roles.get(inherited..).ok_or_else(|| {
             Diagnostic::error("nested declaration lost its enclosing parameters")
                 .with_source_span(segment.name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
         })?;
         let expected = local_roles
             .iter()
@@ -172,6 +173,7 @@ pub(super) fn form(
             .ok_or_else(|| {
                 Diagnostic::error("nested declaration lost its enclosing lifetimes")
                     .with_source_span(segment.name.source_span())
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })?;
         let application = segment.arguments.as_deref();
         let supplied = application.map_or(&[][..], |app| &*app.arguments);

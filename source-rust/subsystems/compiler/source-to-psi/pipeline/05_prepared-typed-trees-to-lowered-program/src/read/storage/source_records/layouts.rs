@@ -76,16 +76,51 @@ impl Program<'_> {
                 .as_ref()
                 .and_then(|application| typed.layout_storage_arguments(application.reference));
             let Some(storage) = storage else {
+                let data_identity =
+                    if old.data_identity.is_absent() && source.declaration.is_valid() {
+                        typed
+                            .normalized_hermetic_symbol_identity(source.declaration)
+                            .ok()
+                            .map_or(old.data_identity, |identity| identities.intern(&identity))
+                    } else {
+                        old.data_identity
+                    };
+                let old_fields = previous
+                    .fields(old)
+                    .map_err(|reason| unavailable(machine, reason))?;
+                let fields: Vec<NativeLayoutFieldIdentity> = if old_fields.len()
+                    == source.fields.len()
+                {
+                    old_fields
+                        .iter()
+                        .zip(&source.fields)
+                        .map(|(field, symbol)| {
+                            let declaration_identity =
+                                if field.declaration_identity.is_absent() && symbol.is_valid() {
+                                    typed
+                                        .normalized_hermetic_symbol_identity(*symbol)
+                                        .ok()
+                                        .map_or(field.declaration_identity, |identity| {
+                                            identities.intern(&identity)
+                                        })
+                                } else {
+                                    field.declaration_identity
+                                };
+                            NativeLayoutFieldIdentity {
+                                field: field.field,
+                                declaration_identity,
+                            }
+                        })
+                        .collect()
+                } else {
+                    old_fields.to_vec()
+                };
                 native.insert(
                     old.record,
-                    old.data_identity,
+                    data_identity,
                     old.policy_identity,
                     old.semantic_identity,
-                    previous
-                        .fields(old)
-                        .map_err(|reason| unavailable(machine, reason))?
-                        .iter()
-                        .cloned(),
+                    fields,
                     previous
                         .realizations(old)
                         .map_err(|reason| unavailable(machine, reason))?

@@ -220,6 +220,21 @@ fn adapt_flow(
             OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
         )
     });
+    graph.private_storage.no_native_write_reach = {
+        use semantic_vocabulary::dependency_reach::UnsafeAtom::{
+            BorrowMutabilityUpgrade, RawMemoryWrite,
+        };
+        let reach = machine.contract.published_service_ceiling.as_slice();
+        reach.is_empty()
+            || ![BorrowMutabilityUpgrade, RawMemoryWrite]
+                .iter()
+                .any(|atom| {
+                    module
+                        .core_unsafe_service(*atom)
+                        .ok()
+                        .is_some_and(|row| reach.binary_search(&row.id).is_ok())
+                })
+    };
     let declarations = definitions::adapt_places(machine, &mut graph)?;
     let local_homes = super::private_parameters::PrivateLocations::new(
         machine

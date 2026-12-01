@@ -27,6 +27,14 @@ impl Program<'_> {
             || self.static_contracts.conformances.iter().any(|question| {
                 matches!(question.implementation, SourceImplementation::Machine(body) if body == id)
             })
+            || (!self.callback_witnesses.is_empty()
+                && self.symbols.get(id).is_some_and(|symbol| {
+                    self.typed
+                        .executable_application_template(*symbol)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                }))
     }
 
     /// Replace a witness's closed transitive callee with a bodyless requirement

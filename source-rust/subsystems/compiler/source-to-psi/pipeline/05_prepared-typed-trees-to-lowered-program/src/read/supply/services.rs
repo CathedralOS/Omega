@@ -146,26 +146,26 @@ pub(crate) fn static_callback_boolean_bounds(
     typed: &TypedTrees,
     signature: &StateSignature,
 ) -> ([bool; 2], bool) {
-    let mut authored_trap = false;
-    let mut authored_abort = false;
-    let mut has_crash_clause = false;
-    for contract in typed.signature_contracts.span_or_empty(signature.contracts) {
-        if let crate::source_state::signature::SignatureContractKind::Crashes { cause, .. } =
-            &contract.kind
-        {
-            has_crash_clause = true;
-            match cause {
-                crate::source_state::signature::CrashCause::Trap => authored_trap = true,
-                crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+    let crashes = match signature.contract_axes.crashes {
+        language_core::CrashAxis::Open => [true, true],
+        language_core::CrashAxis::Closed(language_core::CrashClauseBound::None) => [false, false],
+        language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes) => {
+            let mut authored_trap = false;
+            let mut authored_abort = false;
+            for contract in typed.signature_contracts.span_or_empty(signature.contracts) {
+                if let crate::source_state::signature::SignatureContractKind::Crashes {
+                    cause,
+                    ..
+                } = &contract.kind
+                {
+                    match cause {
+                        crate::source_state::signature::CrashCause::Trap => authored_trap = true,
+                        crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+                    }
+                }
             }
+            [authored_trap, authored_abort]
         }
-    }
-    let crashes = if signature.declares_no_crash_route {
-        [false, false]
-    } else if has_crash_clause {
-        [authored_trap, authored_abort]
-    } else {
-        [true, true]
     };
     let terminates = matches!(
         signature.termination_guarantee,

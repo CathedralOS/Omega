@@ -284,12 +284,18 @@ impl<'t> Program<'t> {
             return unserved("owned data or conformances");
         }
         // A `satisfies` clause is an obligation of the machine that states
-        // it (`satisfied_requirements`); only a closed machine's is read.
+        // it (`satisfied_requirements`); closed machines, generic templates
+        // (which emit their own conformance witness), and rigid callback
+        // witnesses are all checked.
         if !machine.satisfies.is_empty()
             && !matches!(
                 reading,
-                Reading::Closed | Reading::Implementation | Reading::Provider
+                Reading::Closed
+                    | Reading::Implementation
+                    | Reading::Provider
+                    | Reading::GenericEntry
             )
+            && !(self.rigid && matches!(reading, Reading::Applied(_)))
         {
             return unserved("`satisfies` clause on a generic machine");
         }

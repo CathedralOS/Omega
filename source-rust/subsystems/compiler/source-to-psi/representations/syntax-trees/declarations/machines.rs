@@ -145,9 +145,7 @@ pub struct StateSignature {
     pub contracts: HandleSpan<CapabilityContract>,
     pub default_body: Option<MachineBody>,
     pub terminates_guarantee: bool,
-    /// The requirement wrote `crashes none`. That clause publishes no
-    /// contract row, so this is the only record that the empty crash
-    /// set was authored rather than omitted, which for a requirement
-    /// defers to the selected member's routes.
-    pub declares_no_crash_route: bool,
+    /// Unified per-axis openness for `reaches` and `crashes`
+    /// (`wiki/spec/language/effects.md#open-callable-contracts`).
+    pub contract_axes: language_core::CallableContractAxes,
 }

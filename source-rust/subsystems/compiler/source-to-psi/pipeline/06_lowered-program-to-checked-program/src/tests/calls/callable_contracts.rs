@@ -239,7 +239,7 @@ fn declared_refinement_module() -> TerminalModule {
                 parameters,
                 return_type: carrier,
                 service_reach_row: no_services,
-                declares_no_crash_route: true,
+                contract_axes: language_core::CallableContractAxes::CLOSED_NONE,
                 ..Default::default()
             },
             lexical_owner: root,

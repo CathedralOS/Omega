@@ -193,6 +193,9 @@ pub(crate) fn normalize_service_reaches(
                 .contract_signature()
                 .ok_or_else(|| {
                     Diagnostic::error("pending service reach lost its parameter contract")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                 })?,
             PendingSignatureLocation::RuntimeCallable(handle) => {
                 &program
@@ -241,7 +244,8 @@ pub(crate) fn normalize_service_reaches(
                 let Some(signature) = parameter.kind.contract_signature_mut() else {
                     return Err(Diagnostic::error(
                         "pending service reach lost its parameter contract",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
                 };
                 signature.service_reach_row = row;
             }
@@ -269,9 +273,16 @@ pub(crate) fn normalize_service_reaches(
                         continue;
                     }
                     let service = service_for_name(&program.symbols, &services, &reference.name)
-                        .ok_or_else(|| Diagnostic::error(format!(
-                            "refinement clause `reaches` names `{}`, which is not a boundary service", reference.name
-                        )).with_source_span(reference.name.source_span()))?;
+                        .ok_or_else(|| {
+                            Diagnostic::error(format!(
+                                "refinement clause `reaches` names `{}`, which is not a boundary service",
+                                reference.name
+                            ))
+                            .with_source_span(reference.name.source_span())
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidServiceReach,
+                            )
+                        })?;
                     direct.push(resolve_application(
                         program,
                         &mut services,
@@ -335,7 +346,8 @@ fn validate_signature_service_reaches(
                 SignatureOwnerDisplay(owner),
                 signature.name,
                 service.name,
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
         }
     }
     Ok(())
@@ -368,7 +380,8 @@ fn validate_machine_service_reaches(
             return Err(Diagnostic::error(format!(
                 "machine `{}` declares unknown boundary service `{}`",
                 machine.name, service.name,
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
         }
     }
 
@@ -380,7 +393,8 @@ fn validate_machine_service_reaches(
         return Err(Diagnostic::error(format!(
             "external leaf `{}` repeats an authored `reaches` row, but `via` derives behavior from the satisfied requirement and admitted binding; remove the leaf's `reaches` clause",
             machine.name,
-        )));
+        ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
     }
 
     Ok(())
@@ -400,16 +414,27 @@ fn resolve_authored_service_reach(
         }
         return Err(Diagnostic::error(
             "authored service-reach members have no retained `reaches` clause occurrence",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
     }
 
-    let targets = authored.iter().map(|reference| {
-        let name = &reference.name;
-        let service = service_for_name(&program.symbols, services, name).ok_or_else(||
-            Diagnostic::error(format!("authored service-reach member `{name}` lost its exact boundary-service identity")))?;
-        let service = resolve_application(program, services, owner, reference, service)?;
-        Ok(AuthoredServiceReachTarget { service, source_span: name.source_span() })
-    }).collect::<Result<Vec<_>, Diagnostic>>()?;
+    let targets = authored
+        .iter()
+        .map(|reference| {
+            let name = &reference.name;
+            let service = service_for_name(&program.symbols, services, name).ok_or_else(|| {
+                Diagnostic::error(format!(
+                "authored service-reach member `{name}` lost its exact boundary-service identity"
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
+            let service = resolve_application(program, services, owner, reference, service)?;
+            Ok(AuthoredServiceReachTarget {
+                service,
+                source_span: name.source_span(),
+            })
+        })
+        .collect::<Result<Vec<_>, Diagnostic>>()?;
     Ok(Some(AuthoredServiceReachRow {
         owner,
         keyword_source_spans: keyword_source_spans.to_vec(),
@@ -430,6 +455,7 @@ fn resolve_application(
         .and_then(|row| program.trait_definition(row.symbol))
         .ok_or_else(|| {
             Diagnostic::error("an effect reference has no exact boundary declaration")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
         })?;
     let generic =
         !declaration.type_parameters.is_empty() || !declaration.lifetime_parameters.is_empty();
@@ -439,7 +465,8 @@ fn resolve_application(
             "boundary service `{}` has no static or lifetime parameters",
             reference.name
         ))
-        .with_source_span(reference.name.source_span()));
+        .with_source_span(reference.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
     }
     if !applied && generic {
         let mut parameters = declaration
@@ -468,7 +495,8 @@ fn resolve_application(
             "boundary service `{}` requires an explicit application such as `{form}`",
             reference.name
         ))
-        .with_source_span(reference.name.source_span()));
+        .with_source_span(reference.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
     }
     if !applied {
         return Ok(service);
@@ -575,7 +603,9 @@ fn bind_invocation_applications(
             } else if applied {
                 return Err(Diagnostic::error(format!(
                     "invocation target `{name}` takes arguments only when it names a boundary service"
-                )).with_source_span(name.source_span()));
+                ))
+                .with_source_span(name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
             }
         }
     }
@@ -775,11 +805,36 @@ mod tests {
                 .expect_err(&format!("{label} must reject bare Sensor"));
             assert!(
                 errors.iter().any(|error| {
-                    error.message.contains("requires an explicit application")
+                    error.refusal_kind
+                        == Some(diagnostics::ResolutionRefusalKind::InvalidServiceReach.into())
                         && error.message.contains(expected_form)
                         && error.source_span.is_some()
                 }),
                 "{label}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reaches_wildcard_is_rejected_outside_refinements() {
+        for (label, text) in [
+            (
+                "callable alias",
+                "data Op = machine() reaches _ crashes none;",
+            ),
+            (
+                "boundary requirement",
+                "boundary trait Host { machine op() reaches _ crashes none; }",
+            ),
+            (
+                "ordinary trait requirement",
+                "trait Op { machine run() reaches _ crashes none; }",
+            ),
+            ("checked machine", "machine run() reaches _ {}"),
+        ] {
+            assert!(
+                resolve(crate::tests::source_request(text)).is_err(),
+                "{label} must reject `reaches _`"
             );
         }
     }

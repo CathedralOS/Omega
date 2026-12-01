@@ -16,8 +16,7 @@ data Guard dropped by drop_guard {
     handle: i32;
 }
 
-machine drop_guard(guard: @mutable Guard) {
-}
+machine drop_guard(guard: Guard) { let Guard { handle as _ } = move guard; }
 
 machine consume(value: Guard) {
 }

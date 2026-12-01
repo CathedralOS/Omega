@@ -71,9 +71,12 @@ pub(crate) fn bindings(
                 .iter()
                 .find(|(known, _)| known == input)
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "supplied operand lost its exact declaration input",
-                    )]
+                    vec![
+                        Diagnostic::error("supplied operand lost its exact declaration input")
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                            ),
+                    ]
                 })?;
             Ok((*owner, *ordinal))
         })
@@ -91,9 +94,10 @@ pub(crate) fn bind_program(
     for &(owner, ordinal) in bindings {
         let declaration = ordinal.symbol(program);
         if !declaration.is_valid() {
-            return Err(vec![Diagnostic::error(
-                "supplied operand has an unbound declaration owner",
-            )]);
+            return Err(vec![
+                Diagnostic::error("supplied operand has an unbound declaration owner")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         }
         program
             .tables

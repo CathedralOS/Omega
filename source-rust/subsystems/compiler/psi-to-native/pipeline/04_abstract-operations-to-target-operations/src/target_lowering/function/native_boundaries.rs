@@ -1,11 +1,10 @@
-use super::{
-    AbstractFunction, BTreeMap, BoundaryMachineId, BoundarySettlementBinding, OperationId,
-};
+use super::{AbstractFunction, BoundaryMachineId, BoundarySettlementBinding, OperationId};
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::AbstractOperation;
 use target_operations::BoundaryRealization;
 pub(super) fn unsupported_scalar_call(
     function: &AbstractFunction,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
 ) -> Option<(OperationId, BoundaryMachineId)> {
     function.operations().find_map(|operation| {

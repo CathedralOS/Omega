@@ -60,6 +60,29 @@ pub fn provider_invocation(
     result: Option<&terminal_psi::StructuralOperationResult>,
     place_types: &BTreeMap<PlaceId, StructuralTypeId>,
 ) -> Option<DescriptorInvocation> {
+    provider_invocation_with_write_effect(
+        operation,
+        types,
+        slot_kind,
+        declaration,
+        actuals,
+        result,
+        |place| place_types.get(&place).copied(),
+        ProviderWriteEffect::Opaque,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn provider_invocation_with_write_effect(
+    operation: semantic_vocabulary::OperationId,
+    types: &[StructuralTypeDeclaration],
+    slot_kind: DescriptorSlotKind,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    actuals: &[StructuralArgument],
+    result: Option<&terminal_psi::StructuralOperationResult>,
+    place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+    write_effect: ProviderWriteEffect,
+) -> Option<DescriptorInvocation> {
     if actuals.len() != declaration.structural_parameters.len()
         || slot_kind == DescriptorSlotKind::AccessOrigins
     {
@@ -72,7 +95,7 @@ pub fn provider_invocation(
         if actual.access != formal.access {
             return None;
         }
-        let root = *place_types.get(&actual.place)?;
+        let root = place_type(actual.place)?;
         arguments.push(descriptor_location(
             types,
             actual.place,
@@ -118,6 +141,7 @@ pub fn provider_invocation(
             invocations: Vec::new(),
             projection: Projection::new(&[]),
             lifetime_dependencies,
+            is_access_view: false,
         })];
         match output.destination {
             BoundaryReferenceDestination::Parameter(position) => {
@@ -150,6 +174,7 @@ pub fn provider_invocation(
             results,
             effects,
             invalidates_contents,
+            write_effect,
         },
         arguments,
         argument_contents,

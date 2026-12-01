@@ -242,7 +242,8 @@ impl PreparedCasts {
         {
             return Err(Diagnostic::error(
                 "domain cast initializer entry has more than one constant owner",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
         let mut runs: Vec<Run> = Vec::new();
         for (outermost, _) in sites.iter().filter(|(handle, _)| !inner.contains(handle)) {
@@ -295,11 +296,11 @@ impl PreparedCasts {
             [owner] => Some(*owner),
             [] => None,
             _ => {
-                return Err(refuse(
-                    program,
-                    outermost,
-                    "domain cast has more than one exact lexical owner".into(),
-                ));
+                return Err(
+                    Diagnostic::error("domain cast has more than one exact lexical owner")
+                        .with_source_span(expression_table(program).source_span(outermost))
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect),
+                );
             }
         };
         let request = match account_run(source, program, owner, run, cast_destinations, None) {
@@ -313,7 +314,8 @@ impl PreparedCasts {
                 "no product route yet: an expression outside every declaration is one {}",
                 request.construct()
             ))
-            .with_source_span(source_span));
+            .with_source_span(source_span)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute));
         }
         for holder in holders {
             program.record_deferred_refusal(holder, request, source_span);
@@ -323,7 +325,9 @@ impl PreparedCasts {
     }
 }
 fn refuse(program: &TypedTrees, handle: ExpressionHandle, message: String) -> Diagnostic {
-    Diagnostic::error(message).with_source_span(expression_table(program).source_span(handle))
+    Diagnostic::error(message)
+        .with_source_span(expression_table(program).source_span(handle))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
 }
 
 fn flatten(
@@ -556,6 +560,20 @@ fn operand_type(
     }
     if let Some(reference) = owner.and_then(|owner| declared_type(program, owner, operand)) {
         return Ok(reference);
+    }
+    // A borrow of a declared place or value carries that target's type under
+    // the borrow's access mode even when no surrounding destination pre-typed
+    // the borrow expression itself (domains.md, "Mutable views").
+    if let ExpressionNode::Borrow(borrow) = *program.expression_table.expression(operand)
+        && let Some(referee) = owner.and_then(|owner| declared_type(program, owner, borrow.target))
+    {
+        return Ok(program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee,
+                access: borrow.access,
+                lifetime: None,
+            }));
     }
     // A quoted literal is a shared view of its bytes in no domain
     // (domains.md, "Byte containers and encoding domains": "Quoted literals

@@ -16,9 +16,12 @@ impl AcceptedTerminalSource {
         admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
     ) -> SourcePackageReviewRequirements {
         let unavailable = |what: &str| {
-            vec![Diagnostic::error(format!(
-                "package review cannot retain {what} from the accepted declaration"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "package review cannot retain {what} from the accepted declaration"
+                ))
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::PackageReviewRefused),
+            ]
         };
         let numeric = self
             .publish_package_review_numeric_requirements(provider_bodies)
@@ -75,9 +78,14 @@ impl AcceptedTerminalSource {
                     if generic_import && row.requirement == selection.requirement {
                         continue;
                     }
-                    let binding = supply
-                        .materialization_for(typed, row.requirement)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                    let binding =
+                        supply
+                            .materialization_for(typed, row.requirement)
+                            .map_err(|reason| {
+                                vec![Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::PublicationRefusalKind::PackageReviewRefused,
+                                )]
+                            })?;
                     if let Some(binding) = binding {
                         bindings.applications.push((row.boundary, binding));
                     }
@@ -86,7 +94,11 @@ impl AcceptedTerminalSource {
                     if generic_import {
                         let materialization = supply
                             .materialization_for(typed, selection.requirement)
-                            .map_err(|reason| vec![Diagnostic::error(reason)])?
+                            .map_err(|reason| {
+                                vec![Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::PublicationRefusalKind::PackageReviewRefused,
+                                )]
+                            })?
                             .ok_or_else(|| {
                                 unavailable("the generic import's checked declaration")
                             })?;
@@ -99,7 +111,9 @@ impl AcceptedTerminalSource {
                         .display_path(selection.requirement, "::");
                     let diagnostic = Diagnostic::error(format!(
                         "no accepted application of native requirement `{name}` for `{target}` during package review"
-                    )).with_source_span(selection.source_span);
+                    ))
+                    .with_source_span(selection.source_span)
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::PackageReviewRefused);
                     return Err(vec![diagnostic]);
                 }
             }

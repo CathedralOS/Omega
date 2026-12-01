@@ -258,6 +258,21 @@ pub(crate) fn declare(
             boundary_headers.push(header);
             executable
         } else {
+            let package = if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Operator
+            {
+                let symbol = elaboration.boundaries.get(boundary.id).ok_or_else(|| {
+                    unavailable("proof operator requirement lost its exact source owner")
+                })?;
+                typed.symbols.symbol_package_identity(*symbol)
+            } else {
+                None
+            };
+            boundary_headers.push(ProofCallableHeader {
+                declaration: id,
+                callable: Ok(boundary.identity),
+                package,
+                ..ProofCallableHeader::default()
+            });
             false
         };
         boundary_declarations.push((boundary.id, (id, executable)));
@@ -544,7 +559,6 @@ pub(crate) fn declare(
             declaration: id,
             callable: Ok(saved.callable),
             package,
-            source_target: None,
             product_eligible: true,
             // The declaration has been read, not accepted yet. The accepted
             // closure marks only its exact discharged body as accepted.

@@ -206,9 +206,13 @@ pub(crate) fn normalize(
     for (site, ordinal, leaf, reference) in pending {
         let Some(address) = selection.generic_carrier_domain_address(syntax, &leaf, reference)
         else {
-            return Err(vec![Diagnostic::error(format!(
-            "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
-        )).with_source_span(reference)]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
+                ))
+                .with_source_span(reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier),
+            ]);
         };
         let TypeReferenceNode::Constrained {
             base_type,
@@ -234,9 +238,13 @@ pub(crate) fn normalize(
     for (declaration, ordinal, leaf, reference) in alias_heads {
         let Some(address) = selection.generic_carrier_domain_address(syntax, &leaf, reference)
         else {
-            return Err(vec![Diagnostic::error(format!(
-            "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
-        )).with_source_span(reference)]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "carrier-qualified domain `{leaf}` does not select one exposed generic-carrier family"
+                ))
+                .with_source_span(reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainCarrier),
+            ]);
         };
         let Item::Domain(mut domain) = syntax.root_item(declaration).clone() else {
             continue;

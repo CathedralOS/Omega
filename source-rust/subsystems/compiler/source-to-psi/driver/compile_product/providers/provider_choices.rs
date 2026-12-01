@@ -15,7 +15,7 @@ use crate::source_state::{FrozenTypedTrees, TypedTrees};
 use checked_program_to_psi::{
     ProviderSupply, SupplyAuthority, SupplySelection, UnchosenSupply, choose_supply,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject, TargetProviderDefaults};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -28,8 +28,8 @@ type Provider = ((u32, u32), Option<String>);
 fn key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
-fn diagnostic(reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason)]
+fn diagnostic(kind: DriverRefusalKind, reason: impl Into<String>) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(reason).with_refusal_kind(kind)]
 }
 fn application(
     typed: &TypedTrees,
@@ -39,7 +39,12 @@ fn application(
         .portable_application_identity(typed)
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
-        .ok_or_else(|| diagnostic("provider schema has no complete application identity"))
+        .ok_or_else(|| {
+            diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "provider schema has no complete application identity",
+            )
+        })
 }
 
 /// Source-normalized choices and their exact declaration/calling dependencies.
@@ -57,9 +62,12 @@ pub(in super::super) fn include_calling_application(
     schema: &TraitApplicationEnvironment,
     applications: &mut Vec<TraitApplicationEnvironment>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let scope = schema
-        .scope(source)
-        .ok_or_else(|| diagnostic("provider schema scope became stale"))?;
+    let scope = schema.scope(source).ok_or_else(|| {
+        diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "provider schema scope became stale",
+        )
+    })?;
     if source
         .boundary_signatures()
         .calling()
@@ -80,6 +88,7 @@ pub(in super::super) fn prepare_export(
 ) -> Result<ProviderSelectionInput, Vec<Diagnostic>> {
     let ProviderSelectionSubject::BoundaryTrait(slot) = &export.subject else {
         return Err(diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
             "a provider export requires a closed operation record",
         ));
     };
@@ -98,14 +107,23 @@ pub(in super::super) fn prepare_export(
             .conformance_by_symbol(provider.symbol)
             .and_then(|record| AppliedTraitScope::from_conformance(typed, record))
     }
-    .ok_or_else(|| diagnostic("exported provider has no closed satisfaction"))?;
+    .ok_or_else(|| {
+        diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "exported provider has no closed satisfaction",
+        )
+    })?;
     let scope = root.declaring_scope(typed, slot.symbol).ok_or_else(|| {
-        diagnostic("exported provider does not satisfy the requested requirement")
+        diagnostic(
+            DriverRefusalKind::ProviderCoverageIncomplete,
+            "exported provider does not satisfy the requested requirement",
+        )
     })?;
     if let Some(expected) = &slot.application_identity
         && application(typed, &scope)? != *expected
     {
         return Err(diagnostic(
+            DriverRefusalKind::ProviderApplicationMismatch,
             "exported provider satisfies a different requirement application",
         ));
     }
@@ -168,6 +186,7 @@ fn declaration<'a>(
         .is_some_and(|(outer, inner)| outer != inner)
     {
         return Err(diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
             "provider default changed its exact source target",
         ));
     }
@@ -175,6 +194,7 @@ fn declaration<'a>(
         ProviderSelectionSubject::BoundaryTrait(subject) => subject,
         ProviderSelectionSubject::BoundaryRequirement(_) => {
             return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
                 "source provider choice needs its exact standalone-requirement record projection",
             ));
         }
@@ -185,13 +205,20 @@ fn declaration<'a>(
                     slot: coordinate.symbol,
                     provider,
                 };
-                supply.realization(typed, coordinate.symbol).map_err(|reason| diagnostic(format!(
-                    "provider `{}` cannot cover boundary-operator family `{}` at coordinate `{}`: {reason}",
-                    source.provider_type.authored_path, family.authored_path,
-                    coordinate.requirement_identity,
-                )))?;
+                supply.realization(typed, coordinate.symbol).map_err(|reason| {
+                    diagnostic(
+                        DriverRefusalKind::ProviderCoverageIncomplete,
+                        format!(
+                            "provider `{}` cannot cover boundary-operator family `{}` at coordinate `{}`: {reason}",
+                            source.provider_type.authored_path,
+                            family.authored_path,
+                            coordinate.requirement_identity,
+                        ),
+                    )
+                })?;
             }
             return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
                 "source provider choice needs its exact boundary-operator record projection",
             ));
         }
@@ -199,6 +226,7 @@ fn declaration<'a>(
     for symbol in [subject.symbol, source.provider_type.symbol] {
         if !typed.symbols.symbols().nodes().is_valid(symbol) {
             return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
                 "provider policy retains a missing or stale source declaration",
             ));
         }
@@ -208,6 +236,7 @@ fn declaration<'a>(
         .is_some_and(|owner| owner.is_boundary)
     {
         return Err(diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
             "provider selection subject is not its exact boundary schema",
         ));
     }
@@ -226,6 +255,7 @@ fn declaration<'a>(
                 provider_choice_inputs::source_application(identity.application),
             ) {
                 return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
                     "provider policy lost its exact complete static application",
                 ));
             }
@@ -239,7 +269,9 @@ fn declaration<'a>(
                 .product_operand_application_identity(provider_choice_inputs::source_application(
                     identity.application,
                 ))
-                .map_err(diagnostic)?;
+                .map_err(|reason| {
+                    diagnostic(DriverRefusalKind::ProviderSelectionInvalid, reason)
+                })?;
             if retained.role != Some(role)
                 || retained.declaration != identity.symbol
                 || retained.argument.symbol != identity.symbol
@@ -248,11 +280,13 @@ fn declaration<'a>(
                 || retained.scope.scope(typed).is_none()
             {
                 return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
                     "provider policy changed its retained declaration or complete static application",
                 ));
             }
         } else if identity.application.is_valid() || identity.application_identity.is_some() {
             return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
                 "bare provider policy retains conflicting application metadata",
             ));
         }
@@ -260,6 +294,7 @@ fn declaration<'a>(
     let provider = typed.implementation_value_head(source.provider_type.symbol);
     if typed.conformance_by_symbol(provider).is_none() {
         return Err(diagnostic(
+            DriverRefusalKind::ProviderNotNamedImplementation,
             "provider position is not a complete named implementation record",
         ));
     }
@@ -336,7 +371,10 @@ pub(crate) fn prepare_in_scope(
             continue;
         }
         let scope = AppliedTraitScope::from_conformance(typed, provider).ok_or_else(|| {
-            diagnostic("provider declaration has no complete source schema application")
+            diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "provider declaration has no complete source schema application",
+            )
         })?;
         providers.push((provider, scope, None));
     }
@@ -354,9 +392,17 @@ pub(crate) fn prepare_in_scope(
         let provider = typed
             .conformance_by_symbol(identity.symbol)
             .filter(|provider| context.contains(provider.symbol))
-            .ok_or_else(|| diagnostic("selected provider lost its visible implementation"))?;
+            .ok_or_else(|| {
+                diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "selected provider lost its visible implementation",
+                )
+            })?;
         let scope = selected.scope.scope(typed).ok_or_else(|| {
-            diagnostic("selected provider lost the trait application that it satisfies")
+            diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "selected provider lost the trait application that it satisfies",
+            )
         })?;
         applied.push(row.provider.clone());
         providers.push((provider, scope, identity.application_identity.clone()));
@@ -376,6 +422,7 @@ pub(crate) fn prepare_in_scope(
             };
             if matches.next().is_some() {
                 return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
                     "provider policy has an ambiguous source schema declaration",
                 ));
             }
@@ -403,11 +450,17 @@ pub(crate) fn prepare_in_scope(
                 let machine = typed
                     .machine_by_symbol(row.realization_machine)
                     .ok_or_else(|| {
-                        diagnostic("provider operation lost its exact realization declaration")
+                        diagnostic(
+                            DriverRefusalKind::ProviderSelectionInvalid,
+                            "provider operation lost its exact realization declaration",
+                        )
                     })?;
                 let states = typed.machine_states(machine);
                 if states.len() != 1 || states[0].symbol != row.realization_state {
-                    return Err(diagnostic("provider operation lost its exact entry state"));
+                    return Err(diagnostic(
+                        DriverRefusalKind::ProviderSelectionInvalid,
+                        "provider operation lost its exact entry state",
+                    ));
                 }
             }
             let provider_symbol = typed.implementation_value_head(provider.symbol);
@@ -477,9 +530,12 @@ pub(crate) fn prepare_in_scope(
                 })
                 .collect::<Vec<_>>();
             let selected = choose_supply(&supplies).map_err(|reason| match reason {
-                UnchosenSupply::Unsupplied => diagnostic(format!(
-                    "source provider selection for {target}: explicit source slot has no provider supply"
-                )),
+                UnchosenSupply::Unsupplied => diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    format!(
+                        "source provider selection for {target}: explicit source slot has no provider supply"
+                    ),
+                ),
                 // Name who made the competing choices and which providers they chose.
                 UnchosenSupply::Competing(rows) => {
                     let declarer = match rows[0].authority {
@@ -492,9 +548,12 @@ pub(crate) fn prepare_in_scope(
                         .map(|row| row.description())
                         .collect::<Vec<_>>()
                         .join(" and ");
-                    diagnostic(format!(
-                        "conflicting providers on target `{target}`: {declarer} declares {providers}"
-                    ))
+                    diagnostic(
+                        DriverRefusalKind::ConflictingProviders,
+                        format!(
+                            "conflicting providers on target `{target}`: {declarer} declares {providers}"
+                        ),
+                    )
                 }
             })?;
             let origin = declarations
@@ -502,12 +561,16 @@ pub(crate) fn prepare_in_scope(
                 .zip(&supplies)
                 .find_map(|((_, row), supply)| std::ptr::eq(supply, selected).then_some(*row))
                 .ok_or_else(|| {
-                    diagnostic("canonical provider supply lost its source declaration")
+                    diagnostic(
+                        DriverRefusalKind::ProviderSelectionInvalid,
+                        "canonical provider supply lost its source declaration",
+                    )
                 })?;
             if !available.contains(&slot) {
-                return Err(diagnostic(format!(
-                    "source provider selection for {target}: UnknownSlot"
-                )));
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    format!("source provider selection for {target}: UnknownSlot"),
+                ));
             }
             let mut matching = candidates.iter().enumerate().filter(|(_, candidate)| {
                 candidate.slot == slot
@@ -515,13 +578,17 @@ pub(crate) fn prepare_in_scope(
                     && (candidate.target.is_empty() || candidate.target == target)
             });
             let (Some((index, candidate)), None) = (matching.next(), matching.next()) else {
-                return Err(diagnostic(format!(
-                    "source provider selection for {target} has no unique exact candidate for `{}`",
-                    origin.source.provider_type.authored_path
-                )));
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    format!(
+                        "source provider selection for {target} has no unique exact candidate for `{}`",
+                        origin.source.provider_type.authored_path
+                    ),
+                ));
             };
             if !candidate.complete {
                 return Err(diagnostic(
+                    DriverRefusalKind::ProviderCoverageIncomplete,
                     "selected provider does not cover its complete source schema",
                 ));
             }
@@ -534,6 +601,7 @@ pub(crate) fn prepare_in_scope(
                     )
                 {
                     return Err(diagnostic(
+                        DriverRefusalKind::ProviderSelectionInvalid,
                         "source provider choices with a shared receiver need their owner-bound calling application comparison",
                     ));
                 }

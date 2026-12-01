@@ -251,6 +251,31 @@ fn rejects_case_local_requires_clause() {
         "got: {}",
         error.message
     );
+    let retired_where = crate::tests::parse_error(
+        "data Packet { case Alpha(v: u64) where v >= 40u64 && v <= 80u64; }",
+    );
+    crate::tests::expect_error(&retired_where, "expected `:` after data field `where`");
+}
+
+#[test]
+fn parses_four_variant_case_predicate_requires_oracle() {
+    let source = r#"
+        data Packet [copy]
+            requires ((self in Packet::Alpha) && (self.v >= 40u64 && self.v <= 80u64))
+                || ((self in Packet::Beta) && (self.v >= 40u64 && self.v <= 80u64))
+                || ((self in Packet::Gamma) && (self.v >= 40u64 && self.v <= 80u64))
+                || ((self in Packet::Delta) && (self.v >= 40u64 && self.v <= 80u64))
+        {
+            case Alpha(v: u64);
+            case Beta(v: u64);
+            case Gamma(v: u64);
+            case Delta(v: u64);
+        }
+    "#;
+    let parsed = crate::tests::parse_source(source);
+    let data = crate::tests::root_data(&parsed, "Packet declaration");
+    assert_eq!(parsed.items.proof_facts(data.requires_facts).len(), 1);
+    assert_eq!(parsed.items.data_members(data.members).len(), 4);
 }
 
 #[test]

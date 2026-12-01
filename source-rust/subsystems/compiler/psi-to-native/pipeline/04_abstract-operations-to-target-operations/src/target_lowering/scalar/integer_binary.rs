@@ -1,8 +1,8 @@
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy};
 use semantic_vocabulary::{IntegerType, IntegerValue, ValueId};
-use std::collections::BTreeMap;
 use target_operations::TargetIntegerExpression;
 #[derive(Clone, Copy)]
 pub(crate) enum IntegerBinaryKind {
@@ -12,7 +12,7 @@ pub(crate) enum IntegerBinaryKind {
     Arithmetic(IntegerArithmetic),
 }
 pub(crate) fn lower_integer_binary(
-    values: &BTreeMap<ValueId, KnownScalar>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
     result: ValueId,
     scalar_type: IntegerType,
     left_id: ValueId,

@@ -4,7 +4,7 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
-machine drop_buffer(buffer: @mutable Buffer) {}
+machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {

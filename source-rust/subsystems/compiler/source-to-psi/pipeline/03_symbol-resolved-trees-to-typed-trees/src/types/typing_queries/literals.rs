@@ -26,20 +26,23 @@ pub(crate) fn land_owned_fixed_byte_literal(
         return Err(Diagnostic::error(format!(
             "quoted byte literal cannot initialize owned fixed array `{}`: its element type must be `u8`",
             program.display_type_reference(destination),
-        )));
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     }
     let Some(width) = program.closed_fixed_array_length(carrier) else {
         return Err(Diagnostic::error(format!(
             "quoted byte literal cannot initialize owned fixed byte array `{}`: its width must be a compile-known resolved integer literal",
             program.display_type_reference(destination),
-        )));
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     };
     let actual = bytes.len();
     if actual != width {
         return Err(Diagnostic::error(format!(
             "quoted byte literal has {actual} source byte(s), but owned fixed byte array `{}` requires exactly {width}; fixed-array literal copying neither truncates nor pads",
             program.display_type_reference(destination),
-        )));
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidByteArrayLiteral));
     }
 
     let elements = bytes
@@ -112,7 +115,10 @@ pub(crate) fn scoped_expression_type_reference(
         }
         if let Some(reference) = program
             .declared_callable_expression_type_reference(expression)
-            .map_err(Diagnostic::error)?
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?
         {
             return Ok(Some(reference));
         }

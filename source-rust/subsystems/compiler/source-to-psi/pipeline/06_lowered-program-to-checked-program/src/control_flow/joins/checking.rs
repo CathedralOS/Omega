@@ -7,8 +7,7 @@ use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 
-const PARALLEL_JOIN_THRESHOLD: usize = 16;
-const MAX_JOIN_CHUNKS: usize = 8;
+const PARALLEL_JOIN_THRESHOLD: usize = 4;
 
 use super::inference::prepare;
 use super::scope::predicate_row;
@@ -331,7 +330,7 @@ pub(crate) fn check<'a>(
             Ok(())
         };
 
-        if parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
+        if worker_budget::current_workers() > 1 && parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
             let mut weakenable_targets: Vec<BlockId> = parallel_items
                 .iter()
                 .filter(|item| item.target_can_weaken)
@@ -349,49 +348,37 @@ pub(crate) fn check<'a>(
                     .ok()
                     .map(|pos| &weaken_flags[pos])
             };
-            let chunk_size = parallel_items.len().div_ceil(MAX_JOIN_CHUNKS).max(4);
-            let mut chunks: Vec<Vec<PendingArrival>> = Vec::with_capacity(MAX_JOIN_CHUNKS);
-            let mut iter = parallel_items.into_iter();
-            loop {
-                let chunk: Vec<PendingArrival> = iter.by_ref().take(chunk_size).collect();
-                if chunk.is_empty() {
-                    break;
-                }
-                chunks.push(chunk);
-            }
             let want_counterexamples = counterexamples.is_some();
             let context = machine.context;
             let graph = machine.graph;
             let machine_id = machine.id;
             let unreached = machine.unreached;
             let verified_arrivals = &machine.plan.verified_arrivals;
-            type ChunkOutcome = (
-                Vec<(
-                    usize,
-                    usize,
-                    ObligationId,
-                    BlockId,
-                    bool,
-                    Checked<JoinVerdict>,
-                )>,
+            type ItemOutcome = (
+                usize,
+                usize,
+                ObligationId,
+                BlockId,
+                bool,
+                Checked<JoinVerdict>,
                 crate::ProofSearchActivity,
                 Vec<(ObligationId, crate::prove::OrderCounterexample)>,
             );
-            let chunk_results: Vec<ChunkOutcome> = chunks
+            let item_results: Vec<Option<ItemOutcome>> = parallel_items
                 .into_par_iter()
-                .map(|chunk| {
-                    let mut local_knowledge = None;
-                    let mut local_activity = crate::ProofSearchActivity::default();
-                    let mut local_counterexamples = Vec::new();
-                    let mut out = Vec::with_capacity(chunk.len());
-                    for item in chunk {
+                .with_max_len(1)
+                .map_init(
+                    || None::<crate::KnowledgeIndex<'_>>,
+                    |local_knowledge, item| {
                         if let Some(flag) = flag_for(item.target)
                             && flag.load(Ordering::Relaxed)
                         {
-                            continue;
+                            return None;
                         }
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let mut local_counterexamples = Vec::new();
                         let verdict = item.formed.and_then(|goal| {
-                            let knowledge = match &mut local_knowledge {
+                            let knowledge = match local_knowledge {
                                 Some(index) => index,
                                 None => local_knowledge
                                     .insert(crate::KnowledgeIndex::new(graph, tables)?),
@@ -421,34 +408,43 @@ pub(crate) fn check<'a>(
                         {
                             flag.store(true, Ordering::Relaxed);
                         }
-                        out.push((
+                        Some((
                             item.slot,
                             item.index,
                             item.obligation,
                             item.target,
                             item.target_can_weaken,
                             verdict,
-                        ));
-                    }
-                    (out, local_activity, local_counterexamples)
-                })
+                            local_activity,
+                            local_counterexamples,
+                        ))
+                    },
+                )
                 .collect();
-            for (outcomes, local_activity, local_counterexamples) in chunk_results {
+            for (
+                slot,
+                index,
+                obligation,
+                target,
+                target_can_weaken,
+                verdict,
+                local_activity,
+                local_counterexamples,
+            ) in item_results.into_iter().flatten()
+            {
                 activity.merge(local_activity);
                 if let Some(ce) = counterexamples.as_deref_mut() {
                     ce.extend(local_counterexamples);
                 }
-                for (slot, index, obligation, target, target_can_weaken, verdict) in outcomes {
-                    record_outcome(
-                        slot,
-                        index,
-                        obligation,
-                        target,
-                        target_can_weaken,
-                        verdict,
-                        &mut will_weaken,
-                    )?;
-                }
+                record_outcome(
+                    slot,
+                    index,
+                    obligation,
+                    target,
+                    target_can_weaken,
+                    verdict,
+                    &mut will_weaken,
+                )?;
             }
         } else {
             sequential_items.extend(parallel_items);

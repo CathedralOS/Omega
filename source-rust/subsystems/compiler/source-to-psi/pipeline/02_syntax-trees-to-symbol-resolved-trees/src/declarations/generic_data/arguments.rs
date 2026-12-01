@@ -43,9 +43,10 @@ pub(super) fn complete_argument_tuple(
     selection: Option<&declaration_selection::ConstantSelection>,
 ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
     let Some(definition) = syntax.root_item(base_info.declaration).as_data() else {
-        return Err(Diagnostic::error(
-            "structural data equation lost its declaration",
-        ));
+        return Err(
+            Diagnostic::error("structural data equation lost its declaration")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     };
     let template = EquationTemplate {
         kind: "data",

@@ -37,8 +37,8 @@ pub(crate) struct SignatureClauses {
     pub admitted_same_stack_bytes: u64,
     pub contracts: HandleSpan<CapabilityContract>,
     pub terminates_guarantee: bool,
-    /// True when the signature declared no crash routes (the uniform default).
-    pub declares_no_crash_route: bool,
+    /// Per-axis ceiling state for `reaches` and `crashes`.
+    pub contract_axes: language_core::CallableContractAxes,
 }
 
 pub(crate) fn parse_signature_clauses<'tokens, 'source>(
@@ -243,9 +243,15 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         ]));
     }
 
-    let declares_no_crash_route = !contracts.iter().any(|contract: &CapabilityContract| {
+    let has_crash_routes = contracts.iter().any(|contract: &CapabilityContract| {
         matches!(contract.kind, CapabilityContractKind::Crashes { .. })
     });
+    let contract_axes = language_core::CallableContractAxes::from_clauses(
+        !service_reach_keyword_source_spans.is_empty(),
+        !has_crash_routes,
+        has_crash_routes,
+    )
+    .map_err(|message| input.error_here(message))?;
     Ok((
         SignatureClauses {
             service_reaches: syntax_trees
@@ -268,7 +274,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 contracts,
             ),
             terminates_guarantee,
-            declares_no_crash_route,
+            contract_axes,
         },
         input,
     ))

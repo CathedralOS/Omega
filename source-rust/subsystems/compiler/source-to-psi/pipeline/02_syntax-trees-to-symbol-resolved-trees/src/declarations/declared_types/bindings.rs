@@ -36,10 +36,13 @@ pub(super) fn instantiate(
             alias.name.as_str(forest),
             tag.as_str(forest).trim_start_matches('\''),
         ))
-        .with_source_span(tag.source_span()));
+        .with_source_span(tag.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
     }
     if let Some(operand) = bindings.unresolved.first() {
-        return Err(Diagnostic::error("transparent alias expansion cannot yet retain the declaration and supplying scopes of this expression operand").with_source_span(forest.expressions.source_span(*operand)));
+        return Err(Diagnostic::error("transparent alias expansion cannot yet retain the declaration and supplying scopes of this expression operand")
+            .with_source_span(forest.expressions.source_span(*operand))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
     }
     let supplied_expressions = supplied_expressions(syntax, arguments, &bindings.uses)
         .map_err(|diagnostic| diagnostic.with_source_span(application))?;
@@ -416,11 +419,16 @@ fn supplied_expressions(
             let owner = syntax
                 .type_references
                 .supplied_operand_owner(argument)
-                .map_err(Diagnostic::error)?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                    )
+                })?;
             if owner.is_valid() {
                 return Err(Diagnostic::error(
                     "transparent alias RHS expression cannot yet preserve explicitly supplied declaration custody",
-                ));
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
             }
             let expression = match syntax.type_references.type_reference(argument).clone() {
                 TypeReferenceNode::ConstExpression(expression) => expression,
@@ -447,6 +455,9 @@ fn supplied_expressions(
                 _ => {
                     return Err(Diagnostic::error(
                         "transparent alias Const expression requires a value argument",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
                     ));
                 }
             };

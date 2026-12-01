@@ -439,15 +439,19 @@ impl<'a> Storage<'a> {
                     operation.kind,
                     terminal_psi::call_structural_pair_pattern!(..)
                         | OperationKind::CallMachine { .. }
+                        | OperationKind::BoundaryCall { .. }
                         | OperationKind::ByteSequenceSubslice { .. }
                 ) {
                     if establishes_predicate() {
                         ScalarTerm::Boolean(true)
-                    } else if matches!(operation.kind, OperationKind::ByteSequenceSubslice { .. })
-                        && self
-                            .module
-                            .structural_type(self.root_type(place, concerns).map_err(refused)?)
-                            .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
+                    } else if matches!(
+                        operation.kind,
+                        OperationKind::BoundaryCall { .. }
+                            | OperationKind::ByteSequenceSubslice { .. }
+                    ) && self
+                        .module
+                        .structural_type(self.root_type(place, concerns).map_err(refused)?)
+                        .is_some_and(|ty| ty.shape.is_shared_readable_byte_view())
                     {
                         // The operation contributes only a conditional premise
                         // from its exact source; no annotation proves this term.

@@ -67,6 +67,7 @@ fn try_resolve_fixture(
 // declaration, type, or occurrence cannot be established.
 fn unavailable_judgment(construct: &str) -> diagnostics::Diagnostic {
     diagnostics::Diagnostic::error(format!("typing could not complete the check ({construct})"))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::UnavailableJudgment)
 }
 
 mod declarations {

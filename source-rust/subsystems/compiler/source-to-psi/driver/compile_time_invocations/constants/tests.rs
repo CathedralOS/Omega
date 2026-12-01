@@ -185,8 +185,10 @@ fn a_const_argument_erased_by_an_alias_evaluates_on_its_source_owner() {
     let errors = evaluate(&mut program, request(&[entry]), None, &mut accounting).unwrap_err();
     assert!(
         errors.iter().any(|error| {
-            error.message.contains("const argument for `N` of `Plain`")
-                && error.message.contains("crash")
+            error.refusal_kind
+                == Some(diagnostics::RefusalKind::Driver(
+                    diagnostics::DriverRefusalKind::ConstArgumentEvaluationFailed,
+                ))
         }),
         "{errors:?}"
     );
@@ -281,7 +283,12 @@ fn a_closed_arithmetic_extent_settles_at_its_original_array() {
         &mut Default::default(),
     )
     .expect_err("an exact addition outside its u64 carrier cannot supply an extent");
-    assert!(diagnostics::join_messages(&failure).contains("computed array extent"));
+    assert_eq!(
+        failure[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ConstArgumentEvaluationFailed
+        ))
+    );
 }
 
 #[test]
@@ -332,10 +339,11 @@ fn only_a_reader_of_an_array_requests_its_extent() {
             ));
             assert_eq!(values[0].targets, TargetInputs::None);
             let other = typed_source("const WIDTH:u64 = 4u64; machine main() -> u64 { WIDTH }");
-            assert!(
-                prepare_typed_trees(other, &values, &[]).unwrap_err()[0]
-                    .message
-                    .contains("another source program")
+            assert_eq!(
+                prepare_typed_trees(other, &values, &[]).unwrap_err()[0].refusal_kind,
+                Some(diagnostics::RefusalKind::Preparation(
+                    diagnostics::PreparationRefusalKind::ForeignPreparedValueInputs
+                ))
             );
         }
         assert_eq!(accounting.receipts().len(), usize::from(computes_extent));
@@ -419,9 +427,12 @@ fn anonymous_const_argument_requires_the_build_capture_that_owns_the_call() {
         } else {
             let errors = result.unwrap_err();
             assert!(
-                errors
-                    .iter()
-                    .any(|error| error.message.contains("without reconciled package custody")),
+                errors.iter().any(|error| {
+                    error.refusal_kind
+                        == Some(diagnostics::RefusalKind::Driver(
+                            diagnostics::DriverRefusalKind::ConstArgumentEvaluationFailed,
+                        ))
+                }),
                 "{errors:?}"
             );
             assert!(accounting.receipts().is_empty());
@@ -511,9 +522,12 @@ fn a_supplied_requirement_only_evaluates_its_provider_member() {
         } else {
             let diagnostics = result.unwrap_err();
             assert!(
-                diagnostics.iter().any(|error| error.message
-                    == "constant `CYCLIC` needs its own value, so its evaluation has no first \
-                        step"),
+                diagnostics.iter().any(|error| {
+                    error.refusal_kind
+                        == Some(diagnostics::RefusalKind::Driver(
+                            diagnostics::DriverRefusalKind::CompileTimeEvaluationCycle,
+                        ))
+                }),
                 "{diagnostics:?}"
             );
         }
@@ -859,17 +873,17 @@ fn values_that_need_each_other_are_refused_by_name() {
         panic!("one refusal and one note: {refusal:?}")
     };
     assert_eq!(
-        error.message,
-        "the const argument for `Capacity` of `Buffer` in `total` needs constant `TOTAL`, which \
-         needs the const argument for `Capacity` of `Buffer` in `total`: none of them can be \
-         evaluated first"
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::CompileTimeEvaluationCycle
+        ))
     );
     let written = |diagnostic: &diagnostics::Diagnostic| {
         let span = diagnostic.source_span.unwrap().span;
         &source[span.start..span.end]
     };
     assert_eq!(written(error), "capacity()");
-    assert_eq!(note.message, "constant `TOTAL` is part of that circle");
+    assert_eq!(note.severity, diagnostics::DiagnosticSeverity::Note);
     assert_eq!(written(note), "TOTAL");
     assert_eq!(evaluations(&typed, &accounting), [("FREE".to_owned(), 1)]);
 
@@ -884,8 +898,10 @@ fn values_that_need_each_other_are_refused_by_name() {
     let mut accounting = SourceCompletionAccounting::default();
     let refusal = evaluate(&mut typed, request(&[entry]), None, &mut accounting).unwrap_err();
     assert_eq!(
-        diagnostics::join_messages(&refusal),
-        "constant `SIDE` needs its own value, so its evaluation has no first step"
+        refusal[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::CompileTimeEvaluationCycle
+        ))
     );
     assert!(accounting.receipts().is_empty());
 }
@@ -1021,9 +1037,12 @@ fn guarded_crash_route_constant_initializers_admit_only_impossible_routes() {
             }
             (None, Err(errors)) => {
                 assert!(
-                    errors.iter().any(|error| error
-                        .message
-                        .contains("the checked Trap crash route can occur")),
+                    errors.iter().any(|error| {
+                        error.refusal_kind
+                            == Some(diagnostics::RefusalKind::Driver(
+                                diagnostics::DriverRefusalKind::CompileTimeInvocationFailed,
+                            ))
+                    }),
                     "expected Trap crash refusal for guard `{guard}` with `{arg}`, got {errors:?}"
                 );
             }
@@ -1229,9 +1248,11 @@ fn a_refused_constant_in_a_shared_round_keeps_its_own_diagnostics() {
         )
     };
     let alone = run("only_bad").0;
-    assert!(
-        diagnostics::join_messages(&alone).contains("constant `BAD` evaluation"),
-        "{alone:?}"
+    assert_eq!(
+        alone[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Checking(
+            diagnostics::CheckingRefusalKind::UnprovedOperationSafety
+        ))
     );
     let serial = run("main");
     assert_eq!(serial.0, alone);

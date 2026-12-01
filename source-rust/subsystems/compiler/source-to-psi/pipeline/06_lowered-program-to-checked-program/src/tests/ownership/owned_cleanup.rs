@@ -564,3 +564,137 @@ machine build_entry() -> u64 {{
         "expected unconsumed linear refusal, got {detail}"
     );
 }
+
+#[test]
+fn decomposed_mutable_reference_field_retains_established_referent_for_read_modify_write() {
+    let source = r#"
+data Counter { value: u64 in Wrapping; }
+data Lease<'view> dropped by finish { counter: @'view mutable Counter; step: u64 in Wrapping; }
+machine finish<'view>(lease: Lease<'view>) {
+    let Lease { counter, step } = move lease;
+    let prior: u64 in Wrapping = counter.value;
+    counter.value = prior + step;
+}
+machine build_entry() -> u64 {
+    let mutable counter: Counter = Counter { value: 4u64 as +Wrapping };
+    let lease: Lease = Lease { counter: @mutable counter, step: 3u64 as +Wrapping };
+    finish(move lease);
+    counter.value as u64
+}
+"#;
+    let result = crate::tests::build_purpose::judge_build(source)
+        .expect("read-modify-write through a decomposed mutable reference must reach the checker");
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("decomposed mutable reference read-modify-write must be admitted: {result:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                        ..
+                    }
+                )
+            )
+        ),
+        "expected counter value 7, got {status:?}"
+    );
+
+    // Negative twin: reading the vacated carrier `lease.counter` itself after
+    // `move lease` must still reject as unestablished.
+    let use_vacated_carrier = source.replace(
+        "let prior: u64 in Wrapping = counter.value;",
+        "let prior: u64 in Wrapping = lease.counter.value;",
+    );
+    let rejected = judged(&use_vacated_carrier);
+    assert!(
+        !matches!(rejected, Ok(RouteVerdict::Accepted(_))),
+        "reading the vacated carrier after decomposition must reject: {rejected:?}"
+    );
+}
+
+#[test]
+fn owning_some_package_cleanup_checks_stored_callable_eligibility() {
+    let package_source = |cleanup_clause: &str, terminates: &str| {
+        format!(
+            r#"
+data Owner<T> [linear] {{
+    storage: u64;
+    provider: u64;
+}}
+data Finish<T> = machine(owner: Owner<T>) reaches none crashes none {terminates};
+data Job<some S> [linear] {cleanup_clause} {{
+    owner: Owner<S>;
+    finish: Finish<S>;
+}}
+machine finish_byte(owner: Owner<u8>) reaches none crashes none {terminates} {{
+    let {{ storage as _, provider as _ }} = move owner;
+}}
+machine close_job(job: Job) {{
+    let {{ owner, finish }} = move job;
+    (finish)(move owner);
+}}
+machine build_entry() {{
+    let owner: Owner<u8> = Owner {{ storage: 17u64, provider: 173u64 }};
+    let job: Job = Job {{ owner: move owner, finish: finish_byte }};
+}}
+"#
+        )
+    };
+
+    // Positive: owner-selected cleanup calling a terminating pure stored operation.
+    let positive = crate::tests::build_purpose::judge_build(&package_source(
+        "dropped by close_job",
+        "terminates",
+    ))
+    .expect("owning some package with eligible cleanup must reach the checker");
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("owning some package with eligible cleanup must be admitted: {positive:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    assert!(matches!(
+        instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap(),
+        terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        )
+    ));
+
+    // Negative twin 1: stored callable omits `terminates`, so automatic cleanup rejects.
+    let nonterminating = judged(&package_source("dropped by close_job", ""));
+    let detail = match nonterminating {
+        Err(crate::CompilationRefusal::Elaboration(refusal))
+        | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
+        other => panic!("expected non-terminating cleanup refusal, got {other:?}"),
+    };
+    assert!(
+        detail.contains("termination"),
+        "expected termination refusal, got {detail}"
+    );
+
+    // Negative twin 2: without `dropped by`, an owning package with only a stored
+    // consuming operation stays linear and cannot be discarded at scope exit.
+    let linear = judged(&package_source("", "terminates"));
+    assert!(
+        matches!(
+            linear,
+            Ok(RouteVerdict::Rejected { ref violations, .. })
+                if violations.len() == 1
+                    && violations[0].statement.contains("a linear value is still held")
+        ),
+        "expected unconsumed linear refusal, got {linear:?}"
+    );
+}

@@ -82,10 +82,10 @@ machine read() -> u64 in Wrapping {
 "#,
     );
     let error = result.expect_err("the carrier cast must account for Tagged");
-    assert!(
-        error.message.contains("carrier cast") && error.message.contains("Tagged"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+        "{error:?}"
     );
 }
 
@@ -160,9 +160,9 @@ machine update(packet: @mutable Packet) {
         typed.normalized_type_identity(*plain)
     );
     assert!(
-        !typed
-            .deferred_refusals_of(owner)
-            .any(|row| row.request == DeferredRequest::DomainCastThroughReference)
+        typed.deferred_refusals_of(owner).next().is_none(),
+        "{:?}",
+        typed.deferred_refusals_of(owner).collect::<Vec<_>>()
     );
 }
 
@@ -181,8 +181,9 @@ machine update(packet: @mutable Packet) {
         Ok(_) => panic!("a declared Boolean cannot become an inferred byte reference"),
         Err(error) => error,
     };
-    assert!(
-        error.message.contains("Marked") && error.message.contains("bool"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
         "{error:?}"
     );
 }
@@ -482,10 +483,9 @@ machine second(value: i64 in Marked) -> i64 { value as -Marked }
     let refused =
         crate::expressions::expression_meanings::prepare(&resolved, &mut typed, 0, 0, &[])
             .unwrap_err();
-    assert!(
-        refused
-            .message
-            .contains("more than one exact lexical owner"),
+    assert_eq!(
+        refused.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::TypingStateDefect.into()),
         "{refused:?}"
     );
 }
@@ -724,7 +724,11 @@ fn a_selected_index_constant_keeps_its_carrier_before_evaluation() {
                 let Err(refusal) = result else {
                     panic!("{applied} accepted a {carrier} constant in a u8 index");
                 };
-                assert!(refusal.message.contains("declared carrier"), "{refusal:?}");
+                assert_eq!(
+                    refusal.refusal_kind,
+                    Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
+                    "{refusal:?}"
+                );
                 let span = refusal
                     .source_span
                     .expect("point to the named constant")
@@ -773,8 +777,9 @@ fn domain_index_literals_are_checked_against_the_selected_family() {
         }
         for argument in ["256", "4u64", "true"] {
             let refusal = check(argument).expect_err("the index must fit the declared carrier");
-            assert!(
-                refusal.message.contains("must be a `u8`"),
+            assert_eq!(
+                refusal.refusal_kind,
+                Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
                 "{family} with {argument}: {refusal:?}"
             );
         }
@@ -823,10 +828,10 @@ fn a_qualified_domain_cast_still_requires_its_exact_data_carrier() {
          machine wrong(x: u32) -> u32 { x as +Kept::Side }",
     );
     let error = result.expect_err("Side is a domain of u16");
-    assert!(
-        error.message.contains("names no visible domain") && error.message.contains("u32"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+        "{error:?}"
     );
 }
 
@@ -897,7 +902,11 @@ fn casts_and_refinements_share_their_familys_typed_index() {
             let error = source_result(&text)
                 .1
                 .expect_err("the argument must inhabit u8");
-            assert!(error.message.contains("must be a `u8`"), "{error:?}");
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
+                "{error:?}"
+            );
             let span = error.source_span.unwrap().span;
             assert_eq!(&text[span.start..span.end], index);
         }
@@ -921,4 +930,107 @@ machine put(buffer: @mutable Buffer, byte: u8 in Wrapping) {
         "{:?}",
         typed.deferred_refusals
     );
+}
+
+#[test]
+fn domain_casts_settle_on_calls_matches_annotated_locals_and_references() {
+    let (_, typed) = source(
+        r#"
+domain u32::Marked;
+domain u32::Other;
+
+machine produce() -> u32 in Marked { 1u32 as +Marked }
+machine identity<T>(value: T) -> T { value }
+
+machine cast_call_results(x: u32) -> u32 {
+    let a: u32 = produce() as -Marked;
+    let b: u32 in Marked = identity::<u32>(x) as +Marked;
+    (b as -Marked) + a
+}
+
+machine cast_match_and_block(flag: bool, x: u32) -> u32 in Marked {
+    let picked: u32 in Marked = (match flag {
+        true -> x,
+        false -> 0,
+    }) as +Marked;
+    let from_match_block: u32 = (match flag {
+        true -> {
+            let inner: u32 in Marked = picked;
+            inner
+        },
+        false -> picked,
+    }) as -Marked;
+    from_match_block as +Marked
+}
+
+machine take_ref(view: @u32 in Marked) -> u32 { $view }
+
+machine cast_direct_reference(x: u32) -> u32 {
+    take_ref((@x) as +Marked)
+}
+
+machine cast_mutable_reference(x: u32 in Marked) -> u32 {
+    let mutable slot: u32 in Marked = x;
+    let plain: @mutable u32 = (@mutable slot) as -Marked;
+    $plain
+}
+"#,
+    );
+    assert!(
+        typed.deferred_refusals.is_empty(),
+        "casts on calls, matches, annotated locals and references must settle without deferrals: {:?}",
+        typed.deferred_refusals
+    );
+}
+
+#[test]
+fn domain_casts_reject_unaccounted_domains_on_calls_matches_blocks_and_references() {
+    for (name, program) in [
+        (
+            "generic_call_result",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine identity<T>(value: T) -> T { value }
+machine bad(x: u32 in Marked) -> u32 in Other {
+    identity::<u32 in Marked>(x) as +Other
+}
+"#,
+        ),
+        (
+            "match_block_annotated_local",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine bad(flag: bool, x: u32 in Marked) -> u32 in Other {
+    (match flag {
+        true -> {
+            let inner: u32 in Marked = x;
+            inner
+        },
+        false -> x,
+    }) as +Other
+}
+"#,
+        ),
+        (
+            "direct_borrow_reference",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine bad(x: u32 in Marked) -> @u32 in Other {
+    (@x) as +Other
+}
+"#,
+        ),
+    ] {
+        let error = source_result(program)
+            .1
+            .expect_err(&format!("{name} must be rejected"));
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+            "{name}: unexpected error: {error:?}",
+        );
+    }
 }

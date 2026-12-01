@@ -131,7 +131,7 @@ impl PlannedTest {
                 Some(IsolatedExecutionGrant::captured_process(
                     target,
                     super::standard_input(&root.inputs, target).is_some(),
-                    root.inputs.private_filesystem && psi_private_filesystem,
+                    root.inputs.private_filesystem,
                 ));
             let program = Program::CheckedSource {
                 publication: suite.compile(&root)?,

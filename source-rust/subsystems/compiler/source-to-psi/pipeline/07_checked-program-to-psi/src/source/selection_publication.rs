@@ -76,7 +76,18 @@ impl<Value> SymbolRows<Value> {
 }
 
 fn refused(detail: impl std::fmt::Display) -> Diagnostic {
+    refused_with(
+        diagnostics::PublicationRefusalKind::DeclarationSelectionAdmissionFailed,
+        detail,
+    )
+}
+
+fn refused_with(
+    kind: diagnostics::PublicationRefusalKind,
+    detail: impl std::fmt::Display,
+) -> Diagnostic {
     Diagnostic::error(format!("source declaration-selection admission: {detail}"))
+        .with_refusal_kind(kind)
 }
 
 fn selection_context(mut diagnostic: Diagnostic, context: impl std::fmt::Display) -> Diagnostic {

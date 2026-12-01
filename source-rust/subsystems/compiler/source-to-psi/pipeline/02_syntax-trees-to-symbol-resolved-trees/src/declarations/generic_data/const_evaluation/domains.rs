@@ -180,7 +180,10 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                 return Err(Diagnostic::error(format!(
                     "domain `{}` supplies index arguments but declares no generic carrier/const telescope",
                     definition.name.as_str(syntax)
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader,
+                ));
             }
             continue;
         }
@@ -190,7 +193,8 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                 "indexed domain `{}` must use its carrier binder directly before `::{}`",
                 definition.name.as_str(syntax),
                 definition.name.as_str(syntax)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader));
         };
         if index_parameters.is_empty() {
             continue;
@@ -212,6 +216,9 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                             definition.name.as_str(syntax),
                             parameter.name.as_str(syntax)
                         ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader,
+                        )
                     })?;
                     family_parameters.push(ClosedDomainParameter::Const {
                         name: parameter.name.as_str(syntax).to_owned(),
@@ -222,7 +229,10 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                     return Err(Diagnostic::error(format!(
                         "indexed domain `{}` indices must be type or proof-static const parameters",
                         definition.name.as_str(syntax)
-                    )));
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader,
+                    ));
                 }
             }
         }
@@ -232,7 +242,8 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                 definition.name.as_str(syntax),
                 family_parameters.len(),
                 header_arguments.len()
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader));
         }
         for (parameter, argument) in family_parameters.iter().zip(header_arguments) {
             let parameter_name = match parameter {
@@ -246,14 +257,20 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                 return Err(Diagnostic::error(format!(
                     "indexed domain `{}` must select each index binder directly in its family header",
                     definition.name.as_str(syntax)
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader,
+                ));
             };
             if argument_name.as_str(syntax) != parameter_name {
                 return Err(Diagnostic::error(format!(
                     "indexed domain `{}` must select index binder `{parameter_name}` in declaration order, not `{argument_name}`",
                     definition.name.as_str(syntax),
                     argument_name = argument_name.as_str(syntax)
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader,
+                ));
             }
         }
         let family_path = match module_path(selection, definition.name.source_span().source_id) {
@@ -270,7 +287,8 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
             return Err(Diagnostic::error(format!(
                 "indexed domain family `{}` is declared more than once",
                 definition.name.as_str(syntax)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidIndexedDomainHeader));
         }
         families.push(ClosedDomainFamily {
             path: family_path,
@@ -325,7 +343,8 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
             family_name,
             family.parameters.len(),
             arguments.len()
-        )));
+        ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument));
     }
     for (parameter, argument) in family.parameters.iter().zip(arguments) {
         let ClosedDomainParameter::Const {
@@ -342,24 +361,39 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
             TypeReferenceNode::Named(name) => {
                 match ConstScalarSpelling::from_bare_name(name.as_str(syntax)) {
                     Some(ConstScalarSpelling::Canonical(value)) => {
-                        let required = syntax_type_identity(syntax, *parameter_type)
-                            .map_err(Diagnostic::error)?;
+                        let required =
+                            syntax_type_identity(syntax, *parameter_type).map_err(|reason| {
+                                Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                                )
+                            })?;
                         if value.type_name != required {
                             return Err(Diagnostic::error(format!(
                                 "index argument for `{}::{parameter_name}` has canonical type `{}`, expected `{required}`",
                                 family_name, value.type_name
-                            )));
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                            ));
                         }
                         continue;
                     }
                     Some(ConstScalarSpelling::Integer(_)) => continue,
                     Some(ConstScalarSpelling::Boolean(value)) => {
-                        let required = syntax_type_identity(syntax, *parameter_type)
-                            .map_err(Diagnostic::error)?;
+                        let required =
+                            syntax_type_identity(syntax, *parameter_type).map_err(|reason| {
+                                Diagnostic::error(reason).with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                                )
+                            })?;
                         if required != "bool" {
                             return Err(Diagnostic::error(format!(
                             "index argument for `{family_name}::{parameter_name}` has canonical type `bool`, expected `{required}`"
-                        )).with_source_span(name.source_span()));
+                        ))
+                        .with_source_span(name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        ));
                         }
                         let value = CanonicalConstValue::boolean(value);
                         syntax.type_references.replace_type_reference(
@@ -388,7 +422,11 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                     .map_err(|reason| {
                         Diagnostic::error(format!(
                         "index argument for `{family_name}::{parameter_name}` is invalid: {reason}"
-                    )).with_source_span(name.source_span())
+                    ))
+                    .with_source_span(name.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                    )
                     })?;
                     let replacement = match value.decode_encoding() {
                         Some(DecodedCanonicalConstValue::Integer { value, .. }) => {
@@ -423,7 +461,11 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                     continue;
                 }
                 let destination =
-                    syntax_type_identity(syntax, *parameter_type).map_err(Diagnostic::error)?;
+                    syntax_type_identity(syntax, *parameter_type).map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        )
+                    })?;
                 let value = evaluate_const_argument_expression(
                     syntax,
                     expression,
@@ -438,13 +480,25 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                     Diagnostic::error(format!(
                     "index argument expression for `{}` is invalid for `{destination}`: {reason}",
                     family_name
-                )).with_source_span(syntax.expressions.source_span(expression))
+                ))
+                .with_source_span(syntax.expressions.source_span(expression))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                )
                 })?;
                 if const_integer_type(syntax, *parameter_type, selection).is_some() {
                     let integer_type = const_integer_type(syntax, *parameter_type, selection)
-                        .ok_or_else(|| Diagnostic::error("const index lost its integer carrier"))?;
-                    validate_syntax_integer_range(integer_type, &value)
-                        .map_err(Diagnostic::error)?;
+                        .ok_or_else(|| {
+                            Diagnostic::error("const index lost its integer carrier")
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                                )
+                        })?;
+                    validate_syntax_integer_range(integer_type, &value).map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        )
+                    })?;
                 }
                 syntax.tables.type_references.replace_type_reference(
                     argument,
@@ -455,7 +509,10 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                 return Err(Diagnostic::error(format!(
                     "indexed domain `{}::{parameter_name}` requires a closed const value or direct const binder",
                     family_name
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                ));
             }
         }
     }

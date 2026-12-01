@@ -13,6 +13,7 @@ pub(crate) struct CallbackWitness {
     pub parameter: SymbolHandle,
     pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub lexical_owner: SymbolHandle,
+    pub requirement_target: Option<SymbolHandle>,
 }
 
 /// What the subset does not serve, named for the refusal. Closed: a new

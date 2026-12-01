@@ -209,13 +209,15 @@ fn assert_refusal(
     typed: &mut TypedTrees,
     declarations: &[CapturedNativeDeclaration],
     intents: &[CapturedNativeIntent],
-    reason: &str,
+    expected: DriverRefusalKind,
 ) {
     let errors = collect_captured(typed, declarations, intents)
         .expect_err("the captured binding must reject");
     assert!(
-        errors.iter().any(|error| error.message.contains(reason)),
-        "expected {reason}: {errors:?}"
+        errors
+            .iter()
+            .any(|error| error.refusal_kind == Some(diagnostics::RefusalKind::Driver(expected))),
+        "expected {expected:?}: {errors:?}"
     );
 }
 
@@ -376,7 +378,12 @@ fn closed_native_requirements_rejoin_the_same_complete_argument() {
             }
         });
     assert_eq!(changed, 1, "only the closed argument changes");
-    assert_refusal(&mut make("Raw::read<4>"), &wrong, &intents, "was chosen as");
+    assert_refusal(
+        &mut make("Raw::read<4>"),
+        &wrong,
+        &intents,
+        DriverRefusalKind::RetainedApplicationMismatch,
+    );
 
     let error = prepare(&mut make("Raw::read<4, 8>")).unwrap_err();
     assert!(
@@ -473,7 +480,7 @@ fn captured_toolchain_binding_does_not_authorize_other_ownerless_sources() {
             &mut receiving,
             &forged,
             &intents,
-            "not visible under its original Product package and temporal scope",
+            DriverRefusalKind::CapturedNativeScopeInvalid,
         );
     }
     let mut receiving = typed_requirement(
@@ -490,7 +497,7 @@ fn captured_toolchain_binding_does_not_authorize_other_ownerless_sources() {
         &mut receiving,
         &forged,
         &intents,
-        "not visible under its original Product package and temporal scope",
+        DriverRefusalKind::CapturedNativeScopeInvalid,
     );
 }
 
@@ -504,7 +511,7 @@ fn captured_toolchain_binding_keeps_complete_source_and_signature_custody() {
         &mut receiving,
         &changed,
         &intents,
-        "changed its retained complete requirement identity",
+        DriverRefusalKind::CapturedNativeIdentityMismatch,
     );
     let mut changed = declarations.clone();
     changed[0].dependency_alias = Some("dep".into());
@@ -512,7 +519,7 @@ fn captured_toolchain_binding_keeps_complete_source_and_signature_custody() {
         &mut receiving,
         &changed,
         &intents,
-        "changed its original direct Product dependency scope",
+        DriverRefusalKind::CapturedNativeScopeInvalid,
     );
     for changed_source in [
         {
@@ -543,7 +550,7 @@ fn captured_toolchain_binding_keeps_complete_source_and_signature_custody() {
             &mut receiving,
             &changed,
             &intents,
-            "retained declaration is absent or changed",
+            DriverRefusalKind::RetainedDeclarationMissing,
         );
     }
     let original = &declarations[0].requirement;
@@ -564,7 +571,7 @@ fn captured_toolchain_binding_keeps_complete_source_and_signature_custody() {
             &mut receiving,
             &changed,
             &intents,
-            "retained declaration is absent or changed",
+            DriverRefusalKind::RetainedDeclarationMissing,
         );
     }
 }
@@ -795,7 +802,7 @@ fn closed_callback_registrar_requirements_capture_rejoin_and_reject_substitution
         &mut make("Registrar::register<TimerHandler::call>"),
         &substituted,
         &intents,
-        "was chosen as",
+        DriverRefusalKind::RetainedApplicationMismatch,
     );
 
     // Nominal contract check: a handler satisfying a different callback trait rejects.

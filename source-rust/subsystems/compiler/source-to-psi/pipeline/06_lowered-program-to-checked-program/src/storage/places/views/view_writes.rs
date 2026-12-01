@@ -461,13 +461,18 @@ impl<'a> Storage<'a> {
                         )
                     {
                         let raw = self.argument(actual, concerns)?;
-                        backings.push(self.backing(
-                            references,
-                            &raw,
-                            at.0,
-                            at.1 as usize,
-                            concerns,
-                        )?);
+                        if self
+                            .provider_referent(references, &raw, *at, concerns)?
+                            .is_none()
+                        {
+                            backings.push(self.backing(
+                                references,
+                                &raw,
+                                at.0,
+                                at.1 as usize,
+                                concerns,
+                            )?);
+                        }
                     }
                 }
             }

@@ -160,6 +160,7 @@ pub(crate) fn blank_state_signature() -> syntax_trees::item::StateSignature {
         contracts: HandleSpan::empty(),
         default_body: None,
         terminates_guarantee: true,
-        declares_no_crash_route: true,
+        contract_axes: language_core::CallableContractAxes::from_clauses(false, true, false)
+            .expect("open reach with closed empty crash ceiling is valid"),
     }
 }

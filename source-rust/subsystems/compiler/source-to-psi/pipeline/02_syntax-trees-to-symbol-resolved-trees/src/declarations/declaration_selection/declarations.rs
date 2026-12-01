@@ -426,7 +426,8 @@ impl<'base> ConstantSelection<'base> {
             crate::source_symbols::SymbolLookup::Ambiguous { .. } => Err(Diagnostic::error(
                 format!("type path owner `{}` is ambiguous", name.as_str(syntax)),
             )
-            .with_source_span(name.source_span())),
+            .with_source_span(name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::AmbiguousTypePathOwner)),
         }
     }
 
@@ -471,6 +472,7 @@ impl<'base> ConstantSelection<'base> {
         let reject = || {
             Diagnostic::error("inferred constant lost its exact retained declaration selection")
                 .with_source_span(origin.reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
         };
         let mut selected = self
             .symbols
@@ -514,7 +516,8 @@ impl<'base> ConstantSelection<'base> {
         }
         Err(
             Diagnostic::error("inferred constant has no exact source-visible reference")
-                .with_source_span(origin.reference),
+                .with_source_span(origin.reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid),
         )
     }
 

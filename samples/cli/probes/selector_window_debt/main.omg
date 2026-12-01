@@ -13,7 +13,7 @@
 
 use {omega}/language/core/drop.omg;
 data Token dropped by drop_token { byte: i32; }
-machine drop_token(token: @mutable Token) { token.byte = 0; }
+machine drop_token(mutable token: Token) { token.byte = 0; let Token { byte as _ } = move token; }
 
 machine reset(index: @mutable u64) { $index = 0; }
 

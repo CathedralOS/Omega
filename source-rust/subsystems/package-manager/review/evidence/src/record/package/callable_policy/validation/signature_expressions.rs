@@ -7,11 +7,21 @@ use crate::record::package::callable_policy::validation::signature::{
 use crate::record::{
     PackageReviewContractCallTarget, PackageReviewContractExpression,
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
+    PackageReviewMatchFieldAction, PackageReviewMatchPattern,
 };
 
 pub(in crate::record) fn expression(
     value: &PackageReviewContractExpression,
     scope: &Scope<'_>,
+    nesting: usize,
+) -> Result {
+    expression_in_match(value, scope, 0, nesting)
+}
+
+fn expression_in_match(
+    value: &PackageReviewContractExpression,
+    scope: &Scope<'_>,
+    match_subjects: usize,
     nesting: usize,
 ) -> Result {
     depth(nesting)?;
@@ -51,7 +61,7 @@ pub(in crate::record) fn expression(
         }
         Expression::Nominal(value) => value.validate_resolved()?,
         Expression::CaseMembership { subject, case } => {
-            expression(subject, scope, nesting + 1)?;
+            expression_in_match(subject, scope, match_subjects, nesting + 1)?;
             case.validate_resolved()?;
         }
         Expression::ZeroValue(value) | Expression::LayoutQuery { operand: value, .. } => {
@@ -63,7 +73,7 @@ pub(in crate::record) fn expression(
         }
         Expression::Array(elements) => {
             for element in elements {
-                expression(element, scope, nesting + 1)?;
+                expression_in_match(element, scope, match_subjects, nesting + 1)?;
             }
         }
         Expression::Constructor { data, case, fields } => {
@@ -79,7 +89,7 @@ pub(in crate::record) fn expression(
                 {
                     return Err("constructor repeats an exact field");
                 }
-                expression(&field.value, scope, nesting + 1)?;
+                expression_in_match(&field.value, scope, match_subjects, nesting + 1)?;
             }
         }
         Expression::Indexed {
@@ -88,26 +98,30 @@ pub(in crate::record) fn expression(
             index,
         } => {
             meaning_check(meaning)?;
-            expression(collection, scope, nesting + 1)?;
-            expression(index, scope, nesting + 1)?;
+            expression_in_match(collection, scope, match_subjects, nesting + 1)?;
+            expression_in_match(index, scope, match_subjects, nesting + 1)?;
         }
         Expression::Range { start, end, .. } => {
             for value in [start, end].into_iter().flatten() {
-                expression(value, scope, nesting + 1)?;
+                expression_in_match(value, scope, match_subjects, nesting + 1)?;
             }
         }
-        Expression::Reference { target, .. } => expression(target, scope, nesting + 1)?,
-        Expression::AtomicLoad { value, .. } => expression(value, scope, nesting + 1)?,
+        Expression::Reference { target, .. } => {
+            expression_in_match(target, scope, match_subjects, nesting + 1)?
+        }
+        Expression::AtomicLoad { value, .. } => {
+            expression_in_match(value, scope, match_subjects, nesting + 1)?
+        }
         Expression::CollectionLength { collection }
         | Expression::CollectionCapacity { collection } => {
-            expression(collection, scope, nesting + 1)?
+            expression_in_match(collection, scope, match_subjects, nesting + 1)?
         }
         Expression::Member {
             receiver,
             member,
             case_variant,
         } => {
-            expression(receiver, scope, nesting + 1)?;
+            expression_in_match(receiver, scope, match_subjects, nesting + 1)?;
             member.validate_resolved()?;
             if let Some(case) = case_variant {
                 owned_pair(case, member)?;
@@ -120,7 +134,7 @@ pub(in crate::record) fn expression(
             semantic_domain_arguments,
             ..
         } => {
-            expression(value, scope, nesting + 1)?;
+            expression_in_match(value, scope, match_subjects, nesting + 1)?;
             value_type(target)?;
             if let Some(domain) = semantic_domain {
                 domain.validate_resolved()?;
@@ -137,7 +151,7 @@ pub(in crate::record) fn expression(
             arguments,
         } => {
             if let Some(receiver) = receiver {
-                expression(receiver, scope, nesting + 1)?;
+                expression_in_match(receiver, scope, match_subjects, nesting + 1)?;
             }
             if let PackageReviewContractCallTarget::Nominal(target) = target {
                 target.validate_resolved()?;
@@ -146,7 +160,7 @@ pub(in crate::record) fn expression(
                 static_argument(argument, scope, nesting + 1)?;
             }
             for argument in arguments {
-                expression(argument, scope, nesting + 1)?;
+                expression_in_match(argument, scope, match_subjects, nesting + 1)?;
             }
             for evidence in evidence_arguments {
                 evidence.source.owner.validate_resolved()?;
@@ -160,17 +174,77 @@ pub(in crate::record) fn expression(
             ..
         } => {
             meaning_check(meaning)?;
-            expression(left, scope, nesting + 1)?;
-            expression(right, scope, nesting + 1)?;
+            expression_in_match(left, scope, match_subjects, nesting + 1)?;
+            expression_in_match(right, scope, match_subjects, nesting + 1)?;
         }
-        Expression::Unary { operand, .. } => expression(operand, scope, nesting + 1)?,
-        Expression::Match { subject, arms } => {
-            expression(subject, scope, nesting + 1)?;
+        Expression::Unary { operand, .. } => {
+            expression_in_match(operand, scope, match_subjects, nesting + 1)?
+        }
+        Expression::Match { subjects, arms } => {
+            if subjects.is_empty() {
+                return Err("contract match has no subjects");
+            }
+            for subject in subjects {
+                expression_in_match(subject, scope, match_subjects, nesting + 1)?;
+            }
+            let inner = match_subjects
+                .checked_add(subjects.len())
+                .ok_or("contract match subject count overflow")?;
             for arm in arms {
-                if let Some(pattern) = &arm.pattern {
-                    expression(pattern, scope, nesting + 1)?;
+                if arm.patterns.len() != subjects.len() {
+                    return Err("contract match arm pattern count does not match subjects");
                 }
-                expression(&arm.value, scope, nesting + 1)?;
+                for pattern in &arm.patterns {
+                    match pattern {
+                        PackageReviewMatchPattern::Wildcard => {}
+                        PackageReviewMatchPattern::Value(value) => {
+                            expression_in_match(value, scope, inner, nesting + 1)?;
+                        }
+                        PackageReviewMatchPattern::Destructure {
+                            head,
+                            application_type,
+                            fields,
+                            guard,
+                            ..
+                        } => {
+                            if let Some(head) = head {
+                                head.validate_resolved()?;
+                            }
+                            if let Some(application_type) = application_type {
+                                value_type(application_type)?;
+                            }
+                            for field in fields {
+                                field.field.validate_resolved()?;
+                                if let PackageReviewMatchFieldAction::Equal(expected) =
+                                    &field.action
+                                {
+                                    expression_in_match(expected, scope, inner, nesting + 1)?;
+                                }
+                            }
+                            if let Some(guard) = guard {
+                                expression_in_match(guard, scope, inner, nesting + 1)?;
+                            }
+                        }
+                    }
+                }
+                if let Some(guard) = &arm.guard {
+                    expression_in_match(guard, scope, inner, nesting + 1)?;
+                }
+                expression_in_match(&arm.value, scope, inner, nesting + 1)?;
+            }
+        }
+        Expression::SavedSubject {
+            depth: subject_depth,
+            case_component,
+            pattern_head,
+        } => {
+            if (*subject_depth as usize) >= match_subjects {
+                return Err("saved match subject escapes its match scope");
+            }
+            if let Some(head) = pattern_head {
+                head.validate_resolved()?;
+            } else if *case_component {
+                return Err("case-component saved subject requires a pattern head");
             }
         }
     }
@@ -246,4 +320,120 @@ pub(in crate::record) fn static_argument(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod match_validation_tests {
+    use super::*;
+    use crate::record::{
+        PackageReviewMatchArm, PackageReviewMatchField, PackageReviewMatchFieldAction,
+        PackageReviewMatchPattern, PackageReviewNominalIdentity, PackageReviewNominalOwner,
+    };
+    use semantic_vocabulary::PackageKeyIdentity;
+
+    fn test_scope() -> Scope<'static> {
+        Scope {
+            outer: None,
+            policy_statics: &[],
+            proposition_binders: &[],
+            static_offset: 0,
+            lifetimes: 0,
+            parameters: 1,
+            result: true,
+            domain_subject: false,
+        }
+    }
+
+    fn resolved(path: &str) -> PackageReviewNominalIdentity {
+        PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(
+                PackageKeyIdentity::from_digest([9; 32]).unwrap(),
+            ),
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn match_validates_subject_scope_and_rejects_escaped_saved_subjects() {
+        let scope = test_scope();
+        let valid = PackageReviewContractExpression::Match {
+            subjects: vec![PackageReviewContractExpression::Result],
+            arms: vec![PackageReviewMatchArm {
+                patterns: vec![PackageReviewMatchPattern::Destructure {
+                    head: Some(resolved("m.omg::Outcome::Ok")),
+                    application_type: None,
+                    fields: vec![PackageReviewMatchField {
+                        field: resolved("m.omg::Outcome::Ok::value"),
+                        case_component: false,
+                        action: PackageReviewMatchFieldAction::Bind,
+                    }],
+                    has_rest: false,
+                    guard: None,
+                }],
+                guard: None,
+                value: PackageReviewContractExpression::SavedSubject {
+                    depth: 0,
+                    case_component: false,
+                    pattern_head: Some(resolved("m.omg::Outcome::Ok")),
+                },
+            }],
+        };
+        expression(&valid, &scope, 0).unwrap();
+
+        // Empty subjects must be rejected.
+        let empty = PackageReviewContractExpression::Match {
+            subjects: Vec::new(),
+            arms: Vec::new(),
+        };
+        assert!(expression(&empty, &scope, 0).is_err());
+
+        // Escaped saved subject at top level must be rejected.
+        let escaped_top = PackageReviewContractExpression::SavedSubject {
+            depth: 0,
+            case_component: false,
+            pattern_head: None,
+        };
+        assert!(expression(&escaped_top, &scope, 0).is_err());
+
+        // Escaped saved subject inside match (depth >= subjects.len()) must be rejected.
+        let escaped_inner = PackageReviewContractExpression::Match {
+            subjects: vec![PackageReviewContractExpression::Result],
+            arms: vec![PackageReviewMatchArm {
+                patterns: vec![PackageReviewMatchPattern::Wildcard],
+                guard: None,
+                value: PackageReviewContractExpression::SavedSubject {
+                    depth: 1,
+                    case_component: false,
+                    pattern_head: None,
+                },
+            }],
+        };
+        assert!(expression(&escaped_inner, &scope, 0).is_err());
+
+        // Case-component saved subject without a pattern head must be rejected.
+        let headless_case = PackageReviewContractExpression::Match {
+            subjects: vec![PackageReviewContractExpression::Result],
+            arms: vec![PackageReviewMatchArm {
+                patterns: vec![PackageReviewMatchPattern::Wildcard],
+                guard: None,
+                value: PackageReviewContractExpression::SavedSubject {
+                    depth: 0,
+                    case_component: true,
+                    pattern_head: None,
+                },
+            }],
+        };
+        assert!(expression(&headless_case, &scope, 0).is_err());
+
+        // Mismatched arm pattern count must be rejected.
+        let mismatched = PackageReviewContractExpression::Match {
+            subjects: vec![PackageReviewContractExpression::Result],
+            arms: vec![PackageReviewMatchArm {
+                patterns: Vec::new(),
+                guard: None,
+                value: PackageReviewContractExpression::Boolean(true),
+            }],
+        };
+        assert!(expression(&mismatched, &scope, 0).is_err());
+    }
 }

@@ -5,8 +5,8 @@ crashes? Trap {
 }
 
 machine harmless(value: f32) -> u8 in Saturating
-requires partial(value) == partial(value)
-ensures partial(value) == partial(value) {
+requires (partial(value) as -Saturating as u8) == (partial(value) as -Saturating as u8)
+ensures (partial(value) as -Saturating as u8) == (partial(value) as -Saturating as u8) {
     0u8 as u8 +Saturating
 }
 

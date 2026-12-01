@@ -13,7 +13,7 @@ use super::{
 use crate::compile_product::retained_application;
 use crate::declaration_selection::ProductOperandRole;
 use crate::source_state::TypedTrees;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::{
     RetainedOperatorCoordinate, RetainedOperatorFamily, RetainedProductApplication,
     RetainedProviderSelection, RetainedProviderSubject,
@@ -200,15 +200,23 @@ fn rejoin_provider_selection(
     scope: source_provenance::DependencyScope,
     candidates: &mut crate::source_symbols::SourceSpanCandidates,
 ) -> Result<ProviderSelection, Diagnostic> {
+    let missing = |reason: &str| {
+        Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing)
+    };
     let anchor_in_scope = |program: &TypedTrees, anchor: &RetainedDeclaration| {
         let sources = program.symbols.source_map().ok_or_else(|| {
             Diagnostic::error("provider handoff needs the receiving source inventory")
+                .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing)
         })?;
         let file = retained_application::receiving_file(&sources, anchor.source(), scope)
-            .ok_or_else(|| Diagnostic::error(format!(
-                "provider declaration in `{}` is absent or changed in the receiving {:?} sources",
-                anchor.source().path.display(), scope,
-            )))?;
+            .ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "provider declaration in `{}` is absent or changed in the receiving {:?} sources",
+                    anchor.source().path.display(),
+                    scope,
+                ))
+                .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing)
+            })?;
         Ok::<_, Diagnostic>(RetainedDeclaration::from_source_occurrence(
             file.clone(),
             anchor.span(),
@@ -229,7 +237,7 @@ fn rejoin_provider_selection(
                             .is_ok_and(|actual| actual == expected)
                 }),
         )
-        .map_err(Diagnostic::error)
+        .map_err(missing)
     };
     let provider = rejoined(program, &retained.provider, &retained.provider_identity)?;
     let named = |program: &TypedTrees, symbol| {
@@ -280,7 +288,7 @@ fn rejoin_provider_selection(
                 &program.symbols,
                 matching,
             )
-            .map_err(Diagnostic::error)?;
+            .map_err(missing)?;
             named(program, symbol)
         }
     };
@@ -293,7 +301,7 @@ fn rejoin_provider_selection(
                 .into_iter()
                 .filter(|&symbol| program.const_declaration_by_symbol(symbol).is_some()),
         )
-        .map_err(Diagnostic::error)?
+        .map_err(missing)?
     } else {
         provider
     };
@@ -319,9 +327,10 @@ fn rejoin_provider_selection(
     if selection.provider_type.symbol != provider
         || selection.record_constants.len() != retained.record_constants.len()
     {
-        return Err(Diagnostic::error(
-            "retained provider constant changed its selected record",
-        ));
+        return Err(
+            Diagnostic::error("retained provider constant changed its selected record")
+                .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch),
+        );
     }
     for (&actual, saved) in selection
         .record_constants
@@ -333,7 +342,7 @@ fn rejoin_provider_selection(
             &program.symbols,
             [actual],
         )
-        .map_err(Diagnostic::error)?;
+        .map_err(missing)?;
     }
     match (&retained.subject, &selection.subject) {
         (
@@ -345,7 +354,8 @@ fn rejoin_provider_selection(
             {
                 return Err(Diagnostic::error(
                     "retained provider family changed its complete source roster",
-                ));
+                )
+                .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
             }
             for (expected, actual) in family.coordinates().iter().zip(current.coordinates()) {
                 crate::source_symbols::rejoin_declaration(
@@ -353,13 +363,14 @@ fn rejoin_provider_selection(
                     &program.symbols,
                     [actual.symbol],
                 )
-                .map_err(Diagnostic::error)?;
+                .map_err(missing)?;
                 if expected.requirement_identity != actual.requirement_identity
                     || expected.static_parameter_count != actual.static_parameter_count
                 {
                     return Err(Diagnostic::error(
                         "retained provider family changed an overload or its static arity",
-                    ));
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
                 }
             }
         }
@@ -369,9 +380,10 @@ fn rejoin_provider_selection(
             | ProviderSelectionSubject::BoundaryRequirement(_),
         ) => {}
         _ => {
-            return Err(Diagnostic::error(
-                "retained provider choice changed its declaration role",
-            ));
+            return Err(
+                Diagnostic::error("retained provider choice changed its declaration role")
+                    .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch),
+            );
         }
     }
     Ok(selection)

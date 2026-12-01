@@ -140,6 +140,92 @@ pub(super) fn apply_requirement(
     applied: &Applied,
     arguments: &[StaticMachineArgument],
 ) -> Served<()> {
+    if let Some((owner, requirement)) = program.trait_machine_signature(applied.target)
+        && !owner.is_boundary
+        && owner.type_parameters.is_empty()
+        && owner.lifetime_parameters.is_empty()
+        && requirement.type_parameters.is_empty()
+        && requirement.lifetime_parameters.is_empty()
+        && let [selected] = arguments
+        && selected.application.is_none()
+        && selected.const_literal.is_none()
+        && let Some(selected_symbol) = (if selected.symbol.is_valid() {
+            Some(selected.symbol)
+        } else if selected.type_reference.is_valid() {
+            match program
+                .type_reference_table
+                .type_reference(selected.type_reference)
+            {
+                crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
+                    symbol.is_valid().then_some(*symbol)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        })
+        && let Some(conformance) = program.conformance_by_symbol(selected_symbol)
+    {
+        let owner_symbol = owner.symbol;
+        let conformance_symbol = conformance.symbol;
+        let conformance_trait_symbol = conformance.trait_symbol;
+        let conforms = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+            program,
+            conformance,
+        )
+        .and_then(|scope| scope.declaring_scope(program, owner_symbol))
+        .is_some();
+        if !conforms {
+            let impl_name = program.symbols.name(conformance_symbol);
+            let actual_trait = program.symbols.name(conformance_trait_symbol);
+            let expected_trait = program.symbols.name(owner_symbol);
+            return Err(Stop::Rejected(format!(
+                "`{impl_name}` implements `{actual_trait}<>`, which neither is nor inherits `{expected_trait}`"
+            )));
+        }
+        let mut rows = conformance
+            .rows
+            .iter()
+            .filter(|row| row.requirement == applied.target);
+        let (Some(row), None) = (rows.next(), rows.next()) else {
+            return Err(unserved(
+                "selected implementation needs exactly one row for the called requirement",
+            ));
+        };
+        if !row.realization_machine.is_valid() || !row.realization_state.is_valid() {
+            return Err(unserved(
+                "selected implementation row has no realization machine or state",
+            ));
+        }
+        if let Some(call) = site.static_fields_mut(program) {
+            *call.arguments = Box::new([]);
+        }
+        match site {
+            Site::Expression(handle) => {
+                let receiver = match program.expression_table.expression(handle) {
+                    crate::source_state::expression::ExpressionNode::Call(call) => call.receiver,
+                    _ => crate::source_state::expression::ExpressionHandle::invalid(),
+                };
+                if receiver.is_valid()
+                    && let crate::source_state::expression::ExpressionNode::Name(path) =
+                        program.expression_table.expression_mut(receiver)
+                {
+                    path.symbol = conformance_symbol;
+                }
+            }
+            Site::Statement(handle) => {
+                if let crate::source_state::statement::StatementNode::Call(call) =
+                    program.statement_table.statement_mut(handle)
+                {
+                    call.receiver_symbol = conformance_symbol;
+                }
+            }
+        }
+        program
+            .expression_table
+            .set_static_machine_application_arguments(applied.application, &[]);
+        return Ok(());
+    }
     let reference = site.requirement_application(program);
     let receiver = match site.call(program) {
         Some(StaticArgumentCall::Expression(_, call)) => program

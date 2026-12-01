@@ -2213,9 +2213,10 @@ worked around by adding to `terminal-check-tables`.
 30. **A trait requirement is a bare signature.** The typed trees hold a
     requirement as a `StateSignature`, not as a machine, so the reader has a
     second entry to the one contract reader. An authored `crashes none`
-    leaves no contract row on either; stages 01 to 03 record it as
-    `StateSignature::declares_no_crash_route`, as they do on `Machine`, and
-    the reader takes it as `DeclaredNone`.
+    leaves no contract row on either; stages 01 to 03 record both the `reaches`
+    and `crashes` axes on `StateSignature::contract_axes` (and `crashes none`
+    on `Machine::declares_no_crash_route`), and the reader takes `crashes none`
+    as `DeclaredNone`.
     [Generics](../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
     gives the two spellings different meanings ("omitted `crashes` defers to
     its published routes"; "`crashes none` admitting only crash-free

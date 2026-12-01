@@ -1,1 +1,1 @@
-cannot prove operation safety in machine `valid` state `entry` return value. (no proof found from the facts available here: does not follow from the premises in scope (counterexample:
+cannot prove operation safety in machine `valid` state `entry` return value: cannot prove index is within length. (no proof found from the facts available here: does not follow from the premises in scope (counterexample:

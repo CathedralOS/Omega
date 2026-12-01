@@ -4,7 +4,7 @@
 use crate::declaration_selection::{ProductDeclarationOperand, ProductOperandRole};
 use crate::source_state::{TypedTrees, product_operand::ProductOperandApplication};
 use arena::Handle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::RetainedProductApplication;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -78,6 +78,7 @@ pub(in super::super) fn prepare(
 ) -> Result<Handle<ProductOperandApplication>, Diagnostic> {
     let files = program.symbols.source_map().ok_or_else(|| {
         Diagnostic::error("retained application lost its receiving source inventory")
+            .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing)
     })?;
     let own = |span: source_text::SourceSpan| -> Option<source_text::SourceSpan> {
         let file = retained.sources.get(span.source_id)?;
@@ -104,7 +105,8 @@ pub(in super::super) fn prepare(
         return Err(Diagnostic::error(format!(
             "retained provider choice `{}` is applied to a declaration in a source this program did not load",
             authored_path
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
     }
     let operand = ProductDeclarationOperand {
         path: authored_path.to_owned(),
@@ -124,14 +126,18 @@ pub(in super::super) fn prepare(
         .map_err(|mut diagnostics| diagnostics.remove(0))?;
     let here = program
         .product_operand_application_identity(application)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch)
+        })?;
     if here.as_deref() != Some(retained.identity.as_str()) {
         return Err(Diagnostic::error(format!(
             "retained provider choice `{}` forms `{}` here and was chosen as `{}`",
             authored_path,
             here.as_deref().unwrap_or("no application"),
             retained.identity,
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch));
     }
     program.retain_dependency_product_application(application);
     Ok(application)

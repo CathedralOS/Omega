@@ -1,12 +1,12 @@
 use super::element_views::ElementViewBackings;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_layout::runtime_descriptor_projection;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
-use std::collections::BTreeMap;
 use target_operations::TargetIntegerExpression;
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralParameterDeclaration, StructuralPathSegment,
@@ -173,7 +173,7 @@ fn descriptor_projection_access(
 
 pub(crate) fn observes_count(
     function: &AbstractFunction,
-    values: &BTreeMap<semantic_vocabulary::ValueId, super::KnownScalar>,
+    values: &DenseIdMap<semantic_vocabulary::ValueId, super::KnownScalar>,
     length: semantic_vocabulary::ValueId,
     source: &StructuralArgument,
     bytes: bool,
@@ -208,8 +208,8 @@ pub(crate) fn observes_count(
 }
 
 pub(crate) fn observes_measured_length(
-    values: &BTreeMap<semantic_vocabulary::ValueId, super::KnownScalar>,
-    lengths: &BTreeMap<semantic_vocabulary::ValueId, StructuralArgument>,
+    values: &DenseIdMap<semantic_vocabulary::ValueId, super::KnownScalar>,
+    lengths: &DenseIdMap<semantic_vocabulary::ValueId, StructuralArgument>,
     length: semantic_vocabulary::ValueId,
     source: &StructuralArgument,
     bytes: bool,

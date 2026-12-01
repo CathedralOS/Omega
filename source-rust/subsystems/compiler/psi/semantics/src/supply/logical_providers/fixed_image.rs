@@ -157,7 +157,7 @@ fn verify_fixed_image_member(
                 && row.identity == choice.schema_application
                 && row.parents.is_empty()
         })
-        || text(module, owner.identity)? != format!("toolchain::{provider}")
+        || text(module, owner.identity)? != format!("toolchain::conformance({provider})")
         || text(module, owner.declaration.identity())? != exact(provider)
         || text(module, supply.requirement.identity())? != exact(service)
         || declared.machine != supply.requirement

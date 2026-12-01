@@ -637,7 +637,7 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
                     symbol: signature,
                     service_reach_row: no_services,
                     return_type: unit,
-                    declares_no_crash_route: true,
+                    contract_axes: language_core::CallableContractAxes::CLOSED_NONE,
                     ..Default::default()
                 },
                 lexical_owner: caller,

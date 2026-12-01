@@ -6,7 +6,7 @@ use crate::declaration_selection::ExecutedProductSelection;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::source_state::product_operand::ProductApplicationDemand;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use typed_trees::TypedTrees;
@@ -60,12 +60,18 @@ pub(in super::super) fn prepare_product_applications(
                 .resolve_author(
                     &typed.symbols,
                     event.selecting_machine.ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "executed provider recipe lost its original author",
-                        )]
+                        vec![
+                            Diagnostic::error("executed provider recipe lost its original author")
+                                .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
+                        ]
                     })?,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
+                    ]
+                })?;
             prepare_application_request(
                 typed,
                 &lookups,
@@ -111,9 +117,10 @@ fn prepare_application_request(
             .operation
             .product_operand_role(operand_index)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "Product application lost its operand role",
-                )]
+                vec![
+                    Diagnostic::error("Product application lost its operand role")
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                ]
             })?;
         typed_trees::product_operand::formation::prepare_product_operand_application(
             typed,
@@ -158,6 +165,7 @@ fn formation_authors(
                 Diagnostic::error(
                     "Product declaration recipe lost its original authored body occurrence",
                 )
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing)
                 .with_source_span(request.source_span),
             ]
         })?;
@@ -166,6 +174,7 @@ fn formation_authors(
                 Diagnostic::error(
                     "Product declaration recipe has multiple original lexical owners",
                 )
+                .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid)
                 .with_source_span(request.source_span),
             ]);
         }
@@ -241,15 +250,17 @@ mod tests {
         assert_eq!(authors.len(), 1);
         assert_eq!(authors[0].1, owners.start());
         occurrences.push(occurrence(Arc::clone(&request), owners.handle_at(1)));
-        assert!(
-            formation_authors(&typed, &[&request], &occurrences).unwrap_err()[0]
-                .message
-                .contains("multiple original lexical owners")
+        assert_eq!(
+            formation_authors(&typed, &[&request], &occurrences).unwrap_err()[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestAuthorInvalid
+            ))
         );
-        assert!(
-            formation_authors(&typed, &[&request], &[]).unwrap_err()[0]
-                .message
-                .contains("lost its original authored body occurrence")
+        assert_eq!(
+            formation_authors(&typed, &[&request], &[]).unwrap_err()[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestOccurrenceMissing
+            ))
         );
     }
 }

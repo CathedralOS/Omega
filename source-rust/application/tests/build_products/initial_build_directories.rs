@@ -223,8 +223,10 @@ machine build(plan: @mutable BuildPlan) {{
         .find_map(|line| line.strip_prefix("published native output to "))
         .map(std::path::Path::new)
         .unwrap_or_else(|| panic!("{result}"));
+    let expected_build_dir = app.join("build").canonicalize().unwrap();
+    let published = published.canonicalize().unwrap();
     assert!(
-        published.starts_with(app.join("build")) && published.is_file(),
+        published.starts_with(&expected_build_dir) && published.is_file(),
         "{result}"
     );
     let _ = invoke(&[
@@ -234,4 +236,187 @@ machine build(plan: @mutable BuildPlan) {{
         "build.omg",
     ]);
     assert_eq!(fs::read_dir(&host).unwrap().count(), 1);
+}
+
+#[test]
+fn initial_build_directory_mappings_isolate_mixed_grants_across_build_and_run() {
+    let Some(target) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let sdk = std::env::var_os("OMEGA_LIBRARY_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| support::repository_root().join("source/library"));
+    let system_path = sdk.join("system").to_string_lossy().replace('\\', "/");
+    let temp = project::stage(
+        "initial-build-mixed-isolation",
+        &[
+            ("build_ro/input", "R"),
+            ("build_ro/helper.omg", "host decoy"),
+            ("build_rw/existing", "E"),
+            ("prod_ro/input", "P"),
+            ("prod_rw/existing", "Q"),
+        ],
+    );
+    let app = temp.path().join("app");
+    let build_ro = temp.path().join("build_ro");
+    let build_rw = temp.path().join("build_rw");
+    let prod_ro = temp.path().join("prod_ro");
+    let prod_rw = temp.path().join("prod_rw");
+    fs::create_dir(&app).unwrap();
+
+    // Stage 1 forwards its initial Build directory grants to stage 2 while
+    // supplying `{system}` for both stage 2 and the final Product.
+    let build_stage_1 = format!(
+        r#"use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/filesystem_authority.omg as authority;
+use helper.omg;
+machine build(plan: @mutable BuildPlan) {{
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|authority|::FilesystemContentRead>(plan),
+        Build::service::<|authority|::FilesystemContentWrite>(plan),
+        Build::service::<|authority|::FilesystemMetadataMutation>(plan),
+        Build::service::<|authority|::FilesystemNamespaceMutation>(plan)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{system_path}" }});
+    _ = |dependency|::add(plan, system, @allowed[..]);
+    |helper|::configure_directories(plan);
+    plan.product = BuildProduct::InterpretedBuild {{ entry: "configure.omg" }};
+}}"#
+    );
+    let helper_forward = r#"public machine configure_directories(plan: @mutable BuildPlan) {
+    plan.directories = Build::forward_readonly(plan.directories, "/ro", "/ro");
+    plan.directories = Build::forward_readwrite(plan.directories, "/rw", "/rw");
+}"#;
+    let helper_default = r#"public machine configure_directories(plan: @mutable BuildPlan) {}"#;
+    let configure_stage_2 = format!(
+        r#"use main.omg as app;
+use {{system}}/filesystem.omg as files;
+use {{system}}/filesystem_host.omg as paths;
+
+machine build(plan: @mutable BuildPlan) blocks crashes Trap {{
+    let mutable byte: [u8; 1] = [0u8];
+    let ro_read: |files|::IoResult = block |files|::Filesystem::read_all(
+        "/ro/input" as + |paths|::Path, @mutable byte[..], 1u64);
+    transition ro_read {{
+        |files|::IoResult::Ok {{ count }} -> block check_ro(plan, count, byte[0]),
+        _ -> failed()
+    }}
+    machine check_ro(plan: @mutable BuildPlan, count: u64, value: u8) blocks crashes Trap {{
+        transition count == 1u64 && value == 82u8 {{
+            true -> block check_ro_write_denied(plan),
+            false -> failed()
+        }}
+    }}
+    machine check_ro_write_denied(plan: @mutable BuildPlan) blocks crashes Trap {{
+        let denied: |files|::UnitResult = block |files|::Filesystem::write_all(
+            "/ro/input" as + |paths|::Path, "X");
+        transition denied {{
+            |files|::UnitResult::Error {{ kind }} -> block check_denied_then_write(plan, kind),
+            |files|::UnitResult::Ok -> failed()
+        }}
+    }}
+    machine check_denied_then_write(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {{
+        transition kind {{
+            |files|::ErrorKind::PermissionDenied -> block write_rw(plan),
+            _ -> failed()
+        }}
+    }}
+    machine write_rw(plan: @mutable BuildPlan) blocks crashes Trap {{
+        let written: |files|::UnitResult = block |files|::Filesystem::write_all(
+            "/rw/from_build" as + |paths|::Path, "B");
+        transition written {{
+            |files|::UnitResult::Ok -> block check_product_hidden(plan),
+            _ -> failed()
+        }}
+    }}
+    machine check_product_hidden(plan: @mutable BuildPlan) blocks crashes Trap {{
+        let mutable hidden: [u8; 1] = [0u8];
+        let prod: |files|::IoResult = block |files|::Filesystem::read_all(
+            "/prod_ro/input" as + |paths|::Path, @mutable hidden[..], 1u64);
+        transition prod {{
+            |files|::IoResult::Error {{ kind }} -> check_prod_denied(plan, kind),
+            |files|::IoResult::Ok {{ count }} -> failed()
+        }}
+    }}
+    machine check_prod_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) crashes Trap {{
+        transition kind {{
+            |files|::ErrorKind::PermissionDenied -> emit_product(plan),
+            _ -> failed()
+        }}
+    }}
+    machine emit_product(plan: @mutable BuildPlan) {{
+        plan.product = BuildProduct::Application {{ name: "mixed_isolated" }};
+        Build::bind(plan, {target}::ProgramEntry, |app|::main);
+    }}
+    machine failed() crashes Trap {{ crash Trap; }}
+}}"#,
+        target = target.target_name()
+    );
+    let main_src = "public machine main() {}";
+    fs::write(app.join("build.omg"), &build_stage_1).unwrap();
+    fs::write(app.join("helper.omg"), helper_forward).unwrap();
+    fs::write(app.join("configure.omg"), &configure_stage_2).unwrap();
+    fs::write(app.join("main.omg"), main_src).unwrap();
+
+    let ro_arg = format!("{}::/ro", build_ro.display());
+    let rw_arg = format!("{}::/rw", build_rw.display());
+    let prod_ro_arg = format!("{}::/prod_ro", prod_ro.display());
+    let prod_rw_arg = format!("{}::/prod_rw", prod_rw.display());
+
+    // 1. Mixed access modes on `omega build` (read-only + read-write).
+    let build_output = project::omega(
+        &app,
+        &[
+            "build",
+            "--build-directories-readonly",
+            &ro_arg,
+            "--build-directories-readwrite",
+            &rw_arg,
+            "build.omg",
+        ],
+    );
+    assert!(
+        build_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build_output.stderr)
+    );
+    assert_eq!(fs::read(build_ro.join("input")).unwrap(), b"R");
+    assert_eq!(fs::read(build_rw.join("from_build")).unwrap(), b"B");
+
+    // 2. Mixed access modes + Build isolation from Product `--run-directories-*` on `omega run`.
+    fs::remove_file(build_rw.join("from_build")).unwrap();
+    let run_output = project::omega(
+        &app,
+        &[
+            "run",
+            "--build-directories-readonly",
+            &ro_arg,
+            "--build-directories-readwrite",
+            &rw_arg,
+            "--run-directories-readonly",
+            &prod_ro_arg,
+            "--run-directories-readwrite",
+            &prod_rw_arg,
+            "build.omg",
+        ],
+    );
+    assert!(
+        run_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run_output.stderr)
+    );
+    assert_eq!(fs::read(build_ro.join("input")).unwrap(), b"R");
+    assert_eq!(fs::read(build_rw.join("from_build")).unwrap(), b"B");
+    assert_eq!(fs::read(prod_ro.join("input")).unwrap(), b"P");
+    assert_eq!(fs::read(prod_rw.join("existing")).unwrap(), b"Q");
+
+    // 3. Default view without `--build-directories-*` denies `/ro/input` on both `build` and `run`.
+    fs::write(app.join("helper.omg"), helper_default).unwrap();
+    for command in ["build", "run"] {
+        let default_output = project::omega(&app, &[command, "build.omg"]);
+        assert!(
+            !default_output.status.success(),
+            "default view unexpectedly allowed /ro/input on `{command}`"
+        );
+    }
 }

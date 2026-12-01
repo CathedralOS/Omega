@@ -129,7 +129,7 @@ pub(crate) fn parse_structural_machine_contract<'tokens, 'source>(
         admitted_same_stack_bytes: 0,
         contracts: clauses.contracts,
         terminates_guarantee: clauses.terminates_guarantee,
-        declares_no_crash_route: clauses.declares_no_crash_route,
+        contract_axes: clauses.contract_axes,
         ..crate::parameters::callable::blank_state_signature()
     };
     Ok((contract, rest))

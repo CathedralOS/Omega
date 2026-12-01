@@ -383,9 +383,14 @@ fn ordinary_call_inference_recovers_a_repeated_const_array_extent() {
     };
     assert_eq!(literal.value_bignum().unwrap().to_string(), "3");
     let conflicting = source.replace("right: @[u8; 3]", "right: @[u8; 4]");
-    let refusal = checked(&[("main.omg", &conflicting)]).unwrap_err();
-    assert!(
-        format!("{refusal:?}").contains("conflicting generic arguments"),
+    let refusal =
+        crate::qualified_operator_home_tests::checked_diagnostic(&[("main.omg", &conflicting)])
+            .unwrap_err();
+    assert_eq!(
+        refusal.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::ConflictingGenericArguments
+        )),
         "{refusal:?}"
     );
 }
@@ -469,9 +474,14 @@ fn quoted_fields_infer_the_same_owned_extent_from_their_encoded_bytes() {
     };
     assert_eq!(length.value_bignum().unwrap().to_string(), "2");
     let unequal = source.replace(r#""ab""#, r#""a""#);
-    let refusal = checked(&[("main.omg", &unequal)]).unwrap_err();
-    assert!(
-        format!("{refusal:?}").contains("conflicting generic arguments"),
+    let refusal =
+        crate::qualified_operator_home_tests::checked_diagnostic(&[("main.omg", &unequal)])
+            .unwrap_err();
+    assert_eq!(
+        refusal.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::ConflictingGenericArguments
+        )),
         "{refusal:?}"
     );
 }

@@ -1,21 +1,21 @@
 use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::KnownUnitInteger;
 use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{OperationId, ValueId};
-use std::collections::BTreeMap;
 use target_operations::{
     TargetStructuralRuntimeIndex, TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement,
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScalarSources<'a> {
-    pub integers: &'a BTreeMap<ValueId, KnownUnitInteger>,
-    pub scalar_homes: &'a BTreeMap<ValueId, TargetUnitScalarHomeRequirement>,
-    pub booleans: &'a BTreeMap<ValueId, (OperationId, bool)>,
+    pub integers: &'a DenseIdMap<ValueId, KnownUnitInteger>,
+    pub scalar_homes: &'a DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>,
+    pub booleans: &'a DenseIdMap<ValueId, (OperationId, bool)>,
     pub ieee_float_constants:
-        &'a BTreeMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    pub scalar_block_parameters: &'a BTreeMap<ValueId, target_operations::TargetScalarBlockValue>,
+        &'a DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
+    pub scalar_block_parameters: &'a DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
 }
 
 impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {

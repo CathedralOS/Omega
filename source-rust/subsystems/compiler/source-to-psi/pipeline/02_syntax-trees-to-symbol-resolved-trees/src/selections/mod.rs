@@ -58,9 +58,10 @@ pub(crate) const ANY_DECLARATION_LOOKUP_KINDS: &[symbols::SymbolKind] = &[
 */
 pub(crate) fn select_operator_homes(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
     let selection = lowerer.constant_selection.as_ref().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "operator homes lost the prepared declaration selector",
-        )]
+        vec![
+            Diagnostic::error("operator homes lost the prepared declaration selector")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        ]
     })?;
     domain_operator_homes::normalize_domain_operator_homes(
         &mut lowerer.symbol_resolved_trees,
@@ -89,7 +90,13 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
         .collect::<Vec<_>>();
     if !const_roots.is_empty() {
         bind_named_implementation_const_calls(&mut lowerer.symbol_resolved_trees, &const_roots)
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+            .map_err(|message| {
+                vec![
+                    Diagnostic::error(message).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid,
+                    ),
+                ]
+            })?;
     }
     authored_selections::normalize_case_membership_facts(
         &mut lowerer.symbol_resolved_trees,

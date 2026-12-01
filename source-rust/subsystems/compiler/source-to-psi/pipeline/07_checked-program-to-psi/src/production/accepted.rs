@@ -109,9 +109,14 @@ impl PreparedTerminalPublication {
                     }
                 };
                 published.map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "no product route yet: accepted Terminal publication failed: {error:?}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "no product route yet: accepted Terminal publication failed: {error:?}"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                        ),
+                    ]
                 })
             })?;
         let source_selections = crate::TerminalSourceSelections::new(
@@ -122,8 +127,15 @@ impl PreparedTerminalPublication {
         );
         let provenance = self.provenance;
         let companions = self.companions;
-        crate::build::bindings::validate_companions(program.view(), &companions)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        crate::build::bindings::validate_companions(program.view(), &companions).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::BuildCompanionRefused,
+                    ),
+                ]
+            },
+        )?;
         let build_bindings = crate::TerminalBuildBindings::new(
             program.view(),
             companions.bindings,
@@ -223,7 +235,8 @@ impl AcceptedTerminalSource {
         {
             return Err(vec![Diagnostic::error(
                 "not supported yet: the checker could not judge this program (accepted forms lost their exact source correspondence); this is a defect of the checker, and the program is refused rather than accepted without a verdict",
-            )]);
+            )
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]);
         }
         // Both selection checking and publication join these occurrences to the emitted
         // machine. Preserve authored order among folded calls in the same machine.
@@ -380,9 +393,14 @@ impl AcceptedTerminalSource {
                 || self.closure.prepare_publication(),
             )
             .map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "no product route yet: accepted Terminal publication failed: {error:?}"
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "no product route yet: accepted Terminal publication failed: {error:?}"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                    ),
+                ]
             })?;
         let elaboration = self.closure.elaboration();
         let selections = timings
@@ -406,7 +424,8 @@ impl AcceptedTerminalSource {
             let name = elaboration.names.get(machine).ok_or_else(|| {
                 vec![Diagnostic::error(
                     "no product route yet: accepted machine lost its source name correspondence",
-                )]
+                )
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]
             })?;
             // The saved name carries no source span: a span's `SourceId` is
             // the capture number this invocation gave the file, which means
@@ -538,7 +557,15 @@ impl AcceptedTerminalSource {
         &self,
         operand: &crate::declaration_selection::ProductDeclarationOperand,
     ) -> Result<crate::BuildProviderDeclaration, Vec<Diagnostic>> {
-        let refuse = |why: &str| vec![Diagnostic::error(why).with_source_span(operand.source_span)];
+        let refuse = |why: &str| {
+            vec![
+                Diagnostic::error(why)
+                    .with_source_span(operand.source_span)
+                    .with_refusal_kind(
+                        diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+                    ),
+            ]
+        };
         let source = self.source();
         let symbol = source
             .build_provider_backing(operand)
@@ -578,7 +605,11 @@ impl AcceptedTerminalSource {
         package: semantic_vocabulary::PackageKeyIdentity,
         declaration_path: &str,
     ) -> Result<crate::ProducedBuildProvider, Vec<Diagnostic>> {
-        let refuse = |reason: &str| vec![Diagnostic::error(reason)];
+        let refuse = |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+            )]
+        };
         let source = self.source();
         let selected = build_backing(source, package, declaration_path)?;
         let scope = crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
@@ -616,9 +647,12 @@ impl AcceptedTerminalSource {
         }
         let code = if supplied {
             let publication = self.closure.publish().map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "Build provider publication: {error:?}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("Build provider publication: {error:?}"))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+                        ),
+                ]
             })?;
             Some(Arc::new(publication.artifact))
         } else {
@@ -696,12 +730,22 @@ impl AcceptedTerminalSource {
             {
                 if let Some(identity) = typed.service_reach_application_identity(id) {
                     identities.insert(identity, atom);
-                } else if let Some(service) = module
-                    .retained_core_unsafe_service(atom)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?
+                } else if let Some(service) =
+                    module
+                        .retained_core_unsafe_service(atom)
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                            )]
+                        })?
                 {
                     let identity = module.identities.text(service.identity).ok_or_else(|| {
-                        vec![Diagnostic::error("missing retained Core service identity")]
+                        vec![
+                            Diagnostic::error("missing retained Core service identity")
+                                .with_refusal_kind(
+                                    diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                                ),
+                        ]
                     })?;
                     identities.insert(identity.to_owned(), atom);
                 }
@@ -721,9 +765,11 @@ impl AcceptedTerminalSource {
             }),
         )
         .map_err(|_| {
-            vec![Diagnostic::error(
-                "published service identities are not dense",
-            )]
+            vec![
+                Diagnostic::error("published service identities are not dense").with_refusal_kind(
+                    diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
+                ),
+            ]
         })
     }
 
@@ -847,7 +893,12 @@ fn build_backing<'source>(
     package: semantic_vocabulary::PackageKeyIdentity,
     declaration_path: &str,
 ) -> Result<&'source crate::source_state::trait_definition::Conformance, Vec<Diagnostic>> {
-    let refuse = |reason: &str| vec![Diagnostic::error(reason)];
+    let refuse =
+        |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+            )]
+        };
     let mut candidates = source.conformances().iter().filter(|conformance| {
         conformance.is_public
             && source
@@ -884,6 +935,7 @@ pub fn boundary_requirements_declared_for(
         Diagnostic::error(format!(
             "cannot determine executable boundary supply: {detail}"
         ))
+        .with_refusal_kind(diagnostics::PublicationRefusalKind::BoundarySupplyDeterminationFailed)
     };
     if elaboration.module.interfaces.boundary_machines.len() != elaboration.boundaries.len() {
         return Err(lost(

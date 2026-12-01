@@ -654,6 +654,7 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         42 -> P_OP_SLICE_WRITE,  // OP_SLICE_WRITE
         44 -> P_OP_MAKE_CASE,    // OP_MAKE_CASE
         45 -> P_OP_GET_TAG,      // OP_GET_TAG
+        51 -> P_OP_READ,         // OP_MOVE (by-value read/move)
         59 -> P_OP_INT_WIDEN,    // OP_ADMIT_DOMAIN (runtime identity)
         60 -> P_OP_INT_WIDEN,    // OP_STRIP_DOMAIN (runtime identity)
         88 -> P_OP_FLOAT_CONST,  // OP_CONST_FLOAT
@@ -2355,6 +2356,10 @@ requires f < 16, oidx < 2048 {
         2  -> do_set(st, f, dst, imm & 1),
         62 -> do_read_p(st, f, dst, a0, pv),
         43 -> do_store_p(st, f, dst, a0, v0),
+        42 -> do_make_case(st, f, dst, imm),
+        46 -> do_field_write(st, f, dst, v0),
+        47 -> do_set(st, f, dst, pv),
+        66 -> do_set(st, f, dst, pv),
         44 -> do_set(st, f, dst, imm),
         45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
         65 -> do_fcmp(st, f, dst, v0, v1, imm),
@@ -2424,6 +2429,16 @@ requires f < 16, oidx < 2048 {
     requires f < 16 {
         set_place(st, f, dst, v);
         match dst < 64 { true -> { st.places_hi[dst] = get_vec_hi(st, src_v); }, _ -> {} };
+        true
+    }
+    machine do_make_case(st: @mutable PsiExecState, f: u64, dst: u64, tag: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, dst, tag);
+        true
+    }
+    machine do_field_write(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, dst, v);
         true
     }
     machine do_ffma(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, c: u64) -> bool
@@ -3665,5 +3680,341 @@ public machine link_psi_packages_into_output(
         out_bytes[patch_pos + 2] = ((rel >> 16) & 255) as u8;
         out_bytes[patch_pos + 3] = ((rel >> 24) & 255) as u8;
         transition { _ -> patch_loop(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, k + 1, out_view, out_bytes) }
+    }
+}
+
+// --- M25 Interpreted `build.omg` Host Callbacks (HOST_BUILD_* = 1001..=1009) ---
+
+public const HOST_BUILD_PRODUCT: u64         = 1001;
+public const HOST_BUILD_DEPENDENCY: u64      = 1002;
+public const HOST_BUILD_DEP_ADD: u64         = 1003;
+public const HOST_BUILD_BIND: u64            = 1004;
+public const HOST_BUILD_BIND_NATIVE: u64     = 1005;
+public const HOST_BUILD_SELECT_PROVIDER: u64 = 1006;
+public const HOST_BUILD_SERVICE: u64         = 1007;
+public const HOST_BUILD_TEST_GROUP: u64      = 1008;
+public const HOST_BUILD_OPT_ENABLE: u64      = 1009;
+
+public data BuildPlanHost {
+    activation_ticket: u64;
+    product_kind: u8;            // 1 = Application, 2 = Package/Library
+    product_id: u64;
+    dep_count: u64;              // <= 16
+    dep_ids: [u64; 16];
+    dep_added_count: u64;
+    bound_targets: u8;           // Bitmask (1 << tgt) for tgt in 1..=5
+    target_entry_id: [u64; 6];
+    native_bind_count: u64;
+    provider_count: u64;
+    service_mask: u64;
+    test_group_count: u64;
+    opt_mask: u32;
+    err_code: u8;                // 0 = OK, 77/78/182/190/191
+    ok: bool;
+}
+
+public machine reset_build_plan_host(host: @mutable BuildPlanHost, ticket: u64) {
+    host.activation_ticket = ticket;
+    host.product_kind = 0;
+    host.product_id = 0;
+    host.dep_count = 0;
+    host.dep_added_count = 0;
+    host.bound_targets = 0;
+    host.native_bind_count = 0;
+    host.provider_count = 0;
+    host.service_mask = 0;
+    host.test_group_count = 0;
+    host.opt_mask = 0;
+    host.err_code = 0;
+    host.ok = false;
+    host.target_entry_id[0] = 0; host.target_entry_id[1] = 0; host.target_entry_id[2] = 0;
+    host.target_entry_id[3] = 0; host.target_entry_id[4] = 0; host.target_entry_id[5] = 0;
+}
+
+machine build_tgt_bit(tgt: u64) -> u8 {
+    transition tgt {
+        1 -> 2,
+        2 -> 4,
+        3 -> 8,
+        4 -> 16,
+        5 -> 32,
+        _ -> 0
+    }
+}
+
+machine read_host_arg(m: @PsiModule, st: @PsiExecState, f: u64, first_ca: u64, cnt: u64, arg_idx: u64) -> u64
+requires f < 16 {
+    transition arg_idx < cnt && first_ca < 512 && arg_idx < 512 - first_ca {
+        true -> do_rd(m, st, f, first_ca + arg_idx),
+        _ -> 0
+    }
+    machine do_rd(m: @PsiModule, st: @PsiExecState, f: u64, slot: u64) -> u64
+    requires f < 16, slot < 512 {
+        get_val(st, f, m.call_args[slot])
+    }
+}
+
+machine exec_build_host_call(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64, host: @mutable BuildPlanHost) -> StepRes
+requires f < 16, oidx < 2048 {
+    let cid: u64 = m.op_arg0[oidx];
+    let first_ca: u64 = m.op_arg1[oidx];
+    let cnt: u64 = m.op_imm[oidx];
+    let dst: u64 = m.op_dst[oidx];
+    let got_ticket: u64 = read_host_arg(m, st, f, first_ca, cnt, 0);
+    let a1: u64 = read_host_arg(m, st, f, first_ca, cnt, 1);
+    let a2: u64 = read_host_arg(m, st, f, first_ca, cnt, 2);
+    transition cnt >= 1 && host.activation_ticket != 0 && got_ticket == host.activation_ticket {
+        true -> dispatch_host(st, f, dst, cid, a1, a2, host),
+        _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
+    }
+
+    machine fail_host(host: @mutable BuildPlanHost, code: u8) -> StepRes {
+        host.err_code = code;
+        host.ok = false;
+        StepRes { status: PSI_OUTCOME_FAULTED, exit_code: code as u64 }
+    }
+
+    machine ok_ret(st: @mutable PsiExecState, f: u64, dst: u64, rval: u64) -> StepRes
+    requires f < 16 {
+        match dst > 0 {
+            true -> set_val(st, f, dst, rval),
+            _ -> {}
+        };
+        StepRes { status: 0, exit_code: 0 }
+    }
+
+    machine dispatch_host(st: @mutable PsiExecState, f: u64, dst: u64, cid: u64, a1: u64, a2: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        transition cid {
+            1001 -> do_product(st, f, dst, a1, a2, host),
+            1002 -> do_dep(st, f, dst, a1, host),
+            1003 -> do_dep_add(st, f, dst, a2, host),
+            1004 -> do_bind(st, f, dst, a1, a2, host),
+            1005 -> do_bind_native(st, f, dst, a1, host),
+            1006 -> do_sel_prov(st, f, dst, host),
+            1007 -> do_service(st, f, dst, a1, host),
+            1008 -> do_test_group(st, f, dst, host),
+            1009 -> do_opt_enable(st, f, dst, a1, host),
+            _    -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
+        }
+    }
+
+    machine do_product(st: @mutable PsiExecState, f: u64, dst: u64, kind: u64, pid: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.product_kind = (kind & 255) as u8;
+        host.product_id = pid;
+        ok_ret(st, f, dst, pid)
+    }
+
+    machine do_dep(st: @mutable PsiExecState, f: u64, dst: u64, dep_id: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        let cur: u64 = host.dep_count;
+        transition cur < 16 {
+            true -> wr_dep(st, f, dst, cur, dep_id, host),
+            _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_BUDGET)
+        }
+    }
+
+    machine wr_dep(st: @mutable PsiExecState, f: u64, dst: u64, cur: u64, dep_id: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16, cur < 16 {
+        host.dep_ids[cur] = dep_id;
+        host.dep_count = cur + 1;
+        ok_ret(st, f, dst, cur + 1)
+    }
+
+    machine do_dep_add(st: @mutable PsiExecState, f: u64, dst: u64, reach_mask: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.dep_added_count = match host.dep_added_count < 64 { true -> host.dep_added_count + 1, _ -> host.dep_added_count };
+        host.service_mask = host.service_mask | reach_mask;
+        ok_ret(st, f, dst, host.dep_added_count)
+    }
+
+    machine do_bind(st: @mutable PsiExecState, f: u64, dst: u64, tgt: u64, entry_id: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        let bit: u8 = build_tgt_bit(tgt);
+        transition {
+            bit == 0 -> fail_host(host, 77),
+            (host.bound_targets & bit) != 0 -> fail_host(host, 78),
+            tgt >= 1 && tgt <= 5 -> wr_bind(st, f, dst, tgt, bit, entry_id, host),
+            _ -> fail_host(host, 77)
+        }
+    }
+
+    machine wr_bind(st: @mutable PsiExecState, f: u64, dst: u64, tgt: u64, bit: u8, entry_id: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16, tgt >= 1, tgt <= 5 {
+        host.bound_targets = host.bound_targets | bit;
+        host.target_entry_id[tgt] = entry_id;
+        ok_ret(st, f, dst, 1)
+    }
+
+    machine do_bind_native(st: @mutable PsiExecState, f: u64, dst: u64, tgt: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        transition build_tgt_bit(tgt) != 0 {
+            true -> ok_nat(st, f, dst, host),
+            _ -> fail_host(host, 77)
+        }
+    }
+
+    machine ok_nat(st: @mutable PsiExecState, f: u64, dst: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.native_bind_count = match host.native_bind_count < 64 { true -> host.native_bind_count + 1, _ -> host.native_bind_count };
+        ok_ret(st, f, dst, host.native_bind_count)
+    }
+
+    machine do_sel_prov(st: @mutable PsiExecState, f: u64, dst: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.provider_count = match host.provider_count < 64 { true -> host.provider_count + 1, _ -> host.provider_count };
+        ok_ret(st, f, dst, host.provider_count)
+    }
+
+    machine do_service(st: @mutable PsiExecState, f: u64, dst: u64, svc_bit: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        let mask: u64 = match svc_bit < 64 { true -> |arena|::bit_u64(svc_bit as u8), _ -> 0 };
+        host.service_mask = host.service_mask | mask;
+        ok_ret(st, f, dst, mask)
+    }
+
+    machine do_test_group(st: @mutable PsiExecState, f: u64, dst: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.test_group_count = match host.test_group_count < 64 { true -> host.test_group_count + 1, _ -> host.test_group_count };
+        ok_ret(st, f, dst, host.test_group_count)
+    }
+
+    machine do_opt_enable(st: @mutable PsiExecState, f: u64, dst: u64, pass_mask: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        transition (pass_mask & (~63u64)) != 0 {
+            true -> fail_host(host, |chk|::CHK_OPT_UNSUPPORTED),
+            _ -> wr_opt(st, f, dst, (pass_mask & 63) as u32, host)
+        }
+    }
+
+    machine wr_opt(st: @mutable PsiExecState, f: u64, dst: u64, pm: u32, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16 {
+        host.opt_mask = host.opt_mask | pm;
+        ok_ret(st, f, dst, host.opt_mask as u64)
+    }
+}
+
+public machine run_psi_build_module(
+    m: @PsiModule,
+    budget: u64,
+    ticket: u64,
+    st: @mutable PsiExecState,
+    host: @mutable BuildPlanHost
+) -> PsiExecResult {
+    reset_build_plan_host(host, ticket);
+    st.frame_depth = 0;
+    st.work_budget = budget;
+    st.steps = 0;
+    transition m.ok && m.entry_machine_id > 0 && ticket != 0 {
+        true -> start_entry(m, budget, ticket, st, host),
+        _ -> fail_start(host)
+    }
+
+    machine fail_start(host: @mutable BuildPlanHost) -> PsiExecResult {
+        host.err_code = |chk|::CHK_BUILD_EVAL_TICKET;
+        host.ok = false;
+        PsiExecResult { outcome: PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    }
+
+    machine start_entry(m: @PsiModule, budget: u64, ticket: u64, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> PsiExecResult {
+        let eslot: u64 = find_machine_slot(m, m.entry_machine_id);
+        transition eslot > 0 && eslot < 128 {
+            true -> init_frame(m, eslot, budget, ticket, st, host),
+            _ -> fail_start(host)
+        }
+    }
+
+    machine init_frame(m: @PsiModule, eslot: u64, budget: u64, ticket: u64, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> PsiExecResult
+    requires eslot < 128 {
+        let fblk: u64 = m.machine_first_blk[eslot];
+        transition m.machine_blk_count[eslot] > 0 && fblk < 512 {
+            true -> boot(m, eslot, fblk, budget, ticket, st, host),
+            _ -> fail_start(host)
+        }
+    }
+
+    machine boot(m: @PsiModule, eslot: u64, fblk: u64, budget: u64, ticket: u64, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> PsiExecResult {
+        st.frame_depth = 1;
+        st.frame_mid[0] = eslot;
+        st.frame_blk[0] = fblk;
+        st.frame_pc[0] = 0;
+        st.frame_ret_dst[0] = 0;
+        // Seed entry parameter 1 (`builder` handle) with the unforgeable activation ticket:
+        set_place(st, 0, 1, ticket);
+        set_val(st, 0, 1, ticket);
+        step_check(m, budget, st, host)
+    }
+
+    machine step_check(m: @PsiModule, budget: u64, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> PsiExecResult {
+        transition {
+            st.frame_depth == 0 -> fail_res(host, |chk|::CHK_BUILD_EVAL_BUDGET, PSI_OUTCOME_FAULTED, st.steps),
+            st.steps >= budget  -> fail_res(host, |chk|::CHK_BUILD_EVAL_BUDGET, PSI_OUTCOME_PAUSED, st.steps),
+            st.frame_depth <= 16 -> step_exec(m, budget, st, host),
+            _ -> fail_res(host, |chk|::CHK_BUILD_EVAL_BUDGET, PSI_OUTCOME_FAULTED, st.steps)
+        }
+    }
+
+    machine fail_res(host: @mutable BuildPlanHost, code: u8, outcome: u8, steps: u64) -> PsiExecResult {
+        host.err_code = match host.err_code != 0 { true -> host.err_code, _ -> code };
+        host.ok = false;
+        PsiExecResult { outcome: outcome, exit_code: 0, steps_used: steps }
+    }
+
+    machine step_exec(m: @PsiModule, budget: u64, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> PsiExecResult
+    requires st.frame_depth >= 1, st.frame_depth <= 16, st.steps < budget {
+        st.steps = st.steps + 1;
+        let r: StepRes = exec_build_step(m, st, host);
+        transition {
+            r.status == 0 -> step_check(m, budget, st, host),
+            r.status == PSI_OUTCOME_RETURNED -> finish_ok(host, r.exit_code, st.steps),
+            _ -> fail_res(host, |chk|::CHK_BUILD_EVAL_BUDGET, r.status, st.steps)
+        }
+    }
+
+    machine finish_ok(host: @mutable BuildPlanHost, exit_c: u64, steps: u64) -> PsiExecResult {
+        host.ok = true;
+        host.err_code = 0;
+        PsiExecResult { outcome: PSI_OUTCOME_RETURNED, exit_code: exit_c, steps_used: steps }
+    }
+
+    machine exec_build_step(m: @PsiModule, st: @mutable PsiExecState, host: @mutable BuildPlanHost) -> StepRes
+    requires st.frame_depth >= 1, st.frame_depth <= 16 {
+        let f: u64 = st.frame_depth - 1;
+        let bslot: u64 = st.frame_blk[f];
+        let pc: u64 = st.frame_pc[f];
+        transition bslot < 512 {
+            true -> chk_host_op(m, st, f, bslot, pc, host),
+            _ -> StepRes { status: PSI_OUTCOME_FAULTED, exit_code: 0 }
+        }
+    }
+
+    machine chk_host_op(m: @PsiModule, st: @mutable PsiExecState, f: u64, bslot: u64, pc: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires st.frame_depth >= 1, st.frame_depth <= 16, f < 16, bslot < 512 {
+        let ocnt: u64 = m.blk_op_count[bslot];
+        let fop: u64 = m.blk_first_op[bslot];
+        transition pc < ocnt && fop < 2048 && pc < 2048 - fop {
+            true -> maybe_host(m, st, f, fop + pc, host),
+            _ -> exec_one_step(m, st)
+        }
+    }
+
+    machine maybe_host(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires st.frame_depth >= 1, st.frame_depth <= 16, f < 16, oidx < 2048 {
+        let tag: u8 = m.op_tag[oidx];
+        let cid: u64 = m.op_arg0[oidx];
+        let is_hc: bool = (tag == P_OP_CALL || tag == P_OP_CALL_UNIT || tag == P_OP_BOUND_CALL)
+            && cid >= HOST_BUILD_PRODUCT && cid <= HOST_BUILD_OPT_ENABLE;
+        transition is_hc {
+            true -> run_hc(m, st, f, oidx, host),
+            _ -> exec_one_step(m, st)
+        }
+    }
+
+    machine run_hc(m: @PsiModule, st: @mutable PsiExecState, f: u64, oidx: u64, host: @mutable BuildPlanHost) -> StepRes
+    requires f < 16, oidx < 2048 {
+        let cur_pc: u64 = st.frame_pc[f];
+        st.frame_pc[f] = match cur_pc < 2048 { true -> cur_pc + 1, _ -> cur_pc };
+        exec_build_host_call(m, st, f, oidx, host)
     }
 }

@@ -158,6 +158,28 @@ impl<'a> DescriptorAnalysis<'a> {
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 return Err("captured residence has no input-relative storage");
             };
+            if projection.is_within_region_enclosing_storage() {
+                let prefix = projection
+                    .original_descriptor_path()
+                    .ok_or("captured residence has no enclosing region path")?;
+                let static_len = prefix
+                    .iter()
+                    .position(|segment| segment.runtime_index().is_some())
+                    .unwrap_or(prefix.len());
+                let location = descriptor_location(
+                    self.replay.types,
+                    *source,
+                    *machine
+                        .place_types
+                        .get(source)
+                        .ok_or("captured residence has no local storage type")?,
+                    &prefix[..static_len],
+                    None,
+                )
+                .ok_or("captured residence does not name storage in its input")?;
+                residences.push(location);
+                continue;
+            }
             if projection.has_captured_reference_crossing()? {
                 return Err(
                     "captured residence requires the storage on the far side of a reference",
@@ -272,6 +294,14 @@ impl<'a> DescriptorAnalysis<'a> {
                             } else {
                                 return None;
                             }
+                        }
+                        Err(_) if fixed.is_within_region_enclosing_storage() => {
+                            let prefix = fixed.original_descriptor_path()?;
+                            let static_len = prefix
+                                .iter()
+                                .position(|segment| segment.runtime_index().is_some())
+                                .unwrap_or(prefix.len());
+                            prefix[..static_len].to_vec()
                         }
                         Err(_) => return None,
                     };

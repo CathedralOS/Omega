@@ -4,7 +4,7 @@ use crate::driver::judge_lowered_source;
 use crate::source_state::TypedTrees;
 use checked_program_to_psi as production;
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_completion_accounting::SourceInvocationInputs;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -120,7 +120,9 @@ impl PreparedBuildMachineEntry {
     }
 }
 pub(crate) fn invocation_error(reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason)]
+    vec![
+        Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+    ]
 }
 
 impl PreparedBuildMachineProgram {
@@ -395,9 +397,28 @@ impl PreparedBuildMachineProgram {
             )
         });
         supplies.dedup();
+        let selected: Vec<_> = selections
+            .iter()
+            .map(|selection| {
+                let provider = &selection.provider_type;
+                typed_trees_to_prepared_typed_trees::SelectedDeclaration::Provider(
+                    typed_trees_to_prepared_typed_trees::SelectedProvider {
+                        declaration: provider.symbol,
+                        application: provider.applied.then(|| {
+                            provider_choice_inputs::source_application(provider.application)
+                        }),
+                    },
+                )
+            })
+            .collect();
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_typed_trees(
+            TypedTrees::clone(prior.prepared().trees()),
+            &[],
+            &selected,
+        )?;
         let compilation = self.caller_compilation(std::slice::from_ref(caller), &supplies);
         let accepted = judge_lowered_source::FrozenSource {
-            program: prior.prepared().clone(),
+            program: prepared,
             accounting: Default::default(),
         }
         .judge(
@@ -411,16 +432,19 @@ impl PreparedBuildMachineProgram {
         )
         .map_err(|failure| failure.diagnostics)?
         .accepted;
-        if accepted
-            .entry()
-            .and_then(|root| accepted.closure().elaboration().machines.get(root))
-            != Some(caller)
-        {
+        let Some(root) = accepted.entry() else {
+            return Err(invocation_error(
+                "selected provider lost the constant's checked caller",
+            ));
+        };
+        if accepted.closure().elaboration().machines.get(root) != Some(caller) {
             return Err(invocation_error(
                 "selected provider changed the constant's checked caller",
             ));
         }
+        entry.entry = root;
         entry.accepted = Arc::new(accepted);
+        entry.shared_product = None;
         Ok(())
     }
 

@@ -2,6 +2,7 @@ use super::descriptor_operands::observes_measured_length;
 use super::descriptor_operands::refusal;
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_endpoint};
 use crate::target_lowering::structural_layout::{direct_scalar_field_geometry, runtime_projection};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
@@ -10,7 +11,6 @@ use arena::IdSet;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
 };
-use std::collections::BTreeMap;
 use structural_storage_queries::address_joins::is_address_join;
 use target_operations::{
     TargetElementView, TargetIntegerExpression, TargetStructuralArgumentSource,
@@ -27,16 +27,16 @@ mod establishment;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ElementViewBackings<'a> {
-    pub(crate) homes: &'a BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
-    views: &'a BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
+    pub(crate) homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     address_joins: &'a IdSet<PlaceId>,
     pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
 }
 
 impl<'a> ElementViewBackings<'a> {
     pub(crate) fn new(
-        homes: &'a BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
-        views: &'a BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
+        homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+        views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
         address_joins: &'a IdSet<PlaceId>,
         selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
     ) -> Self {
@@ -220,8 +220,8 @@ pub(crate) fn lower_element_observation_with_lengths(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: ElementViewBackings<'_>,
-    values: &mut BTreeMap<ValueId, KnownScalar>,
-    lengths: &BTreeMap<ValueId, StructuralArgument>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
     provenance: &mut Vec<OperationId>,
 ) -> Result<bool, LoweringError> {
     if let AbstractOperation::ElementViewSubslice {
@@ -379,8 +379,8 @@ pub(crate) fn float_element_read(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: ElementViewBackings<'_>,
-    values: &BTreeMap<ValueId, KnownScalar>,
-    lengths: &BTreeMap<ValueId, StructuralArgument>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
 ) -> Result<target_operations::TargetScalarExpression, LoweringError> {
     let invalid = || super::descriptor_operands::refusal(function, operation);
     let AbstractOperation::ElementViewRead {
@@ -496,8 +496,8 @@ pub(crate) fn resolve_element_view(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: ElementViewBackings<'_>,
-    values: &BTreeMap<ValueId, KnownScalar>,
-    lengths: &BTreeMap<ValueId, StructuralArgument>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
     place: PlaceId,
     active: &mut [PlaceId],
 ) -> Result<(TargetElementView, StructuralTypeId, StructuralAccess), LoweringError> {
@@ -791,7 +791,7 @@ pub(crate) fn resolve_element_view(
 }
 
 fn live_aggregate_backing(
-    homes: &BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;

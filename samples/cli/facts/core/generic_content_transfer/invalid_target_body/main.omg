@@ -7,7 +7,7 @@ use {omega}/language/core/drop.omg;
 data Units {}
 data Payload {}
 data Region [linear] dropped by cleanup_region { amount: u64; }
-machine cleanup_region(region: @mutable Region) {}
+machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
 domain Region::Owned;
 machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
 satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {

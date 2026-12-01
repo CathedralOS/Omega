@@ -185,7 +185,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         signature.admitted_same_stack_bytes = clauses.admitted_same_stack_bytes;
         signature.contracts = clauses.contracts;
         signature.terminates_guarantee = clauses.terminates_guarantee;
-        signature.declares_no_crash_route = clauses.declares_no_crash_route;
+        signature.contract_axes = clauses.contract_axes;
         let (default_body, next) =
             parse_body(syntax_trees, rest, signature.return_type.is_valid())?;
         signature.default_body = default_body;
@@ -323,6 +323,7 @@ fn parse_refinement_clause<'tokens, 'source>(
             signature.service_reaches = syntax_trees
                 .type_references
                 .insert_type_reference_handles(reaches);
+            signature.contract_axes.reaches = language_core::ReachAxis::Closed;
             continue;
         }
         if input.at_contextual("suspends") {

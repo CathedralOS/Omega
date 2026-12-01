@@ -13,7 +13,7 @@ use crate::source_state::{
     PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations, PlanLaidRetiredFieldIdentity,
     PlanLaidSchemaArgument, PlanLaidTargetLayout, TypedTrees,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
 
 use super::demanded_values::{DemandedValues, JudgedCall, RoundDemand, RoundProgram};
@@ -109,9 +109,12 @@ impl<'scope> Layouts<'scope> {
         dependencies: &ComputationDependencyRows,
     ) -> Result<Self, Vec<Diagnostic>> {
         if !typed.plan_laid_layouts.is_empty() || !typed.plan_laid_target_layouts.is_empty() {
-            return Err(vec![Diagnostic::error(
-                "layout policy input contains plans without their producing invocation",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "layout policy input contains plans without their producing invocation",
+                )
+                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+            ]);
         }
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
@@ -120,20 +123,25 @@ impl<'scope> Layouts<'scope> {
         targets.sort_unstable_by(|left, right| left.target.cmp(&right.target));
         for pair in targets.windows(2) {
             if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
-                return Err(vec![Diagnostic::error(
-                    "layout scopes disagree on one target's immutable facts",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("layout scopes disagree on one target's immutable facts")
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]);
             }
         }
         for scope in targets {
             if let Some(facts) = &scope.facts {
-                facts
-                    .validate()
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                facts.validate().map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                    ]
+                })?;
                 if facts.profile != scope.target {
-                    return Err(vec![Diagnostic::error(
-                        "layout scope and immutable target facts disagree",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("layout scope and immutable target facts disagree")
+                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                    ]);
                 }
             }
         }
@@ -177,7 +185,12 @@ impl<'scope> Layouts<'scope> {
             .iter()
             .map(|scope| scope.demanded_declarations(typed, dependencies))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]
+            })?;
         // A checked consumer outside all deployment closures still needs the
         // actual storage it views. An unrelated type named by its declaration
         // stays deferred. Deployed consumers keep their own target scopes.
@@ -409,9 +422,12 @@ impl DemandedValues for Layouts<'_> {
         {
             return Ok(());
         }
-        let data_name = self
-            .data_name(typed, value)
-            .ok_or_else(|| vec![Diagnostic::error("demanded layout lost its semantic type")])?;
+        let data_name = self.data_name(typed, value).ok_or_else(|| {
+            vec![
+                Diagnostic::error("demanded layout lost its semantic type")
+                    .with_refusal_kind(DriverRefusalKind::FixedLayoutEvaluationFailed),
+            ]
+        })?;
         // The policy is judged in the round's program. Installing an earlier
         // result of the same round cannot change it.
         evaluate_application(
@@ -428,7 +444,8 @@ impl DemandedValues for Layouts<'_> {
             let mut diagnostic = Diagnostic::error(format!(
                 "layout policy for `{data_name}` on `{}`: {reason}",
                 scope.target,
-            ));
+            ))
+            .with_refusal_kind(DriverRefusalKind::FixedLayoutEvaluationFailed);
             if let Some(span) = typed.symbols.symbol_source_span(demand.requester) {
                 diagnostic = diagnostic.with_source_span(span);
             }

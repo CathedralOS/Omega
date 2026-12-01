@@ -1,13 +1,13 @@
 use super::{IntegerBinaryKind, KnownInteger, KnownScalar, lower_integer_binary, lower_shift};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::expressions::insert_value;
 use abstract_operations::AbstractOperation;
 use semantic_vocabulary::ValueId;
-use std::collections::BTreeMap;
 use target_operations::TargetIntegerExpression;
 pub(crate) fn try_lower_integer_operation(
     operation: &AbstractOperation,
-    values: &mut BTreeMap<ValueId, KnownScalar>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
     provenance: &mut Vec<semantic_vocabulary::OperationId>,
 ) -> Result<bool, LoweringError> {
     let (psi_operation, result, scalar_type, value) = match operation {

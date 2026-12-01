@@ -775,6 +775,7 @@ pub(crate) fn finalize_outcome_specific_contract_symbols(
                     "outcome-specific ensures lost declared result sum `{}` during symbol assignment",
                     pending.result_data_name
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })?;
             let result_case = program
             .data_members(data.members)
@@ -792,6 +793,7 @@ pub(crate) fn finalize_outcome_specific_contract_symbols(
                     "outcome-specific ensures lost declared result case `{}::{}` during symbol assignment",
                     pending.result_data_name, pending.result_case_name
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })?;
             (data.symbol, result_case)
         };
@@ -807,7 +809,8 @@ pub(crate) fn finalize_outcome_specific_contract_symbols(
         else {
             return Err(Diagnostic::error(
                 "outcome-specific ensures changed kind before symbol normalization",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         };
         *contract_data = result_data;
         *contract_case = result_case;

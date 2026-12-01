@@ -404,7 +404,10 @@ machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
         else {
             panic!("the callback is an actual structural requirement");
         };
-        assert!(callback.declares_no_crash_route);
+        assert_eq!(
+            callback.contract_axes,
+            language_core::CallableContractAxes::CLOSED_NONE
+        );
         assert!(
             prepared
                 .trees()

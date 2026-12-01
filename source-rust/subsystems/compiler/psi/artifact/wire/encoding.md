@@ -55,6 +55,11 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 317 removes the retired target-family fields from the proof scope:
+`source_target` on callable headers and `authored_target`, `source_target`,
+`family_interface`, and `family_members` on proof-scope machine rows. Earlier
+markers reject before reading the payload.
+
 Marker 316 adds Proposition tags 28 (`PortWritten`) and 29
 (`ModelSpecificWritten`) and appends `assembly_linear_disposals` (counted
 `(MachineId, PlaceId)` rows for consuming boundary-trait assembly completions)
@@ -546,7 +551,7 @@ description cannot supply an exact external callable join.
 
 Scope publication retains, in order: declaration descriptions; emitted callable
 associations; obligation flags;
-machine/state/binder and legacy target-family relationships; declaration
+machine/state/binder relationships; declaration
 formation dependencies; declaration and obligation-owner rosters; discovery-only
 provider candidates; and operational call summaries. Each summary retains calls,
 recursive static argument bindings, and cleanup dependencies. Every repeated
@@ -571,8 +576,8 @@ Membership consumes explicitly settled provider edges, not discovery candidates.
 Product eligibility is independent of retained descriptions. Declaring a proof
 owner does not root an executable body; actual evaluation entries and observed
 entry results still retain their bodies. Receiving validation rejects dangling
-coordinates, ambiguous state ownership, repeated static parameters, malformed
-family correspondence, and missing spans. These declaration-graph relationships
+coordinates, ambiguous state ownership, repeated static parameters, and missing
+spans. These declaration-graph relationships
 do not authorize executable target-body selection or target-prefixed source syntax.
 
 Target-scoped membership selects fixed ranges and predicates by their exact
@@ -3519,7 +3524,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 316 | yes |
+| semantic module | `PSITERM\0` | 317 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

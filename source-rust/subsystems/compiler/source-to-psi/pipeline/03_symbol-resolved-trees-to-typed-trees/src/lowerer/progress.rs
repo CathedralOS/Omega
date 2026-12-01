@@ -1,5 +1,5 @@
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use source_declarations::ProgressPremise;
 use source_declarations::ProgressSubject;
 use source_declarations::TerminationGuarantee;
@@ -316,13 +316,15 @@ fn inherited_guarantee(
                     return Err(Diagnostic::error(format!(
                         "progress premise inherited by `{}` is not rooted in requirement `{}`'s parameter telescope",
                         machine.name, requirement_name
-                    )));
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::ProgressPremiseInvalid));
                 };
                 let Some(actual) = actual_parameters.get(index) else {
                     return Err(Diagnostic::error(format!(
                         "progress premise inherited by `{}` has no corresponding implementation parameter at position {index}",
                         machine.name
-                    )));
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::ProgressPremiseInvalid));
                 };
                 premise.subject.root = actual.symbol;
             }
@@ -356,7 +358,8 @@ fn authored_premises(
                 return Err(Diagnostic::error(format!(
                     "progress premise for `{}` must name one identity-preserving parameter or field path",
                     domain.name
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::ProgressPremiseInvalid));
             };
             let premise = ProgressPremise {
                 profile: domain.semantic_id,

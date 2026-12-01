@@ -3,7 +3,7 @@ use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::{expression_table, statement_table_mut};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::CallOperationalAcknowledgementOrigin;
 use symbols::SymbolHandle;
 use typed::expression::ExpressionHandle;
@@ -52,7 +52,8 @@ pub(crate) fn complete_state_body(
     if typed_state.symbol != state.symbol || !typed_state.statement_nodes.is_empty() {
         return Err(Diagnostic::error(
             "state body completion does not match its retained declaration",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     let statements = lowerer.source_trees.state_body(state);
     let locals = LocalTypes::new(
@@ -135,7 +136,8 @@ fn lower_body_statements(
     if !lowerer.pending_blocks.is_empty() {
         return Err(Diagnostic::error(
             "a block value was lowered outside the body statement that holds it",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::BlockValuePositionInvalid));
     }
     typed_state.statement_nodes =
         statement_table_mut(&mut lowerer.typed_trees).insert_statements(pending);
@@ -179,9 +181,10 @@ fn proof_output_runtime_call(
         .expression(call_handle)
         .clone()
     else {
-        return Err(Diagnostic::error(
-            "proof-output binding requires a direct call",
-        ));
+        return Err(
+            Diagnostic::error("proof-output binding requires a direct call")
+                .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid),
+        );
     };
     let mut call_occurrences = Vec::new();
     for occurrence in
@@ -195,7 +198,8 @@ fn proof_output_runtime_call(
             return Err(Diagnostic::error(format!(
                 "proof-output call retains unknown authored selection occurrence {}",
                 occurrence.ordinal(),
-            )));
+            ))
+            .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid));
         };
         if selection.kind() == crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
         {
@@ -210,7 +214,8 @@ fn proof_output_runtime_call(
                 return Err(Diagnostic::error(format!(
                     "proof-output call retains {} authored call selections; expected one",
                     call_occurrences.len(),
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid));
             };
             Some(*occurrence)
         }
@@ -219,8 +224,10 @@ fn proof_output_runtime_call(
     let (receiver_root_symbol, receiver_symbol, receiver_members) = if call.runtime_call.is_some() {
         (SymbolHandle::invalid(), SymbolHandle::invalid(), Vec::new())
     } else {
-        proof_output_receiver_parts(&lowerer.typed_trees, call.receiver)
-            .ok_or_else(|| Diagnostic::error("proof-output call receiver must be a name path"))?
+        proof_output_receiver_parts(&lowerer.typed_trees, call.receiver).ok_or_else(|| {
+            Diagnostic::error("proof-output call receiver must be a name path")
+                .with_refusal_kind(TypingRefusalKind::ProofOutputBindingInvalid)
+        })?
     };
     let mut receiver = arena::HandleSpan::empty();
     for member in receiver_members {

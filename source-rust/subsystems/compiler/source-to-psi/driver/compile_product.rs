@@ -6,7 +6,7 @@ use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
 use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 
 mod bindings;
@@ -59,7 +59,12 @@ impl ProductPolicyInputs<'_> {
                     self.activation_owner.or(subject),
                     declaration,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                    ]
+                })
             })
             .transpose()?;
         let admitted = product_policy::admit_product_policy(typed, activation, self, test)?;
@@ -142,7 +147,12 @@ impl CompletedProductSource {
                 if supply
                     .selection
                     .requirement_identity_for(accepted.source(), requirement.requirement)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?
+                    .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                        ]
+                    })?
                     .is_some()
                 {
                     retained.push(supply);
@@ -199,9 +209,12 @@ impl CompletedProductSource {
             .iter()
             .any(|deployment| deployment == target)
         {
-            return Err(vec![Diagnostic::error(format!(
-                "source compilation did not select deployment `{target}`",
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "source compilation did not select deployment `{target}`",
+                ))
+                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+            ]);
         }
         let numeric_support = self
             .numeric_supports
@@ -271,9 +284,12 @@ pub(crate) fn prepare_lower_and_check(
             .resolve(&mut typed, admitted.native_bindings)
     })?;
     *accounting = initial_source_charges;
-    accounting
-        .validate_charges()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    accounting.validate_charges().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+        ]
+    })?;
     let default_provider_selections =
         crate::compile_product::provider_declarations::rejoin_provider_defaults(
             &mut typed,
@@ -400,9 +416,14 @@ pub(crate) fn prepare_lower_and_check(
                 LoweredWork::Settle(ProviderWork::PrepareLayouts(chosen)) => {
                     drop(closure);
                     layouts = chosen;
-                    let typed = unprepared.clone().ok_or_else(|| vec![Diagnostic::error(
-                        "a target chose a provider default absent from the source preparation frontier"
-                    )])?;
+                    let typed = unprepared.clone().ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(
+                                "a target chose a provider default absent from the source preparation frontier",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
+                        ]
+                    })?;
                     current = prepare_roster(&mut pass, typed, &layouts)?;
                 }
                 LoweredWork::Mispredicted => {
@@ -458,9 +479,12 @@ pub(crate) fn prepare_lower_and_check(
             // layout the checked program asks for now has no source to
             // prepare it from.
             ProviderWork::PrepareLayouts(_) => {
-                return Err(vec![Diagnostic::error(
-                    "a target chose a provider default absent from the source preparation frontier",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "a target chose a provider default absent from the source preparation frontier",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
+                ]);
             }
         }
     };
@@ -473,13 +497,19 @@ pub(crate) fn prepare_lower_and_check(
     }
     // Layout retries can materialize additional Product receipts. Check the final
     // charges and the originating Build's charges in their own evaluation contexts.
-    pass.accounting
-        .validate_charges()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    pass.accounting.validate_charges().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+        ]
+    })?;
     if let Some(build_accounting) = pass.inputs.build_accounting {
-        build_accounting
-            .validate_charges()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        build_accounting.validate_charges().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+            ]
+        })?;
     }
     let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
     if matches!(
@@ -537,7 +567,13 @@ pub(crate) fn prepare_lower_and_check(
                     &usage_roots,
                     &roster.supplies,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            DriverRefusalKind::DeclarationUsageObservationFailed,
+                        ),
+                    ]
+                })
         })?;
     }
     Ok(CompletedProductSource {
@@ -605,9 +641,12 @@ fn prepare_unpredicted(
     layouts.clear();
     *pass.accounting = pass.initial_accounting.clone();
     let typed = unprepared.clone().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "a provider prediction was made without an unprepared source to settle again",
-        )]
+        vec![
+            Diagnostic::error(
+                "a provider prediction was made without an unprepared source to settle again",
+            )
+            .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid),
+        ]
     })?;
     prepare_roster(pass, typed, layouts)
 }

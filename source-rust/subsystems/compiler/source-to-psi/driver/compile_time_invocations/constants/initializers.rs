@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::source_state::TypedTrees;
 use crate::source_state::constant::ConstDeclaration;
 use crate::source_state::references::{ComputationDependencyRows, DeclarationSelection};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
 
 use crate::compile_time_invocations::{
@@ -35,9 +35,10 @@ pub(in super::super) fn retain_evaluation_entries(
             .machines
             .is_valid(declaration.evaluation_entry)
         {
-            return Err(vec![Diagnostic::error(
-                "retained constant lost its complete evaluation entry",
-            )]);
+            return Err(vec![
+                Diagnostic::error("retained constant lost its complete evaluation entry")
+                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]);
         }
         let entry = program.tables.machines.get(declaration.evaluation_entry);
         if program.machine_by_symbol(entry.symbol).is_none() {
@@ -217,8 +218,13 @@ impl<'scope> Initializers<'scope> {
             .iter()
             .map(|(_, symbol, _)| *symbol)
             .collect::<Vec<_>>();
-        let deployments = deployment_targets(program, scopes, dependencies, &symbols)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let deployments =
+            deployment_targets(program, scopes, dependencies, &symbols).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                ]
+            })?;
         let mut jobs = Vec::with_capacity(found.len());
         for ((handle, symbol, entry), deployments) in found.into_iter().zip(deployments) {
             let inputs = family_position(&demanded, symbol).expect("constant job was demanded");

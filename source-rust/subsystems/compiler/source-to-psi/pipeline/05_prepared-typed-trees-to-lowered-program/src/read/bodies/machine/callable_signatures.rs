@@ -16,7 +16,7 @@ impl<'t> Program<'t> {
             requirement,
             RequirementValues::Bound(arguments),
             Declarer::Requirement {
-                declares_no_crash_route: requirement.declares_no_crash_route,
+                declares_no_crash_route: requirement.contract_axes.declares_no_crash_route(),
             },
         )
     }
@@ -32,7 +32,7 @@ impl<'t> Program<'t> {
             signature,
             RequirementValues::Bound(&[]),
             Declarer::RuntimeCallable {
-                declares_no_crash_route: signature.declares_no_crash_route,
+                declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             },
         )
     }
@@ -49,7 +49,7 @@ impl<'t> Program<'t> {
             signature,
             RequirementValues::Bound(&[]),
             Declarer::Boundary {
-                declares_no_crash_route: signature.declares_no_crash_route,
+                declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             },
         )
     }
@@ -75,6 +75,9 @@ impl<'t> Program<'t> {
                 ),
             ));
         }
+        if is_boundary {
+            self.require_closed_callable(id, signature, "boundary requirement")?;
+        }
         let reading_schema = std::mem::replace(&mut self.reading_schema, abstract_schema);
         let binders = if abstract_schema {
             match self.rigid_requirement_binders(id, signature) {
@@ -94,16 +97,16 @@ impl<'t> Program<'t> {
         let outer_source = std::mem::replace(&mut self.source_scope, scope.source);
         let declared = if abstract_schema {
             Declarer::Schema {
-                declares_no_crash_route: signature.declares_no_crash_route,
+                declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
                 is_boundary,
             }
         } else if is_boundary {
             Declarer::Boundary {
-                declares_no_crash_route: signature.declares_no_crash_route,
+                declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             }
         } else {
             Declarer::Requirement {
-                declares_no_crash_route: signature.declares_no_crash_route,
+                declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             }
         };
         let previous_elisions = self
@@ -163,7 +166,7 @@ impl<'t> Program<'t> {
             requirement,
             arguments,
             Declarer::Requirement {
-                declares_no_crash_route: requirement.declares_no_crash_route,
+                declares_no_crash_route: requirement.contract_axes.declares_no_crash_route(),
             },
         )
     }

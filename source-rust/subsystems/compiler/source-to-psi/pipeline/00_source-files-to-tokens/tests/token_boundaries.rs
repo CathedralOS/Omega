@@ -77,7 +77,10 @@ fn comment_scans_preserve_absolute_utf8_spans_and_nested_delimiters() {
 
     let invalid = "\"é\" /* 😀 /* inner */";
     let error = Lexer::new(invalid).tokenize().unwrap_err();
-    assert_eq!(error.message, "unterminated block comment");
+    assert_eq!(
+        error.kind,
+        diagnostics::LexRefusalKind::UnterminatedBlockComment
+    );
     assert_eq!(
         &invalid[error.span.start..error.span.end],
         "/* 😀 /* inner */"

@@ -437,12 +437,15 @@ impl<'source> Questions<'source> {
                     // the dictionary's exact emitted-entry correspondence for
                     // both physical forms; another declaration still refuses.
                     if self.declarations.dictionary_symbol(source_target)? != selected {
-                        return Err(refused(format_args!(
-                            "declared invocation differs from its exact source selection: source {} ({source_target:?}), emitted {} ({selected:?}), owner {} ({owner:?}), occurrence {node:?}",
-                            typed.symbols.display_path(source_target, "::"),
-                            typed.symbols.display_path(selected, "::"),
-                            typed.symbols.display_path(owner, "::"),
-                        )));
+                        return Err(super::refused_with(
+                            diagnostics::PublicationRefusalKind::DeclarationSelectionTargetMismatch,
+                            format_args!(
+                                "declared invocation differs from its exact source selection: source {} ({source_target:?}), emitted {} ({selected:?}), owner {} ({owner:?}), occurrence {node:?}",
+                                typed.symbols.display_path(source_target, "::"),
+                                typed.symbols.display_path(selected, "::"),
+                                typed.symbols.display_path(owner, "::"),
+                            ),
+                        ));
                     }
                 }
                 if let TargetMachineCallable::Boundary(boundary) = target {
@@ -515,7 +518,8 @@ impl<'source> Questions<'source> {
             .get(&(source.source_member, required, body))
             .copied()
             .ok_or_else(|| {
-                refused(
+                super::refused_with(
+                    diagnostics::PublicationRefusalKind::RequirementCallAssociationLost,
                     "requirement call lost its exact caller, public header and body association",
                 )
             })?;
@@ -603,7 +607,8 @@ impl<'source> Questions<'source> {
             }
             (None, None) => {}
             _ => {
-                return Err(refused(
+                return Err(super::refused_with(
+                    diagnostics::PublicationRefusalKind::RequirementCallRecordSchemaChanged,
                     "requirement call changes its retained record parameter or schema",
                 ));
             }
@@ -627,7 +632,8 @@ impl<'source> Questions<'source> {
                 refused("requirement call lost its complete implementation operand identity")
             })?;
         if identity != retained.identity || supplier != retained.supplier {
-            return Err(refused(
+            return Err(super::refused_with(
+                diagnostics::PublicationRefusalKind::RequirementCallOperandChanged,
                 "requirement call changes its retained implementation operand or supplier",
             ));
         }
@@ -648,7 +654,8 @@ impl<'source> Questions<'source> {
                 || dispatch.declaring_trait != selection.declaring_trait
                 || dispatch.requirement != selection.requirement
             {
-                return Err(refused(
+                return Err(super::refused_with(
+                    diagnostics::PublicationRefusalKind::RequirementCallOperandChanged,
                     "requirement call changes its retained parameter selection",
                 ));
             }

@@ -22,7 +22,7 @@ machine issue() -> Region in Owned
 ensures result.base == BASE, result.length == LENGTH
 { Region { base: BASE, length: LENGTH } }
 
-machine drop_region(region: @mutable Region) {}
+machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 
 data Parts { left: Region in Owned; right: Region in Owned; }
 

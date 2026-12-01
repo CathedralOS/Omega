@@ -3,7 +3,7 @@ use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::{expression_table_mut, resolved_statements};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use typed::statement::StatementNode;
 
 use super::arguments::{lower_statement_argument_span, lower_statement_path_members};
@@ -74,7 +74,8 @@ pub(crate) fn lower_call_statement(
         if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty() {
             return Err(Diagnostic::error(
                 "Product queries accept only their ordinary value arguments",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid));
         }
         let mut lowered = lower_ordinary_call(lowerer, call)?;
         let protocol = lowerer
@@ -82,7 +83,10 @@ pub(crate) fn lower_call_statement(
             .traits
             .iter()
             .find(|definition| definition.symbol == operation.namespace)
-            .ok_or_else(|| Diagnostic::error("Product query lost its toolchain protocol"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("Product query lost its toolchain protocol")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+            })?;
         lowered.receiver = Default::default();
         lowerer.typed_trees.statement_table.push_name_path_member(
             &mut lowered.receiver,
@@ -96,7 +100,10 @@ pub(crate) fn lower_call_statement(
             .trait_machine_signatures(protocol.machines)
             .iter()
             .find(|signature| signature.symbol == operation.target)
-            .ok_or_else(|| Diagnostic::error("Product query lost its exact operation"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("Product query lost its exact operation")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+            })?;
         lowered.target = crate::lowerer::name::lower_name(&signature.name);
         if let Some(occurrence) = call.authored_call_selection
             && !crate::expressions::call_and_product_selections::bind_generated_call_selection(
@@ -203,7 +210,8 @@ fn lower_ordinary_call(
     if is_proposition_call_target(&lowerer.source_trees.symbols, call.target_symbol) {
         return Err(Diagnostic::error(
             "a proposition application is proof-only and cannot appear as an executable call statement",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::ProofOnlyInRuntimePosition));
     }
     let installed_interrupt_operation = crate::expressions::installed_interrupts::lower_request(
         Some(lowerer.source_trees),

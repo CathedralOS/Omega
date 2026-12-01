@@ -124,7 +124,8 @@ fn select_access_policies(
                 "domain alias `{}` cannot select an access policy; a policy belongs to its atomic declarations",
                 domain.name
             ))
-            .with_source_span(use_span));
+            .with_source_span(use_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainAccessPolicy));
         }
         let lookup = program
             .symbols
@@ -143,14 +144,16 @@ fn select_access_policies(
                     "domain `{}` access policy `{rendered}` names no implementation; write `{rendered} satisfies AccessPolicy {{ ... }}` or import the one meant",
                     domain.name
                 ))
-                .with_source_span(use_span));
+                .with_source_span(use_span)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainAccessPolicy));
             }
             crate::source_symbols::SymbolLookup::Ambiguous { .. } => {
                 return Err(Diagnostic::error(format!(
                     "domain `{}` access policy `{rendered}` names more than one implementation",
                     domain.name
                 ))
-                .with_source_span(use_span));
+                .with_source_span(use_span)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainAccessPolicy));
             }
         }
     }
@@ -185,6 +188,7 @@ fn record_route_selection_once(
                 Diagnostic::error(format!(
                     "failed to retain domain establishment-route declaration selection: {error:?}"
                 ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })?;
     }
     Ok(())
@@ -200,7 +204,10 @@ fn collect_authored_requirement_routes(
             return Err(Diagnostic::error(format!(
                 "domain alias `{}` cannot author establishment routes; routes belong to its atomic declarations",
                 domain.name
-            )));
+            ))
+            .with_refusal_kind(
+                diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+            ));
         }
         for path in &domain.authored_routes {
             let rendered = path.joined_path();
@@ -212,14 +219,20 @@ fn collect_authored_requirement_routes(
                     "domain `{}` establishment route `{rendered}` is ambiguous across declaration kinds: it names both a trait requirement and machine `{}`",
                     domain.name,
                     machine.machine.name
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+                ));
             }
             (Err(_), Ok(machine)) => {
                 if !machine_authorizes_domain_subject(program, machine.machine, domain.symbol)? {
                     return Err(Diagnostic::error(format!(
                         "domain `{}` authorizes `{rendered}` but that machine does not name the domain on its exact result",
                         domain.name
-                    )));
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+                    ));
                 }
                 let mut selections = Vec::new();
                 if machine.machine.attached_data_symbol.is_valid() {
@@ -248,27 +261,32 @@ fn collect_authored_requirement_routes(
                 });
                 continue;
             }
-            (resolved, Err(machine_error)) => resolved.map_err(|error| match error {
-                SignatureFreeRequirementResolutionError::InvalidPath => Diagnostic::error(
-                    format!(
-                        "domain `{}` establishment route must name an exact `Trait::requirement` or one exact machine declaration",
-                        domain.name
-                    ),
-                ),
-                SignatureFreeRequirementResolutionError::TraitNotUnique => {
-                    Diagnostic::error(format!(
-                        "domain `{}` establishment route `{rendered}` does not resolve to one exact trait",
-                        domain.name
-                    ))
-                }
-                SignatureFreeRequirementResolutionError::RequirementNotUnique => {
-                    match machine_error {
-                        SignatureFreeMachineResolutionError::NotUnique => Diagnostic::error(format!(
-                            "domain `{}` establishment route `{rendered}` resolves to neither one exact trait requirement nor one exact machine declaration",
+            (resolved, Err(machine_error)) => resolved.map_err(|error| {
+                match error {
+                    SignatureFreeRequirementResolutionError::InvalidPath => Diagnostic::error(
+                        format!(
+                            "domain `{}` establishment route must name an exact `Trait::requirement` or one exact machine declaration",
                             domain.name
-                        )),
+                        ),
+                    ),
+                    SignatureFreeRequirementResolutionError::TraitNotUnique => {
+                        Diagnostic::error(format!(
+                            "domain `{}` establishment route `{rendered}` does not resolve to one exact trait",
+                            domain.name
+                        ))
+                    }
+                    SignatureFreeRequirementResolutionError::RequirementNotUnique => {
+                        match machine_error {
+                            SignatureFreeMachineResolutionError::NotUnique => Diagnostic::error(format!(
+                                "domain `{}` establishment route `{rendered}` resolves to neither one exact trait requirement nor one exact machine declaration",
+                                domain.name
+                            )),
+                        }
                     }
                 }
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+                )
             })?,
         };
             let trait_definition = resolved.declaring_trait;
@@ -283,7 +301,10 @@ fn collect_authored_requirement_routes(
                     "domain `{}` authorizes `{}` but that requirement does not name the domain on its exact result or an exact non-self external-root parameter",
                     domain.name,
                     path.joined_path()
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+                ));
             }
             let route = if trait_definition.is_boundary {
                 DomainEstablishmentRoute::BoundaryRequirement {
@@ -463,7 +484,8 @@ fn collect_type_reference_domain_symbols<'program>(
     if traversal.remaining == 0 || traversal.ancestors.len() >= 64 {
         return Err(Diagnostic::error(
             "domain establishment subject exceeds the bounded generic member traversal; recursive expansion cannot establish a route",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute));
     }
     traversal.remaining -= 1;
     let child = |reference| BoundDomainSubject {
@@ -530,6 +552,9 @@ fn collect_type_reference_domain_symbols<'program>(
             if parameters.len() != arguments.len() {
                 return Err(Diagnostic::error(
                     "domain establishment subject has a generic carrier with mismatched type arguments",
+                )
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
                 ));
             }
             let previous_binding_count = traversal.bindings.len();

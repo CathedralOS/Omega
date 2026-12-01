@@ -629,6 +629,28 @@ impl Program<'_> {
                     SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                     SourceOrigin::of,
                 );
+            if matches!(value_type, ValueType::Rigid(_)) {
+                return unserved("local of a rigid type");
+            }
+            if self.zero_needs_field_construction(id, value_type)? {
+                let value = self.zero_value(id, value_type, None, source)?;
+                let slot = Slot {
+                    symbol: local.symbol,
+                    value_type,
+                    assignable: local.is_mutable,
+                    homed: false,
+                    erased: false,
+                    borrowed: None,
+                    borrowed_regions: crate::body::Regions::NONE,
+                };
+                return Ok((
+                    slot,
+                    Statement::Bind {
+                        slot: self.next_slot(slots),
+                        value,
+                    },
+                ));
+            }
             self.zero_established(id, value_type, None, source)?;
             let home = match value_type {
                 ValueType::Rigid(_) => return unserved("local of a rigid type"),

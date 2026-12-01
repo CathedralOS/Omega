@@ -92,7 +92,7 @@ fn exact_process_exit_requirement(
             && signature.native_callback_parameters.is_empty()
             && !signature.suspends
             && !signature.blocks
-            && signature.declares_no_crash_route
+            && signature.contract_axes.declares_no_crash_route()
             && matches!(&signature.termination_guarantee,
                 source_declarations::TerminationGuarantee::Terminates { premises }
                 if premises.is_empty())
@@ -350,7 +350,7 @@ mod process_exit_signature_tests {
                     name: "exit_process".into(),
                     parameters,
                     return_type: result,
-                    declares_no_crash_route: true,
+                    contract_axes: language_core::CallableContractAxes::CLOSED_NONE,
                     termination_guarantee: source_declarations::TerminationGuarantee::Terminates {
                         premises: Vec::new(),
                     },

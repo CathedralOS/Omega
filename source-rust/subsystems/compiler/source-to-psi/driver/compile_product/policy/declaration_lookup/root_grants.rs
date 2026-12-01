@@ -8,7 +8,7 @@ use crate::declaration_selection::{
 };
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
@@ -27,15 +27,33 @@ fn subject(
     author: SymbolHandle,
     environment: Option<&ProductStaticEnvironment>,
 ) -> Result<Option<FormedSubject>, Vec<Diagnostic>> {
-    request
-        .validate_shape()
-        .map_err(|reason| refusal(request, reason))?;
+    request.validate_shape().map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
     let [operand] = request.operands.as_ref() else {
-        return Err(refusal(request, "root grant needs one exact subject"));
+        return Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            "root grant needs one exact subject",
+        ));
     };
     let role = ProductOperandRole::RootGrantSubject;
-    let declaration = declarations.resolve(&operand.path, operand.source_span, role)
-        .ok_or_else(|| refusal(request, format!("root grant subject `{}` must name one visible provider or admitted machine declaration", operand.path)))?;
+    let declaration = declarations
+        .resolve(&operand.path, operand.source_span, role)
+        .ok_or_else(|| {
+            refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "root grant subject `{}` must name one visible provider or admitted machine declaration",
+                    operand.path
+                ),
+            )
+        })?;
     let (selected, application) = if operand.application.is_some() {
         let Some(handle) = typed.prepared_product_operand(operand, environment, author, role)
         else {
@@ -44,6 +62,7 @@ fn subject(
             } else {
                 Err(refusal(
                     request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
                     "executed root grant lost its complete subject application",
                 ))
             };
@@ -52,25 +71,39 @@ fn subject(
         if prepared.argument.symbol != declaration {
             return Err(refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "root grant application belongs to another declaration",
             ));
         }
         let identity = typed
             .product_operand_application_identity(handle)
-            .map_err(|reason| refusal(request, reason))?;
+            .map_err(|reason| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })?;
         (prepared.declaration, identity)
     } else {
         (declaration, None)
     };
     let identity = typed
         .normalized_hermetic_symbol_identity(selected)
-        .map_err(|reason| refusal(request, reason))?;
+        .map_err(|reason| {
+            refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        })?;
     let subject = if let Some(provider) = typed.conformance_by_symbol(declaration) {
         if application.is_none()
             && (!provider.type_parameters.is_empty() || !provider.lifetime_parameters.is_empty())
         {
             return Err(refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "root grant provider requires its complete static application",
             ));
         }
@@ -97,6 +130,7 @@ fn subject(
                     .ok_or_else(|| {
                         refusal(
                             request,
+                            DriverRefusalKind::BuildRequestOperandInvalid,
                             "root grant requirement has no complete callable identity",
                         )
                     })?,
@@ -105,6 +139,7 @@ fn subject(
     } else {
         return Err(refusal(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             "root grant lost its exact subject declaration",
         ));
     };
@@ -157,6 +192,7 @@ pub fn collect_product_root_grants(
         .ok_or_else(|| {
             refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "executed root grant has no complete subject application",
             )
         })?;
@@ -300,17 +336,25 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 ..
             }
         ));
-        for (activation, requests, required) in [
-            (None, declared.as_slice(), "no original Build activation"),
+        for (activation, requests, expected) in [
+            (
+                None,
+                declared.as_slice(),
+                DriverRefusalKind::BuildRequestActivationMissing,
+            ),
             (
                 Some(author),
                 &[][..],
-                "does not match its declared source occurrence and author",
+                DriverRefusalKind::BuildRequestOccurrenceMissing,
             ),
         ] {
             let refused =
                 collect_product_root_grants(&typed, activation, requests, &events).unwrap_err();
-            assert!(refused[0].message.contains(required), "{refused:?}");
+            assert_eq!(
+                refused[0].refusal_kind,
+                Some(diagnostics::RefusalKind::Driver(expected)),
+                "{refused:?}"
+            );
         }
     }
 }

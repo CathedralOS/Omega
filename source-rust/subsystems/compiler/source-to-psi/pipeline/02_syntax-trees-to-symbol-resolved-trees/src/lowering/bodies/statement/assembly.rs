@@ -89,7 +89,10 @@ pub(super) fn lower(
                 return Err(Diagnostic::error(format!(
                     "assembly jump has no local label `{}`",
                     label.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidAssemblyControlFlow,
+                ));
             };
             declarations.assembly_blocks.get_mut(handle).exit =
                 if let syntax::AssemblyExit::ZeroFlag(_, when_set) = source_block.exit {

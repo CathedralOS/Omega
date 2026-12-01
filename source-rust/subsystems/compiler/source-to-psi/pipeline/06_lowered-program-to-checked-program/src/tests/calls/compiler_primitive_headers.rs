@@ -214,15 +214,30 @@ machine main() {}
 #[test]
 fn actual_generic_catalog_source_produces_complete_typed_schemas() {
     let program = typed(INDEXING, source_admission::SourceOrigin::Toolchain).unwrap();
-    assert_eq!(program.machines().len(), 3);
+    assert_eq!(program.machines().len(), 12);
     assert!(
         program.operators().is_empty(),
         "no independent partial header"
     );
     for (name, operation, generics, parameters, contracts) in [
         ("read", CollectionPrimitive::Read, 1, 2, 1),
+        ("borrow", CollectionPrimitive::Borrow, 1, 2, 1),
+        ("borrow_mut", CollectionPrimitive::BorrowMut, 1, 2, 1),
+        ("write", CollectionPrimitive::Write, 1, 3, 1),
         ("range", CollectionPrimitive::Range, 1, 3, 2),
+        ("range_mut", CollectionPrimitive::RangeMut, 1, 3, 2),
         ("view", CollectionPrimitive::ArrayView, 2, 1, 1),
+        ("view_mut", CollectionPrimitive::ArrayViewMut, 2, 1, 1),
+        ("read_array", CollectionPrimitive::ReadArray, 3, 2, 1),
+        ("borrow_array", CollectionPrimitive::BorrowArray, 3, 2, 1),
+        (
+            "borrow_array_mut",
+            CollectionPrimitive::BorrowArrayMut,
+            3,
+            2,
+            1,
+        ),
+        ("write_array", CollectionPrimitive::WriteArray, 3, 3, 1),
     ] {
         let machine = program
             .machines()
@@ -273,6 +288,330 @@ fn actual_generic_catalog_source_produces_complete_typed_schemas() {
             assert_eq!(view.contracts, machine.contracts);
         }
     }
+}
+
+#[test]
+fn collection_primitive_headers_reject_altered_bounds_binders_lifetimes_and_contracts() {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::types::TypeReferenceNode;
+    use language_core::operator_spelling::OperatorSpelling;
+
+    let base = || typed(INDEXING, source_admission::SourceOrigin::Toolchain).unwrap();
+    let machine_index = |program: &crate::source_state::TypedTrees, name: &str| {
+        program
+            .machines()
+            .iter()
+            .position(|machine| machine.name.as_str() == name)
+            .unwrap()
+    };
+
+    // Removing [copy] from read's Element loses catalog custody.
+    let mut missing_copy = base();
+    let read_idx = machine_index(&missing_copy, "read");
+    let element_param = missing_copy.machines()[read_idx].type_parameters.start();
+    missing_copy
+        .data_type_parameters
+        .get_mut(element_param)
+        .bounds
+        .multiplicity = language_core::Multiplicity::Affine;
+    assert!(
+        missing_copy
+            .compiler_primitive_schema(missing_copy.machines()[read_idx].symbol)
+            .is_err()
+    );
+
+    // Adding [copy] to borrow's Element loses catalog custody.
+    let mut extra_copy = base();
+    let borrow_idx = machine_index(&extra_copy, "borrow");
+    let element_param = extra_copy.machines()[borrow_idx].type_parameters.start();
+    extra_copy
+        .data_type_parameters
+        .get_mut(element_param)
+        .bounds
+        .multiplicity = language_core::Multiplicity::Unrestricted;
+    assert!(
+        extra_copy
+            .compiler_primitive_schema(extra_copy.machines()[borrow_idx].symbol)
+            .is_err()
+    );
+
+    // Changing view's Extent binder from const u64 to type loses catalog custody.
+    let mut wrong_kind = base();
+    let view_idx = machine_index(&wrong_kind, "view");
+    let extent_param = wrong_kind.machines()[view_idx].type_parameters.handle_at(1);
+    wrong_kind.data_type_parameters.get_mut(extent_param).kind = TypeParameterKind::Type;
+    assert!(
+        wrong_kind
+            .compiler_primitive_schema(wrong_kind.machines()[view_idx].symbol)
+            .is_err()
+    );
+
+    // Removing read's requires clause loses catalog custody.
+    let mut missing_requires = base();
+    let read_idx = machine_index(&missing_requires, "read");
+    missing_requires.machine_mut(read_idx).contracts = arena::HandleSpan::empty();
+    let entry = missing_requires.machines()[read_idx].states.start();
+    missing_requires.machine_states.get_mut(entry).contracts = arena::HandleSpan::empty();
+    assert!(
+        missing_requires
+            .compiler_primitive_schema(missing_requires.machines()[read_idx].symbol)
+            .is_err()
+    );
+
+    // Removing range's ensures clause loses catalog custody.
+    let mut missing_ensures = base();
+    let range_idx = machine_index(&missing_ensures, "range");
+    let range_contracts = missing_ensures.machines()[range_idx].contracts;
+    assert_eq!(range_contracts.len(), 2);
+    missing_ensures.machine_mut(range_idx).contracts =
+        arena::HandleSpan::from_parts(range_contracts.start(), 1);
+    assert!(
+        missing_ensures
+            .compiler_primitive_schema(missing_ensures.machines()[range_idx].symbol)
+            .is_err()
+    );
+
+    // Removing [] from read or adding [] to borrow loses catalog custody.
+    let mut missing_token = base();
+    let read_idx = machine_index(&missing_token, "read");
+    missing_token.machine_mut(read_idx).spelling = None;
+    assert!(
+        missing_token
+            .compiler_primitive_schema(missing_token.machines()[read_idx].symbol)
+            .is_err()
+    );
+
+    let mut unexpected_token = base();
+    let borrow_idx = machine_index(&unexpected_token, "borrow");
+    unexpected_token.machine_mut(borrow_idx).spelling = Some(OperatorSpelling::Index);
+    assert!(
+        unexpected_token
+            .compiler_primitive_schema(unexpected_token.machines()[borrow_idx].symbol)
+            .is_err()
+    );
+
+    // Strengthening borrow's result access from shared to mutable loses catalog custody.
+    let mut wrong_access = base();
+    let borrow_idx = machine_index(&wrong_access, "borrow");
+    let entry = wrong_access.machines()[borrow_idx].states.start();
+    let ret = wrong_access.machine_states.get(entry).return_type;
+    let mut replacement = wrong_access
+        .type_reference_table
+        .type_reference(ret)
+        .clone();
+    let TypeReferenceNode::Reference { access, .. } = &mut replacement else {
+        panic!("borrow returns a reference");
+    };
+    *access = language_core::ReferenceAccess::Mutable;
+    wrong_access
+        .type_reference_table
+        .substitute_node(ret, replacement);
+    assert!(
+        wrong_access
+            .compiler_primitive_schema(wrong_access.machines()[borrow_idx].symbol)
+            .is_err()
+    );
+
+    // Rebinding borrow's result lifetime to another binder loses catalog custody.
+    let mut wrong_lifetime = base();
+    let borrow_idx = machine_index(&wrong_lifetime, "borrow");
+    wrong_lifetime
+        .machine_mut(borrow_idx)
+        .lifetime_parameters
+        .push(Identifier::generated("other"));
+    let entry = wrong_lifetime.machines()[borrow_idx].states.start();
+    let ret = wrong_lifetime.machine_states.get(entry).return_type;
+    let mut replacement = wrong_lifetime
+        .type_reference_table
+        .type_reference(ret)
+        .clone();
+    let TypeReferenceNode::Reference { lifetime, .. } = &mut replacement else {
+        panic!("borrow returns a reference");
+    };
+    *lifetime = Some(Identifier::generated("other"));
+    wrong_lifetime
+        .type_reference_table
+        .substitute_node(ret, replacement);
+    assert!(
+        wrong_lifetime
+            .compiler_primitive_schema(wrong_lifetime.machines()[borrow_idx].symbol)
+            .is_err()
+    );
+
+    // Dropping terminates or crashes none loses catalog custody.
+    let mut no_termination = base();
+    let read_idx = machine_index(&no_termination, "read");
+    no_termination
+        .machine_mut(read_idx)
+        .termination_plan
+        .interface = source_declarations::TerminationInterface::Published(
+        source_declarations::TerminationGuarantee::NoGuarantee,
+    );
+    assert!(
+        no_termination
+            .compiler_primitive_schema(no_termination.machines()[read_idx].symbol)
+            .is_err()
+    );
+
+    let mut no_crash_ceiling = base();
+    let read_idx = machine_index(&no_crash_ceiling, "read");
+    no_crash_ceiling
+        .machine_mut(read_idx)
+        .declares_no_crash_route = false;
+    assert!(
+        no_crash_ceiling
+            .compiler_primitive_schema(no_crash_ceiling.machines()[read_idx].symbol)
+            .is_err()
+    );
+}
+
+#[test]
+fn collection_primitive_calls_instantiate_types_extents_bounds_and_borrowed_lifetimes() {
+    use crate::source_state::types::TypeReferenceNode;
+
+    let indexing_trees = |product: &str| {
+        crate::tests::build_purpose::frontier_with_core(
+            product,
+            "machine builder() {}",
+            source_provenance::DependencyScope::Product,
+            &[("indexing/indexing.omg", "indexing", INDEXING)],
+        )
+    };
+
+    let product = r#"
+use {omega}/language/core/indexing/indexing.omg as indexing;
+data Ticket { id: u32; }
+
+machine use_copy(items: @[u32], arr: @[u32; 4], i: u64, s: i32) -> u32
+requires i < items.length && 0 <= s && s < 4
+{
+    let a: u32 = |indexing|::read::<u32>(items, i);
+    let b: u32 = |indexing|::read_array::<u32, 4, i32>(arr, s);
+    a + b
+}
+
+machine use_borrowed<'a>(
+    items: @'a [Ticket],
+    mut_items: @'a mutable [Ticket],
+    arr: @'a [Ticket; 4],
+    mut_arr: @'a mutable [Ticket; 4],
+    i: u64,
+    s: i32,
+    t1: Ticket,
+    t2: Ticket
+) -> @'a Ticket
+requires i < items.length && i < mut_items.length && 0 <= s && s < 4
+{
+    let elem: @'a Ticket = |indexing|::borrow::<Ticket>(items, i);
+    let _elem_mut: @'a mutable Ticket = |indexing|::borrow_mut::<Ticket>(mut_items, i);
+    let _sub: @'a [Ticket] = |indexing|::range::<Ticket>(items, 0u64, i);
+    let _sub_mut: @'a mutable [Ticket] = |indexing|::range_mut::<Ticket>(mut_items, 0u64, i);
+    let _slice: @'a [Ticket] = |indexing|::view::<Ticket, 4>(arr);
+    let _slice_mut: @'a mutable [Ticket] = |indexing|::view_mut::<Ticket, 4>(mut_arr);
+    let _arr_elem: @'a Ticket = |indexing|::borrow_array::<Ticket, 4, i32>(arr, s);
+    let _arr_mut: @'a mutable Ticket = |indexing|::borrow_array_mut::<Ticket, 4, i32>(mut_arr, s);
+    |indexing|::write::<Ticket>(mut_items, i, t1);
+    |indexing|::write_array::<Ticket, 4, i32>(mut_arr, s, t2);
+    elem
+}
+
+machine main() {}
+"#;
+
+    let prepared = crate::prepare_fixture(indexing_trees(product));
+    let typed = prepared.trees();
+
+    for (primitive, returns_borrowed) in [
+        (CollectionPrimitive::Read, false),
+        (CollectionPrimitive::Borrow, true),
+        (CollectionPrimitive::BorrowMut, true),
+        (CollectionPrimitive::Write, false),
+        (CollectionPrimitive::Range, true),
+        (CollectionPrimitive::RangeMut, true),
+        (CollectionPrimitive::ArrayView, true),
+        (CollectionPrimitive::ArrayViewMut, true),
+        (CollectionPrimitive::ReadArray, false),
+        (CollectionPrimitive::BorrowArray, true),
+        (CollectionPrimitive::BorrowArrayMut, true),
+        (CollectionPrimitive::WriteArray, false),
+    ] {
+        let specialized = typed
+            .machines()
+            .iter()
+            .find(|machine| {
+                typed.machine_type_parameters(machine).is_empty()
+                    && typed.sealed_callable(machine.symbol)
+                        == Some(
+                            language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                                CompilerPrimitive::Collection(primitive),
+                            ),
+                        )
+            })
+            .unwrap_or_else(|| {
+                let machines = typed
+                    .machines()
+                    .iter()
+                    .map(|m| {
+                        (
+                            m.name.as_str().to_owned(),
+                            typed.machine_type_parameters(m).len(),
+                            typed.sealed_callable(m.symbol),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                panic!(
+                    "expected specialized header for {primitive:?}; machines={machines:?}; deferred={:?}",
+                    typed.deferred_refusals
+                )
+            });
+        assert_eq!(specialized.lifetime_parameters.len(), 1);
+        let [entry] = typed.machine_states(specialized).as_array().unwrap();
+        assert!(
+            !typed.machine_contracts(specialized).is_empty()
+                || !typed.state_contracts(entry).is_empty(),
+            "specialized {primitive:?} must retain its contract"
+        );
+        let first_param = typed.state_parameters(entry)[0].type_reference;
+        let TypeReferenceNode::Reference {
+            lifetime: Some(input_life),
+            ..
+        } = typed.type_reference_table.type_reference(first_param)
+        else {
+            panic!("first parameter of {primitive:?} must be a lifetime-bearing reference");
+        };
+        assert_eq!(
+            input_life.as_str(),
+            specialized.lifetime_parameters[0].as_str()
+        );
+        if returns_borrowed {
+            let TypeReferenceNode::Reference {
+                lifetime: Some(result_life),
+                ..
+            } = typed.type_reference_table.type_reference(entry.return_type)
+            else {
+                panic!("borrowed result of {primitive:?} must preserve its lifetime");
+            };
+            assert_eq!(result_life.as_str(), input_life.as_str());
+        }
+    }
+
+    // Instantiating by-copy `read` with an affine element must be rejected.
+    let affine_read = r#"
+use {omega}/language/core/indexing/indexing.omg as indexing;
+data Ticket { id: u32; }
+machine bad(items: @[Ticket], i: u64) -> Ticket
+requires i < items.length
+{
+    |indexing|::read::<Ticket>(items, i)
+}
+machine main() {}
+"#;
+    let failure = crate::preparation::prepare_typed_trees(indexing_trees(affine_read), &[], &[]);
+    assert!(
+        failure.is_err(),
+        "by-copy read must reject an affine element instantiation"
+    );
 }
 
 #[test]
@@ -638,12 +977,22 @@ fn real_byte_observation_headers_publish_complete_terminating_schemas() {
 #[test]
 fn a_copied_or_locally_edited_generic_catalog_cannot_supply_primitives() {
     let edited = format!("{INDEXING}\n// local edit\n");
+    let arbitrary_bodyless = r#"
+public machine [] custom_read<'backing, Element [copy]>(
+    items: @'backing [Element], index: u64
+) -> Element
+reaches none
+requires index < items.length
+crashes none
+terminates;
+"#;
     for (text, origin) in [
         (INDEXING, source_admission::SourceOrigin::User),
         (edited.as_str(), source_admission::SourceOrigin::Toolchain),
+        (arbitrary_bodyless, source_admission::SourceOrigin::User),
     ] {
-        let errors =
-            typed(text, origin).expect_err("a copied signature supplies no catalog authority");
+        let errors = typed(text, origin)
+            .expect_err("a copied or arbitrary bodyless signature supplies no catalog authority");
         assert!(
             errors
                 .iter()

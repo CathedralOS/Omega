@@ -22,7 +22,8 @@ pub(crate) fn finalize_authored_member_selection(
     if !program.expression_table.expression_is_valid(expression) {
         return Err(diagnostics::Diagnostic::error(format!(
             "authored member selection has a missing or stale expression {expression:?}"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid));
     }
     let crate::source_state::expression::ExpressionNode::Member(member) =
         program.expression_table.expression(expression)
@@ -35,6 +36,7 @@ pub(crate) fn finalize_authored_member_selection(
         diagnostics::Diagnostic::error(format!(
             "authored member selection on expression {expression:?}: {reason}"
         ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         .with_source_span(program.expression_table.source_span(expression))
     };
     let mut occurrence = None;
@@ -70,9 +72,14 @@ pub(crate) fn finalize_authored_member_selection(
             Target::Intrinsic(actual) if actual == expected => Ok(()),
             Target::LateBound(Binding::CheckedMember) => program
                 .finalize_authored_intrinsic_selection(occurrence, Binding::CheckedMember, expected)
-                .map_err(|error| diagnostics::Diagnostic::error(format!(
-                    "authored collection selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
-                ))),
+                .map_err(|error| {
+                    diagnostics::Diagnostic::error(format!(
+                        "authored collection selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                    )
+                }),
             _ => Err(fail("changes its selected collection observation")),
         };
     }
@@ -99,11 +106,14 @@ pub(crate) fn finalize_authored_member_selection(
             Err(fail("changes its already-selected field"))
         };
     }
-    program.finalize_authored_declaration_selection(
-        occurrence, Binding::CheckedMember, selected,
-    ).map_err(|error| diagnostics::Diagnostic::error(format!(
-        "authored member selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
-    )))
+    program
+        .finalize_authored_declaration_selection(occurrence, Binding::CheckedMember, selected)
+        .map_err(|error| {
+            diagnostics::Diagnostic::error(format!(
+                "authored member selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
+        })
 }
 
 pub(crate) fn declared_receiver_method_target(
@@ -152,6 +162,7 @@ impl ExpressionTableLowerer<'_, '_> {
             return Err(diagnostics::Diagnostic::error(
                 "a positional pattern's read requires its resolved declaration context",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
             .with_source_span(at));
         };
         let record = self
@@ -209,6 +220,7 @@ pub(crate) fn selected_member(
                     "collection has no member `{}`",
                     member.member.as_str()
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::CollectionMemberNotFound)
                 .with_source_span(member.member.source_span()));
             }
             _ => {}

@@ -259,9 +259,10 @@ pub(in crate::names) fn owner_parameters(
     let mut entered = Vec::new();
     while owner.is_valid() && owner != symbols.root() {
         if entered.contains(&owner) {
-            return Err(Diagnostic::error(
-                "runtime callable lexical scopes contain a cycle",
-            ));
+            return Err(
+                Diagnostic::error("runtime callable lexical scopes contain a cycle")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            );
         }
         entered.push(owner);
         if let Some((enclosing, declaration)) = program
@@ -386,14 +387,16 @@ pub(in crate::names) fn owner_parameters(
         ) {
             return Err(Diagnostic::error(
                 "runtime callable lost its supplying type-parameter scope",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         owner = symbols.get(owner).parent;
     }
     if !owner.is_valid() {
-        return Err(Diagnostic::error(
-            "runtime callable has no lexical declaration owner",
-        ));
+        return Err(
+            Diagnostic::error("runtime callable has no lexical declaration owner")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     }
     Ok(parameters)
 }

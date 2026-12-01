@@ -108,11 +108,10 @@ pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
         return Err("compiler-evaluation provider installation names a different artifact".into());
     }
     let scope = &artifact.module().scalars.scalar_applications.proof_scope;
-    let root = match target {
-        Some(target) => scope.plan.callable_for_target(root, target),
-        None => scope.plan.callable_without_target(root),
-    }
-    .ok_or("compiler-evaluation declaration has no body in the requested target scope")?;
+    let root = scope
+        .plan
+        .callable(root)
+        .ok_or("compiler-evaluation declaration has no body in the requested target scope")?;
     let root_facts = evaluation_declaration(scope, root)?;
     if root_facts.entry_requires {
         return Err(format!(
@@ -175,7 +174,7 @@ pub fn admit_declaration_selections(
         .ok_or("declaration admission entry lost its retained declaration")?;
     let root = scope
         .plan
-        .callable_for_target(root, target)
+        .callable(root)
         .ok_or("declaration admission entry has no selected target body")?;
     let invocation = compiler_invocation_scope(scope, target, providers.providers(), root)?;
     let requester = match package {

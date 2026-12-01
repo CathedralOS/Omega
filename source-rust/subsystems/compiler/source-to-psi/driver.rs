@@ -24,7 +24,7 @@ use artifacts::compile_timings::source as stages;
 use compile_product::{
     CompletedProductSource, ProductEntry, ProductSourceInputs, prepare_lower_and_check,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 
 pub(crate) fn publish_stage(
     source: StageSource<'_>,
@@ -208,12 +208,12 @@ impl<'a> StageSource<'a> {
             &mut CompileTimings,
         ) -> Result<SourceTypingCheckpoint, Vec<Diagnostic>>,
     ) -> Result<(ProductSourceInputs<'a>, SourceTypingCheckpoint), Vec<Diagnostic>> {
-        let primary = self
-            .parsed
-            .roots
-            .first()
-            .copied()
-            .ok_or_else(|| vec![Diagnostic::error("Product stage has no root source")])?;
+        let primary = self.parsed.roots.first().copied().ok_or_else(|| {
+            vec![
+                Diagnostic::error("Product stage has no root source")
+                    .with_refusal_kind(DriverRefusalKind::MissingRootSource),
+            ]
+        })?;
         let mut request = self.parsed.into_request(
             self.product.build_host.canonical_name(),
             source_provenance::DependencyScope::Product,

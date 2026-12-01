@@ -9,6 +9,7 @@ mod fixed_image;
 #[path = "../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 mod function_table;
+mod linux_arguments;
 mod owned_psi;
 mod provider_grants;
 
@@ -2498,4 +2499,143 @@ fn selected_applied_provider_review_preserves_provider_static_arguments() {
             Some(format!("{expected_provider}::total").as_str())
         );
     }
+}
+
+#[test]
+fn match_contract_expression_retains_destructuring_and_saved_subject_in_review() {
+    use review_evidence::record::{
+        PackagePolicyBaseline, PackageReviewContractExpression as Expression,
+        PackageReviewContractFact, PackageReviewContractKind, PackageReviewMatchFieldAction,
+        PackageReviewMatchPattern,
+    };
+
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "match-contract-review",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "match_contract_review" }; }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        r#"
+            public data Outcome {
+                case Ok(value: u64);
+                case Err(code: u64);
+            }
+
+            public machine step(input: u64) -> Outcome
+            reaches none
+            crashes none
+            requires input < 100
+            ensures (match result {
+                Outcome::Ok { value as out } -> embed(out) == embed(input) + 1,
+                Outcome::Err { code as _ } -> input == 0,
+            })
+            { Outcome::Ok { value: input + 1 } }
+        "#,
+    )
+    .unwrap();
+
+    let target = TargetProfile::LinuxX64;
+    let reviewed = reviewed_policy(&build, target);
+    let bytes = reviewed.policy.canonical_bytes().unwrap();
+    let policy = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    assert_eq!(policy.canonical_bytes().unwrap(), bytes);
+    policy
+        .validate_package_membership(|owner| owner == policy.package, Default::default())
+        .unwrap();
+
+    let step = policy
+        .callables
+        .callables
+        .iter()
+        .find(|row| row.identity.path == "main.omg::step")
+        .expect("main.omg::step must be reviewed");
+    let ensures = step
+        .contracts
+        .iter()
+        .find(|contract| contract.kind == PackageReviewContractKind::Ensures)
+        .expect("main.omg::step must retain its ensures contract");
+    let PackageReviewContractFact::Expression(Expression::Match { subjects, arms }) = &ensures.fact
+    else {
+        panic!("expected retained Match expression, got {:?}", ensures.fact);
+    };
+    assert_eq!(subjects, &[Expression::Result]);
+    assert_eq!(arms.len(), 2);
+
+    let [
+        PackageReviewMatchPattern::Destructure {
+            head: Some(ok_head),
+            fields: ok_fields,
+            ..
+        },
+    ] = arms[0].patterns.as_slice()
+    else {
+        panic!(
+            "expected Outcome::Ok destructure pattern, got {:?}",
+            arms[0].patterns
+        );
+    };
+    assert_eq!(ok_head.path, "main.omg::Outcome::Ok");
+    assert_eq!(ok_fields.len(), 1);
+    assert_eq!(ok_fields[0].field.path, "main.omg::Outcome::Ok::value");
+    assert_eq!(ok_fields[0].action, PackageReviewMatchFieldAction::Bind);
+    let Expression::Binary { left, .. } = &arms[0].value else {
+        panic!(
+            "expected binary comparison in Ok arm, got {:?}",
+            arms[0].value
+        );
+    };
+    let Expression::Call { arguments, .. } = left.as_ref() else {
+        panic!("expected embed(out) call in Ok arm, got {:?}", left);
+    };
+    let [
+        Expression::Member {
+            receiver,
+            member,
+            case_variant,
+        },
+    ] = arguments.as_slice()
+    else {
+        panic!(
+            "expected member projection on saved subject, got {:?}",
+            arguments
+        );
+    };
+    assert_eq!(member.path, "main.omg::Outcome::Ok::value");
+    assert_eq!(
+        case_variant.as_ref().map(|v| v.path.as_str()),
+        Some("main.omg::Outcome::Ok")
+    );
+    assert_eq!(
+        receiver.as_ref(),
+        &Expression::SavedSubject {
+            depth: 0,
+            case_component: false,
+            pattern_head: Some(ok_head.clone()),
+        }
+    );
+
+    let [
+        PackageReviewMatchPattern::Destructure {
+            head: Some(err_head),
+            fields: err_fields,
+            ..
+        },
+    ] = arms[1].patterns.as_slice()
+    else {
+        panic!(
+            "expected Outcome::Err destructure pattern, got {:?}",
+            arms[1].patterns
+        );
+    };
+    assert_eq!(err_head.path, "main.omg::Outcome::Err");
+    assert_eq!(err_fields.len(), 1);
+    assert_eq!(err_fields[0].field.path, "main.omg::Outcome::Err::code");
+    assert_eq!(err_fields[0].action, PackageReviewMatchFieldAction::Waive);
 }

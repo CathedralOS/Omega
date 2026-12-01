@@ -236,9 +236,7 @@ data CounterOps {
 
 A checked machine definition is not a callable contract and keeps the rules
 below: its body infers reach, while `suspends`, `blocks`, `crashes`, and
-`terminates` use the uniform safe default everywhere. Implementation is tracked
-by `OPEN-CALLABLE-CONTRACTS`; see the
-[design record](../../drafts/designs/open_callable_contracts.md).
+`terminates` use the uniform safe default everywhere.
 
 ### Implementation boundaries and capability identities
 

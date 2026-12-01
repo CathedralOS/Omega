@@ -343,6 +343,280 @@ machine main() -> bool reaches Gate invokes Gate suspends? {
     assert_eq!(calls.get(), 2);
 }
 
+#[test]
+fn ordinary_suspension_preserves_field_borrow_outstanding_return_and_single_initializer() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use std::cell::Cell;
+    use terminal_interpreter::{
+        TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalImportAdapter,
+        TerminalImportSignature, TerminalInstanceCloseError, TerminalInstantiation,
+        TerminalProgram, TerminalRuntimeSupplyRequest, TerminalScalarValue,
+    };
+
+    struct ScalarGate<'a> {
+        signature: TerminalImportSignature,
+        calls: &'a Cell<usize>,
+        ready: Option<&'a Cell<bool>>,
+        result: u8,
+    }
+    impl TerminalImportAdapter for ScalarGate<'_> {
+        fn implemented_signature(&self) -> TerminalImportSignature {
+            self.signature.clone()
+        }
+    }
+    impl TerminalEffectHandler for ScalarGate<'_> {
+        fn poll_effect_readiness(
+            &mut self,
+            _: &TerminalEffect,
+        ) -> Result<bool, TerminalEffectRejection> {
+            Ok(self.ready.is_none_or(Cell::get))
+        }
+        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+            Ok(())
+        }
+        fn handle_effect_result(
+            &mut self,
+            _: &TerminalEffect,
+        ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                value: IntegerValue::Unsigned(self.result as u128),
+            }))
+        }
+    }
+
+    let source = r"
+boundary trait Gate {
+    machine init() -> u8 reaches none crashes none;
+    machine wait_value() -> u8 reaches none crashes none suspends;
+}
+data Gauge { amount: u8; neighbor: u8; }
+machine initial() -> Gauge reaches Gate invokes Gate {
+    let amount: u8 = Gate::init();
+    Gauge { amount: amount, neighbor: 19 }
+}
+machine later() -> u8 reaches Gate invokes Gate suspends {
+    let value: u8 = suspend Gate::wait_value();
+    value
+}
+machine main() -> bool reaches Gate invokes Gate suspends {
+    let mutable gauge: Gauge = initial();
+    let held: @mutable u8 = @mutable gauge.amount;
+    let value: u8 = suspend later();
+    let initial_amount: u8 = $held;
+    $held = value;
+    initial_amount == 3 && gauge.amount == 7 && gauge.neighbor == 19
+}";
+    let checked = accepted(source).publish_invocation().unwrap();
+    let program = TerminalProgram::borrow(checked.artifact.view()).unwrap();
+    let mut init_slot = None;
+    let mut wait_slot = None;
+    let mut seen = Vec::new();
+    for import in program.imports() {
+        let name = program
+            .module()
+            .identities
+            .text(import.identity)
+            .unwrap_or_default();
+        seen.push(name.to_string());
+        if name.contains("::init") {
+            init_slot = Some(import);
+        } else if name.contains("::wait_value") {
+            wait_slot = Some(import);
+        }
+    }
+    let init_slot = init_slot.unwrap_or_else(|| panic!("Gate::init host slot in {seen:?}"));
+    let wait_slot = wait_slot.unwrap_or_else(|| panic!("Gate::wait_value host slot in {seen:?}"));
+    let supplies = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            host_imports: &[init_slot.id, wait_slot.id],
+            installation: None,
+            target_machines: None,
+            target_layouts: None,
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            entry: None,
+            external_completions: &[],
+        })
+        .unwrap();
+    let init_calls = Cell::new(0);
+    let wait_calls = Cell::new(0);
+    let ready = Cell::new(false);
+    let mut instance = program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&supplies),
+            ..Default::default()
+        })
+        .unwrap();
+    instance
+        .bind_import(
+            init_slot.id,
+            ScalarGate {
+                signature: TerminalImportSignature::from(init_slot),
+                calls: &init_calls,
+                ready: None,
+                result: 3,
+            },
+        )
+        .unwrap();
+    instance
+        .bind_import(
+            wait_slot.id,
+            ScalarGate {
+                signature: TerminalImportSignature::from(wait_slot),
+                calls: &wait_calls,
+                ready: Some(&ready),
+                result: 7,
+            },
+        )
+        .unwrap();
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000);
+    let TerminalExecutionStatus::AwaitingEffect(wait) = instance.invoke(&mut meter).unwrap() else {
+        panic!("ordinary suspension should park at Gate::wait_value");
+    };
+    assert_eq!(wait.site.program, *program.execution_identity());
+    assert_eq!(wait.site.boundary, wait_slot.id);
+    assert_eq!(init_calls.get(), 1);
+    assert_eq!(wait_calls.get(), 0);
+    assert!(instance.caller_sites().next().is_some());
+    assert_eq!(instance.close(), Err(TerminalInstanceCloseError::Busy));
+
+    // Polling while still unready keeps the same parked occurrence and
+    // does not re-run the initializer.
+    assert_eq!(
+        instance.recheck_suspension(&wait, &mut meter).unwrap(),
+        Some(TerminalExecutionStatus::AwaitingEffect(wait.clone()))
+    );
+    assert_eq!(init_calls.get(), 1);
+    assert_eq!(wait_calls.get(), 0);
+
+    ready.set(true);
+    assert!(matches!(
+        instance.recheck_suspension(&wait, &mut meter).unwrap(),
+        Some(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Boolean(true))
+        ))
+    ));
+    assert_eq!(init_calls.get(), 1);
+    assert_eq!(wait_calls.get(), 1);
+    assert_eq!(
+        instance.recheck_suspension(&wait, &mut meter).unwrap(),
+        None
+    );
+    assert_eq!(instance.close(), Ok(()));
+
+    // Negative twin: conflicting direct field write while the borrow
+    // carried across the wait is still live must be rejected.
+    let conflict = source.replace(
+        "let initial_amount: u8 = $held;\n    $held = value;",
+        "gauge.amount = value;\n    let initial_amount: u8 = $held;",
+    );
+    assert_ne!(conflict, source);
+    let verdict = judge(invocation(&conflict)).unwrap();
+    assert!(
+        matches!(
+            verdict,
+            RouteVerdict::Rejected { ref conflicts, .. } if !conflicts.is_empty()
+        ),
+        "conflicting write while field borrow crosses wait must reject: {verdict:?}"
+    );
+}
+
+#[test]
+fn readiness_pause_without_checked_suspension_crossing_is_refused() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_interpreter::{
+        TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
+        TerminalImportAdapter, TerminalImportSignature, TerminalInstanceError,
+        TerminalInstantiation, TerminalInterpretError, TerminalProgram,
+        TerminalRuntimeSupplyRequest, TerminalScalarValue,
+    };
+
+    struct UnreadyNonSuspending {
+        signature: TerminalImportSignature,
+    }
+    impl TerminalImportAdapter for UnreadyNonSuspending {
+        fn implemented_signature(&self) -> TerminalImportSignature {
+            self.signature.clone()
+        }
+    }
+    impl TerminalEffectHandler for UnreadyNonSuspending {
+        fn poll_effect_readiness(
+            &mut self,
+            _: &TerminalEffect,
+        ) -> Result<bool, TerminalEffectRejection> {
+            Ok(false)
+        }
+        fn handle_effect(&mut self, _: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+            Ok(())
+        }
+        fn handle_effect_result(
+            &mut self,
+            _: &TerminalEffect,
+        ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+            Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                value: IntegerValue::Unsigned(3),
+            }))
+        }
+    }
+
+    let source = r"
+boundary trait Gate { machine init() -> u8 reaches none crashes none; }
+machine main() -> u8 reaches Gate invokes Gate { Gate::init() }";
+    let checked = accepted(source).publish_invocation().unwrap();
+    let program = TerminalProgram::borrow(checked.artifact.view()).unwrap();
+    let [gate] = program.imports().collect::<Vec<_>>()[..] else {
+        panic!("one callable host slot expected");
+    };
+    let supplies = program
+        .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
+            host_imports: &[gate.id],
+            installation: None,
+            target_machines: None,
+            target_layouts: None,
+            native_code_layouts: None,
+            x86_flags: None,
+            memory_ordering: None,
+            entry: None,
+            external_completions: &[],
+        })
+        .unwrap();
+    let mut instance = program
+        .instantiate(TerminalInstantiation {
+            installation: Some(&supplies),
+            ..Default::default()
+        })
+        .unwrap();
+    instance
+        .bind_import(
+            gate.id,
+            UnreadyNonSuspending {
+                signature: TerminalImportSignature::from(gate),
+            },
+        )
+        .unwrap();
+    let mut meter = terminal_work::WorkMeter::with_budget(10_000);
+    let error = instance.invoke(&mut meter).unwrap_err();
+    match error {
+        TerminalInstanceError::Execution(TerminalInterpretError::ExecutionSite {
+            cause, ..
+        }) => match cause.as_ref() {
+            TerminalInterpretError::EffectRejected { rejection, .. } => {
+                assert_eq!(
+                    rejection.reason,
+                    "host readiness cannot suspend a call without a checked suspension crossing"
+                );
+            }
+            other => panic!("expected EffectRejected, got {other:?}"),
+        },
+        other => panic!("expected ExecutionSite(EffectRejected), got {other:?}"),
+    }
+}
+
 /// A crossing is the checker's to reconstruct, not the producer's to
 /// assert: "Matching a producer's site and plan is not enough: deleting both
 /// must not erase a required crossing", and "Missing, duplicate, redirected,

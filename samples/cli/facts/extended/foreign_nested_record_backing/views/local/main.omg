@@ -10,7 +10,7 @@ machine mint_cell(value: u64 in ResidentValue) -> Cell
 ensures result in Cell::Issued { Cell { value: value } }
 machine observe_cell(cell: @Cell in Cell::Issued) -> u64 { cell.value }
 public data Buffer<'cells> [linear] dropped by drop_buffer<'cells> { marker: u64; cells: @'cells mutable [Cell in Cell::Issued; 3]; }
-machine drop_buffer<'cells>(buffer: @mutable Buffer<'cells>) {}
+machine drop_buffer<'cells>(buffer: Buffer<'cells>) { let Buffer { marker as _, cells as _, Cell as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content<'cells>(buffer: @Buffer<'cells>) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer<'cells>, |content|::CountedQuantity<ByteUnit>>::project {

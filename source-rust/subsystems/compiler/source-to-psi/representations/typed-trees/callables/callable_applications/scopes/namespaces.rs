@@ -198,8 +198,11 @@ impl TypedTrees {
         if parameters.is_empty() != selected.type_parameters.is_empty()
             || !selected.lifetime_parameters.is_empty()
             || parameters.iter().any(|parameter| {
-                parameter.kind != crate::source_state::data::TypeParameterKind::Type
-                    || parameter.bounds != crate::source_state::data::DataProperties::default()
+                !matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Type
+                        | crate::source_state::data::TypeParameterKind::Const { .. }
+                ) || parameter.bounds != crate::source_state::data::DataProperties::default()
             })
         {
             return Err("named application needs its complete eligible type telescope");
@@ -336,7 +339,7 @@ impl TypedTrees {
         let parameters = self
             .conformance_type_parameters(selected)
             .iter()
-            .map(|parameter| parameter.symbol)
+            .map(|parameter| (parameter.symbol, parameter.kind.is_const_or_value()))
             .collect::<Vec<_>>();
         let scope = self
             .applied_requirement_scope(owner, call.requirement_application)
@@ -365,9 +368,13 @@ impl TypedTrees {
         let bindings = parameters
             .into_iter()
             .zip(&arguments)
-            .map(|(parameter, argument)| StaticMachineBinding {
+            .map(|((parameter, is_const), argument)| StaticMachineBinding {
                 parameter,
-                value: StaticMachineBindingValue::Type(*argument),
+                value: if is_const {
+                    StaticMachineBindingValue::Const(*argument)
+                } else {
+                    StaticMachineBindingValue::Type(*argument)
+                },
             })
             .collect::<Vec<_>>();
         let scope = environment.retain(self)?;

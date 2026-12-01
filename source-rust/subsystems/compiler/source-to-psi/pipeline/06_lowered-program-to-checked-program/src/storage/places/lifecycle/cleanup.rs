@@ -169,7 +169,10 @@ impl<'a> Storage<'a> {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
             });
-            if !overlap(watched, &written) {
+            if !overlap(watched, &written)
+                || (write.content == Content::Vacated
+                    && written.only_carrier_above_referent(watched))
+            {
                 continue;
             }
             let ends = cleanup_write_ends(asked, watched, &written);
@@ -215,7 +218,10 @@ impl<'a> Storage<'a> {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
             });
-            if !overlap(watched, &written) {
+            if !overlap(watched, &written)
+                || (write.content == Content::Vacated
+                    && written.only_carrier_above_referent(watched))
+            {
                 continue;
             }
             let ends = cleanup_write_ends(asked, watched, &written);

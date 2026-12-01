@@ -4,7 +4,7 @@ use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
 use crate::{CompileTimings, SourceInput, SourceSyntax};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
 use source_text::SourceId;
 use std::sync::Arc;
@@ -24,10 +24,12 @@ impl ParsedStageSources {
         roots: Vec<SourceId>,
         imports: Vec<SourceScopedTopLevelBinding>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let primary = roots
-            .first()
-            .copied()
-            .ok_or_else(|| vec![Diagnostic::error("stage has no root source")])?;
+        let primary = roots.first().copied().ok_or_else(|| {
+            vec![
+                Diagnostic::error("stage has no root source")
+                    .with_refusal_kind(DriverRefusalKind::MissingRootSource),
+            ]
+        })?;
         let loaded: LoadedSources = files
             .selected_files()
             .map(|file| LoadedSource {
@@ -60,9 +62,10 @@ impl ParsedStageSources {
                 .iter()
                 .any(|id| !self.files.source_is_selected(*id))
         {
-            return Err(vec![Diagnostic::error(
-                "stage root is outside its selected sources",
-            )]);
+            return Err(vec![
+                Diagnostic::error("stage root is outside its selected sources")
+                    .with_refusal_kind(DriverRefusalKind::UnselectedStageRoot),
+            ]);
         }
         self.syntax.set_primary_source(primary);
         let source_items = self.syntax.take_selected_items(&self.files)?;

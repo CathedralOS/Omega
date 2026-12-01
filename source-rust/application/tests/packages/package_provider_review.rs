@@ -426,6 +426,256 @@ public machine use_two(a: @[u8; 2], b: @[u8; 4]) -> bool { used(a) == used(b) }"
     );
 }
 
+#[test]
+fn rootless_package_reviews_private_uefi_provider_without_an_entry() {
+    let project = TemporaryDirectory::create("rootless-uefi-selected-review", false).unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "rootless_selected" };
+    Build::select_provider::<|app|::Answer, |app|::SelectedAnswer>(builder, uefi_x86_64);
+}"#,
+    )
+    .unwrap();
+    let with_caller = r#"public boundary trait Answer { machine read() -> u32 reaches none crashes none; }
+SelectedAnswer satisfies Answer { machine read() -> u32 { 7u32 } }
+public machine answer() -> u32 invokes Answer { Answer::read() }
+public machine calculate(value: f64) -> f64 { value + 1.0 }"#;
+    fs::write(project.path().join("main.omg"), with_caller).unwrap();
+
+    let output = project::omega(
+        project.path(),
+        &[
+            "packages",
+            "audit",
+            "--offline",
+            "--target",
+            "uefi_x86_64",
+            "--details",
+        ],
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{report}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(report.contains("fresh-analysis complete"), "{report}");
+    assert!(
+        report.contains("public declarations: data 0 traits 1 conformances 0"),
+        "{report}"
+    );
+    assert!(
+        report.contains(r#"provider-type "rootless_selected"::"main.omg::SelectedAnswer""#),
+        "{report}"
+    );
+    assert!(
+        report.contains(r#"schema "rootless_selected"::"main.omg::Answer""#),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            r#"binding "rootless_selected"::"main.omg::Answer::read" -> "rootless_selected"::"main.omg::SelectedAnswer::read" CheckedAdapter"#
+        ),
+        "{report}"
+    );
+    let applications = report
+        .split_once("field boundary_applications {")
+        .unwrap()
+        .1
+        .split_once("field restricted_build_requests {")
+        .unwrap()
+        .0;
+    assert!(
+        applications.contains("field realizations {\n        sequence 0 {"),
+        "{applications}"
+    );
+
+    // Auditing a target with no provider selection must not invent the UEFI choice.
+    let linux = project::omega(
+        project.path(),
+        &["packages", "audit", "--offline", "--target", "linux_x86_64"],
+    );
+    let linux_report = String::from_utf8(linux.stdout).unwrap();
+    assert_eq!(
+        linux.status.code(),
+        Some(0),
+        "{linux_report}{}",
+        String::from_utf8_lossy(&linux.stderr)
+    );
+    assert!(
+        linux_report.contains("providers 0 families 0"),
+        "{linux_report}"
+    );
+    assert!(!linux_report.contains("SelectedAnswer"), "{linux_report}");
+}
+
+#[test]
+fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() {
+    let repo_root = super::support::repository_root();
+    let probes = repo_root.join("samples/cli/probes");
+
+    let support = project::omega(
+        &probes.join("reviewed_service_rows_support"),
+        &[
+            "packages",
+            "audit",
+            "--offline",
+            "--target",
+            "macos_arm64",
+            "--details",
+        ],
+    );
+    let support_report = String::from_utf8(support.stdout).unwrap();
+    assert_eq!(
+        support.status.code(),
+        Some(0),
+        "{support_report}{}",
+        String::from_utf8_lossy(&support.stderr)
+    );
+    assert!(
+        support_report.contains("fresh-analysis complete"),
+        "{support_report}"
+    );
+    fn callable_block<'a>(report: &'a str, name: &str) -> &'a str {
+        let heading = format!(
+            r#"callable "reviewed_service"::"operations.omg::{name}" role Public supply CheckedBody"#
+        );
+        report
+            .split_once(&heading)
+            .unwrap()
+            .1
+            .split("\n  callable ")
+            .next()
+            .unwrap()
+    }
+    let read_value = callable_block(&support_report, "read_value");
+    assert!(
+        read_value
+            .contains(r#"declared-reach "reviewed_service"::"operations.omg::ReadCapability""#),
+        "{read_value}"
+    );
+    assert!(
+        read_value
+            .contains(r#"checked-reach "reviewed_service"::"operations.omg::ReadCapability""#),
+        "{read_value}"
+    );
+    assert!(
+        read_value
+            .contains(r#"declared-invocations "reviewed_service"::"operations.omg::Operations""#),
+        "{read_value}"
+    );
+    let pure_value = callable_block(&support_report, "pure_value");
+    assert!(
+        pure_value.contains("declared-reach not declared"),
+        "{pure_value}"
+    );
+    assert!(pure_value.contains("checked-reach []"), "{pure_value}");
+    assert!(
+        pure_value
+            .contains(r#"declared-invocations "reviewed_service"::"operations.omg::Operations""#),
+        "{pure_value}"
+    );
+
+    let app = project::omega(
+        &probes.join("reviewed_service_rows"),
+        &[
+            "packages",
+            "audit",
+            "--offline",
+            "--target",
+            "macos_arm64",
+            "--details",
+        ],
+    );
+    let app_report = String::from_utf8(app.stdout).unwrap();
+    assert_eq!(
+        app.status.code(),
+        Some(0),
+        "{app_report}{}",
+        String::from_utf8_lossy(&app.stderr)
+    );
+    assert!(
+        app_report.contains("fresh-analysis complete"),
+        "{app_report}"
+    );
+    assert!(
+        app_report.contains(r#"provider-type "reviewed_service_rows"::"main.omg::Reader""#),
+        "{app_report}"
+    );
+    assert!(
+        app_report.contains(
+            r#"binding "reviewed_service"::"operations.omg::Operations::read" -> "reviewed_service_rows"::"main.omg::Reader::read" CheckedAdapter"#
+        ),
+        "{app_report}"
+    );
+    assert!(
+        app_report.contains(
+            r#"binding "reviewed_service"::"operations.omg::Operations::identity" -> "reviewed_service_rows"::"main.omg::Reader::identity" CheckedAdapter"#
+        ),
+        "{app_report}"
+    );
+    let read_method = app_report
+        .split_once(r#"method "read" "reviewed_service"::"operations.omg::Operations::read""#)
+        .unwrap()
+        .1
+        .split("\n    method ")
+        .next()
+        .unwrap();
+    assert!(
+        read_method.contains(
+            r#"service-authority-reach "reviewed_service"::"operations.omg::ReadCapability""#
+        ),
+        "{read_method}"
+    );
+    let identity_method = app_report
+        .split_once(
+            r#"method "identity" "reviewed_service"::"operations.omg::Operations::identity""#,
+        )
+        .unwrap()
+        .1
+        .split("\n  terminal-permission-services ")
+        .next()
+        .unwrap();
+    assert!(
+        identity_method.contains("service-authority-reach []"),
+        "{identity_method}"
+    );
+
+    // Negative twin: an implementation authoring a capability outside its requirement's ceiling must reject.
+    let project = TemporaryDirectory::create("review-provider-reach-ceiling", false).unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"use reader.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "provider_reach_ceiling" };
+    Build::select_provider::<|reader|::Operations, |reader|::Reader>(builder, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    let valid = r#"public boundary trait ReadCapability {}
+public boundary trait Operations {
+    machine read(value: i32) -> i32 reaches ReadCapability crashes none;
+    machine identity(value: i32) -> i32 reaches none crashes none;
+}
+Reader satisfies Operations {
+    machine read(value: i32) -> i32 reaches ReadCapability { value }
+    machine identity(value: i32) -> i32 { value }
+}"#;
+    let (status, report) = audit_reader(&project, valid);
+    assert_eq!(status, Some(0), "{report}");
+    assert!(report.contains("fresh-analysis complete"), "{report}");
+
+    let exceeding = valid.replace(
+        "machine identity(value: i32) -> i32 { value }",
+        "machine identity(value: i32) -> i32 reaches ReadCapability { value }",
+    );
+    let (status, report) = audit_reader(&project, &exceeding);
+    assert_eq!(status, Some(1), "{report}");
+}
+
 fn audit_reader(project: &TemporaryDirectory, source: &str) -> (Option<i32>, String) {
     audit_reader_with_options(project, source, &[])
 }

@@ -352,9 +352,13 @@ impl<'a> CallableValueProgram<'a> {
     /// Keep the projected rows and bodies without the module references, so
     /// a holder that outlives one module borrow can store them.
     pub(crate) fn into_rows(self) -> CallableValueRows {
+        let reachable_sites = (0..self.bodies.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
         CallableValueRows {
             graph: self.graph,
             bodies: self.bodies,
+            reachable_sites,
         }
     }
 }
@@ -364,6 +368,7 @@ impl<'a> CallableValueProgram<'a> {
 pub(crate) struct CallableValueRows {
     graph: Vec<DescriptorMachine>,
     bodies: Vec<(MachineId, CallableValueBody)>,
+    reachable_sites: Vec<std::sync::OnceLock<CallableValueResult<Vec<usize>>>>,
 }
 
 impl CallableValueRows {
@@ -378,6 +383,7 @@ impl CallableValueRows {
             graph: &self.graph,
             bodies: &self.bodies,
             bindings: &[],
+            reachable_sites: Some(&self.reachable_sites),
         }
     }
 }
@@ -449,6 +455,7 @@ pub struct CallableValueView<'p> {
     bodies: &'p [(MachineId, CallableValueBody)],
     /// Sorted by boundary, one body per boundary.
     bindings: &'p [CallableBoundaryImplementation],
+    reachable_sites: Option<&'p [std::sync::OnceLock<CallableValueResult<Vec<usize>>>]>,
 }
 
 impl<'p, 'a: 'p> From<&'p CallableValueProgram<'a>> for CallableValueView<'p> {
@@ -459,6 +466,7 @@ impl<'p, 'a: 'p> From<&'p CallableValueProgram<'a>> for CallableValueView<'p> {
             graph: &program.graph,
             bodies: &program.bodies,
             bindings: &[],
+            reachable_sites: None,
         }
     }
 }

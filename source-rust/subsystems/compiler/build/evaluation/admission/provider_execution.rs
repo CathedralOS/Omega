@@ -265,6 +265,30 @@ impl BuildProviderScope {
         host_imports.sort_unstable();
         host_imports.dedup();
 
+        let (target_machines, target_layouts) =
+            if module.layouts.target_layout_applications.is_empty()
+                && !module
+                    .access
+                    .access_lifecycle_plans
+                    .iter()
+                    .any(|plan| plan.target.is_some())
+            {
+                (None, None)
+            } else {
+                let profile = target::TargetProfile::host();
+                let targets =
+                    psi_target_layouts::terminal_target_context(artifact, profile.target_name());
+                let target_facts = profile
+                    .layout_target_facts()
+                    .ok_or_else(|| failure("Build host target has no representation facts"))?;
+                let layouts =
+                    psi_target_layouts::admit_target_layouts(artifact, &targets, &target_facts)
+                        .map_err(|reason| {
+                            failure(format!("Build selected provider layouts: {reason:?}"))
+                        })?;
+                (Some(targets), Some(layouts))
+            };
+
         let program = terminal_interpreter::TerminalProgram::borrow(artifact)
             .map_err(|error| vec![diagnostics::Diagnostic::error(error.to_string())])?;
         let mut supplies = program
@@ -276,8 +300,8 @@ impl BuildProviderScope {
                 entry: None,
                 x86_flags: None,
                 memory_ordering: None,
-                target_machines: None,
-                target_layouts: None,
+                target_machines: target_machines.as_ref(),
+                target_layouts: target_layouts.as_ref(),
             })
             .map_err(|reason| failure(format!("Build selected provider supplies: {reason:?}")))?;
         for &boundary in &awaited {

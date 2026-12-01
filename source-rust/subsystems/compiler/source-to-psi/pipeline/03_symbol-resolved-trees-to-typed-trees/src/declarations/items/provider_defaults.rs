@@ -6,7 +6,7 @@ use crate::source_state::{
     TypedTrees,
 };
 use crate::tables::expression_table;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn finalize_provider_default_calls_in_cohort(
     typed: &mut TypedTrees,
@@ -51,6 +51,7 @@ pub(crate) fn finalize_provider_default_calls_in_cohort(
                 Diagnostic::error(format!(
                     "provider-default call lost its authored selection custody: {error:?}"
                 ))
+                .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
             })?;
     }
     typed.retain_authored_declaration_selections(selections);

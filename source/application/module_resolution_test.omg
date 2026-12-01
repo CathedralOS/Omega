@@ -1,0 +1,434 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III Layer 18 (`module_resolution_test.omg`): end-to-end
+positive and negative twin tests for exact-file module resolution in the
+Omega-written compiler (`wiki/spec/language/modules.md`):
+  1. `samples/cli/probes/direct_file_imports`: exact-file imports, same-name
+     disambiguation (`|cell|::read`, `cell.read`, `cell::Stored`), `{omega}`
+     package-rooted import, private machine returning 7, supplied callable
+     returning 9, plus file-local and unqualified-call negative twins.
+  2. Visibility and direct package dependencies: same-package private access,
+     direct cross-package public access, local vs package-rooted path
+     disambiguation, plus cross-package private and transitive-dep refusals.
+  3. Public declaration addresses across file moves: private helper move
+     preserves public declaration address and caller compilation; public file
+     move changes public declaration address and breaks old-path caller.
+  4. Generated files imported by admitted package-relative filenames, plus
+     duplicate-path collision and invalid-path negative twins.
+
+Stack discipline: every large container (`PsiModule`, `PsiBuffer`, `PsiExecState`)
+is allocated only inside its own leaf test group machine.
+*/
+
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/mono.omg as mono;
+use {compiler_source_to_psi}/lower.omg as lower;
+use {compiler_source_to_psi}/check.omg as chk;
+use {omega_interpreter}/psi_wire.omg as psi;
+
+// Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
+machine compile_all_diag(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    pm: @mutable |psi|::PsiModule
+) -> u8 {
+    |psi|::reset_psi_module(pm);
+    |mono|::reset_mono(mono);
+    transition |index|::resolve_layouts(src, prog) {
+        true -> walk(src, ts, prog, mono, ir, cs, pm, 1),
+        _ -> 1
+    }
+    machine walk(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mono: @mutable |mono|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        pm: @mutable |psi|::PsiModule,
+        did: u64
+    ) -> u8 {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, ts, prog, mono, ir, cs, pm, did),
+            _ -> 0
+        }
+    }
+    machine step(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mono: @mutable |mono|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        pm: @mutable |psi|::PsiModule,
+        did: u64
+    ) -> u8
+    requires did < 512 {
+        let is_m: bool = prog.decls[did].kind == |arena|::DECL_MACHINE;
+        transition is_m {
+            true -> compile_one(src, ts, prog, mono, ir, cs, pm, did),
+            _ -> walk(src, ts, prog, mono, ir, cs, pm, did + 1)
+        }
+    }
+    machine compile_one(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mono: @mutable |mono|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        pm: @mutable |psi|::PsiModule,
+        did: u64
+    ) -> u8 {
+        let sub: |mono|::TypeSubst = |mono|::empty_subst();
+        let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
+        let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);
+        let ok_p: bool = ok_c && |psi|::append_checked_ir_to_psi(ir, cs, pm);
+        transition {
+            !ok_l -> match did < 20 { true -> (100 + (did as u8)), _ -> 120 },
+            !ok_c -> match did < 20 { true -> (140 + (did as u8)), _ -> 160 },
+            !ok_p -> match did < 20 { true -> (180 + (did as u8)), _ -> 200 },
+            _ -> walk(src, ts, prog, mono, ir, cs, pm, did + 1)
+        }
+    }
+}
+
+machine compile_all_machines_to_psi(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    pm: @mutable |psi|::PsiModule
+) -> bool {
+    compile_all_diag(src, ts, prog, mono, ir, cs, pm) == 0
+}
+
+machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+    transition l == lit.length && s <= src.length && l <= src.length - s {
+        true -> walk(src, s, lit, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s {
+        transition i < lit.length {
+            true -> step(src, s, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+        transition src[s + i] == lit[i] {
+            true -> walk(src, s, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8]) -> u64 {
+    walk(src, prog, fid, lit, 1)
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 {
+        transition i <= prog.decl_count && i < 512 {
+            true -> step(src, prog, fid, lit, i),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
+    requires i < 512 {
+        let d: |arena|::Decl = prog.decls[i];
+        transition d.kind == |arena|::DECL_MACHINE
+            && d.file_id == fid
+            && span_eq_lit(src, d.name_start, d.name_len, lit)
+        {
+            true -> i,
+            _ -> walk(src, prog, fid, lit, i + 1)
+        }
+    }
+}
+
+// --- Group 1: `samples/cli/probes/direct_file_imports` + negative twins ---
+
+machine g1_direct_file_imports(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u8 {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+
+    // Positive 1: exact `samples/cli/probes/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
+    let pos: [u8; 1216] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none crashes none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() { crash Trap; } }";
+    |arena|::reset_program(prog);
+    let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 36, 67, 65, ts, prog)
+        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 36, 16, 132, 82, ts, prog)
+        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 52, 7, 214, 65, ts, prog)
+        && |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_ROOT, 0, 59, 8, 279, 937, ts, prog)
+        && prog.file_count == 4;
+    let cdiag: u8 = match idx_ok { true -> compile_all_diag(@pos[..], ts, prog, mono, ir, cs, @mutable pm), _ -> 11 };
+    let cmp_ok: bool = idx_ok && cdiag == 0;
+    let n_res: [u8; 6] = "result";
+    let n_main: [u8; 4] = "main";
+    let res_did: u64 = find_machine_lit(@pos[..], prog, 4, @n_res[..]);
+    let main_did: u64 = find_machine_lit(@pos[..], prog, 4, @n_main[..]);
+
+    // Execute `result()` through encoded/decoded Psi -> private machine `|cell|::read` returns 7.
+    pm.entry_machine_id = res_did;
+    let rt1_ok: bool = cmp_ok && res_did > 0 && main_did > 0
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let r_stored: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_7: bool = rt1_ok && r_stored.outcome == |psi|::PSI_OUTCOME_RETURNED && r_stored.exit_code == 7;
+
+    // Execute `main()` through encoded/decoded Psi -> returns cleanly (exit 0).
+    pm.entry_machine_id = main_did;
+    let rt2_ok: bool = ok_7
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let r_main: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_main: bool = rt2_ok && r_main.outcome == |psi|::PSI_OUTCOME_RETURNED && r_main.exit_code == 0;
+
+    // Positive 2: direct execution of supplied callable (`select_read(cell, cell::Supplied)`) -> returns 9.
+    let sup: [u8; 775] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; data Read = machine(value: |cell|::A) -> i32 reaches none crashes none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine probe_supplied() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let alternate: Read = select_read(cell, cell::Supplied); alternate(item.value) }";
+    |arena|::reset_program(prog);
+    let sup_ok: bool = |index|::scan_file_append(@sup[..], 0, 16, 31, 82, ts, prog)
+        && |index|::scan_file_append(@sup[..], 16, 7, 113, 65, ts, prog)
+        && |index|::scan_file_append(@sup[..], 23, 8, 178, 597, ts, prog)
+        && compile_all_machines_to_psi(@sup[..], ts, prog, mono, ir, cs, @mutable pm);
+    let n_psup: [u8; 14] = "probe_supplied";
+    let psup_did: u64 = find_machine_lit(@sup[..], prog, 3, @n_psup[..]);
+    pm.entry_machine_id = psup_did;
+    let rt3_ok: bool = sup_ok && psup_did > 0
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let r_sup: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_9: bool = rt3_ok && r_sup.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sup.exit_code == 9;
+
+    // Negative 1: file-local imports — `m/b.omg` imports `m/value-cell.omg as cell`, `main.omg` does not -> MUST FAIL.
+    let neg_l: [u8; 253] = "m/value-cell.omgm/b.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/b.omg; machine main() -> i32 { |cell|::read(|cell|::A { value: 7 }) }";
+    |arena|::reset_program(prog);
+    let ok_neg_l: bool = |index|::scan_file_append(@neg_l[..], 0, 16, 31, 82, ts, prog)
+        && |index|::scan_file_append(@neg_l[..], 16, 7, 113, 65, ts, prog)
+        && |index|::scan_file_append(@neg_l[..], 23, 8, 178, 75, ts, prog)
+        && !compile_all_machines_to_psi(@neg_l[..], ts, prog, mono, ir, cs, @mutable pm);
+
+    // Negative 2: unqualified call to imported machine `read(...)` without `|cell|::` -> MUST FAIL.
+    let neg_u: [u8; 190] = "m/value-cell.omgmain.omgpublic data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; machine main() -> i32 { read(|cell|::A { value: 7 }) }";
+    |arena|::reset_program(prog);
+    let ok_neg_u: bool = |index|::scan_file_append(@neg_u[..], 0, 16, 24, 82, ts, prog)
+        && |index|::scan_file_append(@neg_u[..], 16, 8, 106, 84, ts, prog)
+        && !compile_all_machines_to_psi(@neg_u[..], ts, prog, mono, ir, cs, @mutable pm);
+
+    transition {
+        cdiag != 0 -> cdiag,
+        !ok_7 -> 13,
+        !ok_main -> 14,
+        !ok_9 -> 15,
+        !ok_neg_l -> 16,
+        !ok_neg_u -> 17,
+        _ -> 0
+    }
+}
+
+// --- Group 2: Visibility, direct package dependencies, and local vs rooted disambiguation ---
+
+machine g2_visibility_and_direct_deps(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+
+    let src: [u8; 562] = "midleafhelper.omgmid/api.omgapi.omgleaf.omgmain.omgmachine inner() -> u64 ensures result <= 100 { 5 }public machine val() -> u64 ensures result <= 100 { 10 }public machine val() -> u64 ensures result <= 100 { 20 } machine secret() -> u64 { 99 }public machine leaf_val() -> u64 { 7 }use helper.omg; use mid/api.omg; use {mid}/api.omg as dep_api; machine main() -> u64 { |helper|::inner() + |api|::val() + |dep_api|::val() }use {mid}/api.omg as dep_api; machine main() -> u64 { |dep_api|::secret() }use {leaf}/leaf.omg; machine main() -> u64 { |leaf|::leaf_val() }";
+
+    // Positive: PKG_ROOT -> direct dep `mid` (1) -> direct dep `leaf` (2).
+    // `main.omg` calls same-pkg private `helper.omg`, local `mid/api.omg`, and rooted `{mid}/api.omg` -> 5 + 10 + 20 = 35.
+    |arena|::reset_program(prog);
+    let pos_ok: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 7, 10, 51, 50, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 17, 11, 101, 56, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 282, 140, ts, prog)
+        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let n_main: [u8; 4] = "main";
+    let main_did: u64 = find_machine_lit(@src[..], prog, 5, @n_main[..]);
+    pm.entry_machine_id = main_did;
+    let rt_ok: bool = pos_ok && main_did > 0
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let r_pos: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_p: bool = rt_ok && r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 35;
+
+    // Negative 1: cross-package private call `|dep_api|::secret()` -> MUST FAIL.
+    |arena|::reset_program(prog);
+    let ok_neg_priv: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |index|::scan_file_in_pkg(@src[..], 1, 0, 28, 7, 157, 87, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 422, 75, ts, prog)
+        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+
+    // Negative 2: transitive dependency `{leaf}/leaf.omg` (only dep of `mid`, not `PKG_ROOT`) -> MUST FAIL.
+    |arena|::reset_program(prog);
+    let ok_neg_trans: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |arena|::register_pkg_dep(prog, 1, 2, 3, 4, 3)
+        && |index|::scan_file_in_pkg(@src[..], 2, 0, 35, 8, 244, 38, ts, prog)
+        && |index|::scan_file_in_pkg(@src[..], |arena|::PKG_ROOT, 0, 43, 8, 497, 65, ts, prog)
+        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+
+    ok_p && ok_neg_priv && ok_neg_trans
+}
+
+// --- Group 3: Public declaration addresses across file moves ---
+
+machine g3_public_addresses_across_moves(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+
+    let src: [u8; 266] = "impl/v1.omgimpl/v2.omga/api.omgb/api.omgmain.omgmachine helper() -> u64 { 42 }use impl/v1.omg; public machine answer() -> u64 { |v1|::helper() }use impl/v2.omg; public machine answer() -> u64 { |v2|::helper() }use a/api.omg; machine main() -> u64 { |api|::answer() }";
+    let n_help: [u8; 6] = "helper";
+    let n_ans: [u8; 6] = "answer";
+    let n_main: [u8; 4] = "main";
+
+    // Baseline: private `helper` in `impl/v1.omg`, public `answer` in `a/api.omg`.
+    |arena|::reset_program(prog);
+    let ok_a_idx: bool = |index|::scan_file_append(@src[..], 0, 11, 48, 30, ts, prog)
+        && |index|::scan_file_append(@src[..], 22, 9, 78, 66, ts, prog)
+        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let help_a: u64 = find_machine_lit(@src[..], prog, 1, @n_help[..]);
+    let ans_a: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
+    let main_a: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
+    let addr_help_a: u64 = |arena|::public_decl_address(@src[..], prog, help_a);
+    let addr_ans_a: u64 = |arena|::public_decl_address(@src[..], prog, ans_a);
+    let ok_a_cmp: bool = ok_a_idx && addr_help_a == 0 && addr_ans_a != 0
+        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    pm.entry_machine_id = main_a;
+    let rt_a: bool = ok_a_cmp
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let ra: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_a: bool = rt_a && ra.outcome == |psi|::PSI_OUTCOME_RETURNED && ra.exit_code == 42;
+
+    // Move private helper `impl/v1.omg` -> `impl/v2.omg`; `a/api.omg` stays -> same public address, unchanged caller runs!
+    |arena|::reset_program(prog);
+    let ok_b_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
+        && |index|::scan_file_append(@src[..], 22, 9, 144, 66, ts, prog)
+        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let ans_b: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
+    let main_b: u64 = find_machine_lit(@src[..], prog, 3, @n_main[..]);
+    let addr_ans_b: u64 = |arena|::public_decl_address(@src[..], prog, ans_b);
+    let ok_b_cmp: bool = ok_b_idx && addr_ans_b == addr_ans_a
+        && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    pm.entry_machine_id = main_b;
+    let rt_b: bool = ok_b_cmp
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let rb: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_b: bool = rt_b && rb.outcome == |psi|::PSI_OUTCOME_RETURNED && rb.exit_code == 42;
+
+    // Move public declaration `a/api.omg` -> `b/api.omg` -> public address changes, old caller fails!
+    |arena|::reset_program(prog);
+    let ok_c_idx: bool = |index|::scan_file_append(@src[..], 11, 11, 48, 30, ts, prog)
+        && |index|::scan_file_append(@src[..], 31, 9, 144, 66, ts, prog)
+        && |index|::scan_file_append(@src[..], 40, 8, 210, 56, ts, prog);
+    let ans_c: u64 = find_machine_lit(@src[..], prog, 2, @n_ans[..]);
+    let addr_ans_c: u64 = |arena|::public_decl_address(@src[..], prog, ans_c);
+    let ok_c: bool = ok_c_idx && addr_ans_c != 0 && addr_ans_c != addr_ans_a
+        && !compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+
+    ok_a && ok_b && ok_c
+}
+
+// --- Group 4: Generated files by admitted package-relative filenames + negative twins ---
+
+machine g4_generated_file_imports(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable pm: |psi|::PsiModule;
+    let mutable buf: |psi|::PsiBuffer;
+    let mutable st: |psi|::PsiExecState;
+
+    let src: [u8; 437] = "base.omggen/val-calc.omgparser.omgmain.omg../escape.omggen\\bad.omggen/noextpublic machine base_val() -> u64 ensures result <= 100 { 10 }use base.omg; public machine step() -> u64 ensures result <= 200 { |base|::base_val() + 5 }use gen/val-calc.omg as calc; public machine parse() -> u64 ensures result <= 300 { |calc|::step() + 2 }use parser.omg; use gen/val-calc.omg as calc; machine main() -> u64 { |parser|::parse() + |calc|::step() }";
+
+    // Positive: handwritten `base.omg` + generated `gen/val-calc.omg` + generated `parser.omg` + handwritten `main.omg` -> 17 + 15 = 32.
+    |arena|::reset_program(prog);
+    let idx_ok: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
+        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 8, 16, 136, 91, ts, prog)
+        && |index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 24, 10, 227, 104, ts, prog)
+        && |index|::scan_file_append(@src[..], 34, 8, 331, 106, ts, prog)
+        && prog.file_count == 4
+        && prog.mods.file_is_gen[1] == 0
+        && prog.mods.file_is_gen[2] == 1
+        && prog.mods.file_is_gen[3] == 1
+        && prog.mods.file_is_gen[4] == 0;
+    let cmp_ok: bool = idx_ok && compile_all_machines_to_psi(@src[..], ts, prog, mono, ir, cs, @mutable pm);
+    let n_main: [u8; 4] = "main";
+    let main_did: u64 = find_machine_lit(@src[..], prog, 4, @n_main[..]);
+    pm.entry_machine_id = main_did;
+    let rt_ok: bool = cmp_ok && main_did > 0
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+    let res: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 5000, @mutable st);
+    let ok_pos: bool = rt_ok && res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 32;
+
+    // Negative 1: generated file colliding with existing `base.omg` -> CHK_IMPORT_FILE_COLLISION.
+    |arena|::reset_program(prog);
+    let ok_coll: bool = |index|::scan_file_append(@src[..], 0, 8, 75, 61, ts, prog)
+        && !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 0, 8, 75, 61, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_FILE_COLLISION;
+
+    // Negative 2: invalid generated filenames (`../escape.omg`, `gen\bad.omg`, `gen/noext`) -> CHK_IMPORT_INVALID_PATH.
+    |arena|::reset_program(prog);
+    let ok_b1: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 42, 13, 75, 61, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+    |arena|::reset_program(prog);
+    let ok_b2: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 55, 11, 75, 61, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+    |arena|::reset_program(prog);
+    let ok_b3: bool = !|index|::scan_generated_file_append(@src[..], |arena|::PKG_ROOT, 66, 9, 75, 61, ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH;
+
+    ok_pos && ok_coll && ok_b1 && ok_b2 && ok_b3
+}
+
+public machine run_all_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> u8 {
+    transition {
+        g1_direct_file_imports(ts, prog, mono, ir, cs) != 0 -> 1,
+        !g2_visibility_and_direct_deps(ts, prog, mono, ir, cs) -> 2,
+        !g3_public_addresses_across_moves(ts, prog, mono, ir, cs) -> 3,
+        !g4_generated_file_imports(ts, prog, mono, ir, cs) -> 4,
+        _ -> 0
+    }
+}

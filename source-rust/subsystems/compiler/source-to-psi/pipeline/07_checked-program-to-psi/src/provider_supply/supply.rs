@@ -320,9 +320,14 @@ impl PreparedTargetSupply {
                                             .identities
                                             .text(declaration.identity)
                                             .unwrap_or("<unnamed>");
-                                        refusals.push(Diagnostic::error(format!(
-                                            "canonical float operation `{operation}` on target `{target}`: {reason}"
-                                        )));
+                                        refusals.push(
+                                            Diagnostic::error(format!(
+                                                "canonical float operation `{operation}` on target `{target}`: {reason}"
+                                            ))
+                                            .with_refusal_kind(
+                                                diagnostics::PublicationRefusalKind::UnsupportedTargetNumericOperation,
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -344,10 +349,15 @@ impl PreparedTargetSupply {
                 // No deployment is selected, so nothing says whose supply
                 // this requirement would take.
                 let Some(target) = target else {
-                    refusals.push(Diagnostic::error(format!(
-                        "boundary requirement `{}` requires an explicit deployment target",
-                        requirement.name
-                    )));
+                    refusals.push(
+                        Diagnostic::error(format!(
+                            "boundary requirement `{}` requires an explicit deployment target",
+                            requirement.name
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PublicationRefusalKind::BoundaryRequiresExplicitTarget,
+                        ),
+                    );
                     continue;
                 };
                 let mut supplies = build

@@ -386,8 +386,15 @@ impl Backing {
         child: &CapturedRegion,
         comparison: CaptureComparison,
     ) -> bool {
-        if !parent.place_is_exact
-            || (!child.place_is_exact && matches!(comparison, CaptureComparison::Independent))
+        if !parent.place_is_exact {
+            return matches!(comparison, CaptureComparison::CheckedReborrow)
+                && !child.place_is_exact
+                && child.native_storage == parent.native_storage
+                && child.place == parent.place
+                && parent.origin.is_some()
+                && parent.origin == child.origin;
+        }
+        if (!child.place_is_exact && matches!(comparison, CaptureComparison::Independent))
             || child.native_storage != parent.native_storage
             || child.place.root != parent.place.root
             || !child.place.segments.starts_with(&parent.place.segments)
@@ -518,6 +525,32 @@ impl Backing {
             native_operand: self.native_operand,
             subject: None,
         })
+    }
+
+    /// Whether every overlapping pair between `self` and `watched` has `self`
+    /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
+    /// a reference carrier slot changes that slot, never the remote storage
+    /// reached across `Segment::Referent`.
+    pub(in crate::storage::places) fn only_carrier_above_referent(&self, watched: &Self) -> bool {
+        let mut any_overlap = false;
+        for carrier in self.possible_regions() {
+            for target in watched.possible_regions() {
+                if !overlap(carrier, target) {
+                    continue;
+                }
+                any_overlap = true;
+                if carrier
+                    .segments
+                    .iter()
+                    .any(|step| matches!(step, Segment::RepresentationView { .. }))
+                    || carrier.segments.len() >= target.segments.len()
+                    || !target.segments[carrier.segments.len()..].contains(&Segment::Referent)
+                {
+                    return false;
+                }
+            }
+        }
+        any_overlap
     }
 
     pub(in crate::storage::places) fn possible_regions(&self) -> impl Iterator<Item = &Lineage> {
@@ -1277,7 +1310,12 @@ impl<'a> Storage<'a> {
             };
             let retained = match projection.validate_captured_storage_address(|_| true) {
                 Ok(path) => path,
-                Err(_) if projection.stripped_reference_origin_path().is_some() => None,
+                Err(_)
+                    if projection.stripped_reference_origin_path().is_some()
+                        || projection.is_within_region_enclosing_storage() =>
+                {
+                    None
+                }
                 Err(detail) => return Err(self.unsupported(concerns, detail)),
             };
             let cell = if retained.is_none() || projection.index_captures().next().is_some() {

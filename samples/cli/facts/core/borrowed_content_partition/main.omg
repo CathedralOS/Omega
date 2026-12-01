@@ -14,7 +14,7 @@ satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::proj
 machine issue() -> Region in Owned ensures result.length == 48 {
     Region { length: 48 }
 }
-machine drop_region(region: @mutable Region) {}
+machine drop_region(region: Region) { let Region { length as _ } = move region; }
 data Parts { taken: Region in Owned; rest: Region in Owned; }
 data Strategy requires remaining == tail.length { tail: Region in Owned; remaining: u64; }
 machine partition(whole: Region in Owned, requested: u64) -> Parts

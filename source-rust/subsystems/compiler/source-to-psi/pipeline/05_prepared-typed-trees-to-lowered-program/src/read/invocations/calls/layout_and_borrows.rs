@@ -264,7 +264,7 @@ impl<'t> Program<'t> {
             || signature.blocks
             || signature.service_reach_is_installation_bound
             || signature.service_reach_row != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
-            || !signature.declares_no_crash_route
+            || signature.contract_axes != language_core::CallableContractAxes::CLOSED_NONE
             || signature.termination_guarantee
                 != (source_declarations::TerminationGuarantee::Terminates {
                     premises: Vec::new(),

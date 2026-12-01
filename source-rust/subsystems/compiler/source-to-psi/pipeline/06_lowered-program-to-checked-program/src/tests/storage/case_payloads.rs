@@ -876,3 +876,68 @@ fn a_store_to_another_fixed_element_keeps_the_known_case() {
 fn a_store_to_a_runtime_element_retires_the_known_case_of_every_element() {
     assert_eq!(verdict(&element_store("slot")), NO_CASE);
 }
+
+#[test]
+fn default_initialized_sum_skips_inactive_qualified_cases_and_checks_active_first_case() {
+    let source = |cases: &str| {
+        format!(
+            r#"
+domain u64::NonZero requires self != 0;
+data Slot [copy] {{
+    {cases}
+}}
+machine build_entry() -> u64 {{
+    let mutable slot: Slot;
+    transition slot {{
+        Slot::Empty -> done(0u64),
+        Slot::Held {{ value }} -> done(value as -NonZero),
+    }}
+    machine done(result: u64) -> u64 {{ result }}
+}}
+"#
+        )
+    };
+    let positive = source("case Empty;\n    case Held(value: u64 in NonZero);");
+    assert_eq!(verdict(&positive), "accepted");
+
+    let negative = source("case Held(value: u64 in NonZero);\n    case Empty;");
+    assert_ne!(
+        verdict(&negative),
+        "accepted",
+        "zero-initializing a sum whose active first case has a NonZero payload must reject"
+    );
+}
+
+#[test]
+fn case_payload_domain_predicates_prove_guarantees_without_extra_reads() {
+    let source = |payload: &str, forward: &str| {
+        format!(
+            r#"
+domain u64::Bounded requires self < 10;
+data Entry [copy] {{
+    case Empty;
+    case Small(value: {payload});
+}}
+machine build_entry(entry: Entry) -> u64
+ensures result < 10 {{
+    transition entry {{
+        Entry::Empty -> done(0u64),
+        Entry::Small {{ value }} -> done({forward}),
+    }}
+    machine done(value: u64) -> u64
+    requires value < 10
+    ensures result < 10 {{ value }}
+}}
+"#
+        )
+    };
+    assert_eq!(
+        verdict(&source("u64 in Bounded", "value as -Bounded")),
+        "accepted"
+    );
+    let negative = judge_build(&source("u64", "value")).unwrap();
+    assert!(
+        !matches!(negative, RouteVerdict::Accepted(_)),
+        "unqualified payload must not prove the bounded guarantee: {negative:?}"
+    );
+}

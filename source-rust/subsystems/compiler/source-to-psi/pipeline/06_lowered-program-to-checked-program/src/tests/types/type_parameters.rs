@@ -2493,8 +2493,8 @@ fn a_callback_retains_its_supplied_slice_type_and_access() {
 #[test]
 fn a_callable_alias_checks_its_clauses_and_closes_at_a_storage_use() {
     for (clauses, missing) in [
-        ("reaches none", "write crashes"),
-        ("crashes none", "write reaches"),
+        ("reaches none", "crashes none"),
+        ("crashes none", "reaches none"),
     ] {
         let alias = format!("data Callback = machine(value: u32) -> u32 {clauses};");
         let standalone = format!("{alias} machine main() {{}}");
@@ -2864,4 +2864,276 @@ machine entry(pair: Pair<u32>) -> u32 {
         );
     }
     read_psi(&lowered.module);
+}
+
+#[test]
+fn open_callable_contracts_distinguish_open_and_empty_identities() {
+    let source = r#"
+        data OpenBoth = machine(value: u32) -> u32;
+        data OpenReach = machine(value: u32) -> u32 crashes none;
+        data OpenCrashes = machine(value: u32) -> u32 reaches none;
+        data ClosedEmpty = machine(value: u32) -> u32 reaches none crashes none;
+        machine main() {}
+    "#;
+    let typed = crate::tests::boundary_calls::typed(source);
+    let identity_of = |alias_name: &str| {
+        let alias = typed
+            .type_aliases()
+            .iter()
+            .find(|alias| alias.name.as_str() == alias_name)
+            .unwrap();
+        let crate::source_state::types::TypeReferenceNode::Callable { contract } =
+            typed.type_reference_table.type_reference(alias.expansion)
+        else {
+            panic!("expected callable alias {alias_name}");
+        };
+        typed
+            .runtime_callable_contract_identity(*contract, &[])
+            .unwrap()
+    };
+    let open_both = identity_of("OpenBoth");
+    let open_reach = identity_of("OpenReach");
+    let open_crashes = identity_of("OpenCrashes");
+    let closed_empty = identity_of("ClosedEmpty");
+
+    assert_ne!(
+        open_reach, closed_empty,
+        "open reach must not alias reaches none"
+    );
+    assert_ne!(
+        open_crashes, closed_empty,
+        "open crashes must not alias crashes none"
+    );
+    assert_ne!(open_both, open_reach);
+    assert_ne!(open_both, open_crashes);
+    assert_ne!(open_both, closed_empty);
+    assert!(open_reach.contains("ceiling"), "{open_reach}");
+    assert!(open_reach.contains("open"), "{open_reach}");
+    assert!(closed_empty.contains("finite"), "{closed_empty}");
+}
+
+#[test]
+fn open_callable_contracts_reject_every_runtime_position() {
+    let positions = [
+        ("concrete field", "data Slot { cb: Callback; }"),
+        (
+            "generic field",
+            "data GenericSlot<T> { cb: Callback; item: T; }",
+        ),
+        ("runtime parameter", "machine take(cb: Callback) {}"),
+        (
+            "runtime result",
+            "machine give(cb: Callback) -> Callback { cb }",
+        ),
+        (
+            "fixed array element",
+            "data ArrSlot { cbs: [Callback; 2]; }",
+        ),
+        ("slice element", "machine take_slice(cbs: @[Callback]) {}"),
+        (
+            "transparent alias chain",
+            "data Wrapper = Callback; data Slot { cb: Wrapper; }",
+        ),
+        (
+            "nested runtime parameter inside closed callable",
+            "data Outer = machine(cb: Callback) reaches none crashes none;",
+        ),
+    ];
+
+    for (clauses, expected_suggestion) in [
+        ("", "reaches none"),
+        ("crashes none", "reaches none"),
+        ("reaches none", "crashes none"),
+    ] {
+        let alias = format!("data Callback = machine(value: u32) -> u32 {clauses};");
+        for (label, position) in positions {
+            let source = format!("{alias}\n{position}\nmachine main() {{}}");
+            let verdicts = judge_prepared_source(&source);
+            assert!(
+                verdicts.iter().any(|v| matches!(
+                    v,
+                    Ok(RouteVerdict::Rejected { violations, .. })
+                        if violations.iter().any(|row| row.statement.contains(expected_suggestion))
+                )),
+                "{label} with `{clauses}` must reject suggesting `{expected_suggestion}`, got {verdicts:?}"
+            );
+        }
+    }
+
+    // Positive twin: closing both clauses accepts every runtime position.
+    let closed_alias = "data Callback = machine(value: u32) -> u32 reaches none crashes none;";
+    for (label, position) in positions {
+        let source = format!("{closed_alias}\n{position}\nmachine main() {{}}");
+        let verdicts = judge_prepared_source(&source);
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "closed callable at {label} must accept, got {verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn closed_runtime_callable_admits_pure_and_rejects_reaching_or_crashing() {
+    let base = r#"
+        boundary trait Feed { machine ping() reaches Feed crashes none; }
+        data PureOp = machine(value: u32) -> u32 reaches none crashes none;
+        machine pure_fn(value: u32) -> u32 reaches none crashes none { value }
+        machine reaching_fn(value: u32) -> u32 reaches Feed crashes none { Feed::ping(); value }
+        machine crashing_fn(value: u32) -> u32 reaches none crashes Trap { crash Trap; }
+        machine call_op(op: PureOp, value: u32) -> u32 reaches none crashes none { op(value) }
+    "#;
+
+    let ok_source = format!("{base}\nmachine main() -> u32 {{ call_op(pure_fn, 7u32) }}");
+    let ok_verdicts = judge_prepared_source(&ok_source);
+    assert!(
+        !ok_verdicts.is_empty()
+            && ok_verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "pure machine must satisfy closed runtime callable: {ok_verdicts:?}"
+    );
+
+    let reaches_source = format!("{base}\nmachine main() -> u32 {{ call_op(reaching_fn, 7u32) }}");
+    let reaches_verdicts = judge_prepared_source(&reaches_source);
+    assert!(
+        reaches_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(RouteVerdict::Rejected { .. })
+                | Err(crate::CompilationRefusal::Elaboration(Refusal {
+                    reason: RefusalReason::Conflict,
+                    ..
+                }))
+        )),
+        "service-reaching machine must be rejected by `reaches none crashes none`: {reaches_verdicts:?}"
+    );
+
+    let crashes_source = format!("{base}\nmachine main() -> u32 {{ call_op(crashing_fn, 7u32) }}");
+    let crashes_verdicts = judge_prepared_source(&crashes_source);
+    assert!(
+        crashes_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(RouteVerdict::Rejected { .. })
+                | Err(crate::CompilationRefusal::Elaboration(Refusal {
+                    reason: RefusalReason::Conflict | RefusalReason::Unproved(_),
+                    ..
+                }))
+        )),
+        "crashing machine must be rejected by `reaches none crashes none`: {crashes_verdicts:?}"
+    );
+}
+
+#[test]
+fn open_static_requirement_accepts_both_kinds_and_publishes_reach_and_crashes() {
+    let base = r#"
+        boundary trait Feed { machine ping() reaches Feed crashes none; }
+        data OpenOp = machine(value: u32) -> u32;
+        machine pure_fn(value: u32) -> u32 reaches none crashes none { value }
+        machine reaching_fn(value: u32) -> u32 reaches Feed crashes none { Feed::ping(); value }
+        machine crashing_fn(value: u32) -> u32 reaches none crashes Trap { crash Trap; }
+        machine run<const F: OpenOp>(value: u32) -> u32 { F(value) }
+    "#;
+
+    for (label, caller) in [
+        (
+            "pure selection in pure caller",
+            "public machine main() -> u32 reaches none crashes none { run::<pure_fn>(1u32) }",
+        ),
+        (
+            "reaching selection in matching-reach caller",
+            "public machine main() -> u32 reaches Feed crashes none { run::<reaching_fn>(1u32) }",
+        ),
+        (
+            "crashing selection in matching-crash caller",
+            "public machine main() -> u32 reaches none crashes Trap { run::<crashing_fn>(1u32) }",
+        ),
+    ] {
+        let verdicts = judge_prepared_source(&format!("{base}\n{caller}"));
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "{label} must accept: {verdicts:?}"
+        );
+    }
+
+    for (label, caller) in [
+        (
+            "reaching selection rejected by `reaches none` caller",
+            "public machine main() -> u32 reaches none crashes none { run::<reaching_fn>(1u32) }",
+        ),
+        (
+            "crashing selection rejected by `crashes none` caller",
+            "public machine main() -> u32 reaches none crashes none { run::<crashing_fn>(1u32) }",
+        ),
+    ] {
+        let verdicts = judge_prepared_source(&format!("{base}\n{caller}"));
+        assert!(
+            verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }))),
+            "{label} must reject: {verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn boundary_trait_inheriting_open_ordinary_requirement_rejects_with_missing_clause() {
+    for (clauses, expected) in [
+        ("", "reaches none"),
+        ("crashes none", "reaches none"),
+        ("reaches none", "crashes none"),
+    ] {
+        let source = format!(
+            "trait Base {{ machine op() -> u64 {clauses}; }}\n\
+             boundary trait Slot: Base {{}}\n\
+             machine main() {{}}"
+        );
+        let err = crate::tests::boundary_calls::try_typed(&source).expect_err(&format!(
+            "inherited boundary requirement with `{clauses}` must reject"
+        ));
+        assert!(
+            err.message.contains(expected),
+            "inherited boundary requirement with `{clauses}` must suggest `{expected}`, got: {}",
+            err.message
+        );
+    }
+
+    let closed = r#"
+        trait Base { machine op() -> u64 reaches none crashes none; }
+        boundary trait Slot: Base {}
+        machine main() {}
+    "#;
+    let verdicts = judge_prepared_source(closed);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "closed inherited boundary requirement must accept: {verdicts:?}"
+    );
+}
+
+#[test]
+fn open_callable_alias_admits_machine_shaped_logical_hypothesis() {
+    let source = r#"
+        data NonzeroIsPositive = machine(n: u8) requires n != 0u8 ensures n > 0u8;
+        machine witness(n: u8) requires n != 0u8 ensures n > 0u8 {}
+        machine use_step<Step: NonzeroIsPositive>(n: u8) -> u8 requires n != 0u8 ensures result > 0u8 {
+            Step(n);
+            n
+        }
+        machine main() -> u8 { use_step::<witness>(1u8) }
+    "#;
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "machine-shaped logical hypothesis with omitted reaches/crashes must accept: {verdicts:?}"
+    );
 }

@@ -324,3 +324,109 @@ public FirmwareAdapter satisfies LoadedImageAccess {
         "expected refusal naming unretained reference output or private exposure, got: {rendered}"
     );
 }
+
+#[test]
+fn trait_requirement_contract_binders_recover_in_the_declared_static_telescope() {
+    use review_evidence::record::{
+        PackagePolicyTypeParameterKind, PackageReviewContractExpression, PackageReviewContractFact,
+    };
+    let fixture = super::fixture_repository::root().join(
+        "source-rust/subsystems/compiler/tests/fixtures/facts/pass/static_callback_reach_boundary_schema/build.omg",
+    );
+    let policy = reviewed_policy(&fixture, TargetProfile::LinuxX64).policy;
+    let bytes = policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let contract = saved
+        .public_api
+        .traits
+        .iter()
+        .find(|shape| shape.identity.path == "main.omg::StepContract")
+        .expect("public StepContract");
+    assert!(contract.type_parameters.is_empty());
+    let [step] = contract.requirements.as_slice() else {
+        panic!("one StepContract requirement");
+    };
+    assert_eq!(step.type_parameters.len(), 1);
+    assert!(
+        matches!(
+            &step.type_parameters[0].kind,
+            PackagePolicyTypeParameterKind::Const(ty) if *ty == step.parameters[0].type_identity
+        ),
+        "expected const Count: u64 matching parameter carrier {:?}, got {:?}",
+        step.parameters[0].type_identity,
+        step.type_parameters[0].kind
+    );
+    assert!(!step.contracts.is_empty());
+    fn mentions_generic_binder(expr: &PackageReviewContractExpression, ordinal: u32) -> bool {
+        match expr {
+            PackageReviewContractExpression::GenericBinder(found) => *found == ordinal,
+            PackageReviewContractExpression::Binary { left, right, .. } => {
+                mentions_generic_binder(left, ordinal) || mentions_generic_binder(right, ordinal)
+            }
+            PackageReviewContractExpression::Unary { operand, .. } => {
+                mentions_generic_binder(operand, ordinal)
+            }
+            PackageReviewContractExpression::Cast { value, .. } => {
+                mentions_generic_binder(value, ordinal)
+            }
+            _ => false,
+        }
+    }
+    assert!(
+        step.contracts.iter().any(|clause| match &clause.fact {
+            PackageReviewContractFact::Expression(expr) => mentions_generic_binder(expr, 0),
+            _ => false,
+        }),
+        "expected StepContract::step contract to recover authored Count binder (GenericBinder(0)), got: {:?}",
+        step.contracts
+    );
+}
+
+#[test]
+fn static_callback_const_binder_rejects_wrong_carrier_and_reach_violation() {
+    let fixture_dir = super::fixture_repository::root().join(
+        "source-rust/subsystems/compiler/tests/fixtures/facts/pass/static_callback_reach_boundary_schema",
+    );
+    let base_main = std::fs::read_to_string(fixture_dir.join("main.omg")).unwrap();
+    let base_build = std::fs::read_to_string(fixture_dir.join("build.omg")).unwrap();
+
+    // Negative twin 1: wrong const parameter carrier (u32 instead of u64) on a
+    // nominal callback must reject.
+    let wrong_carrier = base_main.replace(
+        "machine quiet<const Count: u64>(value: u64) -> u64",
+        "machine quiet<const Count: u32>(value: u64) -> u64",
+    );
+    assert_ne!(wrong_carrier, base_main);
+    let temp1 = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "static-callback-wrong-carrier",
+        false,
+    )
+    .unwrap();
+    std::fs::write(temp1.path().join("main.omg"), &wrong_carrier).unwrap();
+    std::fs::write(temp1.path().join("build.omg"), &base_build).unwrap();
+    assert!(
+        super::try_reviewed_policy(&temp1.path().join("build.omg"), TargetProfile::LinuxX64)
+            .is_err(),
+        "callback with mismatched const parameter carrier must be rejected"
+    );
+
+    // Negative twin 2: calling the Console-reaching callback inside `pure_observer`
+    // (`reaches none`) must reject.
+    let reach_violation = base_main.replace(
+        "{ ordinary::<quiet, unused>(37) }",
+        "{ ordinary::<boundary_step, unused>(37) }",
+    );
+    assert_ne!(reach_violation, base_main);
+    let temp2 = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "static-callback-reach-violation",
+        false,
+    )
+    .unwrap();
+    std::fs::write(temp2.path().join("main.omg"), &reach_violation).unwrap();
+    std::fs::write(temp2.path().join("build.omg"), &base_build).unwrap();
+    assert!(
+        super::try_reviewed_policy(&temp2.path().join("build.omg"), TargetProfile::LinuxX64)
+            .is_err(),
+        "calling Console-reaching callback from `reaches none` observer must be rejected"
+    );
+}

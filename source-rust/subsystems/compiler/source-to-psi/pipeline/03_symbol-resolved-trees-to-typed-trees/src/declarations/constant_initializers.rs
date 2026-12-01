@@ -6,7 +6,7 @@
 use crate::source_state::statement::{StatementNode, TableTransition, TransitionTargetNode};
 use crate::source_state::{TypedTrees, constant::ConstDeclaration, machine::Machine, state::State};
 use arena::Handle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolKind;
 
 pub(crate) fn retain_entry(
@@ -20,7 +20,9 @@ pub(crate) fn retain_entry(
     if let Some((_, value)) = program
         .named_record_constant_value(&constant)
         .map_err(|reason| {
-            Diagnostic::error(reason).with_source_span(constant.initializer_source_span)
+            Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
+                .with_source_span(constant.initializer_source_span)
         })?
     {
         let declared = program.tables.const_declarations.get_mut(declaration);
@@ -33,7 +35,8 @@ pub(crate) fn retain_entry(
         .expression_table
         .expression_is_valid(constant.materialized_initializer)
     {
-        return Err(Diagnostic::error("constant lost its retained initializer"));
+        return Err(Diagnostic::error("constant lost its retained initializer")
+            .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid));
     }
     let name = format!(
         "@constant-initializer<{}>",
@@ -127,6 +130,7 @@ pub(crate) fn infer_unannotated_types_in_cohort(
                 "constant `{}` has no type annotation and its initializer has no determined type: annotate the constant's type",
                 program.symbols.display_path(symbol, "::"),
             ))
+            .with_refusal_kind(TypingRefusalKind::ConstantTypeUndetermined)
             .with_source_span(span));
         }
     }
@@ -193,6 +197,7 @@ fn infer_constant_handle(
             "constant `{}` has a cyclic initializer dependency and no type annotation",
             program.symbols.display_path(constant.symbol, "::"),
         ))
+        .with_refusal_kind(TypingRefusalKind::ConstantTypeUndetermined)
         .with_source_span(constant.initializer_source_span));
     }
     let initializer = if program
@@ -295,7 +300,10 @@ fn infer_expression_type(
     }
     if let Some(reference) = program
         .declared_callable_expression_type_reference(expression)
-        .map_err(Diagnostic::error)?
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
+        })?
         && program
             .type_reference_table
             .contains_type_reference(reference)
@@ -769,28 +777,23 @@ mod tests {
 
     #[test]
     fn refuses_cyclic_and_undetermined_unannotated_constants() {
-        for (source, expected) in [
-            (
-                "const first = second; const second = first; machine main() -> u8 { 0u8 }",
-                "cyclic initializer dependency",
-            ),
-            (
-                "const bad = 2u8 + 3u16; machine main() -> u8 { 0u8 }",
-                "no determined type",
-            ),
-            (
-                "const bad = [1, 2]; machine main() -> u8 { 0u8 }",
-                "no determined type",
-            ),
+        for source in [
+            "const first = second; const second = first; machine main() -> u8 { 0u8 }",
+            "const bad = 2u8 + 3u16; machine main() -> u8 { 0u8 }",
+            "const bad = [1, 2]; machine main() -> u8 { 0u8 }",
         ] {
             let resolved = crate::resolve_fixture(source);
             let error = crate::lower_symbol_resolved_trees(&resolved)
                 .expect_err(&format!("expected refusal for: {source}"));
-            assert!(
-                error.message.contains(expected),
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    diagnostics::TypingRefusalKind::ConstantTypeUndetermined,
+                )),
                 "{source}: got `{}`",
                 error.message
             );
+            assert!(error.source_span.is_some(), "{source}");
         }
     }
 }

@@ -466,6 +466,28 @@ impl TypedTrees {
                 application.applied_reach_row(self, machine.service_reach_row)?;
             application.copy_authored_reach(self, declaration, machine.symbol)?;
             machine.invokes = application.invocations(self, machine.invokes)?;
+            if !machine.satisfies.is_empty() {
+                let original = self
+                    .machine_trait_conformances
+                    .span_or_empty(machine.satisfies)
+                    .to_vec();
+                let mut satisfies = Vec::with_capacity(original.len());
+                for mut edge in original {
+                    let arguments = self
+                        .type_reference_table
+                        .type_reference_handles(edge.arguments)
+                        .to_vec();
+                    let mut applied = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        applied.push(application.type_reference(self, argument)?);
+                    }
+                    edge.arguments = self
+                        .type_reference_table
+                        .insert_type_reference_handles(applied);
+                    satisfies.push(edge);
+                }
+                machine.satisfies = self.machine_trait_conformances.insert_many(satisfies);
+            }
             // Definitions belong to the copied declaration just like its
             // written contract. Apply both sides through the same type copier.
             if !machine.declared_type_equations.is_empty() {

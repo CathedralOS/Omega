@@ -6,25 +6,37 @@
 /// Structured reason a compiler stage refused a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum RefusalKind {
+    Lex(LexRefusalKind),
     Parse(ParseRefusalKind),
     Resolution(ResolutionRefusalKind),
     Typing(TypingRefusalKind),
     Preparation(PreparationRefusalKind),
     Lowering(LoweringRefusalKind),
     Checking(CheckingRefusalKind),
+    Publication(PublicationRefusalKind),
+    Driver(DriverRefusalKind),
 }
 
 impl RefusalKind {
     /// Stable machine-readable identifier for this refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
+            Self::Lex(kind) => kind.identity(),
             Self::Parse(kind) => kind.identity(),
             Self::Resolution(kind) => kind.identity(),
             Self::Typing(kind) => kind.identity(),
             Self::Preparation(kind) => kind.identity(),
             Self::Lowering(kind) => kind.identity(),
             Self::Checking(kind) => kind.identity(),
+            Self::Publication(kind) => kind.identity(),
+            Self::Driver(kind) => kind.identity(),
         }
+    }
+}
+
+impl From<LexRefusalKind> for RefusalKind {
+    fn from(kind: LexRefusalKind) -> Self {
+        Self::Lex(kind)
     }
 }
 
@@ -61,6 +73,52 @@ impl From<LoweringRefusalKind> for RefusalKind {
 impl From<CheckingRefusalKind> for RefusalKind {
     fn from(kind: CheckingRefusalKind) -> Self {
         Self::Checking(kind)
+    }
+}
+
+impl From<PublicationRefusalKind> for RefusalKind {
+    fn from(kind: PublicationRefusalKind) -> Self {
+        Self::Publication(kind)
+    }
+}
+
+impl From<DriverRefusalKind> for RefusalKind {
+    fn from(kind: DriverRefusalKind) -> Self {
+        Self::Driver(kind)
+    }
+}
+
+/// The ways source text can fail lexical scanning in Stage 00 (`source-files-to-tokens`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum LexRefusalKind {
+    /// A character, raw string prefix, raw newline in a string literal, or `\u` escape is outside the Omega lexical profile.
+    OutsideLexicalProfile,
+    /// A block comment reached end of input without matching `*/`.
+    UnterminatedBlockComment,
+    /// A quoted string literal reached end of input without a closing `"`.
+    UnterminatedStringLiteral,
+    /// A `\` escape in a string literal reached end of input.
+    UnterminatedStringEscape,
+    /// A `\x` hex escape in a string literal lacked two hex digits before end of input.
+    UnterminatedHexEscape,
+    /// A `\x` hex escape contained a non-hexadecimal character.
+    InvalidHexEscapeDigit,
+    /// A string literal contained an unrecognized `\` escape sequence.
+    UnsupportedEscapeSequence,
+}
+
+impl LexRefusalKind {
+    /// Stable machine-readable identifier for this lexical refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::OutsideLexicalProfile => "lex:outside_lexical_profile",
+            Self::UnterminatedBlockComment => "lex:unterminated_block_comment",
+            Self::UnterminatedStringLiteral => "lex:unterminated_string_literal",
+            Self::UnterminatedStringEscape => "lex:unterminated_string_escape",
+            Self::UnterminatedHexEscape => "lex:unterminated_hex_escape",
+            Self::InvalidHexEscapeDigit => "lex:invalid_hex_escape_digit",
+            Self::UnsupportedEscapeSequence => "lex:unsupported_escape_sequence",
+        }
     }
 }
 
@@ -186,6 +244,66 @@ pub enum ResolutionRefusalKind {
     InvalidRootBinding,
     /// A computed measure lacked its single subject parameter or result type.
     InvalidComputedMeasure,
+    /// A constant initializer, constructor, or receiving generic argument conflicted with its declared or receiving carrier.
+    ConstantCarrierMismatch,
+    /// A scalar, constrained, array, or nominal constant initializer failed evaluation or normalization.
+    ConstantEvaluationInvalid,
+    /// A constant declaration duplicated another constant or collided with a case or declaration in the same namespace.
+    DuplicateConstantDeclaration,
+    /// A constant reference selected a private declaration in another package.
+    PrivateConstantAccess,
+    /// A constant use, normalized argument, or receiving slot lost or drifted from its selected declaration or canonical value.
+    ConstantCustodyInvalid,
+    /// A nominal or scoped callable type or signature binder had invalid trait, lifetime, or member arguments.
+    CallableTypeInvalid,
+    /// A type path owner matched more than one visible declaration.
+    AmbiguousTypePathOwner,
+    /// A transparent type alias had an undeclared lifetime, missing body, arity mismatch, cycle, or unsupported operand.
+    TypeAliasExpansionInvalid,
+    /// A generic data or indexed domain const argument failed carrier, kind, range, or evaluation validation.
+    InvalidConstGenericArgument,
+    /// An indexed domain declaration had an invalid carrier, index parameter kind or order, arity, or duplicate family.
+    InvalidIndexedDomainHeader,
+    /// A width-indexed integer type application (`i<W>`, `u<W>`) had invalid width arguments.
+    InvalidIntegerWidthApplication,
+    /// An applied constructor or static type selection lacked a valid declared type path or had wrong static argument arity.
+    InvalidConstructorApplication,
+    /// A conformance supplied the wrong number of generic arguments for its target trait.
+    ConformanceArgumentCountMismatch,
+    /// A refinement postcondition lacked a complete base trait application or unique base requirement.
+    InvalidRefinementPostcondition,
+    /// A match row supplied a different number of patterns than subjects.
+    MatchPatternArityMismatch,
+    /// A float literal could not be parsed as a valid floating-point constant.
+    InvalidFloatLiteral,
+    /// A proposition declaration used a binder kind not permitted on propositions.
+    InvalidPropositionBinder,
+    /// A nested machine violated private-lexical rules or was called from outside its enclosing machine.
+    InvalidNestedMachine,
+    /// A bare bodyless or sealed compiler-catalog machine declaration failed catalog matching.
+    InvalidCompilerMachineDeclaration,
+    /// An outcome-specific `ensures` clause did not name a valid result sum or case on a top-level machine.
+    InvalidOutcomeEnsures,
+    /// A fixed array extent was not a nonnegative host-sized integer.
+    InvalidArrayExtent,
+    /// A machine `satisfies` target named an ordinary machine, a transparent refinement, or no exact requirement.
+    InvalidSatisfactionTarget,
+    /// A transparent refinement refined another refinement or appeared as a conformance target.
+    InvalidTraitRefinement,
+    /// A domain access policy appeared on a domain alias or resolved to zero or multiple implementations.
+    InvalidDomainAccessPolicy,
+    /// A domain establishment route was authored on an alias, failed resolution, or did not name the domain.
+    InvalidDomainEstablishmentRoute,
+    /// Two declarations bound the same fixed operator token for the same owner and operand shape.
+    DuplicateOperatorBinding,
+    /// A direct operator token binding named a semantic home owned by another package.
+    ForeignOperatorBinding,
+    /// A signature-free or applied requirement reference was invalid, overloaded, or unresolved.
+    InvalidRequirementReference,
+    /// A `reaches` clause named an unknown, unapplied, duplicate, or invalid boundary service.
+    InvalidServiceReach,
+    /// An internal symbol-resolution table, continuation, or lowering invariant failed.
+    ResolutionStateDefect,
 }
 
 impl ResolutionRefusalKind {
@@ -228,6 +346,42 @@ impl ResolutionRefusalKind {
             Self::InvalidConformanceMember => "resolution:invalid_conformance_member",
             Self::InvalidRootBinding => "resolution:invalid_root_binding",
             Self::InvalidComputedMeasure => "resolution:invalid_computed_measure",
+            Self::ConstantCarrierMismatch => "resolution:constant_carrier_mismatch",
+            Self::ConstantEvaluationInvalid => "resolution:constant_evaluation_invalid",
+            Self::DuplicateConstantDeclaration => "resolution:duplicate_constant_declaration",
+            Self::PrivateConstantAccess => "resolution:private_constant_access",
+            Self::ConstantCustodyInvalid => "resolution:constant_custody_invalid",
+            Self::CallableTypeInvalid => "resolution:callable_type_invalid",
+            Self::AmbiguousTypePathOwner => "resolution:ambiguous_type_path_owner",
+            Self::TypeAliasExpansionInvalid => "resolution:type_alias_expansion_invalid",
+            Self::InvalidConstGenericArgument => "resolution:invalid_const_generic_argument",
+            Self::InvalidIndexedDomainHeader => "resolution:invalid_indexed_domain_header",
+            Self::InvalidIntegerWidthApplication => "resolution:invalid_integer_width_application",
+            Self::InvalidConstructorApplication => "resolution:invalid_constructor_application",
+            Self::ConformanceArgumentCountMismatch => {
+                "resolution:conformance_argument_count_mismatch"
+            }
+            Self::InvalidRefinementPostcondition => "resolution:invalid_refinement_postcondition",
+            Self::MatchPatternArityMismatch => "resolution:match_pattern_arity_mismatch",
+            Self::InvalidFloatLiteral => "resolution:invalid_float_literal",
+            Self::InvalidPropositionBinder => "resolution:invalid_proposition_binder",
+            Self::InvalidNestedMachine => "resolution:invalid_nested_machine",
+            Self::InvalidCompilerMachineDeclaration => {
+                "resolution:invalid_compiler_machine_declaration"
+            }
+            Self::InvalidOutcomeEnsures => "resolution:invalid_outcome_ensures",
+            Self::InvalidArrayExtent => "resolution:invalid_array_extent",
+            Self::InvalidSatisfactionTarget => "resolution:invalid_satisfaction_target",
+            Self::InvalidTraitRefinement => "resolution:invalid_trait_refinement",
+            Self::InvalidDomainAccessPolicy => "resolution:invalid_domain_access_policy",
+            Self::InvalidDomainEstablishmentRoute => {
+                "resolution:invalid_domain_establishment_route"
+            }
+            Self::DuplicateOperatorBinding => "resolution:duplicate_operator_binding",
+            Self::ForeignOperatorBinding => "resolution:foreign_operator_binding",
+            Self::InvalidRequirementReference => "resolution:invalid_requirement_reference",
+            Self::InvalidServiceReach => "resolution:invalid_service_reach",
+            Self::ResolutionStateDefect => "resolution:resolution_state_defect",
         }
     }
 }
@@ -273,6 +427,130 @@ pub enum TypingRefusalKind {
     InvalidConstArgument,
     /// A width-indexed integer type used a runtime value instead of a static width.
     NonStaticIntegerWidth,
+    /// A package field had a witness-dependent inline layout, unsized element, or calling convention.
+    PackageFieldLayoutDependent,
+    /// A package field owned hidden state without declaring the package `[linear]`.
+    PackageFieldRequiresLinearity,
+    /// A package literal lacked its declaration, public arguments, valid field ownership, or substitution.
+    PackageConstructionInvalid,
+    /// A package literal did not determine one of its hidden `some` type witnesses.
+    PackageWitnessUndetermined,
+    /// A package literal selected an unsized witness type.
+    PackageWitnessUnsized,
+    /// Constructor or call operands inferred conflicting generic or witness arguments.
+    ConflictingGenericArguments,
+    /// Constructor or borrow type inference encountered a cyclic expression or invalid lifetime/callable contract.
+    ConstructorInferenceInvalid,
+    /// Complete argument types selected more than one declared machine overload.
+    CallOverloadAmbiguous,
+    /// Opening or projecting a package value encountered conflicting openings, invalid receiver/field, or a cycle.
+    PackageOpeningInvalid,
+    /// A package witness escaped through a return type, returned value, block result, local erasure, or external assignment.
+    PackageWitnessEscape,
+    /// A dependent package field update did not preserve the package's current witness.
+    PackageDependentFieldMismatch,
+    /// Replacing a whole package invalidated a live dependent projection.
+    PackageOpeningInvalidated,
+    /// An `==` or `!=` comparison received operands of different data types.
+    EqualityOperandTypeMismatch,
+    /// A compared data type or structural field lacked a visible `Equatable` implementation.
+    EqualityNotImplemented,
+    /// A compared data type had multiple visible `Equatable` implementations.
+    EqualityAmbiguous,
+    /// Synthesizing structural equality or its law failed (float field, recursion, erased fields, or lost metadata).
+    EqualitySynthesisInvalid,
+    /// Quotient equality required a named lifted operation with its checked equivalence decision law.
+    QuotientEqualityRequiresLiftedLaw,
+    /// A payload-carrying case name was used bare in equality instead of `in` or a constructed value.
+    PayloadCaseUsedAsValue,
+    /// A proposition application had no declaration, wrong binder/value arity, or invalid binder argument.
+    PropositionApplicationInvalid,
+    /// An atomic operation used an unrecognized or illegal memory ordering.
+    AtomicOrderingInvalid,
+    /// An atomic cell operation had invalid operands, arity, result usage, or conflicting selection.
+    AtomicOperationInvalid,
+    /// Typing could not establish a required declaration, type, or occurrence to complete a check.
+    UnavailableJudgment,
+    /// An unannotated constant had no determined initializer type or had a cyclic initializer dependency.
+    ConstantTypeUndetermined,
+    /// A constant initializer failed evaluation, lost its retained or materialized initializer, or failed type application.
+    ConstantInitializerInvalid,
+    /// A domain name matched more than one visible domain declaration.
+    DomainAmbiguous,
+    /// A domain family or alias received the wrong number of index arguments.
+    DomainIndexArityMismatch,
+    /// No visible domain accepted the carrier's qualifications, or the selected domain did not qualify the carrier.
+    DomainCarrierIncompatible,
+    /// A domain alias expanded cyclically.
+    DomainAliasCycle,
+    /// A domain alias had no constituents or lost a member's carrier, application, or declaration.
+    DomainAliasInvalid,
+    /// A domain membership contract or expression had conflicting carrier contexts, no carrier owner, or lost its declaration or fact custody.
+    DomainMembershipInvalid,
+    /// A conformance targeted a transparent trait refinement instead of a base trait.
+    RefinementCannotBeImplemented,
+    /// A conformance, machine `satisfies`, cleanup application, or supplied operand had an invalid, missing, or out-of-range lifetime.
+    InvalidLifetimeArgument,
+    /// A type alias's actual expansion disagreed with its asserted classification.
+    TypeAliasExpansionMismatch,
+    /// A type alias use had a stale or lost declaration head, wrong argument count or kind, or failed its parameter bounds.
+    TypeAliasApplicationInvalid,
+    /// A generic data application failed its type, lifetime, or conformance argument requirements.
+    DataApplicationInvalid,
+    /// A machine declaration lost its entry state, generic derivation, inherited parameter, `satisfies` custody, or invocation parameter limit.
+    MachineDeclarationInvalid,
+    /// A progress premise did not name an identity-preserving parameter or field path, or lost its matching parameter position.
+    ProgressPremiseInvalid,
+    /// A binding conflicted with an existing visible static value parameter.
+    StaticValueNameConflict,
+    /// An applied boundary service or refined service ceiling failed scope, lineage, or inherited-contract validation.
+    BoundaryServiceInvalid,
+    /// A fixed-array extent was non-constant, non-integer, negative or out of range, or lacked a resolved evaluated constant.
+    InvalidFixedArrayExtent,
+    /// A quoted byte literal could not initialize a fixed array because of element type, non-constant width, or length mismatch.
+    InvalidByteArrayLiteral,
+    /// A sort application (`Type`, `Prop`) received the wrong number of universe level arguments.
+    InvalidSortUniverseArity,
+    /// A value name spelled like a builtin width-indexed integer was used as a type.
+    InvalidBuiltinTypeSpelling,
+    /// A proof-output binding was not a direct call, lacked a name-path receiver, or lost its single call selection.
+    ProofOutputBindingInvalid,
+    /// A block value appeared outside a dispatch arm of an executable body or lost its lowered statements.
+    BlockValuePositionInvalid,
+    /// An assembly block exceeded u32 statement limits, jumped outside its graph, or lacked its enclosing statement window.
+    AssemblyLoweringInvalid,
+    /// Local type tracking referenced an unavailable, undeclared, or duplicate binder.
+    LocalTypeBindingInvalid,
+    /// A proof-only proposition or `F::ensures(...)` relation appeared in an executable position or lacked a valid callback binder.
+    ProofOnlyInRuntimePosition,
+    /// A Build selection, Product query, or test-group application had invalid operands, boundary requirement, unsafe atom, or protocol custody.
+    BuildSelectionInvalid,
+    /// Typing could not retain, verify, or finalize an authored declaration, call, member, type-reference, or static-argument selection.
+    AuthoredSelectionCustodyInvalid,
+    /// A source activation or authored-body completion diverged from its retained resolved or typed predecessor.
+    SeededContinuationMismatch,
+    /// A sealed borrowed `View` prototype or target lacked its unique live declaration or required shape.
+    SealedViewPrototypeInvalid,
+    /// A value, expression, or const argument fell outside supported product typing routes.
+    NoProductRoute,
+    /// An internal typing table, inventory, type-reference origin, or lowering invariant failed.
+    TypingStateDefect,
+    /// A suffixed integer literal fell outside its explicit carrier type's range.
+    IntegerLiteralOutOfRange,
+    /// A suffixed arithmetic policy operator appeared outside executable machine code, contracts, and mathematical definitions.
+    PolicyOperatorPositionUnsupported,
+    /// A quotient `zero_value`, `lift`, or `define` operation had invalid receiver, arity, role order, or theorem evidence.
+    QuotientOperationInvalid,
+    /// A `size_of`, `align_of`, `code_layout`, or `layout_plan_place_private` query had invalid operands or lost core declarations.
+    LayoutQueryInvalid,
+    /// A late-selected receiver method retained an undischarged structural type equation.
+    LateSelectedMethodEquationUnsolved,
+    /// A collection projection named a member the collection does not declare.
+    CollectionMemberNotFound,
+    /// A runtime callable type, named machine value, boundary-slot view, or indirect callee violated callable rules.
+    RuntimeCallableInvalid,
+    /// Two declarations bound the same fixed operator token for the same owner and operand shape.
+    DuplicateOperatorBinding,
 }
 
 impl TypingRefusalKind {
@@ -298,6 +576,74 @@ impl TypingRefusalKind {
             Self::InvalidInstalledInterrupt => "typing:invalid_installed_interrupt",
             Self::InvalidConstArgument => "typing:invalid_const_argument",
             Self::NonStaticIntegerWidth => "typing:non_static_integer_width",
+            Self::PackageFieldLayoutDependent => "typing:package_field_layout_dependent",
+            Self::PackageFieldRequiresLinearity => "typing:package_field_requires_linearity",
+            Self::PackageConstructionInvalid => "typing:package_construction_invalid",
+            Self::PackageWitnessUndetermined => "typing:package_witness_undetermined",
+            Self::PackageWitnessUnsized => "typing:package_witness_unsized",
+            Self::ConflictingGenericArguments => "typing:conflicting_generic_arguments",
+            Self::ConstructorInferenceInvalid => "typing:constructor_inference_invalid",
+            Self::CallOverloadAmbiguous => "typing:call_overload_ambiguous",
+            Self::PackageOpeningInvalid => "typing:package_opening_invalid",
+            Self::PackageWitnessEscape => "typing:package_witness_escape",
+            Self::PackageDependentFieldMismatch => "typing:package_dependent_field_mismatch",
+            Self::PackageOpeningInvalidated => "typing:package_opening_invalidated",
+            Self::EqualityOperandTypeMismatch => "typing:equality_operand_type_mismatch",
+            Self::EqualityNotImplemented => "typing:equality_not_implemented",
+            Self::EqualityAmbiguous => "typing:equality_ambiguous",
+            Self::EqualitySynthesisInvalid => "typing:equality_synthesis_invalid",
+            Self::QuotientEqualityRequiresLiftedLaw => {
+                "typing:quotient_equality_requires_lifted_law"
+            }
+            Self::PayloadCaseUsedAsValue => "typing:payload_case_used_as_value",
+            Self::PropositionApplicationInvalid => "typing:proposition_application_invalid",
+            Self::AtomicOrderingInvalid => "typing:atomic_ordering_invalid",
+            Self::AtomicOperationInvalid => "typing:atomic_operation_invalid",
+            Self::UnavailableJudgment => "typing:unavailable_judgment",
+            Self::ConstantTypeUndetermined => "typing:constant_type_undetermined",
+            Self::ConstantInitializerInvalid => "typing:constant_initializer_invalid",
+            Self::DomainAmbiguous => "typing:domain_ambiguous",
+            Self::DomainIndexArityMismatch => "typing:domain_index_arity_mismatch",
+            Self::DomainCarrierIncompatible => "typing:domain_carrier_incompatible",
+            Self::DomainAliasCycle => "typing:domain_alias_cycle",
+            Self::DomainAliasInvalid => "typing:domain_alias_invalid",
+            Self::DomainMembershipInvalid => "typing:domain_membership_invalid",
+            Self::RefinementCannotBeImplemented => "typing:refinement_cannot_be_implemented",
+            Self::InvalidLifetimeArgument => "typing:invalid_lifetime_argument",
+            Self::TypeAliasExpansionMismatch => "typing:type_alias_expansion_mismatch",
+            Self::TypeAliasApplicationInvalid => "typing:type_alias_application_invalid",
+            Self::DataApplicationInvalid => "typing:data_application_invalid",
+            Self::MachineDeclarationInvalid => "typing:machine_declaration_invalid",
+            Self::ProgressPremiseInvalid => "typing:progress_premise_invalid",
+            Self::StaticValueNameConflict => "typing:static_value_name_conflict",
+            Self::BoundaryServiceInvalid => "typing:boundary_service_invalid",
+            Self::InvalidFixedArrayExtent => "typing:invalid_fixed_array_extent",
+            Self::InvalidByteArrayLiteral => "typing:invalid_byte_array_literal",
+            Self::InvalidSortUniverseArity => "typing:invalid_sort_universe_arity",
+            Self::InvalidBuiltinTypeSpelling => "typing:invalid_builtin_type_spelling",
+            Self::ProofOutputBindingInvalid => "typing:proof_output_binding_invalid",
+            Self::BlockValuePositionInvalid => "typing:block_value_position_invalid",
+            Self::AssemblyLoweringInvalid => "typing:assembly_lowering_invalid",
+            Self::LocalTypeBindingInvalid => "typing:local_type_binding_invalid",
+            Self::ProofOnlyInRuntimePosition => "typing:proof_only_in_runtime_position",
+            Self::BuildSelectionInvalid => "typing:build_selection_invalid",
+            Self::AuthoredSelectionCustodyInvalid => "typing:authored_selection_custody_invalid",
+            Self::SeededContinuationMismatch => "typing:seeded_continuation_mismatch",
+            Self::SealedViewPrototypeInvalid => "typing:sealed_view_prototype_invalid",
+            Self::NoProductRoute => "typing:no_product_route",
+            Self::TypingStateDefect => "typing:typing_state_defect",
+            Self::IntegerLiteralOutOfRange => "typing:integer_literal_out_of_range",
+            Self::PolicyOperatorPositionUnsupported => {
+                "typing:policy_operator_position_unsupported"
+            }
+            Self::QuotientOperationInvalid => "typing:quotient_operation_invalid",
+            Self::LayoutQueryInvalid => "typing:layout_query_invalid",
+            Self::LateSelectedMethodEquationUnsolved => {
+                "typing:late_selected_method_equation_unsolved"
+            }
+            Self::CollectionMemberNotFound => "typing:collection_member_not_found",
+            Self::RuntimeCallableInvalid => "typing:runtime_callable_invalid",
+            Self::DuplicateOperatorBinding => "typing:duplicate_operator_binding",
         }
     }
 }
@@ -535,10 +881,283 @@ impl CheckingRefusalKind {
     }
 }
 
+/// Structured publication refusals produced in Stage 07 (`checked-program-to-psi`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PublicationRefusalKind {
+    /// Publishing or validating a Build companion descriptor or operand failed.
+    BuildCompanionRefused,
+    /// A native binding locator had an invalid declaration, carrier, or storage shape.
+    InvalidNativeLocator,
+    /// Publishing an accepted Terminal program, correspondence, or service identity table failed.
+    AcceptedPublicationFailed,
+    /// Resolving or publishing a Build provider backing declaration failed.
+    BuildProviderPublicationFailed,
+    /// Determining the executable boundary supply for a checked module failed.
+    BoundarySupplyDeterminationFailed,
+    /// Closed provider demand belonged to another source judgment or deployment target.
+    ForeignProviderDemand,
+    /// A selected deployment target or unscoped invocation lacked its executable entry machine.
+    MissingTargetEntry,
+    /// A boundary requirement was reached without an explicit deployment target.
+    BoundaryRequiresExplicitTarget,
+    /// Package review could not retain numeric requirements or native binding applications.
+    PackageReviewRefused,
+    /// Target provider validation refused an unplanned demand, boundary, or numeric primitive.
+    TargetProviderValidationFailed,
+    /// A canonical float operation had no realization on the selected target.
+    UnsupportedTargetNumericOperation,
+    /// Source publication was queried out of lifecycle order or without an accepted roster.
+    PublicationLifecycleViolation,
+    /// Producing or admitting the portable Psi artifact failed.
+    PortableArtifactPublicationFailed,
+    /// Terminal publication requested different Psi optimizations than the Product's fixed selection.
+    OptimizationSelectionMismatch,
+    /// Declaration-selection admission failed during source publication.
+    DeclarationSelectionAdmissionFailed,
+    /// A selected declaration lacked retained source or package provenance.
+    DeclarationSelectionMissingProvenance,
+    /// A selected local binding was referenced outside its actual lexical context.
+    DeclarationSelectionOutsideLexicalContext,
+    /// A declared invocation differed from its exact source selection.
+    DeclarationSelectionTargetMismatch,
+    /// A requirement call lost its exact caller, public header, and body association.
+    RequirementCallAssociationLost,
+    /// A requirement call changed its retained record parameter or schema.
+    RequirementCallRecordSchemaChanged,
+    /// A requirement call changed its retained implementation operand, supplier, or parameter selection.
+    RequirementCallOperandChanged,
+}
+
+impl PublicationRefusalKind {
+    /// Stable machine-readable identifier for this publication refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildCompanionRefused => "publication:build_companion_refused",
+            Self::InvalidNativeLocator => "publication:invalid_native_locator",
+            Self::AcceptedPublicationFailed => "publication:accepted_publication_failed",
+            Self::BuildProviderPublicationFailed => "publication:build_provider_publication_failed",
+            Self::BoundarySupplyDeterminationFailed => {
+                "publication:boundary_supply_determination_failed"
+            }
+            Self::ForeignProviderDemand => "publication:foreign_provider_demand",
+            Self::MissingTargetEntry => "publication:missing_target_entry",
+            Self::BoundaryRequiresExplicitTarget => "publication:boundary_requires_explicit_target",
+            Self::PackageReviewRefused => "publication:package_review_refused",
+            Self::TargetProviderValidationFailed => "publication:target_provider_validation_failed",
+            Self::UnsupportedTargetNumericOperation => {
+                "publication:unsupported_target_numeric_operation"
+            }
+            Self::PublicationLifecycleViolation => "publication:publication_lifecycle_violation",
+            Self::PortableArtifactPublicationFailed => {
+                "publication:portable_artifact_publication_failed"
+            }
+            Self::OptimizationSelectionMismatch => "publication:optimization_selection_mismatch",
+            Self::DeclarationSelectionAdmissionFailed => {
+                "publication:declaration_selection_admission_failed"
+            }
+            Self::DeclarationSelectionMissingProvenance => {
+                "publication:declaration_selection_missing_provenance"
+            }
+            Self::DeclarationSelectionOutsideLexicalContext => {
+                "publication:declaration_selection_outside_lexical_context"
+            }
+            Self::DeclarationSelectionTargetMismatch => {
+                "publication:declaration_selection_target_mismatch"
+            }
+            Self::RequirementCallAssociationLost => "publication:requirement_call_association_lost",
+            Self::RequirementCallRecordSchemaChanged => {
+                "publication:requirement_call_record_schema_changed"
+            }
+            Self::RequirementCallOperandChanged => "publication:requirement_call_operand_changed",
+        }
+    }
+}
+
+/// Structured source-driver refusals produced by `source-to-psi` orchestration,
+/// Build policy admission, provider settlement, native binding custody, and registered tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum DriverRefusalKind {
+    /// A compilation stage was invoked without a root source file.
+    MissingRootSource,
+    /// A stage's primary or root source was outside its selected source map.
+    UnselectedStageRoot,
+    /// Source-batch parsing overflowed the 32-bit syntax page directory.
+    SourcePageOverflow,
+    /// A parsed or reused syntax unit lost or disagreed with its selected source occurrence.
+    ParsedSourceMismatch,
+    /// A Build file import had no admitted logical file or supplied source.
+    MissingBuildImport,
+    /// Retained frontend state had a poisoned owner, deferred body, or unjoinable selection ledger.
+    RetainedSourceStateInvalid,
+    /// Source-completion accounting charges or constant materialization receipts failed validation.
+    AccountingValidationFailed,
+    /// Observing declaration-usage advisories for Build or Product failed.
+    DeclarationUsageObservationFailed,
+    /// Package review, Build provider production, or dependency handoff lacked a named package subject.
+    MissingNamedPackage,
+    /// Requested deployment or test target was not among the compilation's selected calling targets.
+    UnselectedDeploymentTarget,
+    /// A target profile name or root-slot owner did not match any known canonical target profile.
+    UnknownTargetProfile,
+    /// A Build entry activation failed to rejoin or lacked an admitted source occurrence.
+    BuildActivationInvalid,
+    /// An inspected machine path matched zero or multiple declarations or failed subject containment.
+    InspectionTargetInvalid,
+    /// A root binding slot was malformed, unsupported, missing, duplicated for a target, or mismatched.
+    RootBindingSlotInvalid,
+    /// The same root entry slot was bound more than once.
+    RootBindingDuplicateSlot,
+    /// A root entry binding named an unknown, invisible, or unjoinable machine.
+    RootBindingTargetNotFound,
+    /// A root entry binding matched multiple visible machines within its package.
+    RootBindingTargetAmbiguous,
+    /// A root entry binding's Build source was absent from the selected source context.
+    RootBindingSourceUnselected,
+    /// A target's physical entry contract, boundary schema, or arrival shape failed validation.
+    EntryContractInvalid,
+    /// A declared or executed Build request lost or did not match its authored source occurrence.
+    BuildRequestOccurrenceMissing,
+    /// An executed Build request had no authoritative completed Build activation.
+    BuildRequestActivationMissing,
+    /// A Build request had a missing, non-Build, unresolvable, or ambiguous lexical author.
+    BuildRequestAuthorInvalid,
+    /// A Build request had an invalid shape, operand, evaluated argument, composition mode, or configuration.
+    BuildRequestOperandInvalid,
+    /// Build selected more than one opaque representation for the same boundary-opaque datum.
+    DuplicateOpaqueRepresentation,
+    /// Build requested a Product declaration operation without a supported product route.
+    UnsupportedBuildOperation,
+    /// A native binding request, locator, application, signature, or completed evaluation failed validation.
+    NativeBindingInvalid,
+    /// Two native bindings from the same supplier bound conflicting locators for the same requirement and target.
+    NativeBindingConflict,
+    /// A captured native requirement changed its dependency scope or was not visible under its package and temporal scope.
+    CapturedNativeScopeInvalid,
+    /// A captured native requirement lost its signature custody or changed its retained requirement identity.
+    CapturedNativeIdentityMismatch,
+    /// A retained declaration, source inventory, or captured application source was absent or changed.
+    RetainedDeclarationMissing,
+    /// A retained application, provider constant, operator family, or declaration role changed from capture.
+    RetainedApplicationMismatch,
+    /// A provider selection named a data type or boundary-slot view instead of a named implementation record.
+    ProviderNotNamedImplementation,
+    /// A provider selection did not satisfy the selected slot application or omitted required static arguments.
+    ProviderApplicationMismatch,
+    /// Multiple competing providers were declared for the same slot and target at equal precedence.
+    ConflictingProviders,
+    /// A selected or exported provider did not cover every required operation or operator overload.
+    ProviderCoverageIncomplete,
+    /// An authored `provider_defaults` machine or deferred default layout selection failed validation.
+    ProviderDefaultInvalid,
+    /// A provider selection, export, operator family, or settlement roster failed validation.
+    ProviderSelectionInvalid,
+    /// A registered test or test adapter failed selection, rejoin, parameter, or control-flow validation.
+    RegisteredTestInvalid,
+    /// A test adapter did not invoke or could return without invoking the selected test machine.
+    TestAdapterInvocationUnproved,
+    /// Preparing, checking, or running a compile-time source invocation failed.
+    CompileTimeInvocationFailed,
+    /// Demanded compile-time values formed a dependency cycle with no first step.
+    CompileTimeEvaluationCycle,
+    /// Evaluating a compile-time const generic argument or computed array extent failed.
+    ConstArgumentEvaluationFailed,
+    /// A constant computation's checked boundary provider selection was missing, conflicting, or non-checked.
+    ConstantProviderInvalid,
+    /// Preparing or recording a domain access policy evaluation failed.
+    DomainAccessPlanInvalid,
+    /// A fixed-layout target scope contained pre-existing plans, conflicting target facts, or invalid demand roots.
+    FixedLayoutScopeInvalid,
+    /// Evaluating a fixed-layout policy invocation failed or lost its semantic type.
+    FixedLayoutEvaluationFailed,
+    /// A deferred source evaluation request or unevaluated constant use had no supported product route.
+    DeferredEvaluationUnsupported,
+    /// A retained typed-source continuation was used before rejoining the current source authority.
+    SourceAuthorityNotRejoined,
+}
+
+impl DriverRefusalKind {
+    /// Stable machine-readable identifier for this driver refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::MissingRootSource => "driver:missing_root_source",
+            Self::UnselectedStageRoot => "driver:unselected_stage_root",
+            Self::SourcePageOverflow => "driver:source_page_overflow",
+            Self::ParsedSourceMismatch => "driver:parsed_source_mismatch",
+            Self::MissingBuildImport => "driver:missing_build_import",
+            Self::RetainedSourceStateInvalid => "driver:retained_source_state_invalid",
+            Self::AccountingValidationFailed => "driver:accounting_validation_failed",
+            Self::DeclarationUsageObservationFailed => {
+                "driver:declaration_usage_observation_failed"
+            }
+            Self::MissingNamedPackage => "driver:missing_named_package",
+            Self::UnselectedDeploymentTarget => "driver:unselected_deployment_target",
+            Self::UnknownTargetProfile => "driver:unknown_target_profile",
+            Self::BuildActivationInvalid => "driver:build_activation_invalid",
+            Self::InspectionTargetInvalid => "driver:inspection_target_invalid",
+            Self::RootBindingSlotInvalid => "driver:root_binding_slot_invalid",
+            Self::RootBindingDuplicateSlot => "driver:root_binding_duplicate_slot",
+            Self::RootBindingTargetNotFound => "driver:root_binding_target_not_found",
+            Self::RootBindingTargetAmbiguous => "driver:root_binding_target_ambiguous",
+            Self::RootBindingSourceUnselected => "driver:root_binding_source_unselected",
+            Self::EntryContractInvalid => "driver:entry_contract_invalid",
+            Self::BuildRequestOccurrenceMissing => "driver:build_request_occurrence_missing",
+            Self::BuildRequestActivationMissing => "driver:build_request_activation_missing",
+            Self::BuildRequestAuthorInvalid => "driver:build_request_author_invalid",
+            Self::BuildRequestOperandInvalid => "driver:build_request_operand_invalid",
+            Self::DuplicateOpaqueRepresentation => "driver:duplicate_opaque_representation",
+            Self::UnsupportedBuildOperation => "driver:unsupported_build_operation",
+            Self::NativeBindingInvalid => "driver:native_binding_invalid",
+            Self::NativeBindingConflict => "driver:native_binding_conflict",
+            Self::CapturedNativeScopeInvalid => "driver:captured_native_scope_invalid",
+            Self::CapturedNativeIdentityMismatch => "driver:captured_native_identity_mismatch",
+            Self::RetainedDeclarationMissing => "driver:retained_declaration_missing",
+            Self::RetainedApplicationMismatch => "driver:retained_application_mismatch",
+            Self::ProviderNotNamedImplementation => "driver:provider_not_named_implementation",
+            Self::ProviderApplicationMismatch => "driver:provider_application_mismatch",
+            Self::ConflictingProviders => "driver:conflicting_providers",
+            Self::ProviderCoverageIncomplete => "driver:provider_coverage_incomplete",
+            Self::ProviderDefaultInvalid => "driver:provider_default_invalid",
+            Self::ProviderSelectionInvalid => "driver:provider_selection_invalid",
+            Self::RegisteredTestInvalid => "driver:registered_test_invalid",
+            Self::TestAdapterInvocationUnproved => "driver:test_adapter_invocation_unproved",
+            Self::CompileTimeInvocationFailed => "driver:compile_time_invocation_failed",
+            Self::CompileTimeEvaluationCycle => "driver:compile_time_evaluation_cycle",
+            Self::ConstArgumentEvaluationFailed => "driver:const_argument_evaluation_failed",
+            Self::ConstantProviderInvalid => "driver:constant_provider_invalid",
+            Self::DomainAccessPlanInvalid => "driver:domain_access_plan_invalid",
+            Self::FixedLayoutScopeInvalid => "driver:fixed_layout_scope_invalid",
+            Self::FixedLayoutEvaluationFailed => "driver:fixed_layout_evaluation_failed",
+            Self::DeferredEvaluationUnsupported => "driver:deferred_evaluation_unsupported",
+            Self::SourceAuthorityNotRejoined => "driver:source_authority_not_rejoined",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Diagnostic, write_diagnostics};
+
+    #[test]
+    fn lex_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("unterminated block comment");
+        let structured = Diagnostic::error("unterminated block comment")
+            .with_refusal_kind(LexRefusalKind::UnterminatedBlockComment);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Lex(LexRefusalKind::UnterminatedBlockComment))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "lex:unterminated_block_comment"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
 
     #[test]
     fn diagnostic_attaches_refusal_kind_without_changing_rendered_text() {
@@ -668,6 +1287,54 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "checking:unproved_call_requirement"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn publication_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error(
+            "Terminal publication differs from the Product's fixed Psi optimization selection",
+        );
+        let structured = Diagnostic::error(
+            "Terminal publication differs from the Product's fixed Psi optimization selection",
+        )
+        .with_refusal_kind(PublicationRefusalKind::OptimizationSelectionMismatch);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::OptimizationSelectionMismatch
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "publication:optimization_selection_mismatch"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn driver_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("Product stage has no root source");
+        let structured = Diagnostic::error("Product stage has no root source")
+            .with_refusal_kind(DriverRefusalKind::MissingRootSource);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Driver(DriverRefusalKind::MissingRootSource))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "driver:missing_root_source"
         );
 
         let mut plain_text = String::new();

@@ -265,8 +265,11 @@ impl ArmBindings<'_> {
                          an earlier local with this name is still visible"
                     )
                 };
-                self.diagnostics
-                    .push(Diagnostic::error(message).with_source_span(local.name.source_span()));
+                self.diagnostics.push(
+                    Diagnostic::error(message)
+                        .with_source_span(local.name.source_span())
+                        .with_refusal_kind(diagnostics::ResolutionRefusalKind::BindingNameConflict),
+                );
             }
         }
     }

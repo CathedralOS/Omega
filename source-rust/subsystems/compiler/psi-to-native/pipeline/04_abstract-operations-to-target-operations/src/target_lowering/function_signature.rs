@@ -1,3 +1,4 @@
+use crate::target_lowering::dense_id_map::DenseIdMap;
 /*
   Function signature preparation (`prepare_function_signature`,
   `PreparedFunctionSignature`), scalar ABI derivation (`scalar_abi`), structural
@@ -16,14 +17,13 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractFunctionResult};
 use calling_conventions::ValueShape;
 use semantic_vocabulary::{MachineId, PlaceId, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{ScalarAbiValue, TargetStructuralParameter};
 
 pub(crate) fn integer_parameters(
     machine: MachineId,
     parameters: &[ScalarAbiValue],
-) -> Result<BTreeMap<ValueId, KnownUnitInteger>, LoweringError> {
+) -> Result<DenseIdMap<ValueId, KnownUnitInteger>, LoweringError> {
     parameters
         .iter()
         .enumerate()
@@ -62,7 +62,7 @@ impl PreparedFunctionSignature {
 
 pub(crate) fn parameters_by_place(
     parameters: &[TargetStructuralParameter],
-) -> BTreeMap<PlaceId, &TargetStructuralParameter> {
+) -> DenseIdMap<PlaceId, &TargetStructuralParameter> {
     parameters
         .iter()
         .map(|parameter| (parameter.place, parameter))

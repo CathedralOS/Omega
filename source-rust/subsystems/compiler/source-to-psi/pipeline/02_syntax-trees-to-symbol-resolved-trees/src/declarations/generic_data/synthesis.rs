@@ -276,15 +276,19 @@ fn desugar_generic_data_instances_in(
                     "existing generic instance `{}` lost its exact template and argument identity",
                     definition.name.as_str(syntax),
                 ))
-                .with_source_span(definition.name.source_span()),
+                .with_source_span(definition.name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
             ]);
         };
         let TypeReferenceNode::Generic { arguments, .. } =
             syntax.type_references.type_reference(origin)
         else {
-            return Err(vec![Diagnostic::error(
-                "existing generic instance lost its original application structure",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "existing generic instance lost its original application structure",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         };
         synthesized.push(Instantiation {
             synthetic_name: definition.name.as_str(syntax).to_owned(),
@@ -494,9 +498,14 @@ fn synthesize_instance(
         .map(|(name, value)| {
             use numeric_literals::IntegerLanding;
             let Some(landed_type) = const_parameter_types.get(name).copied() else {
-                return Err(vec![Diagnostic::error(format!(
-                    "const parameter `{name}` has no supported integer carrier for substitution"
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "const parameter `{name}` has no supported integer carrier for substitution"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                    ),
+                ]);
             };
             let literal = IntegerLiteral::from_parts(
                 value.is_negative(),
@@ -515,9 +524,12 @@ fn synthesize_instance(
         .iter()
         .map(|(name, value)| {
             let integer_type = const_parameter_types.get(name).copied().ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "const binding lost its selected integer carrier",
-                )]
+                vec![
+                    Diagnostic::error("const binding lost its selected integer carrier")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                ]
             })?;
             Ok((
                 name.clone(),
@@ -612,10 +624,13 @@ fn synthesize_instance(
             ),
         }
         .map_err(|reason| {
-            vec![Diagnostic::error(format!(
-                "const fact for generic instance `{}` is invalid: {reason}",
-                instance.synthetic_name
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "const fact for generic instance `{}` is invalid: {reason}",
+                    instance.synthetic_name
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument),
+            ]
         })?;
         if const_result == Some(true) {
             continue;
@@ -816,7 +831,8 @@ fn synthesize_instance(
                     Diagnostic::error(
                         "generic method lost its selected closed carrier lookup context",
                     )
-                    .with_source_span(machine.name.source_span()),
+                    .with_source_span(machine.name.source_span())
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
                 ]
             })?,
         );

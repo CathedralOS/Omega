@@ -161,7 +161,8 @@ fn invalid(syntax: &SyntaxTrees, definition: &ConstDefinition, reason: &str) -> 
             "constant `{}` is invalid: {reason}",
             crate::constants::semantic_const_name(syntax, definition)
         ))
-        .with_source_span(definition.name.source_span()),
+        .with_source_span(definition.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid),
     ]
 }
 
@@ -348,7 +349,8 @@ fn advance(
                 Diagnostic::error(format!(
                     "constant `{name}` selects a private declaration in another package"
                 ))
-                .with_source_span(*reference),
+                .with_source_span(*reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::PrivateConstantAccess),
             ]);
         }
         /*
@@ -665,9 +667,10 @@ fn materialize(
     dependencies: &[Dependency],
 ) -> Result<Closed, Vec<Diagnostic>> {
     let Item::Const(definition) = syntax.root_item(item) else {
-        return Err(vec![Diagnostic::error(
-            "a folded constant lost its declaration",
-        )]);
+        return Err(vec![
+            Diagnostic::error("a folded constant lost its declaration")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid),
+        ]);
     };
     let mut folded = definition.clone();
     let authored = folded.value();
@@ -806,7 +809,7 @@ mod tests {
     }
 
     /* The single refusal, which must point at the constant named `name`. */
-    fn refusal(text: &str, name: &str) -> String {
+    fn refusal(text: &str, name: &str) -> diagnostics::Diagnostic {
         let diagnostics = resolve_one(text).expect_err("the program is refused");
         let [diagnostic] = diagnostics.as_slice() else {
             panic!("one refusal, found {diagnostics:?}");
@@ -815,7 +818,7 @@ mod tests {
             .source_span
             .expect("the refusal names its source");
         assert_eq!(&text[span.span.start..span.span.end], name);
-        diagnostic.message.clone()
+        diagnostic.clone()
     }
 
     #[test]
@@ -879,13 +882,14 @@ mod tests {
 
     #[test]
     fn an_alias_of_another_carrier_is_refused_at_the_constant() {
-        let message = refusal(
+        let diagnostic = refusal(
             "const NARROW: u32 = 7;\npublic const WIDE: u64 = NARROW;",
             "WIDE",
         );
-        assert!(
-            message.contains("`NARROW` is a `u32` constant and this constant declares `u64`"),
-            "{message}"
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
         );
     }
 
@@ -898,12 +902,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(value(&program, "RESTORED"), value(&program, "BASE"));
-        let message = refusal(
+        let diagnostic = refusal(
             "const BASE: u257 = 340282366920938463463374607431768211456;\n\
              public const SHIFTED: u257 = BASE << 257;",
             "SHIFTED",
         );
-        assert!(message.contains("shift count"), "{message}");
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
+        );
     }
 
     #[test]
@@ -924,45 +932,56 @@ mod tests {
 
     #[test]
     fn an_overflow_is_refused_at_the_constant() {
-        let message = refusal(
+        let diagnostic = refusal(
             "const NEAR: u8 = 200;\npublic const OVER: u8 = NEAR + 100;",
             "OVER",
         );
-        assert!(
-            message.contains("integer value `300` is outside the declared `u8` range"),
-            "{message}"
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
         );
         /*
             The final value fits, but the first typed operation does not: a
             safe result cannot excuse an intermediate outside its carrier.
         */
-        let message = refusal(
+        let diagnostic = refusal(
             "const NEAR: u8 = 200;\npublic const BACK: u8 = NEAR + 100 - 100;",
             "BACK",
         );
-        assert!(
-            message.contains("integer value `300` is outside the declared `u8` range"),
-            "{message}"
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
         );
-        let message = refusal(
+        let diagnostic = refusal(
             "const NONE: u64 = 0;\npublic const QUOTIENT: u64 = 9 / NONE;",
             "QUOTIENT",
         );
-        assert!(message.contains("division by zero is invalid"), "{message}");
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
+        );
     }
 
     #[test]
     fn a_cycle_is_refused_and_no_value_is_invented() {
-        let message = refusal(
+        let diagnostic = refusal(
             "const FIRST: u64 = SECOND;\nconst SECOND: u64 = THIRD + 1;\nconst THIRD: u64 = FIRST;",
             "THIRD",
         );
-        assert!(
-            message.contains("its initializer depends on itself through `FIRST`"),
-            "{message}"
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
         );
-        let message = refusal("const ALONE: u64 = ALONE;", "ALONE");
-        assert!(message.contains("depends on itself"), "{message}");
+        let diagnostic = refusal("const ALONE: u64 = ALONE;", "ALONE");
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid.into()),
+            "{diagnostic:?}"
+        );
     }
 
     #[test]

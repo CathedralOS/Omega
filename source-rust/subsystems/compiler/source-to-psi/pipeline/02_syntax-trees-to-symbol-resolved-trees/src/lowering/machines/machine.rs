@@ -127,7 +127,10 @@ mod type_equations {
                     return Err(Diagnostic::error(
                         "type equation requires exactly one slice element type",
                     )
-                    .with_source_span(syntax.expressions.source_span(expression)));
+                    .with_source_span(syntax.expressions.source_span(expression))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                    ));
                 };
                 let element = lower_type_operand(lowerer, syntax, *element)?;
                 let element_type = lowerer.declaration_child_type_references().append(element);
@@ -143,7 +146,8 @@ mod type_equations {
                 return Err(Diagnostic::error(
                     "structural type equation lost its classified type operand",
                 )
-                .with_source_span(syntax.expressions.source_span(expression)));
+                .with_source_span(syntax.expressions.source_span(expression))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
         })
     }
@@ -305,7 +309,8 @@ fn lower_lexical_machine_parts(
     {
         return Err(Diagnostic::error(
             "a nested machine is a private independent lexical declaration",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidNestedMachine));
     }
     let compiler_provided = crate::lowering::machine_supply::is_bare_bodyless_signature(machine);
     if compiler_provided {
@@ -470,6 +475,9 @@ fn lower_lexical_machine_parts(
                             "assembly regions in one machine require incompatible targets",
                         )
                         .with_source_span(state.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidAssemblyControlFlow,
+                        )
                     })
             },
         )?;
@@ -533,7 +541,8 @@ fn lower_lexical_machine_parts(
         let Item::Machine(child) = syntax_trees.items.item(child) else {
             return Err(Diagnostic::error(
                 "a machine lexical scope contains a non-machine declaration",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         };
         lower_lexical_machine_into(lowerer, syntax_trees, child, declaration)?;
     }
@@ -591,11 +600,15 @@ fn with_pending_machine_scope<T>(
         .machines
         .iter()
         .nth(pending.machine_ordinal)
-        .ok_or_else(|| Diagnostic::error("deferred body lost its indexed machine"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("deferred body lost its indexed machine")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
     if declaration.body_status != MachineBodyStatus::Deferred {
-        return Err(Diagnostic::error(
-            "machine body completion requires a pending implementation",
-        ));
+        return Err(
+            Diagnostic::error("machine body completion requires a pending implementation")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     }
     let partition = declaration.compiler_selection_partition;
     let previous_defer = replace(&mut lowerer.defer_machine_bodies, false);

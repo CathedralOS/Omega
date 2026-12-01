@@ -2,7 +2,7 @@ use super::{PreCheckEvaluation, ResolveAndTypeRequest};
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_provenance::DependencyScope;
 use source_text::{SourceId, SourceSpan, Span};
 use std::collections::HashSet;
@@ -188,9 +188,10 @@ pub(super) fn select_retained_source(
         if typing.typed().machines().iter().any(|machine| {
             machine.body_status == crate::source_state::machine::MachineBodyStatus::Deferred
         }) {
-            return Err(vec![Diagnostic::error(
-                "selected retained source still has a deferred authored body",
-            )]);
+            return Err(vec![
+                Diagnostic::error("selected retained source still has a deferred authored body")
+                    .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+            ]);
         }
         let references =
             crate::source_state::references::collect_program_references(typing.typed());

@@ -1,5 +1,6 @@
 //! Validate and decode quoted-byte literals in one pass into the stream-owned byte buffer.
 
+use diagnostics::LexRefusalKind;
 use source_text::Span;
 
 use crate::{ByteScanner, LexError};
@@ -44,6 +45,7 @@ impl ByteScanner<'_> {
             }
         }
         Err(LexError::new(
+            LexRefusalKind::UnterminatedStringLiteral,
             "unterminated string literal",
             Span::new(start, self.offset),
         ))
@@ -55,6 +57,7 @@ fn read_escape(source: &str, slash: usize, string_start: usize) -> Result<(u8, u
     let bytes = source.as_bytes();
     let Some(&escaped) = bytes.get(slash + 1) else {
         return Err(LexError::new(
+            LexRefusalKind::UnterminatedStringEscape,
             "unterminated string escape",
             Span::new(string_start, bytes.len()),
         ));
@@ -70,6 +73,7 @@ fn read_escape(source: &str, slash: usize, string_start: usize) -> Result<(u8, u
             for offset in slash + 2..slash + 4 {
                 let Some(&digit) = bytes.get(offset) else {
                     return Err(LexError::new(
+                        LexRefusalKind::UnterminatedHexEscape,
                         "unterminated hex escape",
                         Span::new(string_start, bytes.len()),
                     ));
@@ -81,6 +85,7 @@ fn read_escape(source: &str, slash: usize, string_start: usize) -> Result<(u8, u
                     _ => {
                         let character = source[offset..].chars().next().unwrap();
                         return Err(LexError::new(
+                            LexRefusalKind::InvalidHexEscapeDigit,
                             "invalid hex escape digit",
                             Span::new(offset, offset + character.len_utf8()),
                         ));
@@ -99,6 +104,7 @@ fn read_escape(source: &str, slash: usize, string_start: usize) -> Result<(u8, u
         _ => {
             let character = source[slash + 1..].chars().next().unwrap();
             return Err(LexError::new(
+                LexRefusalKind::UnsupportedEscapeSequence,
                 format!("unsupported escape sequence `\\{character}`"),
                 Span::new(slash, slash + 1 + character.len_utf8()),
             ));

@@ -6,7 +6,7 @@ use crate::source_state::{
     TypedTrees, machine::resolve_satisfied_declaration, trait_definition::AppliedTraitScope,
 };
 use crate::*;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_admission::RetainedDeclaration;
 pub use source_declarations::declaration_selection::{
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestFileExpectation,
@@ -36,16 +36,19 @@ impl TestRoot {
             .iter()
             .find(|group| group.origin == self.registration)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "registered test lost its Build selection",
-                )]
+                vec![
+                    Diagnostic::error("registered test lost its Build selection")
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
             })?;
         source_symbols::rejoin_declaration(
             &self.group_declaration,
             &typed.symbols,
             [registration.requirement],
         )
-        .map_err(|why| vec![Diagnostic::error(why)])?;
+        .map_err(|why| {
+            vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
+        })?;
         Ok(registration)
     }
 
@@ -61,7 +64,9 @@ impl TestRoot {
             &typed.symbols,
             satisfiers(typed, registration).map(|m| m.symbol),
         )
-        .map_err(|why| vec![Diagnostic::error(why)])?;
+        .map_err(|why| {
+            vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
+        })?;
         let test = RootBinding {
             slot: format!("{target}::ProgramEntry"),
             implementation: typed.symbols.display_path(implementation, "::"),
@@ -71,13 +76,20 @@ impl TestRoot {
         let adapter = match (&self.adapter, registration.adapter) {
             (None, None) => return Ok(ProductRoots::Direct(vec![test])),
             (Some(retained), Some(candidate)) => {
-                source_symbols::rejoin_declaration(retained, &typed.symbols, [candidate])
-                    .map_err(|why| vec![Diagnostic::error(why)])?
+                source_symbols::rejoin_declaration(retained, &typed.symbols, [candidate]).map_err(
+                    |why| {
+                        vec![
+                            Diagnostic::error(why)
+                                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                        ]
+                    },
+                )?
             }
             _ => {
-                return Err(vec![Diagnostic::error(
-                    "registered test lost its selected adapter",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("registered test lost its selected adapter")
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]);
             }
         };
         use crate::declaration_selection::{
@@ -105,7 +117,11 @@ impl TestRoot {
                 let reason = format!(
                     "test adapter `{path}` must define a body and take one static machine parameter"
                 );
-                vec![Diagnostic::error(reason).with_source_span(registration.source_span)]
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                        .with_source_span(registration.source_span),
+                ]
             })?;
         // The executed registration and the package-local satisfaction above
         // select this exact machine. Visibility follows the supplying request.
@@ -121,6 +137,7 @@ impl TestRoot {
                     Diagnostic::error(format!(
                         "cannot retain the test adapter's callable argument: {reason:?}"
                     ))
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
                     .with_source_span(registration.source_span),
                 ]
             })?;
@@ -224,9 +241,10 @@ impl<'a> RegisteredTests<'a> {
             .iter()
             .find(|&&deployment| deployment == target)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "test target is outside its Product deployment",
-                )]
+                vec![
+                    Diagnostic::error("test target is outside its Product deployment")
+                        .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+                ]
             })?;
         // Each test nominates one entry for the target whose group selected it.
         source.product.calling_targets = std::slice::from_ref(selected);
@@ -241,8 +259,12 @@ impl<'a> RegisteredTests<'a> {
         )?;
         let typed = &checked.program;
         let retain = |symbol| {
-            source_symbols::retain_declaration(&typed.symbols, symbol)
-                .map_err(|why| vec![Diagnostic::error(why)])
+            source_symbols::retain_declaration(&typed.symbols, symbol).map_err(|why| {
+                vec![
+                    Diagnostic::error(why)
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
+            })
         };
         let mut roots = Vec::new();
         let mut notes = Vec::new();
@@ -253,7 +275,10 @@ impl<'a> RegisteredTests<'a> {
                     typed
                         .closed_requirement_application(closed)
                         .ok_or_else(|| {
-                            vec![Diagnostic::error("test group lost its closed requirement")]
+                            vec![
+                                Diagnostic::error("test group lost its closed requirement")
+                                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                            ]
                         })?;
                 let owner = typed
                     .symbols
@@ -308,7 +333,8 @@ impl<'a> RegisteredTests<'a> {
                 if let Some(reason) = refusal {
                     let mut row = Diagnostic::error(format!(
                         "test `{name}` in group `{path}` is not runnable: {reason}"
-                    ));
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid);
                     row.source_span = typed.symbols.symbol_provenance_source_span(machine.symbol);
                     row.build_context =
                         Some(diagnostics::BuildDiagnosticContext::RunningRegisteredTests);

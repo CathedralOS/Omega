@@ -62,9 +62,11 @@ pub(crate) fn retain_operands(
             [left_is_type, _] => {
                 let value = if left_is_type { right } else { left };
                 return Err(vec![
-                    Diagnostic::error(mixed_equality_message(program, value)).with_source_span(
-                        program.tables.bodies.expressions.source_span(expression),
-                    ),
+                    Diagnostic::error(mixed_equality_message(program, value))
+                        .with_source_span(program.tables.bodies.expressions.source_span(expression))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                        ),
                 ]);
             }
         }

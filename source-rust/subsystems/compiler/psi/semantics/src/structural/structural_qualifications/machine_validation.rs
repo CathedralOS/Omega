@@ -647,6 +647,24 @@ pub(super) fn validate_machine(
                         );
                     }
                 }
+                OperationKind::EstablishScalarCase { result_case, .. } => {
+                    if !produced.whole.is_empty() {
+                        return malformed(id, "a structural literal cannot establish a domain");
+                    }
+                    // A scalar or unit case carries no structural fields; only
+                    // inactive cases may retain conditional structural domains.
+                    if produced.projected.iter().any(|row| {
+                        !matches!(
+                            row.path.first(),
+                            Some(StructuralPathSegment::Case(declared)) if *declared != *result_case
+                        )
+                    }) {
+                        return malformed(
+                            id,
+                            "a structural literal declares a domain no field initializer supplies",
+                        );
+                    }
+                }
                 OperationKind::EstablishStructuralArray { elements } => {
                     if !produced.whole.is_empty()
                         || produced.projected.iter().any(|row| {
@@ -769,7 +787,30 @@ pub(super) fn validate_machine(
                         machine: id,
                         detail: "zero provisioning has no declared result carrier",
                     })?;
-                    let byte_projected = produced.projected.iter().filter(|row| {
+                    let active_projected = produced
+                        .projected
+                        .iter()
+                        .filter_map(|row| {
+                            // Zero-initialization populates only each sum's first case, so
+                            // projected domains under a non-first case are inactive here
+                            // (`validate_declared` already checked their full paths).
+                            match zero_active_path(
+                                &module.types.structural_types,
+                                carrier,
+                                &row.path,
+                            ) {
+                                Ok(false) => None,
+                                Ok(true) => Some(Ok(row)),
+                                Err(detail) => Some(Err(detail)),
+                            }
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|detail| StructuralQualificationError {
+                            violation: None,
+                            machine: id,
+                            detail,
+                        })?;
+                    let byte_projected = active_projected.iter().copied().filter(|row| {
                         domain(module, row.domain)
                             .is_some_and(|domain| domain.byte_predicate.is_some())
                     });
@@ -785,9 +826,9 @@ pub(super) fn validate_machine(
                                 .chain(byte_projected.map(|row| (row.path.as_slice(), row.domain))),
                         );
                     if !byte_defaults_hold
-                        || produced
-                            .projected
+                        || active_projected
                             .iter()
+                            .copied()
                             .filter(|row| {
                                 domain(module, row.domain)
                                     .is_none_or(|domain| domain.byte_predicate.is_none())

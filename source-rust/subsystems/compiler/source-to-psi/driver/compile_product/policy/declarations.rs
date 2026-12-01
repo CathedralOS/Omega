@@ -9,7 +9,7 @@ use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{ProductDeclarationLookup, ProductRequestAuthors};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_declarations::source_selections::TestGroupRegistration;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -34,9 +34,10 @@ pub fn admit(
         executed,
         &[BuildOperation::WireCompatibilityRequest],
     ) {
-        return Err(vec![Diagnostic::error(
-            "no product route yet: Build product declaration admission",
-        )]);
+        return Err(vec![
+            Diagnostic::error("no product route yet: Build product declaration admission")
+                .with_refusal_kind(DriverRefusalKind::UnsupportedBuildOperation),
+        ]);
     }
     let authored = declared
         .iter()
@@ -47,9 +48,10 @@ pub fn admit(
             .iter()
             .any(|(request, _)| !admitted_here(request.operation))
     {
-        return Err(vec![Diagnostic::error(
-            "Build declaration lost its original Build formations",
-        )]);
+        return Err(vec![
+            Diagnostic::error("Build declaration lost its original Build formations")
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+        ]);
     }
     let formations = AuthoredFormations::new(typed, formations)?;
     let service_audits = admit_service_audits(typed, activation, executed, &formations)?;
@@ -86,15 +88,20 @@ impl<'request> AuthoredFormations<'request> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut rows = Vec::with_capacity(formations.len());
         for (request, author) in formations {
-            request
-                .validate_shape()
-                .map_err(|reason| refuse(request, reason))?;
+            request.validate_shape().map_err(|reason| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })?;
             if !typed
                 .symbols
                 .symbol_is_in_dependency_scope(*author, source_provenance::DependencyScope::Build)
             {
                 return Err(refuse(
                     request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
                     "Build declaration author is not Build source",
                 ));
             }
@@ -137,15 +144,25 @@ impl<'request> AuthoredFormations<'request> {
         {
             return Err(refuse(
                 request,
+                DriverRefusalKind::BuildRequestActivationMissing,
                 format!("{what} has no exact root Build activation"),
             ));
         }
-        let author =
-            authors
-                .resolve(event.selecting_machine.ok_or_else(|| {
-                    refuse(request, format!("{what} lost its original Build author"))
-                })?)
-                .map_err(|reason| refuse(request, reason))?;
+        let author = authors
+            .resolve(event.selecting_machine.ok_or_else(|| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
+                    format!("{what} lost its original Build author"),
+                )
+            })?)
+            .map_err(|reason| {
+                refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
+                    reason,
+                )
+            })?;
         let key = occurrence(typed, request);
         let start = self.rows.partition_point(|row| row.occurrence < key);
         self.rows[start..]
@@ -157,6 +174,7 @@ impl<'request> AuthoredFormations<'request> {
             .ok_or_else(|| {
                 refuse(
                     request,
+                    DriverRefusalKind::BuildRequestOccurrenceMissing,
                     format!("executed {what} has no matching source occurrence"),
                 )
             })
@@ -191,8 +209,12 @@ fn admit_service_audits(
     services.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
     services.dedup();
     for &symbol in &services {
-        crate::source_symbols::retain_declaration(&typed.symbols, symbol)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        crate::source_symbols::retain_declaration(&typed.symbols, symbol).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+            ]
+        })?;
     }
     Ok(services)
 }
@@ -242,13 +264,22 @@ fn admit_test_groups(
                     formation.author,
                     ProductOperandRole::TestRequirement,
                 )
-                .ok_or_else(|| refuse(request, "test group lost its prepared trait application"))?;
+                .ok_or_else(|| {
+                    refuse(
+                        request,
+                        DriverRefusalKind::BuildRequestOperandInvalid,
+                        "test group lost its prepared trait application",
+                    )
+                })?;
             let closed = typed
                 .product_requirement_application(application)
-                .map_err(|why| refuse(request, why))?;
+                .map_err(|why| {
+                    refuse(request, DriverRefusalKind::BuildRequestOperandInvalid, why)
+                })?;
             if closed.template != requirement {
                 return Err(refuse(
                     request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
                     "test group application belongs to another requirement",
                 ));
             }
@@ -261,6 +292,7 @@ fn admit_test_groups(
         }) {
             return Err(refuse(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "test group registration repeats the same requirement",
             ));
         }
@@ -268,6 +300,7 @@ fn admit_test_groups(
             configuration: event.test_group.clone().ok_or_else(|| {
                 refuse(
                     request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
                     "test group registration lost its evaluated configuration",
                 )
             })?,
@@ -278,16 +311,24 @@ fn admit_test_groups(
             source_span: typed.symbols.rejoin_product_occurrence(request.source_span),
             origin: super::declaration_lookup::capture_build_selection_origin(
                 &typed.symbols,
-                activation
-                    .ok_or_else(|| refuse(request, "test group lost its Build activation"))?,
+                activation.ok_or_else(|| {
+                    refuse(
+                        request,
+                        DriverRefusalKind::BuildRequestActivationMissing,
+                        "test group lost its Build activation",
+                    )
+                })?,
                 formation.author,
                 typed.symbols.rejoin_product_occurrence(request.source_span),
-                Some(
-                    u64::try_from(ordinal)
-                        .map_err(|_| refuse(request, "test group event ordinal exceeds u64"))?,
-                ),
+                Some(u64::try_from(ordinal).map_err(|_| {
+                    refuse(
+                        request,
+                        DriverRefusalKind::BuildRequestOperandInvalid,
+                        "test group event ordinal exceeds u64",
+                    )
+                })?),
             )
-            .map_err(|why| refuse(request, why))?,
+            .map_err(|why| refuse(request, DriverRefusalKind::BuildRequestOperandInvalid, why))?,
         });
     }
     Ok(groups)
@@ -304,6 +345,7 @@ fn test_group_operands(
         _ => {
             return Err(refuse(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "test group registration requires a requirement and an optional adapter machine",
             ));
         }
@@ -315,6 +357,7 @@ fn test_group_operands(
     ) else {
         return Err(refuse(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             format!(
                 "test group operand `{}` must name one visible requirement of a non-boundary trait",
                 operand.path
@@ -333,6 +376,7 @@ fn test_group_operands(
     {
         return Err(refuse(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             "a test group must name its complete concrete trait requirement application",
         ));
     }
@@ -349,6 +393,7 @@ fn test_group_operands(
             }
             Err(refuse(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 format!(
                     "test group operand `{}` must name one visible adapter machine with a body",
                     operand.path
@@ -364,12 +409,17 @@ fn audit_service(
     declarations: &ProductDeclarationLookup<'_>,
     request: &ProductDeclarationRequest,
 ) -> Result<SymbolHandle, Vec<Diagnostic>> {
-    request
-        .validate_shape()
-        .map_err(|reason| refuse(request, reason))?;
+    request.validate_shape().map_err(|reason| {
+        refuse(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
     let [operand] = request.operands.as_ref() else {
         return Err(refuse(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             "service audit has no single declaration operand",
         ));
     };
@@ -395,6 +445,7 @@ fn audit_service(
     service.ok_or_else(|| {
         refuse(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             format!(
                 "service audit operand `{}` must name one visible boundary trait declaration",
                 operand.path
@@ -408,8 +459,16 @@ fn occurrence(typed: &TypedTrees, request: &ProductDeclarationRequest) -> (usize
     (span.source_id.0, span.span.start, span.span.end)
 }
 
-fn refuse(request: &ProductDeclarationRequest, reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason).with_source_span(request.source_span)]
+fn refuse(
+    request: &ProductDeclarationRequest,
+    kind: DriverRefusalKind,
+    reason: impl Into<String>,
+) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(kind)
+            .with_source_span(request.source_span),
+    ]
 }
 
 fn build_requests_any(
@@ -451,8 +510,11 @@ mod tests {
             panic!("a wire compatibility request must not be admitted");
         };
         assert_eq!(
-            refusal[0].message,
-            "no product route yet: Build product declaration admission"
+            refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                diagnostics::DriverRefusalKind::UnsupportedBuildOperation
+            )),
+            "{refusal:?}"
         );
     }
 }

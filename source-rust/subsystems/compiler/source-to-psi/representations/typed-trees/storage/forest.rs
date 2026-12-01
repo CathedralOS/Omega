@@ -118,7 +118,20 @@ impl TypedTrees {
         let template = self
             .machine_specialization(symbol)
             .map_or(symbol, |row| row.template);
-        self.symbols.sealed_intrinsic(template)
+        self.symbols.sealed_intrinsic(template).or_else(|| {
+            let machine = self.machine_by_symbol(template)?;
+            let parent = self.symbols.get(template).parent;
+            if parent.is_valid()
+                && !matches!(
+                    self.symbols.get(parent).kind,
+                    symbols::SymbolKind::Root | symbols::SymbolKind::Module
+                )
+            {
+                return None;
+            }
+            self.symbols
+                .sealed_declaration(template, machine.name.as_str())
+        })
     }
 
     pub fn checks_authored_selection(

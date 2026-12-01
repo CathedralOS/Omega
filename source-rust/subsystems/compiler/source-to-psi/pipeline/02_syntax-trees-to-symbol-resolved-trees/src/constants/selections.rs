@@ -63,9 +63,10 @@ pub(crate) fn finalize_const_declarations(
             .const_declarations
             .contains(declaration.declaration)
         {
-            return Err(Diagnostic::error(
-                "pending constant lost its owned declaration",
-            ));
+            return Err(
+                Diagnostic::error("pending constant lost its owned declaration")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid),
+            );
         }
         let constant = program
             .roots
@@ -79,7 +80,8 @@ pub(crate) fn finalize_const_declarations(
         {
             return Err(Diagnostic::error(
                 "const declaration identity or visibility drifted before finalization",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
         let module = program.symbols.symbol_module(constant_symbol);
         if declaration.scope.as_str(syntax_trees).is_empty() || !module.is_valid() {
@@ -101,12 +103,15 @@ pub(crate) fn finalize_const_declarations(
                 program.symbols.display_path(first, "::"),
                 program.symbols.display_path(second, "::"),
             ))
-            .with_source_span(declaration.scope.source_span()));
+            .with_source_span(declaration.scope.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
             }
             crate::source_symbols::SymbolLookup::NotFound => {
                 return Err(Diagnostic::error(
                 "module type-scoped constants require an exact accessible data carrier selected in their declaring source",
-            ).with_source_span(declaration.scope.source_span()));
+            )
+            .with_source_span(declaration.scope.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
             }
         };
         if !program.data_definitions.iter().any(|definition| {
@@ -118,7 +123,9 @@ pub(crate) fn finalize_const_declarations(
         }) {
             return Err(Diagnostic::error(
             "module type-scoped constants require an exact accessible data carrier selected in their declaring source",
-        ).with_source_span(declaration.scope.source_span()));
+        )
+        .with_source_span(declaration.scope.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
         }
         let exposure = if declaration.is_public {
             AuthoredDeclarationSelectionExposure::PublicInterface
@@ -143,6 +150,7 @@ pub(crate) fn const_selection_record_diagnostic(
     Diagnostic::error(format!(
         "failed to retain const declaration selection: {error:?}"
     ))
+    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
 }
 
 /* Bind exact selected declaration custody after ordinary symbol allocation. */
@@ -163,6 +171,7 @@ pub(crate) fn finalize_const_argument_selections(
         let declaration = inputs.declarations[selection_ordinal].ok_or_else(|| {
             Diagnostic::error("normalized constant argument lost its exact selected declaration")
                 .with_source_span(origin.reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
         })?;
         let declaration = program.const_declarations[declaration].clone();
         if inputs.duplicate_declarations[selection_ordinal]
@@ -171,7 +180,9 @@ pub(crate) fn finalize_const_argument_selections(
         {
             return Err(Diagnostic::error(
             "normalized constant argument declaration or value custody drifted before resolution",
-        ).with_source_span(origin.reference));
+        )
+        .with_source_span(origin.reference)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
         let requires_nominal_slot = selection.is_argument_value
             && (declaration
@@ -210,20 +221,26 @@ pub(crate) fn finalize_const_argument_selections(
                 return Err(Diagnostic::error(
                     "constant receiving application has mismatched argument arity",
                 )
-                .with_source_span(origin.reference));
+                .with_source_span(origin.reference)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
             }
             let argument = arguments.get(slot.ordinal).ok_or_else(|| {
                 Diagnostic::error("constant lost its actual receiving argument")
                     .with_source_span(origin.reference)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
             })?;
             let parameter = parameters.get(slot.ordinal).ok_or_else(|| {
                 Diagnostic::error("constant lost its receiving generic slot")
                     .with_source_span(origin.reference)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
             })?;
             let TypeParameterKind::Const { type_reference } = &parameter.kind else {
                 return Err(
                     Diagnostic::error("constant did not enter a const parameter")
-                        .with_source_span(origin.reference),
+                        .with_source_span(origin.reference)
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid,
+                        ),
                 );
             };
             if selection.is_argument_value
@@ -239,13 +256,16 @@ pub(crate) fn finalize_const_argument_selections(
                             same_resolved_carrier(program, declared_type, type_reference)
                         })
                 {
-                    return Err(Diagnostic::error("selected constant nominal carrier differs from its receiving generic parameter").with_source_span(origin.reference));
+                    return Err(Diagnostic::error("selected constant nominal carrier differs from its receiving generic parameter").with_source_span(origin.reference).with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
                 }
                 let TypeReference::Named { symbol, name, .. } = argument else {
                     return Err(Diagnostic::error(
                         "nominal constant receiving argument lost its canonical value",
                     )
-                    .with_source_span(origin.reference));
+                    .with_source_span(origin.reference)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid,
+                    ));
                 };
                 if (symbol.is_valid() && *symbol != declaration.symbol)
                     || !CanonicalConstValue::from_atom(name.as_str()).is_some_and(|value| {
@@ -255,7 +275,10 @@ pub(crate) fn finalize_const_argument_selections(
                     return Err(Diagnostic::error(
                         "nominal constant receiving argument differs from its selected value",
                     )
-                    .with_source_span(origin.reference));
+                    .with_source_span(origin.reference)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid,
+                    ));
                 }
                 selected_arguments.push((
                     slot.arguments,
@@ -273,7 +296,8 @@ pub(crate) fn finalize_const_argument_selections(
             return Err(Diagnostic::error(
                 "nominal constant argument has no retained receiving generic slot",
             )
-            .with_source_span(origin.reference));
+            .with_source_span(origin.reference)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
         if let Some(exposure) = selection.exposure {
             program

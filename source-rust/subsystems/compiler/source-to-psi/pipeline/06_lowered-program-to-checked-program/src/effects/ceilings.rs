@@ -627,7 +627,16 @@ impl Calls<'_> {
                 let body = values
                     .body(self.caller.id)
                     .map_err(|reason| self.foreign(reason))?;
-                let key = CallableInvocationSite::Invocation(site);
+                let key = match site {
+                    InvocationSite::Cleanup {
+                        edge,
+                        action_ordinal,
+                    } => CallableInvocationSite::CleanupAction {
+                        edge,
+                        action_ordinal,
+                    },
+                    other => CallableInvocationSite::Invocation(other),
+                };
                 let invocation = body
                     .invocation(key)
                     .map_err(|reason| self.foreign(reason))?;

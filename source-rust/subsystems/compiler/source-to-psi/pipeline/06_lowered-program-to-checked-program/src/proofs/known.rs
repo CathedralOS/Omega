@@ -618,47 +618,81 @@ impl<'source> Known<'source> {
         // Discharge implications whose premises are already directly known
         // (such as case-guarded postconditions after a sum dispatch) so their
         // conclusions flatten into equations, bounds, and order premises.
-        let mut fired_implications = vec![false; facts.len()];
-        loop {
-            let mut added = false;
-            let count = facts.len();
-            if fired_implications.len() < count {
-                fired_implications.resize(count, false);
-            }
-            for implication in 0..count {
-                if fired_implications[implication] {
-                    continue;
-                }
-                let Proposition::Implication {
-                    premise,
-                    conclusion,
-                } = facts[implication].proposition()
-                else {
-                    continue;
-                };
-                let Some(premise_index) = facts
-                    .iter()
-                    .position(|candidate| candidate.proposition() == premise.as_ref())
-                else {
-                    continue;
-                };
-                fired_implications[implication] = true;
-                let conclusion = conclusion.as_ref().clone();
-                flatten(
-                    &conclusion,
-                    |part| Cow::Owned(part.clone()),
-                    Origin::ImplicationElimination {
-                        implication,
-                        premise: premise_index,
-                    },
-                    None,
-                    &mut facts,
-                    &mut conjuncts,
+        let mut pending_implications: Vec<usize> = facts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, fact)| {
+                matches!(fact.proposition(), Proposition::Implication { .. }).then_some(index)
+            })
+            .collect();
+        if !pending_implications.is_empty() {
+            use std::hash::BuildHasher;
+            let hash_builder = arena::BuildIndexHasher;
+            let mut fact_hashes: std::collections::HashMap<u64, usize, arena::BuildIndexHasher> =
+                std::collections::HashMap::with_capacity_and_hasher(
+                    facts.len(),
+                    arena::BuildIndexHasher,
                 );
-                added = true;
+            for (index, fact) in facts.iter().enumerate() {
+                fact_hashes
+                    .entry(hash_builder.hash_one(fact.proposition()))
+                    .or_insert(index);
             }
-            if !added {
-                break;
+            let mut next_pending = Vec::new();
+            loop {
+                let mut added = false;
+                let mut new_implications = Vec::new();
+                next_pending.clear();
+                for &implication in &pending_implications {
+                    let Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } = facts[implication].proposition()
+                    else {
+                        continue;
+                    };
+                    let premise_hash = hash_builder.hash_one(premise.as_ref());
+                    let premise_index = match fact_hashes.get(&premise_hash).copied() {
+                        Some(index) if facts[index].proposition() == premise.as_ref() => {
+                            Some(index)
+                        }
+                        Some(_) => facts
+                            .iter()
+                            .position(|candidate| candidate.proposition() == premise.as_ref()),
+                        None => None,
+                    };
+                    let Some(premise_index) = premise_index else {
+                        next_pending.push(implication);
+                        continue;
+                    };
+                    let conclusion = conclusion.as_ref().clone();
+                    let before = facts.len();
+                    flatten(
+                        &conclusion,
+                        |part| Cow::Owned(part.clone()),
+                        Origin::ImplicationElimination {
+                            implication,
+                            premise: premise_index,
+                        },
+                        None,
+                        &mut facts,
+                        &mut conjuncts,
+                    );
+                    for (index, fact) in facts.iter().enumerate().skip(before) {
+                        fact_hashes
+                            .entry(hash_builder.hash_one(fact.proposition()))
+                            .or_insert(index);
+                        if matches!(fact.proposition(), Proposition::Implication { .. }) {
+                            new_implications.push(index);
+                        }
+                    }
+                    added = true;
+                }
+                next_pending.extend(new_implications);
+                std::mem::swap(&mut pending_implications, &mut next_pending);
+                if !added || pending_implications.is_empty() {
+                    break;
+                }
             }
         }
         let declared_count = facts.len();

@@ -7,7 +7,7 @@ use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
     ProductRequestAuthors, ProductSelectionOccurrence, collect_product_selection_occurrences,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
@@ -31,8 +31,16 @@ fn key(typed: &TypedTrees, request: &ProductDeclarationRequest) -> OccurrenceKey
     (span.source_id.0, span.span.start, span.span.end)
 }
 
-pub fn refusal(request: &ProductDeclarationRequest, reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason).with_source_span(request.source_span)]
+pub fn refusal(
+    request: &ProductDeclarationRequest,
+    kind: DriverRefusalKind,
+    reason: impl Into<String>,
+) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(kind)
+            .with_source_span(request.source_span),
+    ]
 }
 
 fn authored_owner(
@@ -47,12 +55,17 @@ fn authored_owner(
         .take_while(|row| key(typed, &row.request) == selected)
         .filter(|row| typed.same_product_request_source(&row.request, request))
         .map(|row| typed.symbols.authored_origin(row.machine));
-    let owner = owners
-        .next()
-        .ok_or_else(|| refusal(request, "Build request has no original authored occurrence"))?;
+    let owner = owners.next().ok_or_else(|| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOccurrenceMissing,
+            "Build request has no original authored occurrence",
+        )
+    })?;
     if owners.any(|other| other != owner) {
         return Err(refusal(
             request,
+            DriverRefusalKind::BuildRequestAuthorInvalid,
             "Build request has ambiguous lexical authors",
         ));
     }
@@ -60,7 +73,11 @@ fn authored_owner(
         .symbols
         .symbol_is_in_dependency_scope(owner, source_provenance::DependencyScope::Build)
     {
-        return Err(refusal(request, "Build request author is not Build source"));
+        return Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestAuthorInvalid,
+            "Build request author is not Build source",
+        ));
     }
     Ok(owner)
 }
@@ -126,23 +143,44 @@ impl<'program, 'request> AuthoredRequests<'program, 'request> {
             .ok_or_else(|| {
                 refusal(
                     request,
+                    DriverRefusalKind::BuildRequestActivationMissing,
                     "executed Build request has no original Build activation",
                 )
             })?;
         let author = self
             .authors
             .resolve(event.selecting_machine.ok_or_else(|| {
-                refusal(request, "executed Build request lost its lexical author")
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
+                    "executed Build request lost its lexical author",
+                )
             })?)
-            .map_err(|reason| refusal(request, reason))?;
+            .map_err(|reason| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
+                    reason,
+                )
+            })?;
         let selected = key(typed, request);
         let start = self
             .rows
             .partition_point(|row| key(typed, row.request) < selected);
-        let index = self.rows[start..].iter().take_while(|row| key(typed, row.request) == selected)
-            .position(|row| row.author == author && typed.same_product_request_source(row.request, request))
+        let index = self.rows[start..]
+            .iter()
+            .take_while(|row| key(typed, row.request) == selected)
+            .position(|row| {
+                row.author == author && typed.same_product_request_source(row.request, request)
+            })
             .map(|index| start + index)
-            .ok_or_else(|| refusal(request, "executed Build request does not match its declared source occurrence and author"))?;
+            .ok_or_else(|| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOccurrenceMissing,
+                    "executed Build request does not match its declared source occurrence and author",
+                )
+            })?;
         Ok((index, author, activation))
     }
 }

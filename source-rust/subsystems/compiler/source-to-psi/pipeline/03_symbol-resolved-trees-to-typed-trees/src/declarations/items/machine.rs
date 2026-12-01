@@ -14,13 +14,13 @@ use crate::types::type_reference::{
     lower_type_reference_into_table, retain_type_reference_selection,
 };
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use source_declarations::MachineSupplyMode;
 use symbols::SymbolHandle;
 
 pub(crate) mod generic_data {
     use crate::source_resolved::{SymbolResolvedTrees, machine::Machine, types::TypeReference};
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
 
     pub(crate) fn is_derived(
         program: &SymbolResolvedTrees,
@@ -56,6 +56,7 @@ pub(crate) mod generic_data {
             Err(Diagnostic::error(
                 "generic-data method lost its exact template and closed-owner derivation",
             )
+            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
             .with_source_span(machine.name.source_span()))
         }
     }
@@ -127,6 +128,7 @@ pub(crate) fn lower_token_binding_view(
                 typed_machine.name,
                 spelling.symbol()
             ))
+            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
         })?;
     let mut view = typed::operator::OperatorDefinition {
         is_public: typed_machine.is_public,
@@ -272,6 +274,7 @@ fn lower_machine_contents(
                         Diagnostic::error(
                             "an inherited static parameter lost its declaring machine's typed binder",
                         )
+                        .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
                         .with_source_span(parameter.name.source_span())
                     })
             })
@@ -366,6 +369,7 @@ fn lower_machine_contents(
                         "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
                         machine.name, conformance.name, argument,
                     ))
+                    .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
                     .with_source_span(argument.source_span())
                 })
                 .and_then(|ordinal| {
@@ -374,6 +378,7 @@ fn lower_machine_contents(
                             "machine `{}` lifetime telescope exceeds the supported ordinal range",
                             machine.name,
                         ))
+                        .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
                         .with_source_span(argument.source_span())
                     })
                 })
@@ -558,20 +563,23 @@ fn lower_machine_implementation(
     {
         return Err(Diagnostic::error(
             "machine body completion does not match its deferred declaration",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     let owned = lowerer.source_trees.machine_owned_data(machine.owned_data);
     if owned.len() != lowerer.typed_trees.machine_owned_data(typed_machine).len() {
-        return Err(Diagnostic::error(
-            "machine body completion changed owned declarations",
-        ));
+        return Err(
+            Diagnostic::error("machine body completion changed owned declarations")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     for (ordinal, source) in owned.iter().enumerate() {
         let retained = &lowerer.typed_trees.machine_owned_data(typed_machine)[ordinal];
         if retained.symbol != source.symbol || retained.initial_value.is_valid() {
-            return Err(Diagnostic::error(
-                "machine body completion changed an owned declaration",
-            ));
+            return Err(
+                Diagnostic::error("machine body completion changed an owned declaration")
+                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            );
         }
         let initial_value = source
             .initial_value
@@ -594,9 +602,10 @@ fn lower_machine_implementation(
             .machine_trait_conformances(typed_machine)
             .len()
     {
-        return Err(Diagnostic::error(
-            "machine body completion changed conformance declarations",
-        ));
+        return Err(
+            Diagnostic::error("machine body completion changed conformance declarations")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     for (ordinal, source) in conformances.iter().enumerate() {
         let via_expression = source
@@ -624,9 +633,10 @@ fn lower_machine_implementation(
     let source_states = lowerer.source_trees.machine_state_handles(machine.states);
     let retained_count = lowerer.typed_trees.machine_states(typed_machine).len();
     if source_states.len() < retained_count {
-        return Err(Diagnostic::error(
-            "machine body completion removed a state declaration",
-        ));
+        return Err(
+            Diagnostic::error("machine body completion removed a state declaration")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     for (ordinal, source) in source_states.iter().enumerate() {
         let source = lowerer.source_trees.machine_state(*source);
@@ -739,7 +749,8 @@ pub(crate) fn settle_satisfied_declarations_from(
         else {
             return Err(Diagnostic::error(
                 "failed to settle an exact machine `satisfies` declaration",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid));
         };
         if current.requirement_symbol != requirement_symbol
             || (top_level_requirement && current.symbol != requirement_symbol)
@@ -765,6 +776,7 @@ pub(crate) fn settle_satisfied_declarations_from(
                     Diagnostic::error(format!(
                     "failed to retain authored machine `satisfies` requirement selection: {error:?}"
                 ))
+                .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
                 .with_source_span(source_span)
                 })?;
         }

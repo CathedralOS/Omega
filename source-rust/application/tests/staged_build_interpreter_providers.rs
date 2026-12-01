@@ -644,7 +644,12 @@ machine build(plan: @mutable BuildPlan) {
     let mutable bytes: [u8; 1] = [0u8];
     let count: i64 = BuildSource::read(@plan.source, file, @mutable bytes[..], 1u64);
     _ = BuildSource::close(@plan.source, file);
-    transition count == 1i64 && |policy|::valid(bytes[0]) {
+    let imported: BuildPath = BuildSource::resolve(@plan.source, "policy.omg");
+    let imported_file: i32 = BuildSource::open(@plan.source, imported, 0);
+    let mutable imported_bytes: [u8; 1] = [0u8];
+    let imported_count: i64 = BuildSource::read(@plan.source, imported_file, @mutable imported_bytes[..], 1u64);
+    _ = BuildSource::close(@plan.source, imported_file);
+    transition count == 1i64 && |policy|::valid(bytes[0]) && imported_count == 1i64 && imported_bytes[0] == 112u8 {
         true -> { plan.product = BuildProduct::Package { name: "generated_board" }; },
         false -> { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
     }
@@ -778,28 +783,67 @@ machine expect_missing_kind(kind: |files|::ErrorKind) {
     expect_write(written);
     let copied: |files|::IoResult = block |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable byte[..], 1u64);
     expect_byte(copied, byte[0], 87u8);
+    let scratch: |files|::UnitResult = block |files|::Filesystem::write_all("stage2_scratch.txt" as + |paths|::Path, "S");
+    expect_write(scratch);
 "#;
-    let next = preparing
+    let next_template = preparing
         .replace(
             "machine build(plan: @mutable BuildPlan) {",
             "machine build(plan: @mutable BuildPlan) blocks crashes Trap {",
         )
-        .replace("    plan.product", &format!("{checks}\n    plan.product"))
+        .replace(
+            "    plan.product",
+            &format!("{checks}\n    DIRECTORIES\n    plan.product"),
+        )
         .replace("configure.omg", "last.omg");
     fs::write(
         package.join("configure.omg"),
-        format!("{imports}{next}{helpers}"),
+        format!(
+            "{imports}{}{helpers}",
+            next_template.replace("DIRECTORIES", "")
+        ),
     )
     .unwrap();
     fs::write(package.join("last.omg"), format!("{imports}{}", r#"machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let mutable bytes: [u8; 1] = [0u8];
+    let sdk_missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/sdk/input" as + |paths|::Path, @mutable bytes[..], 1u64);
+    transition sdk_missing { |files|::IoResult::Error { kind } -> blocks? check_sdk_denied(plan, kind), _ -> failed() }
+}
+machine check_sdk_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+    transition kind { |files|::ErrorKind::PermissionDenied -> blocks? check_out(plan), _ -> failed() }
+}
+machine check_out(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    let mutable bytes: [u8; 1] = [0u8];
     let missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable bytes[..], 1u64);
-    transition missing { |files|::IoResult::Error { kind } -> check_kind(plan, kind), _ -> failed() }
+    transition missing { |files|::IoResult::Error { kind } -> blocks? check_out_denied(plan, kind), _ -> failed() }
 }
-machine check_kind(plan: @mutable BuildPlan, kind: |files|::ErrorKind) {
-    transition kind { |files|::ErrorKind::PermissionDenied -> { plan.product = BuildProduct::Package { name: "checked_directories" }; }, _ -> failed() }
+machine check_out_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {
+    transition kind { |files|::ErrorKind::PermissionDenied -> block check_prior_scratch(plan), _ -> failed() }
 }
-machine failed() { crash Trap; }"#)).unwrap();
+machine check_prior_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
+    let mutable bytes: [u8; 1] = [0u8];
+    let prior: |files|::IoResult = block |files|::Filesystem::read_all("stage2_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
+    transition prior { |files|::IoResult::Error { kind } -> block check_prior_missing(plan, kind), _ -> failed() }
+}
+machine check_prior_missing(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {
+    transition kind { |files|::ErrorKind::NotFound -> block check_fresh_scratch(plan), _ -> failed() }
+}
+machine check_fresh_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
+    let written: |files|::UnitResult = block |files|::Filesystem::write_all("stage3_scratch.txt" as + |paths|::Path, "F");
+    transition written { |files|::UnitResult::Ok -> block read_fresh_scratch(plan), _ -> failed() }
+}
+machine read_fresh_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
+    let mutable bytes: [u8; 1] = [0u8];
+    let read: |files|::IoResult = block |files|::Filesystem::read_all("stage3_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
+    transition read { |files|::IoResult::Ok { count } -> check_fresh_byte(plan, count, bytes[0]), _ -> failed() }
+}
+machine check_fresh_byte(plan: @mutable BuildPlan, count: u64, byte: u8) crashes Trap {
+    transition count == 1u64 && byte == 70u8 {
+        true -> { plan.product = BuildProduct::Package { name: "checked_directories" }; },
+        false -> failed()
+    }
+}
+machine failed() crashes Trap { crash Trap; }"#)).unwrap();
     let check = || {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .args([
@@ -818,14 +862,26 @@ machine failed() { crash Trap; }"#)).unwrap();
             .output()
             .unwrap()
     };
-    let result = check();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(fs::read(package.join("sdk/headers/input")).unwrap(), b"R");
-    assert!(!package.join("test").exists());
+    for directories in ["", "plan.directories = BuildDirectories {};"] {
+        fs::write(
+            package.join("configure.omg"),
+            format!(
+                "{imports}{}{helpers}",
+                next_template.replace("DIRECTORIES", directories)
+            ),
+        )
+        .unwrap();
+        let result = check();
+        assert!(
+            result.status.success(),
+            "directories `{directories}` failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read(package.join("sdk/headers/input")).unwrap(), b"R");
+        assert!(!package.join("test").exists());
+        assert!(!package.join("stage2_scratch.txt").exists());
+        assert!(!package.join("stage3_scratch.txt").exists());
+    }
 
     for (selection, expected) in [
         (

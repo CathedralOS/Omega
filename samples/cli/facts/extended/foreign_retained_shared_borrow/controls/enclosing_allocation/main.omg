@@ -5,7 +5,7 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
-machine drop_buffer(buffer: @mutable Buffer) {}
+machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
@@ -30,7 +30,7 @@ public boundary trait Reader {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 data Envelope [linear] dropped by drop_envelope { prefix: u64; payload: Buffer in Buffer::Owned; }
-machine drop_envelope(envelope: @mutable Envelope) {}
+machine drop_envelope(envelope: Envelope) { let Envelope { prefix as _, payload as _, Buffer as _ } = move envelope; }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire();

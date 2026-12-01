@@ -239,6 +239,7 @@ fn duplicate_diagnostic(binding: &TokenBinding, earlier: &TokenBinding) -> Diagn
         earlier.name,
         binding.operand_display
     ))
+    .with_refusal_kind(diagnostics::ResolutionRefusalKind::DuplicateOperatorBinding)
     .with_source_span(binding.name_span)
 }
 
@@ -462,6 +463,7 @@ impl TokenBinding<'_> {
                 self.spelling.symbol(),
                 program.symbols.display_path(home, "::"),
             ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ForeignOperatorBinding)
             .with_source_span(self.name_span),
         )
     }

@@ -1,10 +1,9 @@
 use crate::frontend_fixture::Lexer;
+use diagnostics::{LexRefusalKind, RefusalKind};
 use tokens::{
     CommentKind, FloatLiteralKind, IntegerLiteralKind, KeywordKind, NumericBase,
     NumericLiteralKind, TokenKind,
 };
-
-const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "spelling is outside the current language profile";
 
 fn semantic_kinds(source: &str) -> Vec<TokenKind> {
     Lexer::new(source)
@@ -127,7 +126,11 @@ fn errors_on_unterminated_block_comment() {
         .tokenize()
         .expect_err("tokenization should fail");
 
-    assert_eq!(error.message, "unterminated block comment");
+    assert_eq!(error.kind, LexRefusalKind::UnterminatedBlockComment);
+    assert_eq!(
+        error.into_diagnostic().refusal_kind,
+        Some(RefusalKind::Lex(LexRefusalKind::UnterminatedBlockComment))
+    );
 }
 
 #[test]
@@ -215,14 +218,21 @@ fn rejects_raw_newlines_in_quoted_literals() {
 #[test]
 fn rejects_malformed_hex_escapes() {
     for (source, expected) in [
-        (r#""\xG0""#, "invalid hex escape digit"),
-        (r#""\x0""#, "invalid hex escape digit"),
-        (r#""\x"#, "unterminated hex escape"),
+        (r#""\xG0""#, LexRefusalKind::InvalidHexEscapeDigit),
+        (r#""\x0""#, LexRefusalKind::InvalidHexEscapeDigit),
+        (r#""\x"#, LexRefusalKind::UnterminatedHexEscape),
+        (r#""\"#, LexRefusalKind::UnterminatedStringEscape),
+        (r#""\q""#, LexRefusalKind::UnsupportedEscapeSequence),
     ] {
         let error = Lexer::new(source)
             .tokenize()
             .expect_err("tokenization should fail");
-        assert_eq!(error.message, expected, "source: {source:?}");
+        assert_eq!(error.kind, expected, "source: {source:?}");
+        assert_eq!(
+            error.into_diagnostic().refusal_kind,
+            Some(RefusalKind::Lex(expected)),
+            "source: {source:?}"
+        );
     }
 }
 
@@ -308,11 +318,17 @@ fn assert_profile_rejection(source: &str, expected_start: usize, expected_end: u
         .tokenize()
         .expect_err("spelling outside Lexical Profile V1 should reject");
     assert_eq!(
-        error.message, OUTSIDE_LEXICAL_PROFILE_MESSAGE,
+        error.kind,
+        LexRefusalKind::OutsideLexicalProfile,
         "source: {source:?}"
     );
     assert_eq!(error.span.start, expected_start, "source: {source:?}");
     assert_eq!(error.span.end, expected_end, "source: {source:?}");
+    assert_eq!(
+        error.into_diagnostic().refusal_kind,
+        Some(RefusalKind::Lex(LexRefusalKind::OutsideLexicalProfile)),
+        "source: {source:?}"
+    );
 }
 
 use source_files::LoadedSource;

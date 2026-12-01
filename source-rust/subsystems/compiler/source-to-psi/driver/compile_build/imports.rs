@@ -1,6 +1,6 @@
 //! Bind each unavailable Build import to the declarations that require it.
 use super::PendingBuildImport;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_text::SourceSpan;
 use std::collections::{BTreeSet, HashMap};
 
@@ -64,6 +64,8 @@ impl PendingBuildImport {
         } else {
             format!("Build import `{}` has no supplied source", self.target)
         };
-        Diagnostic::error(message).with_source_span(SourceSpan::new(self.source, self.span))
+        Diagnostic::error(message)
+            .with_refusal_kind(DriverRefusalKind::MissingBuildImport)
+            .with_source_span(SourceSpan::new(self.source, self.span))
     }
 }

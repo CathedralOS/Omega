@@ -434,9 +434,10 @@ impl Lowerer {
         base: Arc<SymbolResolvedTrees>,
     ) -> Result<(), Vec<Diagnostic>> {
         let Some(sources) = &self.sources else {
-            return Err(vec![Diagnostic::error(
-                "seeded symbol resolution requires retained source custody",
-            )]);
+            return Err(vec![
+                Diagnostic::error("seeded symbol resolution requires retained source custody")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         };
         if base.symbols.source_map().is_some_and(|retained| {
             !sources.retains_source_storage(&retained)
@@ -444,9 +445,12 @@ impl Lowerer {
                     .selected_files()
                     .any(|file| !sources.source_is_selected(file.source_id))
         }) {
-            return Err(vec![Diagnostic::error(
-                "seeded symbol resolution source map does not retain the exact base frontier",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "seeded symbol resolution source map does not retain the exact base frontier",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         }
         let roots = RootWatermarks::capture(&base);
         let storage = StorageWatermarks::capture(&base);
@@ -516,9 +520,10 @@ impl Lowerer {
         &mut self,
     ) -> Result<ConstantSelection<'static>, Vec<Diagnostic>> {
         self.constant_selection.take().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "constant preparation lost its source-aware selector",
-            )]
+            vec![
+                Diagnostic::error("constant preparation lost its source-aware selector")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]
         })
     }
 

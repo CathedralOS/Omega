@@ -47,7 +47,8 @@ impl SynchronousCallGraph<'_> {
         })?;
         let mut selected_proof_machines = BTreeSet::new();
         let applications = scope.applications();
-        let mut proof_walk = applications.invocation_machines_walk(target, &proof_providers);
+        let _ = target;
+        let mut proof_walk = applications.invocation_machines_walk(&proof_providers);
         let mut callable_roots = roots
             .iter()
             .copied()

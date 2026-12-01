@@ -289,45 +289,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         artifact: terminal_codec::TerminalExecutionView<'artifact>,
         primary: Option<&str>,
     ) -> Self {
-        let catalog = &artifact.module().scalars.scalar_applications;
-        let applications = catalog.proof_scope.applications();
-        let mut owners = Vec::new();
-        let mut unscoped = false;
-        let subjects = catalog
-            .conditions
-            .ranges()
-            .iter()
-            .filter_map(|condition| match condition {
-                ScalarRangeCondition::Range { subject, .. } => Some(*subject),
-                _ => None,
-            })
-            .chain(
-                catalog
-                    .conditions
-                    .predicates()
-                    .iter()
-                    .map(|condition| condition.subject),
-            )
-            .chain(catalog.conditions.completions().iter().filter_map(
-                |condition| match condition {
-                    ScalarCompletionCondition::Complete { subject, .. } => Some(*subject),
-                    ScalarCompletionCondition::Missing => None,
-                },
-            ));
-        for subject in subjects {
-            match subject {
-                ScalarConditionSubject::Module => unscoped = true,
-                ScalarConditionSubject::Declaration(owner) if !owners.contains(&owner) => {
-                    owners.push(owner)
-                }
-                _ => {}
-            }
-        }
-        let scopes = applications
-            .required_scopes(primary, &owners, unscoped)
-            .into_iter()
-            .map(|scope| (scope.map(str::to_owned), false))
-            .collect();
+        let scopes = vec![(primary.map(str::to_owned), false)];
         Self::with_scopes(artifact, primary, scopes, ScalarClosureKind::Source)
     }
 

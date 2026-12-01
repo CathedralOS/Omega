@@ -178,6 +178,9 @@ pub(crate) fn unproved(
                         owner(names, site)
                     )
                 }
+                Some(IndexedExtent::View) => {
+                    format!("{statement}: cannot prove index is within length")
+                }
                 None => statement,
             }
         }
@@ -428,6 +431,7 @@ fn crash_coverage(
 enum IndexedExtent {
     Fixed { index: Option<u64>, extent: u64 },
     Runtime,
+    View,
 }
 
 /// Name the exact storage projection that owns the failed bound. A single
@@ -447,7 +451,7 @@ fn indexed_extent(
         }
         ExecutionSite::Block(block) => lowered.block(&block)?.terminator.storage_uses(),
     };
-    projections.into_iter().find_map(|projection| {
+    if let Some(found) = projections.into_iter().find_map(|projection| {
         let (position, index) =
             projection
                 .path
@@ -482,7 +486,29 @@ fn indexed_extent(
             _ if array.shape.is_borrowed_byte_view() => Some(IndexedExtent::Runtime),
             _ => None,
         }
-    })
+    }) {
+        return Some(found);
+    }
+    let ExecutionSite::Operation(operation) = site else {
+        return None;
+    };
+    let matches_view_index = matches!(
+        lowered.operation(operation)?.kind,
+        OperationKind::ByteSequenceRead {
+            obligation: owner, ..
+        } | OperationKind::ByteSequenceWrite {
+            obligation: owner, ..
+        } | OperationKind::ElementViewRead {
+            obligation: owner, ..
+        } | OperationKind::ElementViewWrite {
+            obligation: owner, ..
+        } | OperationKind::StructuralByteSequenceFieldRead {
+            obligation: owner, ..
+        } | OperationKind::StructuralByteSequenceFieldByteStore {
+            obligation: owner, ..
+        } if owner == obligation
+    );
+    matches_view_index.then_some(IndexedExtent::View)
 }
 
 /// A partial operation's unproved safety condition: overflow of an add, subtract or
