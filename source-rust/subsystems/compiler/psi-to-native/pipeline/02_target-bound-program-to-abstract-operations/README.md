@@ -269,27 +269,19 @@ exist.
 
 ## Dynamic dispatch
 
-This is the legacy selector implementation, to be replaced by
-[runtime machine values and some packages](../../../../../../wiki/drafts/designs/machine_values_some.md). Source `dyn` and whole-trait runtime tables are retired. Keep the
-argument, contract, result and ownership behavior below while migrating; these
-notes do not authorize the old source form.
-
 The [dynamic-dispatch contract](../../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md)
-owns the replacement descriptor and package evidence. The legacy implementation
-selects named implementations, with data arguments supplied separately.
-`SelectImplementation` keeps its exact table and a scalar result home;
-`CallDynamic` becomes an ordinary abstract call with a dynamic target, keeping
-the selector, interface, slot and value arguments separate. The u64 is only the
-opaque physical carrier, not permission to substitute an integer literal or
-direct machine. There is no instance or table descriptor, synthetic receiver,
-or native fallback through a transparent hop.
+owns runtime machine-value descriptors and `some` package evidence. Source
+`dyn` and whole-trait runtime tables (`SelectImplementation`, `CallDynamic`,
+and section 25 `dynamic_dispatch`) are retired.
 
-The abstract plan keeps the complete interface and table catalog. The
-invoked slot's requirement owns the argument ABI; no implementation supplies a
-representative signature. Ordinary scalar flow carries forwarding,
-rebinding, storage and joins, separately from ownership of borrowed data.
-Executable table rows stay roots that keep addresses alive, while only the
-reachability of invoked slots contributes authority and effects. Changing an
+`SelectMachine` keeps its exact descriptor and callable scalar result home;
+`CallMachine` lowers to `AbstractOperation::CallStructural` with
+`AbstractCallTarget::Callable`, keeping the callable operand, contract,
+opened-package evidence, and value arguments separate. The abstract plan keeps
+the callable catalog (`plan.callables`). The invoked callable contract owns the
+argument ABI; no implementation supplies a representative signature. Ordinary
+scalar flow carries forwarding, rebinding, storage and joins, separately from
+ownership of borrowed data.
 unselected row still changes identity.
 
 The current public slot vocabulary carries Unit or scalar results and ordinary

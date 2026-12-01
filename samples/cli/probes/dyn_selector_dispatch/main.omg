@@ -1,15 +1,16 @@
 // dyn_selector_dispatch: runtime implementation selection as sample code —
-// the first sample passing `Impl as dyn Trait<Data>` through an ordinary
-// parameter. The selector names an implementation and carries no data.
+// passing selected conformance members as machine values through an ordinary
+// parameter.
 //
-//   * `pick` receives `shape: dyn Shape<Item>` and calls
-//     `Shape::code(shape, item)` — the requirement runs through whichever
-//     implementation the call site selected.
+//   * `pick` receives `shape: ShapeCode` and calls `shape(item)` — the
+//     requirement runs through whichever implementation the call site selected.
 //   * CircleShape reports 9; SquareShape reads the item's 4 sides, so
 //     9 * 10 + 4 == 94 proves both selections reached their own rows.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
+
+data ShapeCode = machine(subject: @mutable Item) -> i32 reaches none;
 
 trait Shape<T> {
     machine code(subject: @mutable T) -> i32;
@@ -35,14 +36,14 @@ SquareShape satisfies Shape<Item> {
     }
 }
 
-machine pick(shape: dyn Shape<Item>, item: @mutable Item) -> i32 {
-    Shape::code(shape, item)
+machine pick(shape: ShapeCode, item: @mutable Item) -> i32 invokes shape {
+    shape(item)
 }
 
 machine dyn_selector_dispatch() {
     let mutable item: Item = Item { sides: 4 };
-    let a: i32 = pick(CircleShape as dyn Shape<Item>, @mutable item);
-    let b: i32 = pick(SquareShape as dyn Shape<Item>, @mutable item);
+    let a: i32 = pick(CircleShape::code, @mutable item);
+    let b: i32 = pick(SquareShape::code, @mutable item);
     let n: i32 in Wrapping = (a as +Wrapping) * 10 + (b as +Wrapping);
     transition n == 94 {
         true -> done(70),

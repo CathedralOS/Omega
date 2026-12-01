@@ -919,6 +919,50 @@ fn runtime_leaf_copy_projection(
     Ok((selected, shape, byte_offset, indices))
 }
 
+pub(crate) fn runtime_borrowed_projection_at(
+    structural_type: StructuralTypeId,
+    root_access: StructuralAccess,
+    path: &[StructuralPathSegment],
+    access: StructuralAccess,
+    expected: Option<StructuralTypeId>,
+    declarations: &StructuralLayouts<'_>,
+) -> Result<RuntimeProjection, LoweringError> {
+    if !path.is_empty()
+        && let Some(declaration) = declarations.get(structural_type)
+        && let Some(element) = calling_conventions::terminal_layout::borrowed_slice_element(
+            &declaration.shape,
+            root_access,
+        )
+    {
+        let first = calling_conventions::terminal_layout::borrowed_element_index(
+            structural_shape(element, declarations)?,
+            path,
+        )
+        .ok_or(LoweringError::UnsupportedStructuralReference(
+            structural_type,
+        ))?;
+        let (selected, shape, tail_offset, tail_indices) =
+            runtime_borrowed_projection(element, first.remaining, access, expected, declarations)?;
+        let offset = first
+            .fixed_offset
+            .checked_add(tail_offset)
+            .ok_or(LoweringError::StructuralTypeTooLarge(structural_type))?;
+        let mut indices =
+            Vec::with_capacity(tail_indices.len() + usize::from(first.selector.is_some()));
+        if let Some((index, obligation, stride)) = first.selector {
+            indices.push(RuntimeIndex {
+                index,
+                obligation,
+                stride,
+                extent: None,
+            });
+        }
+        indices.extend(tail_indices);
+        return Ok((selected, shape, offset, indices));
+    }
+    runtime_borrowed_projection(structural_type, path, access, expected, declarations)
+}
+
 pub(crate) fn runtime_borrowed_projection(
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
