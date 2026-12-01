@@ -443,3 +443,55 @@ pub(super) fn bind_reflected_requirement_paths(
     }
     Ok(())
 }
+
+/// Resolve each `(machine satisfies Trait<Args>::member)` expression's exact
+/// trait and signature-free requirement symbol, enforcing ordinary visibility
+/// and rejecting overloaded or missing requirements.
+pub(crate) fn bind_requirement_binding_expressions(
+    program: &mut SymbolResolvedTrees,
+    expressions: &[crate::source_resolved::expression::ExpressionHandle],
+) -> Result<(), diagnostics::Diagnostic> {
+    use crate::source_resolved::expression::ExpressionNode;
+
+    let mut updates = Vec::new();
+    for &expression in expressions {
+        let table = &program.tables.bodies.expressions;
+        let ExpressionNode::RequirementBinding(binding) = table.expression(expression) else {
+            continue;
+        };
+        let path = [binding.trait_name.clone(), binding.requirement.clone()];
+        let rendered = format!("{}::{}", binding.trait_name, binding.requirement);
+        let exact = resolve_signature_free_requirement(program, &path).map_err(|error| {
+            let reason = match error {
+                SignatureFreeRequirementResolutionError::InvalidPath => {
+                    format!("binding expression `{rendered}` must name an exact `Trait::requirement`")
+                }
+                SignatureFreeRequirementResolutionError::TraitNotUnique => {
+                    format!("binding expression `{rendered}` does not resolve to one exact trait")
+                }
+                SignatureFreeRequirementResolutionError::RequirementNotUnique => format!(
+                    "binding expression `{rendered}` does not resolve to one exact trait requirement; signature-free references reject overloads"
+                ),
+            };
+            diagnostics::Diagnostic::error(reason)
+                .with_source_span(table.source_span(expression))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference)
+        })?;
+        updates.push((
+            expression,
+            exact.trait_definition.symbol,
+            exact.declaring_trait.symbol,
+            exact.requirement.symbol,
+        ));
+    }
+    for (expression, trait_symbol, declaring_trait_symbol, requirement_symbol) in updates {
+        if let ExpressionNode::RequirementBinding(binding) =
+            program.tables.bodies.expressions.expression_mut(expression)
+        {
+            binding.trait_symbol = trait_symbol;
+            binding.declaring_trait_symbol = declaring_trait_symbol;
+            binding.requirement_symbol = requirement_symbol;
+        }
+    }
+    Ok(())
+}

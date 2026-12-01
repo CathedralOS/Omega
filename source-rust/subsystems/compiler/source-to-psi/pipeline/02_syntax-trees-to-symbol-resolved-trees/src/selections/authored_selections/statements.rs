@@ -2,8 +2,8 @@
 //! conformance-reference selections, and statement static-argument attachments.
 
 use super::candidates::{
-    has_authored_static_declaration, path_span, record_diagnostic, resolved_or_late,
-    static_argument_kind,
+    has_authored_static_declaration, path_span, record_diagnostic,
+    requirement_binding_static_argument_candidate, resolved_or_late, static_argument_kind,
 };
 use super::groups::attach_static_argument;
 use super::{CandidateTarget, StaticArgumentStep, reconcile_copy_targets};
@@ -770,6 +770,22 @@ fn collect_statement_static_argument_candidates(
         path.push(StaticArgumentStep::Argument(position));
         if has_authored_static_declaration(program, argument) {
             candidates.push((UnattachedCandidate { source_span: path_span(&argument.path, fallback_span), exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation, kind: static_argument_kind(program, argument.symbol), target: if defer { CandidateTarget::LateBound(LateBinding::CheckedStaticArgument) } else { resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument) } }, path.clone()));
+        } else if let Some((source_span, symbol)) =
+            requirement_binding_static_argument_candidate(program, argument)
+        {
+            candidates.push((
+                UnattachedCandidate {
+                    source_span,
+                    exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                    kind: Kind::StaticArgument,
+                    target: if defer {
+                        CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
+                    } else {
+                        resolved_or_late(symbol, LateBinding::CheckedStaticArgument)
+                    },
+                },
+                path.clone(),
+            ));
         }
         if let Some(application) = &argument.application {
             collect_statement_static_argument_candidates(

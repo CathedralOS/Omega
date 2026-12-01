@@ -31,6 +31,22 @@ pub(crate) fn retain_entry(
         declared.materialized_initializer = declared.authored_initializer;
         return Ok(());
     }
+    if let Some(bound) = program
+        .named_bound_callable_selection(constant.symbol)
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
+                .with_source_span(constant.initializer_source_span)
+        })?
+    {
+        let machine_path = program.symbols.display_path(bound.selected.symbol, "::");
+        let requirement_path = program.symbols.display_path(bound.requirement, "::");
+        let encoding = format!("bound_callable({machine_path} satisfies {requirement_path})");
+        let declared = program.tables.const_declarations.get_mut(declaration);
+        declared.evaluated_value = Some(numeric_literals::EvaluatedConstant::Encoded(encoding));
+        declared.materialized_initializer = declared.authored_initializer;
+        return Ok(());
+    }
     if !program
         .expression_table
         .expression_is_valid(constant.materialized_initializer)

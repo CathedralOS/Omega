@@ -416,6 +416,7 @@ pub(crate) mod fixture {
                 application,
                 conformance: SymbolHandle::invalid(),
                 requirement: SymbolHandle::invalid(),
+                requirement_binding: None,
             });
         }
 

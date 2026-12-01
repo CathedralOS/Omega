@@ -16,6 +16,17 @@ pub struct RuntimeCallableContract {
     pub resolved_source: Option<(u32, u32)>,
 }
 
+/// An explicit requirement binding route, `(machine satisfies Trait<Args>::member)`
+/// or a standalone declared conformer's route. Kept on the selection across
+/// copies, projections, returns, and widening to structural types.
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+pub struct ExplicitRequirementBinding {
+    pub trait_symbol: SymbolHandle,
+    pub declaring_trait_symbol: SymbolHandle,
+    pub trait_arguments: Vec<crate::source_state::types::TypeReferenceHandle>,
+    pub requirement_symbol: SymbolHandle,
+}
+
 /// An exact named application awaiting ordinary checked contract refinement.
 /// Selecting code constructs a value; it does not invoke the selected body.
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -25,6 +36,7 @@ pub struct MachineValue {
     pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub conformance: SymbolHandle,
     pub requirement: SymbolHandle,
+    pub requirement_binding: Option<Box<ExplicitRequirementBinding>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
@@ -41,6 +53,36 @@ impl crate::source_state::TypedTrees {
         contract: RuntimeCallableContractHandle,
     ) -> &RuntimeCallableContract {
         self.runtime_callable_contracts.get(contract)
+    }
+
+    /// Follow a chain of `const` aliases (`const clear_a = (clear satisfies A::clear);`)
+    /// to its underlying bound callable selection, rejecting cycles.
+    pub fn named_bound_callable_selection(
+        &self,
+        mut symbol: SymbolHandle,
+    ) -> Result<Option<MachineValue>, String> {
+        use crate::source_state::expression::ExpressionNode;
+        let mut visited = Vec::new();
+        while let Some(constant) = self.const_declaration_by_symbol(symbol) {
+            if visited.contains(&symbol) {
+                return Err("constant bound callable depends on its own value".into());
+            }
+            visited.push(symbol);
+            let initializer = constant.authored_initializer;
+            if !self.expression_table.expression_is_valid(initializer) {
+                return Ok(None);
+            }
+            match self.expression_table.expression(initializer) {
+                ExpressionNode::MachineValue(value) if value.requirement.is_valid() => {
+                    return Ok(Some(value.clone()));
+                }
+                ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                    symbol = path.symbol;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -66,6 +108,13 @@ pub struct RuntimeCallableLowering {
     // Only requirements actually named as runtime types have rows here.
     requirements: Vec<((u32, u32), RuntimeCallableContractHandle)>,
     pending_requirements: Vec<RuntimeCallableContractHandle>,
+    // Generic requirement types applied to explicit trait arguments (such as
+    // `(encode satisfies Codec<Message>::encode)`).
+    pending_applied_requirements: Vec<(
+        RuntimeCallableContractHandle,
+        SymbolHandle,
+        Vec<crate::source_state::types::TypeReferenceHandle>,
+    )>,
 }
 
 impl RuntimeCallableLowering {
@@ -136,6 +185,40 @@ impl RuntimeCallableLowering {
 
     pub fn next_pending_requirement(&mut self) -> Option<RuntimeCallableContractHandle> {
         self.pending_requirements.pop()
+    }
+
+    pub fn applied_requirement(
+        &mut self,
+        declarations: &mut arena::RootedArena<RuntimeCallableContract>,
+        trait_symbol: SymbolHandle,
+        requirement: SymbolHandle,
+        owner: SymbolHandle,
+        trait_arguments: Vec<crate::source_state::types::TypeReferenceHandle>,
+    ) -> RuntimeCallableContractHandle {
+        if trait_arguments.is_empty() {
+            return self.requirement(declarations, requirement, owner);
+        }
+        let handle = declarations.insert(RuntimeCallableContract {
+            signature: crate::source_state::signature::StateSignature {
+                symbol: requirement,
+                ..Default::default()
+            },
+            lexical_owner: owner,
+            resolved_source: None,
+        });
+        self.pending_applied_requirements
+            .push((handle, trait_symbol, trait_arguments));
+        handle
+    }
+
+    pub fn next_pending_applied_requirement(
+        &mut self,
+    ) -> Option<(
+        RuntimeCallableContractHandle,
+        SymbolHandle,
+        Vec<crate::source_state::types::TypeReferenceHandle>,
+    )> {
+        self.pending_applied_requirements.pop()
     }
 }
 

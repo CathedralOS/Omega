@@ -781,6 +781,7 @@ fn lower_nonbinary_expression_node_into_table(
                         machine,
                         trait_name,
                         trait_symbol: SymbolHandle::invalid(),
+                        declaring_trait_symbol: SymbolHandle::invalid(),
                         trait_lifetime_arguments,
                         trait_arguments,
                         requirement,

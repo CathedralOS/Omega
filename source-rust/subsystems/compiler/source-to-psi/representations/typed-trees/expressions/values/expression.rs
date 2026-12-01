@@ -497,6 +497,8 @@ pub struct StaticMachineArgument {
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub const_literal: Option<numeric_literals::IntegerLiteral>,
     pub evidence_projection: Option<EvidenceProjection>,
+    pub requirement_binding:
+        Option<Box<crate::source_state::callable_values::ExplicitRequirementBinding>>,
     pub symbol: SymbolHandle,
 }
 
@@ -515,6 +517,7 @@ impl StaticMachineArgument {
             || self.authored_machine_application.is_valid()
             || self.const_literal.is_some()
             || self.evidence_projection.is_some()
+            || self.requirement_binding.is_some()
         {
             return None;
         }
@@ -543,6 +546,7 @@ impl StaticMachineArgument {
             && self.application.is_none()
             && self.const_literal.is_none()
             && self.evidence_projection.is_none()
+            && self.requirement_binding.is_none()
     }
 }
 

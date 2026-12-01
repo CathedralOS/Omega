@@ -575,6 +575,11 @@ fn static_argument_types(
     argument: &mut StaticMachineArgument,
 ) {
     argument.type_reference = owner.reference(argument.type_reference);
+    if let Some(binding) = &mut argument.requirement_binding {
+        for reference in &mut binding.trait_arguments {
+            *reference = owner.reference(*reference);
+        }
+    }
     if let Some(application) = &mut argument.application {
         for argument in &mut application.arguments {
             static_argument_types(owner, argument);
@@ -669,6 +674,11 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
             value.type_reference = owner.reference(value.type_reference);
             static_argument_types(owner, &mut value.selected);
             application_types(owner, value.application);
+            if let Some(binding) = &mut value.requirement_binding {
+                for reference in &mut binding.trait_arguments {
+                    *reference = owner.reference(*reference);
+                }
+            }
         }
         ExpressionNode::Call(call) => {
             if call.build_selection.is_valid() && owner.visit_build_request(call.build_selection) {

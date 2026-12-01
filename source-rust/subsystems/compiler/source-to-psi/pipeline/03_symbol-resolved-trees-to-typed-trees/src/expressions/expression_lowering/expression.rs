@@ -205,8 +205,33 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
                 term_symbol: projection.term_symbol,
             }
         }),
+        requirement_binding: None,
         symbol: argument.symbol,
     };
+    if selected.type_reference.is_valid()
+        && let typed::types::TypeReferenceNode::ConstExpression(expression) = target
+            .type_reference_table
+            .type_reference(selected.type_reference)
+        && target.expression_table.expression_is_valid(*expression)
+        && let typed::expression::ExpressionNode::MachineValue(bound) =
+            target.expression_table.expression(*expression)
+        && bound.requirement_binding.is_some()
+    {
+        let mut unwrapped = bound.selected.clone();
+        unwrapped.requirement_binding = bound.requirement_binding.clone();
+        unwrapped.authored_machine_application = bound.application;
+        unwrapped.type_reference = typed::types::TypeReferenceHandle::invalid();
+        unwrapped.authored_selection = static_argument_selection_at_span(
+            target,
+            exposure,
+            target.expression_table.source_span(*expression),
+            argument.authored_selection,
+            argument.authored_selection_target,
+            unwrapped.symbol,
+            occurrences,
+        )?;
+        return Ok(unwrapped);
+    }
     let mut captured =
         crate::signatures::lexical_context::captured_arguments(program, selected.symbol);
     if !captured.is_empty() {
@@ -264,11 +289,10 @@ fn static_machine_argument_selection(
     occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
 ) -> Result<Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>, Diagnostic>
 {
-    use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
     if !argument.symbol.is_valid()
         || !matches!(
             target.symbols.get(argument.symbol).kind,
-            symbols::SymbolKind::Machine | symbols::SymbolKind::State
+            symbols::SymbolKind::Machine | symbols::SymbolKind::State | symbols::SymbolKind::Const
         )
     {
         return Ok(None);
@@ -291,20 +315,45 @@ fn static_machine_argument_selection(
         first.source_id,
         source_text::Span::new(first.span.start, last.span.end),
     );
+    static_argument_selection_at_span(
+        target,
+        exposure,
+        span,
+        argument.authored_selection,
+        argument.authored_selection_target,
+        argument.symbol,
+        occurrences,
+    )
+}
+
+fn static_argument_selection_at_span(
+    target: &typed::TypedTrees,
+    exposure: Option<SelectionExposure>,
+    span: source_text::SourceSpan,
+    authored_selection: Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>,
+    authored_selection_target: Option<symbols::SymbolHandle>,
+    target_symbol: symbols::SymbolHandle,
+    occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
+) -> Result<Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>, Diagnostic>
+{
+    use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
+    if span.span.start >= span.span.end {
+        return Ok(None);
+    }
     let ledger = target.authored_declaration_selections();
     let Some(exposure) = exposure else {
         // A projection has no independent visibility. Only the exact row on
         // both its resolved call and its operand can cross this boundary.
-        return Ok(argument.authored_selection.filter(|occurrence| {
+        return Ok(authored_selection.filter(|occurrence| {
             occurrences.contains(occurrence)
-                && argument.authored_selection_target == Some(argument.symbol)
+                && authored_selection_target == Some(target_symbol)
                 && ledger.get(*occurrence).is_some_and(|selection| {
                     selection.source_span() == span
                         && selection.kind() == Kind::StaticArgument
                         && selection
                             .target()
                             .as_resolved()
-                            .is_some_and(|selected| selected.selected_symbol() == argument.symbol)
+                            .is_some_and(|selected| selected.selected_symbol() == target_symbol)
                 })
         }));
     };

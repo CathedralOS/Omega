@@ -816,7 +816,7 @@ impl CallableApplication {
             .insert(types::TypeReferenceNode::Callable { contract });
         let selected = program.static_operand_from_type_reference(argument)?;
         let machine = program
-            .machine_by_symbol(selected.symbol)
+            .machine_by_own_or_state_symbol(selected.symbol)
             .ok_or("stored machine parameter lost its selected declaration")?;
         if machine.supply_mode.is_boundary_declaration()
             || !program.machine_callable_parameters(machine).is_empty()
@@ -825,10 +825,42 @@ impl CallableApplication {
         }
         let target = machine.symbol;
         let name = machine.name.clone();
-        let (conformance, requirement) = program
-            .owned_conformance_realization(target)
-            .map(|(origin, row)| (origin.symbol, row.requirement))
-            .unwrap_or_default();
+        let (conformance, requirement, requirement_binding) =
+            if let Some(binding) = selected.requirement_binding.clone() {
+                (
+                    symbols::SymbolHandle::invalid(),
+                    binding.requirement_symbol,
+                    Some(binding),
+                )
+            } else if let Some((origin, row)) = program.owned_conformance_realization(target) {
+                (origin.symbol, row.requirement, None)
+            } else if let Some([edge]) = program.machine_trait_conformances(machine).as_array() {
+                let trait_arguments = program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments)
+                    .to_vec();
+                let declaring_trait_symbol = program
+                    .trait_machine_signature(edge.requirement_symbol)
+                    .map_or(edge.symbol, |(owner, _)| owner.symbol);
+                (
+                    symbols::SymbolHandle::invalid(),
+                    edge.requirement_symbol,
+                    Some(Box::new(
+                        crate::source_state::callable_values::ExplicitRequirementBinding {
+                            trait_symbol: edge.symbol,
+                            declaring_trait_symbol,
+                            trait_arguments,
+                            requirement_symbol: edge.requirement_symbol,
+                        },
+                    )),
+                )
+            } else {
+                (
+                    symbols::SymbolHandle::invalid(),
+                    symbols::SymbolHandle::invalid(),
+                    None,
+                )
+            };
         let application =
             program
                 .expression_table
@@ -844,6 +876,7 @@ impl CallableApplication {
             application,
             conformance,
             requirement,
+            requirement_binding,
         }))
     }
 

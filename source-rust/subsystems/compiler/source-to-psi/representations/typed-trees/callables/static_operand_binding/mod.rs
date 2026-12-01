@@ -42,6 +42,14 @@ pub enum Identity {
     /// The declaration the argument names: a type, an implementation, a
     /// callable, or a parameter of the enclosing generic machine.
     Declaration(SymbolHandle),
+    /// A static callable selection explicitly bound to a named requirement,
+    /// `(machine satisfies Trait<Args>::member)`. Its identity is the machine
+    /// together with the route (conformances.md, Decision 6).
+    BoundCallable {
+        machine: SymbolHandle,
+        requirement: SymbolHandle,
+        trait_arguments: Vec<crate::source_state::type_identity::TypeIdentityId>,
+    },
     /// A closed scalar value, by its canonical spelling. The parameter it is
     /// given to fixes its type.
     Scalar(String),
@@ -59,6 +67,27 @@ impl Ord for Identity {
                 (left.arena_index(), left.generation())
                     .cmp(&(right.arena_index(), right.generation()))
             }
+            (
+                Self::BoundCallable {
+                    machine: lm,
+                    requirement: lr,
+                    trait_arguments: la,
+                },
+                Self::BoundCallable {
+                    machine: rm,
+                    requirement: rr,
+                    trait_arguments: ra,
+                },
+            ) => (
+                (lm.arena_index(), lm.generation()),
+                (lr.arena_index(), lr.generation()),
+                la,
+            )
+                .cmp(&(
+                    (rm.arena_index(), rm.generation()),
+                    (rr.arena_index(), rr.generation()),
+                    ra,
+                )),
             (Self::Scalar(left), Self::Scalar(right)) | (Self::Value(left), Self::Value(right)) => {
                 left.cmp(right)
             }
@@ -78,8 +107,9 @@ impl Identity {
         match self {
             Self::Type(_) => 0,
             Self::Declaration(_) => 1,
-            Self::Scalar(_) => 2,
-            Self::Value(_) => 3,
+            Self::BoundCallable { .. } => 2,
+            Self::Scalar(_) => 3,
+            Self::Value(_) => 4,
         }
     }
 }
@@ -132,6 +162,7 @@ impl Operand {
             ));
         }
         let mut closed_value = None;
+        let mut normalized_argument = argument.clone();
         let (identity, value) = match kind {
             TypeParameterKind::Type => {
                 let reference = named_type(program, argument, supplying_owner)?;
@@ -316,11 +347,23 @@ impl Operand {
             {
                 // A nominal contract is judged by `require_nominal_callbacks`
                 // once the whole application's type arguments are known.
-                let chosen = named_callable(program, argument)?;
-                (
-                    Identity::Declaration(chosen),
-                    StaticMachineBindingValue::Machine(argument.clone()),
-                )
+                let (chosen, resolved_arg) = resolve_callable_operand(program, argument)?;
+                let identity = if let Some(binding) = &resolved_arg.requirement_binding {
+                    let trait_arguments = binding
+                        .trait_arguments
+                        .iter()
+                        .map(|&reference| program.normalized_type_identity(reference))
+                        .collect();
+                    Identity::BoundCallable {
+                        machine: chosen,
+                        requirement: binding.requirement_symbol,
+                        trait_arguments,
+                    }
+                } else {
+                    Identity::Declaration(chosen)
+                };
+                normalized_argument = resolved_arg.clone();
+                (identity, StaticMachineBindingValue::Machine(resolved_arg))
             }
             TypeParameterKind::Machine { .. } => {
                 return Err(unserved(
@@ -339,7 +382,7 @@ impl Operand {
         Ok(Self {
             parameter,
             identity,
-            argument: argument.clone(),
+            argument: normalized_argument,
             value,
             closed_value,
         })
@@ -361,7 +404,8 @@ impl Operand {
                 }
                 StaticMachineBindingValue::Machine(selection)
                     if selection.application.is_some()
-                        || selection.evidence_projection.is_some() =>
+                        || selection.evidence_projection.is_some()
+                        || selection.requirement_binding.is_some() =>
                 {
                     program
                         .static_operand_type_reference(selection)
@@ -422,10 +466,18 @@ impl Operand {
             else {
                 continue;
             };
-            let Identity::Declaration(chosen) = operand.identity else {
-                return Err(Stop::Defect(
-                    "a nominal callback operand lost its selected declaration",
-                ));
+            let (chosen, explicit_binding) = match &operand.identity {
+                Identity::Declaration(chosen) => {
+                    (*chosen, operand.argument.requirement_binding.as_deref())
+                }
+                Identity::BoundCallable { machine, .. } => {
+                    (*machine, operand.argument.requirement_binding.as_deref())
+                }
+                _ => {
+                    return Err(Stop::Defect(
+                        "a nominal callback operand lost its selected declaration",
+                    ));
+                }
             };
             require_nominal_selection(
                 program,
@@ -436,6 +488,7 @@ impl Operand {
                     arguments: receiving_arguments,
                 },
                 chosen,
+                explicit_binding,
                 supplying_owner,
                 &bindings,
             )?;
@@ -481,7 +534,10 @@ impl Operand {
     /// The declaration this operand names, if it names one.
     pub fn declaration(&self) -> Option<SymbolHandle> {
         match &self.identity {
-            Identity::Declaration(symbol) => Some(*symbol),
+            Identity::Declaration(symbol)
+            | Identity::BoundCallable {
+                machine: symbol, ..
+            } => Some(*symbol),
             Identity::Value(_) => self
                 .argument
                 .symbol
@@ -532,6 +588,15 @@ impl Operand {
     pub fn spelled(&self, program: &TypedTrees) -> String {
         match &self.identity {
             Identity::Declaration(symbol) => program.symbols.name(*symbol).to_owned(),
+            Identity::BoundCallable {
+                machine,
+                requirement,
+                ..
+            } => format!(
+                "{}_satisfies_{}",
+                program.symbols.name(*machine),
+                program.symbols.name(*requirement),
+            ),
             Identity::Scalar(value) => value.clone(),
             Identity::Value(_) => "value".to_owned(),
             Identity::Type(identity) => program.type_identity_text(*identity).unwrap_or_default(),
@@ -940,6 +1005,34 @@ fn only_a_name(program: &TypedTrees, argument: &StaticMachineArgument) -> bool {
             TypeReferenceNode::Named { symbol, .. } if *symbol == argument.symbol
         );
     argument.application.is_none() && argument.evidence_projection.is_none() && named_again
+}
+
+/// Resolve a static callable operand, expanding either an explicit
+/// `(machine satisfies Trait::member)` binding or a `const` alias holding one.
+fn resolve_callable_operand(
+    program: &TypedTrees,
+    argument: &StaticMachineArgument,
+) -> Served<(SymbolHandle, StaticMachineArgument)> {
+    if argument.symbol.is_valid()
+        && program.symbols.symbols().nodes().is_valid(argument.symbol)
+        && program.symbols.get(argument.symbol).kind == SymbolKind::Const
+        && let Some(bound) = program
+            .named_bound_callable_selection(argument.symbol)
+            .map_err(Stop::Rejected)?
+    {
+        let mut selected = bound.selected.clone();
+        if selected.requirement_binding.is_none() {
+            selected.requirement_binding = bound.requirement_binding.clone();
+        }
+        if !selected.authored_machine_application.is_valid() {
+            selected.authored_machine_application = bound.application;
+        }
+        selected.authored_selection = argument.authored_selection;
+        let chosen = named_callable(program, &selected)?;
+        return Ok((chosen, selected));
+    }
+    let chosen = named_callable(program, argument)?;
+    Ok((chosen, argument.clone()))
 }
 
 /// Keep a named callable's exact declaration as the application key. A

@@ -222,6 +222,8 @@ pub(crate) fn test_machine(states: HandleSpan<Handle<State>>) -> Machine {
             invokes: HandleSpan::empty(),
             suspends: false,
             blocks: false,
+            suspend_modality: Default::default(),
+            block_modality: Default::default(),
             contracts: HandleSpan::empty(),
             states,
         },

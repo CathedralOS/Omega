@@ -287,6 +287,24 @@ fn static_callable_argument_identity(
                 )
             }));
         }
+        if let Some(binding) = &argument.requirement_binding {
+            operands.push(atom(
+                IndexForm::ConstName,
+                &context.qualify_non_binder_name(
+                    program,
+                    binding.requirement_symbol,
+                    program
+                        .symbols
+                        .display_path(binding.requirement_symbol, "::"),
+                ),
+            ));
+            operands.extend(
+                binding
+                    .trait_arguments
+                    .iter()
+                    .map(|argument| normalize_type_reference(program, *argument, context)),
+            );
+        }
         return Some(compound(IndexForm::StaticApplication, operands));
     }
     let Some(overload) = program.machine_callable_identity_text(machine) else {
@@ -325,6 +343,24 @@ fn static_callable_argument_identity(
                 context,
             )
         }));
+    }
+    if let Some(binding) = &argument.requirement_binding {
+        operands.push(atom(
+            IndexForm::ConstName,
+            &context.qualify_non_binder_name(
+                program,
+                binding.requirement_symbol,
+                program
+                    .symbols
+                    .display_path(binding.requirement_symbol, "::"),
+            ),
+        ));
+        operands.extend(
+            binding
+                .trait_arguments
+                .iter()
+                .map(|argument| normalize_type_reference(program, *argument, context)),
+        );
     }
     Some(compound(IndexForm::StaticApplication, operands))
 }

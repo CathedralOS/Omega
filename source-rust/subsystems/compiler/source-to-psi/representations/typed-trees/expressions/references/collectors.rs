@@ -145,14 +145,20 @@ pub(super) fn visit_machine_value_dependencies(
     retained: &mut impl TypedReferences,
     value: &crate::source_state::callable_values::MachineValue,
 ) {
-    // A direct machine value has no conformance row; an exact requirement edge
-    // (`machine ... satisfies Trait::member`) supplies `requirement` without a
-    // whole-trait conformance. A conformance without a requirement still emits
-    // both so capture rejects the missing mate.
+    // A direct machine value has no conformance row. An explicit requirement
+    // binding or standalone declared conformer carries `requirement` without a
+    // `satisfies` block conformance; a conformance without its requirement
+    // still emits both so capture rejects the missing mate.
     match (value.conformance.is_valid(), value.requirement.is_valid()) {
         (true, _) => retained.extend([value.conformance, value.requirement]),
         (false, true) => retained.extend([value.requirement]),
         (false, false) => {}
+    }
+    if let Some(binding) = &value.requirement_binding {
+        retained.extend([binding.trait_symbol, binding.declaring_trait_symbol]);
+        for &argument in &binding.trait_arguments {
+            visit_type_reference(program, retained, argument);
+        }
     }
     visit_type_reference(program, retained, value.type_reference);
     visit_static_argument(program, retained, &value.selected);

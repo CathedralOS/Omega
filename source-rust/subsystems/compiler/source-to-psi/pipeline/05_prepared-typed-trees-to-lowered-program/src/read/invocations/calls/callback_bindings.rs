@@ -118,7 +118,17 @@ impl Program<'_> {
             !self.typed.symbols.symbols().nodes().is_valid(selected)
                 || (selected != argument.symbol
                     && !self.instantiates_callable(argument.symbol, selected)
-                    && self.entered_machine(selected) != self.entered_machine(argument.symbol))
+                    && self.entered_machine(selected) != self.entered_machine(argument.symbol)
+                    && !self
+                        .typed
+                        .named_bound_callable_selection(selected)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|bound| {
+                            bound.selected.symbol == argument.symbol
+                                || self.entered_machine(bound.selected.symbol)
+                                    == self.entered_machine(argument.symbol)
+                        }))
         }) {
             return Err(unserved(
                 "static call argument changed its authored selection",
@@ -793,6 +803,27 @@ impl Program<'_> {
             self.static_argument_selection(caller, argument)?;
             let selection =
                 self.selected_callback_body(caller, required.symbol, argument, supplier)?;
+            if let Some(binding) = &argument.requirement_binding
+                && binding.trait_arguments.is_empty()
+                && self
+                    .typed
+                    .trait_definition_by_symbol(binding.declaring_trait_symbol)
+                    .is_some_and(|trait_def| {
+                        trait_def.type_parameters.is_empty()
+                            && trait_def.lifetime_parameters.is_empty()
+                    })
+                && let Some(&implementation) = self.symbols.get(selection.machine)
+            {
+                let witness = crate::ConformanceWitness {
+                    declaring_trait: binding.declaring_trait_symbol,
+                    requirement: binding.requirement_symbol,
+                    implementation,
+                    value_arguments: Vec::new(),
+                };
+                if !self.conformance_witnesses.contains(&witness) {
+                    self.conformance_witnesses.push(witness);
+                }
+            }
             (
                 crate::callables::static_contracts::SourceImplementation::Machine(
                     selection.machine,

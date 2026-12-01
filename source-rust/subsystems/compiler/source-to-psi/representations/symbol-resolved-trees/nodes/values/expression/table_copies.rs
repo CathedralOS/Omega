@@ -316,6 +316,7 @@ impl ExpressionTable {
                         machine,
                         trait_name: binding.trait_name,
                         trait_symbol: binding.trait_symbol,
+                        declaring_trait_symbol: binding.declaring_trait_symbol,
                         trait_lifetime_arguments: binding.trait_lifetime_arguments,
                         trait_arguments: binding.trait_arguments,
                         requirement: binding.requirement,

@@ -453,7 +453,7 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
                 if binding.is_valid() {
                     return binding;
                 }
-                return match crate::names::lookup::lexical_declaration_lookup(
+                let local_machine = match crate::names::lookup::lexical_declaration_lookup(
                     symbols,
                     machine_symbol,
                     target.as_str(),
@@ -462,17 +462,21 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
                     SymbolLookup::Unique(declaration) => {
                         machine_entry_symbol(symbols, declaration, target.as_str())
                     }
-                    SymbolLookup::Ambiguous { .. } => SymbolHandle::invalid(),
+                    SymbolLookup::Ambiguous { .. } => return SymbolHandle::invalid(),
                     SymbolLookup::NotFound => {
                         resolve_free_machine_entry_state_symbol(symbols, target)
                     }
                 };
+                if local_machine.is_valid() {
+                    return local_machine;
+                }
+                return top_level(&[SymbolKind::Const]);
             }
             let machine = top_level(&[SymbolKind::Machine]);
             return if machine.is_valid() {
                 machine_entry_symbol(symbols, machine, target.as_str())
             } else {
-                machine
+                top_level(&[SymbolKind::Const])
             };
         }
         BinderRole::Declaration => {}

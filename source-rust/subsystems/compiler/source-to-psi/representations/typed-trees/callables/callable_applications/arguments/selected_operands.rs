@@ -209,6 +209,14 @@ impl TypedTrees {
                             .into_boxed_slice(),
                         ..StaticMachineArgument::default()
                     }),
+                    ExpressionNode::MachineValue(bound) if bound.requirement_binding.is_some() => {
+                        let mut unwrapped = bound.selected.clone();
+                        unwrapped.requirement_binding = bound.requirement_binding.clone();
+                        if !unwrapped.authored_machine_application.is_valid() {
+                            unwrapped.authored_machine_application = bound.application;
+                        }
+                        Ok(unwrapped)
+                    }
                     _ => Ok(StaticMachineArgument {
                         type_reference: reference,
                         ..StaticMachineArgument::default()
@@ -491,6 +499,24 @@ impl CallableApplication {
         }
         if selected.type_reference.is_valid() {
             return Ok(selected.type_reference);
+        }
+        if let Some(binding) = &selected.requirement_binding {
+            let expression =
+                program
+                    .expression_table
+                    .insert(expression::ExpressionNode::MachineValue(
+                        crate::source_state::callable_values::MachineValue {
+                            type_reference: types::TypeReferenceHandle::invalid(),
+                            selected: selected.clone(),
+                            application: selected.authored_machine_application,
+                            conformance: symbols::SymbolHandle::invalid(),
+                            requirement: binding.requirement_symbol,
+                            requirement_binding: Some(binding.clone()),
+                        },
+                    ));
+            return Ok(program
+                .type_reference_table
+                .insert(types::TypeReferenceNode::ConstExpression(expression)));
         }
         if let Some(literal) = &selected.const_literal {
             let expression = program

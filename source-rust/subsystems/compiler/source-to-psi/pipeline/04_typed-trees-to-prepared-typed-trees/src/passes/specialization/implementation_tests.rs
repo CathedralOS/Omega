@@ -785,6 +785,7 @@ fn a_typed_const_record_keeps_its_value_binding_and_exact_named_call() {
         application,
         conformance: hold,
         requirement,
+        requirement_binding: None,
     };
     assert_eq!(
         program

@@ -131,7 +131,11 @@ fn bind_member(program: &mut TypedTrees, reads: &[Read]) -> Result<(), String> {
             if let Some(value) = &operand.closed_value {
                 let replacement = value.expression(program).map_err(reason)?;
                 *program.expression_table.expression_mut(read.expression) = replacement;
-            } else if let Identity::Declaration(forwarded) = operand.identity {
+            } else if let Identity::Declaration(forwarded)
+            | Identity::BoundCallable {
+                machine: forwarded, ..
+            } = operand.identity
+            {
                 program.expression_table.remap_symbols_in(
                     read.expression,
                     SymbolRebinding::new(&[(binder.symbol, forwarded)], &[]),

@@ -222,8 +222,10 @@ pub(crate) fn infer(
                 diagnostics.push(error(
                     usage.source,
                     format!(
-                        "inferred callable parameter `{}` has uses requiring different nominal requirement types; one parameter carries one nominal route",
-                        destination.name
+                        "inferred callable parameter `{}` has uses requiring different nominal requirement types `{}` and `{}`; one parameter carries one nominal route",
+                        destination.name,
+                        program.symbols.display_path(*previous_requirement, "::"),
+                        program.symbols.display_path(requirement, "::"),
                     ),
                 ));
                 continue;
@@ -361,47 +363,89 @@ fn infer_structural(
         .data_type_parameters
         .get(usage.forwarded);
     if !pending(destination) {
-        let Some(previous) = &origins[usage.forwarded.arena_index() as usize] else {
+        let destination_name = destination.name.clone();
+        let TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(existing),
+        } = &destination.kind
+        else {
             return Err(error(
                 usage.source,
-                "combining nominal and structural constraints on one inferred callable is not implemented",
+                format!(
+                    "inferred callable parameter `{}` cannot combine a nominal requirement with a structural callable constraint",
+                    destination_name
+                ),
             ));
         };
-        // A repeated route compares the exact originating declaration and all
-        // composed actuals. Distinct contracts require a conjunction owner;
-        // neither matching signatures nor visitation order may erase one.
-        if previous.parameter != origin.parameter {
+        if let Some(previous) = &origins[usage.forwarded.arena_index() as usize]
+            && previous.parameter == origin.parameter
+            && previous
+                .arguments
+                .iter()
+                .map(|(formal, _)| formal)
+                .eq(origin.arguments.iter().map(|(formal, _)| formal))
+            && previous.selections == origin.selections
+            && same_type_values(
+                program,
+                previous
+                    .arguments
+                    .iter()
+                    .map(|(_, actual)| actual.clone())
+                    .collect(),
+                origin
+                    .arguments
+                    .iter()
+                    .map(|(_, actual)| actual.clone())
+                    .collect(),
+                usage.source,
+            )?
+        {
+            return Ok(false);
+        }
+        let existing = existing.clone();
+        let TypeParameterKind::Machine {
+            contract: MachineParameterContract::Structural(incoming),
+        } = &program
+            .tables
+            .declarations
+            .data_type_parameters
+            .get(origin.parameter)
+            .kind
+        else {
             return Err(error(
                 usage.source,
-                "combining distinct structural callable constraints during inference is not implemented",
+                "an inferred structural callable lost its originating contract",
+            ));
+        };
+        let incoming = incoming.clone();
+        if has_enclosing_lifetime_parameters(program, parameters, incoming.symbol) {
+            return Err(error(
+                usage.source,
+                "inference of structural callable types with an enclosing lifetime telescope is not implemented",
             ));
         }
-        let same_parameters = previous
-            .arguments
-            .iter()
-            .map(|(formal, _)| formal)
-            .eq(origin.arguments.iter().map(|(formal, _)| formal));
-        let same_arguments = same_type_values(
+        let (combined, changed) = combine_structural_signatures(
             program,
-            previous
-                .arguments
-                .iter()
-                .map(|(_, actual)| actual.clone())
-                .collect(),
-            origin
-                .arguments
-                .iter()
-                .map(|(_, actual)| actual.clone())
-                .collect(),
+            &destination_name,
+            &existing,
+            &incoming,
+            &origin.arguments,
+            &origin.selections,
             usage.source,
         )?;
-        if !same_parameters || !same_arguments || previous.selections != origin.selections {
-            return Err(error(
-                usage.source,
-                "an inferred callable has conflicting substituted structural contract origins",
-            ));
+        if changed {
+            program
+                .tables
+                .declarations
+                .data_type_parameters
+                .get_mut(usage.forwarded)
+                .kind = TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(combined),
+            };
+            // A combined signature no longer tracks one single source parameter;
+            // downstream forwarding reads the combined signature directly.
+            origins[usage.forwarded.arena_index() as usize] = None;
         }
-        return Ok(false);
+        return Ok(changed);
     }
     let (destination_symbol, destination_name) = (destination.symbol, destination.name.clone());
     let TypeParameterKind::Machine {
@@ -442,6 +486,289 @@ fn infer_structural(
     };
     origins[usage.forwarded.arena_index() as usize] = Some(origin);
     Ok(true)
+}
+
+fn combine_structural_signatures(
+    program: &mut SymbolResolvedTrees,
+    destination_name: &crate::source_resolved::name::DiagnosticName,
+    existing: &crate::source_resolved::signature::StateSignature,
+    incoming: &crate::source_resolved::signature::StateSignature,
+    type_arguments: &[(SymbolHandle, TypeReference)],
+    selections: &[(SymbolHandle, SymbolHandle)],
+    source: SourceSpan,
+) -> Result<(crate::source_resolved::signature::StateSignature, bool), Diagnostic> {
+    use crate::source_resolved::signature::SignatureContractKind;
+    use language_core::{CrashAxis, CrashClauseBound, ReachAxis};
+
+    let incompatible_shape = || {
+        error(
+            source,
+            format!(
+                "inferred callable parameter `{destination_name}` has uses with incompatible structural callable shapes"
+            ),
+        )
+    };
+    if existing.lifetime_parameters.len() != incoming.lifetime_parameters.len()
+        || existing.type_parameters.count() != incoming.type_parameters.count()
+    {
+        return Err(incompatible_shape());
+    }
+    let existing_params = program.state_parameters(existing.parameters).to_vec();
+    let incoming_params = program.state_parameters(incoming.parameters).to_vec();
+    if existing_params.len() != incoming_params.len() {
+        return Err(incompatible_shape());
+    }
+    for (left, right) in existing_params.iter().zip(incoming_params.iter()) {
+        if left.is_const != right.is_const
+            || left.is_mutable != right.is_mutable
+            || left.relevance != right.relevance
+        {
+            return Err(incompatible_shape());
+        }
+    }
+    let target_param_symbols: Vec<SymbolHandle> =
+        existing_params.iter().map(|param| param.symbol).collect();
+    let (incoming_param_types, incoming_return, incoming_contracts) = program
+        .copy_callable_contracts_into(
+            incoming,
+            existing.symbol,
+            &target_param_symbols,
+            type_arguments,
+            selections,
+        );
+    let existing_param_types: Vec<TypeReference> = existing_params
+        .iter()
+        .map(|param| param.type_reference.clone())
+        .collect();
+    if !same_type_values(program, existing_param_types, incoming_param_types, source)? {
+        return Err(incompatible_shape());
+    }
+    match (&existing.return_type, &incoming_return) {
+        (None, None) => {}
+        (Some(left), Some(right)) => {
+            if !same_type_values(program, vec![left.clone()], vec![right.clone()], source)? {
+                return Err(incompatible_shape());
+            }
+        }
+        _ => return Err(incompatible_shape()),
+    }
+
+    let mut combined = existing.clone();
+    let mut changed = false;
+
+    if !combined.terminates_guarantee && incoming.terminates_guarantee {
+        combined.terminates_guarantee = true;
+        changed = true;
+    }
+    if combined.suspends && !incoming.suspends {
+        combined.suspends = false;
+        changed = true;
+    }
+    if combined.blocks && !incoming.blocks {
+        combined.blocks = false;
+        changed = true;
+    }
+    let meet_modality = |left: language_core::OperationalModality,
+                         right: language_core::OperationalModality|
+     -> Result<language_core::OperationalModality, Diagnostic> {
+        use language_core::OperationalModality;
+        match (left, right) {
+            (OperationalModality::May, other) | (other, OperationalModality::May) => Ok(other),
+            (OperationalModality::Never, OperationalModality::Never) => {
+                Ok(OperationalModality::Never)
+            }
+            (OperationalModality::Must, OperationalModality::Must) => Ok(OperationalModality::Must),
+            (OperationalModality::Never, OperationalModality::Must)
+            | (OperationalModality::Must, OperationalModality::Never) => Err(error(
+                source,
+                format!(
+                    "inferred callable parameter `{destination_name}` has uses with incompatible operational modalities"
+                ),
+            )),
+        }
+    };
+    let next_suspend = meet_modality(combined.suspend_modality, incoming.suspend_modality)?;
+    if next_suspend != combined.suspend_modality {
+        combined.suspend_modality = next_suspend;
+        changed = true;
+    }
+    let next_block = meet_modality(combined.block_modality, incoming.block_modality)?;
+    if next_block != combined.block_modality {
+        combined.block_modality = next_block;
+        changed = true;
+    }
+    let next_stack = match (
+        combined.admitted_same_stack_bytes,
+        incoming.admitted_same_stack_bytes,
+    ) {
+        (0, right) => right,
+        (left, 0) => left,
+        (left, right) => left.min(right),
+    };
+    if next_stack != combined.admitted_same_stack_bytes {
+        combined.admitted_same_stack_bytes = next_stack;
+        changed = true;
+    }
+
+    match (
+        combined.contract_axes.reaches,
+        incoming.contract_axes.reaches,
+    ) {
+        (ReachAxis::Open, ReachAxis::Open) | (ReachAxis::Closed, ReachAxis::Open) => {}
+        (ReachAxis::Open, ReachAxis::Closed) => {
+            combined.contract_axes.reaches = ReachAxis::Closed;
+            combined.service_reach_row = incoming.service_reach_row;
+            combined.service_reach_is_installation_bound =
+                incoming.service_reach_is_installation_bound;
+            changed = true;
+        }
+        (ReachAxis::Closed, ReachAxis::Closed) => {
+            let left_services = program
+                .service_reach_rows
+                .services(combined.service_reach_row)
+                .to_vec();
+            let right_services = program
+                .service_reach_rows
+                .services(incoming.service_reach_row)
+                .to_vec();
+            let common: Vec<_> = left_services
+                .iter()
+                .copied()
+                .filter(|service| right_services.contains(service))
+                .collect();
+            if common.len() != left_services.len() {
+                combined.service_reach_row = program.service_reach_rows.intern(common);
+                changed = true;
+            }
+            let next_bound = combined.service_reach_is_installation_bound
+                && incoming.service_reach_is_installation_bound;
+            if next_bound != combined.service_reach_is_installation_bound {
+                combined.service_reach_is_installation_bound = next_bound;
+                changed = true;
+            }
+        }
+    }
+
+    let existing_contracts = program.signature_contracts(existing.contracts).to_vec();
+    let mut merged_contracts =
+        Vec::with_capacity(existing_contracts.len() + incoming_contracts.len());
+
+    // Preconditions: a selection must accept every caller's precondition.
+    // An unconstrained use weakens `requires` to empty.
+    let existing_requires: Vec<_> = existing_contracts
+        .iter()
+        .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
+        .cloned()
+        .collect();
+    let incoming_requires: Vec<_> = incoming_contracts
+        .iter()
+        .filter(|contract| matches!(contract.kind, SignatureContractKind::Requires))
+        .cloned()
+        .collect();
+    match (existing_requires.is_empty(), incoming_requires.is_empty()) {
+        (true, _) => {}
+        (false, true) => {
+            changed = true;
+        }
+        (false, false) => {
+            let same_requires = existing_requires.len() == incoming_requires.len()
+                && existing_requires
+                    .iter()
+                    .zip(incoming_requires.iter())
+                    .all(|(left, right)| {
+                        program.proof_facts(left.facts) == program.proof_facts(right.facts)
+                    });
+            if !same_requires {
+                return Err(error(
+                    source,
+                    format!(
+                        "inferred callable parameter `{destination_name}` has uses with different structural preconditions"
+                    ),
+                ));
+            }
+            merged_contracts.extend(existing_requires);
+        }
+    }
+
+    // Postconditions: a selection must guarantee every use's ensures clauses.
+    let existing_ensures: Vec<_> = existing_contracts
+        .iter()
+        .filter(|contract| {
+            matches!(
+                contract.kind,
+                SignatureContractKind::Ensures | SignatureContractKind::EnsuresForResultCase { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    merged_contracts.extend(existing_ensures.iter().cloned());
+    for contract in incoming_contracts.iter().filter(|contract| {
+        matches!(
+            contract.kind,
+            SignatureContractKind::Ensures | SignatureContractKind::EnsuresForResultCase { .. }
+        )
+    }) {
+        let already_present = existing_ensures.iter().any(|prior| {
+            prior.kind == contract.kind
+                && program.proof_facts(prior.facts) == program.proof_facts(contract.facts)
+        });
+        if !already_present {
+            merged_contracts.push(contract.clone());
+            changed = true;
+        }
+    }
+
+    // Crashes: Open meets Closed as Closed; Closed meets Closed as intersection.
+    let existing_crashes: Vec<_> = existing_contracts
+        .iter()
+        .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
+        .cloned()
+        .collect();
+    let incoming_crashes: Vec<_> = incoming_contracts
+        .iter()
+        .filter(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }))
+        .cloned()
+        .collect();
+    match (
+        combined.contract_axes.crashes,
+        incoming.contract_axes.crashes,
+    ) {
+        (CrashAxis::Open, CrashAxis::Open) => {}
+        (CrashAxis::Closed(_), CrashAxis::Open) => {
+            merged_contracts.extend(existing_crashes);
+        }
+        (CrashAxis::Open, CrashAxis::Closed(bound)) => {
+            combined.contract_axes.crashes = CrashAxis::Closed(bound);
+            merged_contracts.extend(incoming_crashes);
+            changed = true;
+        }
+        (CrashAxis::Closed(_), CrashAxis::Closed(_)) => {
+            let kept: Vec<_> = existing_crashes
+                .iter()
+                .filter(|left| incoming_crashes.iter().any(|right| right.kind == left.kind))
+                .cloned()
+                .collect();
+            let next_axis = if kept.is_empty() {
+                CrashAxis::Closed(CrashClauseBound::None)
+            } else {
+                CrashAxis::Closed(CrashClauseBound::Routes)
+            };
+            if kept.len() != existing_crashes.len() || next_axis != combined.contract_axes.crashes {
+                combined.contract_axes.crashes = next_axis;
+                changed = true;
+            }
+            merged_contracts.extend(kept);
+        }
+    }
+
+    if changed {
+        combined.contracts = program
+            .tables
+            .declarations
+            .signature_contracts
+            .insert_many(merged_contracts);
+    }
+    Ok((combined, changed))
 }
 
 // This resolved use records type/selection actuals, not invocation-lifetime

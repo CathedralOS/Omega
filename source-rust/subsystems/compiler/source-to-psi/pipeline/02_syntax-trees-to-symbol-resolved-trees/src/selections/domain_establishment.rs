@@ -225,6 +225,21 @@ fn collect_authored_requirement_routes(
                 ));
             }
             (Err(_), Ok(machine)) => {
+                let is_inline_conformer = program.conformances.iter().any(|conformance| {
+                    conformance.rows.iter().any(|row| {
+                        row.source.owns_realization()
+                            && row.realization_machine == machine.machine.symbol
+                    })
+                });
+                if !machine.machine.satisfies.is_empty() || is_inline_conformer {
+                    return Err(Diagnostic::error(format!(
+                        "domain `{}` establishment route `{rendered}` cannot name declared conformer `{}` as an exact-machine route; authorize its trait requirement instead",
+                        domain.name, machine.machine.name
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidDomainEstablishmentRoute,
+                    ));
+                }
                 if !machine_authorizes_domain_subject(program, machine.machine, domain.symbol)? {
                     return Err(Diagnostic::error(format!(
                         "domain `{}` authorizes `{rendered}` but that machine does not name the domain on its exact result",

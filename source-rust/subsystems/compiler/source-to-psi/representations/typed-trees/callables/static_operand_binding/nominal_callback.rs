@@ -24,6 +24,7 @@ pub(super) fn require_nominal_selection(
     program: &TypedTrees,
     receiving: Receiving<'_>,
     chosen: SymbolHandle,
+    explicit_binding: Option<&crate::source_state::callable_values::ExplicitRequirementBinding>,
     supplying_owner: SymbolHandle,
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
@@ -73,6 +74,38 @@ pub(super) fn require_nominal_selection(
         }
         Ok(false)
     };
+    if let Some(binding) = explicit_binding {
+        let Some(declaration) = program.trait_definition_by_symbol(binding.trait_symbol) else {
+            return Err(unserved(
+                "an explicit requirement binding lost its trait declaration",
+            ));
+        };
+        let Some(scope) = AppliedTraitScope::new(
+            program,
+            declaration,
+            TraitApplicationArguments {
+                lexical_owner: supplying_owner,
+                enclosing_data_applications: &[],
+                arguments: &binding.trait_arguments,
+                lifetimes: &[],
+            },
+        ) else {
+            return Err(unserved(
+                "an explicit requirement binding needs its complete trait application",
+            ));
+        };
+        if binding.requirement_symbol == requirement && matches(&scope)? {
+            return Ok(());
+        }
+        return Err(Stop::Rejected(format!(
+            "callback `{}` is bound to `{}`, not `{}`",
+            program.symbols.name(chosen),
+            program
+                .symbols
+                .display_path(binding.requirement_symbol, "::"),
+            program.symbols.display_path(requirement, "::"),
+        )));
+    }
     if program.symbols.get(chosen).kind == symbols::SymbolKind::MachineParameter {
         let owner = program.symbols.get(chosen).parent;
         let formals = program.declaration_type_parameters(owner);

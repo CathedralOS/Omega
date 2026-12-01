@@ -542,6 +542,18 @@ impl TypedTrees {
         head_symbol: SymbolHandle,
     ) -> Option<TypeReferenceHandle> {
         if symbol.is_valid()
+            && let Some(constant) = self.const_declaration_by_symbol(symbol)
+        {
+            if constant.declared_type.is_valid() {
+                return Some(constant.declared_type);
+            }
+            if let Ok(Some(bound)) = self.named_bound_callable_selection(symbol)
+                && bound.type_reference.is_valid()
+            {
+                return Some(bound.type_reference);
+            }
+        }
+        if symbol.is_valid()
             && symbol == head_symbol
             && let Some((_, parameter)) = self
                 .tables

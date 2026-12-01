@@ -493,14 +493,30 @@ impl<'program> ResolvedSignatureInputs<'program> {
                 self.expression(program, member.receiver, scope);
                 self.symbol(scope, member.member_symbol);
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.expression(program, binding.machine, scope);
+                for symbol in [
+                    binding.trait_symbol,
+                    binding.declaring_trait_symbol,
+                    binding.requirement_symbol,
+                ] {
+                    if symbol.is_valid() {
+                        self.symbol(scope, symbol);
+                    }
+                }
+                self.types.extend(
+                    program
+                        .child_type_references(binding.trait_arguments)
+                        .iter()
+                        .map(|reference| (scope, reference)),
+                );
+                if !binding.requirement_symbol.is_valid() {
+                    self.unresolved = true;
+                }
+            }
             ExpressionNode::Range(range) => {
                 self.expression(program, range.start, scope);
                 self.expression(program, range.end, scope);
-            }
-            ExpressionNode::RequirementBinding(binding) => {
-                self.expression(program, binding.machine, scope);
-                self.symbol(scope, binding.trait_symbol);
-                self.symbol(scope, binding.requirement_symbol);
             }
             ExpressionNode::StructLiteral(literal) => {
                 self.symbol(scope, literal.type_symbol);

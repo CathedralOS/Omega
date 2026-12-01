@@ -262,6 +262,14 @@ impl Program<'_> {
             self.deferred_scalar_constant(id, constant)?;
             return Ok(());
         }
+        if let Ok(Some(bound)) = self.typed.named_bound_callable_selection(constant.symbol) {
+            self.machine_value(
+                id,
+                &bound,
+                crate::SourceOrigin::of(constant.initializer_source_span),
+            )?;
+            return Ok(());
+        }
         let value = constant
             .evaluated_value
             .as_ref()

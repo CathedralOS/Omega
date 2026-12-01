@@ -93,6 +93,12 @@ impl ExpressionNode {
             Self::Member(member) => {
                 format!("{}.{}", table.display_name(member.receiver), member.member)
             }
+            Self::RequirementBinding(binding) => format!(
+                "({} satisfies {}::{})",
+                table.display_name(binding.machine),
+                binding.trait_name,
+                binding.requirement,
+            ),
             Self::Borrow(expression) => format!(
                 "{}{}",
                 expression.access.borrow_prefix(),
@@ -122,7 +128,6 @@ impl ExpressionNode {
             Self::Unary(unary) => unary.display_name(table),
             Self::TypeExpression(_) => "type".to_owned(),
             Self::ZeroValue(_) => "zero_value::<type>()".to_owned(),
-            Self::RequirementBinding(_) => "<requirement binding>".to_owned(),
         }
     }
 }
