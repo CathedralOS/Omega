@@ -9,17 +9,22 @@ without substituting another OS's process query.
 */
 
 use calling_conventions::{CallSignature, ValueShape};
+use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
-use target::TargetProfile;
+use target::{ForeignLocatorCandidate, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalScalarValue,
+    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
-use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind};
+use terminal_psi::{
+    BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
+    StructuralMultiplicity,
+};
 
 use super::TerminalRuntimeError;
+use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LinuxProcessIdentityOperation {
@@ -186,6 +191,247 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
             TerminalEffectRejection::new(format!("host Linux process identity syscall: {error}"))
         })?;
         self.result(status)
+    }
+}
+
+const MODELED_WINDOWS_CMDLINE_TOKEN: u128 = 1;
+const MODELED_WINDOWS_CMDLINE: &[u8] = b"omega-program.exe";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowsCommandLineOperation {
+    GetCommandLineA,
+    CopyCStrA,
+}
+
+impl WindowsCommandLineOperation {
+    fn from_binding(
+        binding: &NormalizedForeignCallBinding,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(locator) = binding.foreign_import_locator() else {
+            return Ok(None);
+        };
+        let target = locator.target();
+        if !matches!(
+            target,
+            TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
+        ) {
+            return Ok(None);
+        }
+        for (export, operation) in [
+            (b"GetCommandLineA".as_slice(), Self::GetCommandLineA),
+            (b"lstrcpynA".as_slice(), Self::CopyCStrA),
+        ] {
+            let offered = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::PeByName {
+                    library: b"kernel32.dll".to_vec(),
+                    export: export.to_vec(),
+                },
+                target,
+            )
+            .map_err(|_| {
+                TerminalRuntimeError::InvalidProvision(
+                    "Windows command-line import has an invalid locator",
+                )
+            })?;
+            if offered == *locator {
+                return Ok(Some(operation));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub(super) struct WindowsCommandLineImport {
+    signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
+    operation: WindowsCommandLineOperation,
+    u64_type: IntegerType,
+    i32_type: IntegerType,
+    layout: Option<NativeBorrowedStorageLayout>,
+}
+
+impl WindowsCommandLineImport {
+    pub(super) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        storage_layouts: &[NativeBorrowedStorageLayout],
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(operation) = WindowsCommandLineOperation::from_binding(binding)? else {
+            return Ok(None);
+        };
+        let invalid = super::unprovisioned(
+            "Windows command-line import differs from its exact declaration/ABI",
+        );
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+        let u64_scalar = ScalarType::Integer(u64_type);
+        let i32_scalar = ScalarType::Integer(i32_type);
+        let signature = TerminalImportSignature::from(declaration);
+        if signature.result != BoundaryMachineResult::Scalar(u64_scalar.into()) {
+            return Err(invalid());
+        }
+        let (native_parameters, layout) = match operation {
+            WindowsCommandLineOperation::GetCommandLineA => {
+                if !signature.scalar_parameters.is_empty()
+                    || !signature.structural_parameters.is_empty()
+                    || !declaration.parameter_order.is_empty()
+                {
+                    return Err(invalid());
+                }
+                (Vec::new(), None)
+            }
+            WindowsCommandLineOperation::CopyCStrA => {
+                let [formal] = signature.structural_parameters.as_slice() else {
+                    return Err(invalid());
+                };
+                if signature.scalar_parameters != [u64_scalar, i32_scalar]
+                    || declaration.parameter_order
+                        != [
+                            BoundaryParameterKind::Structural,
+                            BoundaryParameterKind::Scalar,
+                            BoundaryParameterKind::Scalar,
+                        ]
+                    || formal.access != StructuralAccess::MutableBorrow
+                    || formal.multiplicity != StructuralMultiplicity::Unrestricted
+                    || !formal.qualifications.is_empty()
+                    || !formal.projected_qualifications.is_empty()
+                    || program.structural_type(formal.structural_type).is_none()
+                {
+                    return Err(invalid());
+                }
+                let layout = storage_layouts
+                    .iter()
+                    .find(|layout| layout.structural_type == formal.structural_type)
+                    .ok_or_else(invalid)?
+                    .clone();
+                (
+                    vec![
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(8, 8),
+                        ValueShape::integer(4, 4),
+                    ],
+                    Some(layout),
+                )
+            }
+        };
+        super::admit_exact_foreign_call(
+            &signature,
+            declaration,
+            binding,
+            &CallSignature {
+                parameters: native_parameters,
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        )?;
+        Ok(Some(Self {
+            signature,
+            boundary: declaration.id,
+            operation,
+            u64_type,
+            i32_type,
+            layout,
+        }))
+    }
+
+    fn u64_result(&self, value: u128) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let integer = IntegerValue::Unsigned(value);
+        if !self.u64_type.admits(integer) {
+            return Err(TerminalEffectRejection::new(
+                "Windows command-line result exceeds u64",
+            ));
+        }
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: self.u64_type,
+            value: integer,
+        }))
+    }
+}
+
+import_signature_via_clone!(WindowsCommandLineImport, contained: |_adapter| true);
+
+impl TerminalEffectHandler for WindowsCommandLineImport {
+    fn storage_requirements(
+        &self,
+        _boundary: BoundaryMachineId,
+        _arguments: &[TerminalScalarValue],
+    ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        terminal_interpreter::TerminalCallStorageRequirements {
+            original: false,
+            arguments: match self.operation {
+                WindowsCommandLineOperation::GetCommandLineA => &[],
+                WindowsCommandLineOperation::CopyCStrA => &[0],
+            },
+        }
+    }
+
+    handle_effect_requires_dispatch!(
+        "Windows command-line import requires authenticated buffer dispatch"
+    );
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid =
+            super::refusal("Windows command-line operands differ from the admitted contract");
+        let call = super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !byte_buffers.is_empty()
+        {
+            return Err(invalid());
+        }
+        match self.operation {
+            WindowsCommandLineOperation::GetCommandLineA => {
+                if !call.arguments.is_empty()
+                    || !call.structural_arguments.is_empty()
+                    || !storage_buffers.is_empty()
+                {
+                    return Err(invalid());
+                }
+                self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+            }
+            WindowsCommandLineOperation::CopyCStrA => {
+                let [
+                    TerminalScalarValue::Integer {
+                        scalar_type: src_type,
+                        value: IntegerValue::Unsigned(source),
+                    },
+                    TerminalScalarValue::Integer {
+                        scalar_type: len_type,
+                        value: IntegerValue::Signed(max_len),
+                    },
+                ] = call.arguments
+                else {
+                    return Err(invalid());
+                };
+                if *src_type != self.u64_type || *len_type != self.i32_type || *max_len <= 0 {
+                    return Err(invalid());
+                }
+                let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
+                if *source != MODELED_WINDOWS_CMDLINE_TOKEN {
+                    return self.u64_result(0);
+                }
+                let layout = self.layout.as_ref().ok_or_else(invalid)?;
+                let copy_len = MODELED_WINDOWS_CMDLINE.len().min(max_len - 1);
+                let write_len = copy_len + 1;
+                let mut captured = CapturedStorage::capture(
+                    0,
+                    storage_buffers,
+                    StructuralAccess::MutableBorrow,
+                    Some(layout),
+                    write_len,
+                    StorageTransfer::ReplacePrefix,
+                )?;
+                captured.bytes[..copy_len].copy_from_slice(&MODELED_WINDOWS_CMDLINE[..copy_len]);
+                captured.bytes[copy_len] = 0;
+                captured.stage(storage_buffers, write_len)?;
+                self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+            }
+        }
     }
 }
 

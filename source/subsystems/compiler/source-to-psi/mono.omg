@@ -873,6 +873,7 @@ const TFRM_BORROW: u8 = 2;      // Waiting for inner ResolvedType; u0=out_ty, u1
 const TFRM_ALIAS_POP: u8 = 3;   // Waiting for alias RHS ResolvedType; pops alias_depth
 const TFRM_APP_ARGS: u8 = 4;    // Collecting generic args for target_did (u0=target_did, u1=cur_byte, u2=end_byte, u3=arg_idx, u4=want_cnt, u5=is_alias)
 const TFRM_DATA_FIELDS: u8 = 5; // Instantiating fields of DECL_DATA (u0=template_did, u1=new_did, u2=new_mid, u3=field_idx, u4=first_new_m, u5=cur_off, u6=max_al, u7=flags_pack)
+const TFRM_QUAL: u8 = 6;        // Waiting for base ResolvedType; u0=dom_s, u1=dom_end
 
 data TypeFrame [copy] {
     kind: u8;
@@ -1258,12 +1259,26 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
 
     machine dispatch(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, s: u64, e: u64, l: u64)
     requires s < e, e <= src.length, l == e - s terminates? {
+        let in_pos: u64 = match l < 6 { true -> e, _ -> find_in_kw_mono(src, s, e) };
         let b0: u8 = src[s];
         let last_b: u8 = src[e - 1];
         transition {
+            in_pos >= s && in_pos < e && (e - in_pos) >= 4 -> do_qual_tws(src, mono, stk, s, in_pos, in_pos + 4, e),
             b0 == 91 && l > 3 && last_b == 93 && s + 1 <= e - 1 -> do_array(src, prog, mono, stk, s + 1, e - 1),
             b0 == 64 && l > 1 -> do_borrow(src, mono, stk, s + 1, e),
             _ -> do_scalar_or_named(src, prog, mono, stk, s, e, l)
+        }
+    }
+
+    machine do_qual_tws(src: @[u8], mono: @mutable MonoTable, stk: @mutable TypeWorkStack, s: u64, in_pos: u64, dom_s: u64, e: u64)
+    requires s <= in_pos, dom_s <= e, e <= src.length terminates? {
+        let be: u64 = trim_end(src, s, in_pos);
+        let bl: u64 = match be >= s { true -> be - s, _ -> 0 };
+        let cur_s: TypeSubst = stk.cur_sub;
+        let pf: TypeFrame = TypeFrame { kind: TFRM_QUAL, u0: dom_s, u1: e, u2: 0, u3: 0, u4: 0, u5: 0, u6: 0, u7: 0, sub: empty_subst() };
+        transition bl > 0 && tws_push(stk, pf) {
+            true -> tws_set_res(stk, s, bl, cur_s),
+            _ -> tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, s)
         }
     }
 
@@ -1506,6 +1521,7 @@ machine tws_step_deliver(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
             fk == TFRM_ALIAS_POP   -> red_alias_pop(stk, top),
             fk == TFRM_APP_ARGS    -> red_app_arg(src, prog, mono, stk, top, base_depth),
             fk == TFRM_DATA_FIELDS -> tws_step_data_fields(prog, mono, stk),
+            fk == TFRM_QUAL        -> red_qual(src, prog, mono, stk, top),
             _ -> tws_fail(mono, stk, 0, 0)
         }
     }
@@ -1534,6 +1550,28 @@ machine tws_step_deliver(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         match stk.alias_depth > 0 { true -> { stk.alias_depth = stk.alias_depth - 1; }, _ -> {} };
         stk.sp = top;
         stk.mode = 1;
+    }
+
+    machine red_qual(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, top: u64)
+    requires top < 24 terminates? {
+        let dom_s: u64 = stk.frames[top].u0;
+        let dom_e: u64 = stk.frames[top].u1;
+        let base_rt: ResolvedType = stk.val;
+        stk.sp = top;
+        transition base_rt.ok && dom_s <= dom_e && dom_e <= src.length {
+            true -> finish_qual(src, prog, mono, stk, base_rt, dom_s, dom_e),
+            _ -> tws_fail(mono, stk, 0, dom_s)
+        }
+    }
+
+    machine finish_qual(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, base_rt: ResolvedType, dom_s: u64, dom_e: u64)
+    requires dom_s <= dom_e, dom_e <= src.length terminates? {
+        let qrt: ResolvedType = qualify_type_with_domains(src, prog, mono, base_rt, dom_s, dom_e);
+        let ec: u8 = mono.err_code;
+        transition qrt.ok {
+            true -> tws_set_val(stk, qrt),
+            _ -> tws_fail(mono, stk, ec, dom_s)
+        }
     }
 
     machine red_app_arg(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, top: u64, base_depth: u64)
@@ -1745,7 +1783,7 @@ machine resolve_one_qual_atom(src: @[u8], prog: @|arena|::ProgramArena, base_ty:
     machine check_b(prog: @|arena|::ProgramArena, base_ty: u16, bit: u64) -> u64
     requires bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
-        match de.carrier_ty == 0 || de.carrier_ty == base_ty { true -> de.ancestor_mask, _ -> 0 }
+        match |fir|::domain_carrier_matches(prog, de.carrier_ty, base_ty) { true -> de.ancestor_mask, _ -> 0 }
     }
 }
 
@@ -2850,6 +2888,30 @@ machine unify_type_span(
     }
 
     machine check_param(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, s: u64, e: u64, l: u64, actual_ty: u16, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
+    requires s < e, e <= src.length, l == e - s terminates? {
+        transition src[s] == 64 && l > 1 {
+            true -> strip_borrow_param(src, prog, mono, callee_did, s + 1, e, actual_ty, out_subst, ust),
+            _ -> check_non_borrow(src, prog, mono, callee_did, s, e, l, actual_ty, out_subst, ust)
+        }
+    }
+
+    machine strip_borrow_param(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, s0: u64, e: u64, actual_ty: u16, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
+    requires s0 <= e, e <= src.length terminates? {
+        let s1: u64 = trim_start(src, s0, e);
+        let s: u64 = match s1 <= e { true -> skip_lt_prefix(src, s1, e), _ -> e };
+        let l: u64 = match s <= e { true -> e - s, _ -> 0 };
+        let mut_kw: [u8; 8] = "mutable ";
+        let wr_kw: [u8; 6] = "write ";
+        let is_mut: bool = l > 8 && span_eq_lit(src, s, 8, @mut_kw[..]);
+        let is_wr: bool = !is_mut && l > 6 && span_eq_lit(src, s, 6, @wr_kw[..]);
+        let ns: u64 = match is_mut && s <= e && e - s > 8 { true -> trim_start(src, s + 8, e), _ -> match is_wr && s <= e && e - s > 6 { true -> trim_start(src, s + 6, e), _ -> s } };
+        transition ns < e && e <= src.length {
+            true -> check_non_borrow(src, prog, mono, callee_did, ns, e, e - ns, actual_ty, out_subst, ust),
+            _ -> true
+        }
+    }
+
+    machine check_non_borrow(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, s: u64, e: u64, l: u64, actual_ty: u16, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
     requires s < e, e <= src.length, l == e - s terminates? {
         let gidx: u64 = find_non_lt_gparam(src, prog, callee_did, |arena|::GPARAM_TYPE, s, l);
         let lt_pos: u64 = find_top_byte(src, s, e, 60);

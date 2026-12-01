@@ -3,3 +3,9 @@ public boundary trait StandardInput {}
 
 // Write to the designated standard output stream.
 public boundary trait StandardOutput {}
+
+// Write to the designated standard error stream.
+public boundary trait StandardError {}
+
+// Read process command-line arguments supplied by the host environment.
+public boundary trait ProcessArguments {}

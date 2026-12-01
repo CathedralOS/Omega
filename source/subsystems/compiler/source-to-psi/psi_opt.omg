@@ -205,6 +205,9 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], start_
             || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR || op == |fir|::OP_LOG_NOT
             || op == |fir|::OP_ADD_WRAP || op == |fir|::OP_SUB_WRAP || op == |fir|::OP_NEG_TRAP
             || op == |fir|::OP_BIT_NOT || op == |fir|::OP_BIT_XOR || op == |fir|::OP_FIELD_WRITE
+            || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE
+            || op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_IO_CALL || op == |fir|::OP_PROCESS_EXIT
+            || op == |fir|::OP_ADMIT_DOMAIN || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_DOMAIN_ASSERT
             || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
         let a1_is_val: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
             || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ
@@ -213,11 +216,17 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 512], start_
             || op == |fir|::OP_SELECT || op == |fir|::OP_SHL || op == |fir|::OP_SHR
             || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR || op == |fir|::OP_ADD_WRAP
             || op == |fir|::OP_SUB_WRAP || op == |fir|::OP_BIT_XOR || op == |fir|::OP_INDEX_READ
-            || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_READ || op == |fir|::OP_SLICE_WRITE;
+            || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_READ || op == |fir|::OP_SLICE_WRITE
+            || op == |fir|::OP_IO_CALL;
         let imm_is_val: bool = op == |fir|::OP_SELECT;
         let na0: u64 = match a0_is_val { true -> resolve_alias(alias, ins.arg0), _ -> ins.arg0 };
         let na1: u64 = match a1_is_val { true -> resolve_alias(alias, ins.arg1), _ -> ins.arg1 };
-        let nimm: u64 = match imm_is_val { true -> resolve_alias(alias, ins.imm), _ -> ins.imm };
+        let sub_lo: u64 = resolve_alias(alias, (ins.imm >> 16) & 65535);
+        let sub_hi: u64 = resolve_alias(alias, ins.imm & 65535);
+        let nimm: u64 = match op == |fir|::OP_MAKE_SUBSLICE {
+            true -> (((sub_lo & 65535) << 16) | (sub_hi & 65535)),
+            _ -> match imm_is_val { true -> resolve_alias(alias, ins.imm), _ -> ins.imm }
+        };
         let chg0: u32 = match na0 != ins.arg0 { true -> 1, _ -> 0 };
         let chg1: u32 = match na1 != ins.arg1 { true -> 1, _ -> 0 };
         let chg2: u32 = match nimm != ins.imm { true -> 1, _ -> 0 };
@@ -799,6 +808,13 @@ public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
                 };
                 match op == |fir|::OP_SELECT {
                     true -> inc_u(uses, ins.imm),
+                    _ -> {}
+                };
+                match op == |fir|::OP_MAKE_SUBSLICE {
+                    true -> {
+                        inc_u(uses, (ins.imm >> 16) & 65535);
+                        inc_u(uses, ins.imm & 65535);
+                    },
                     _ -> {}
                 };
             },

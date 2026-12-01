@@ -660,6 +660,12 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(process::WindowsCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,
                     declaration,

@@ -1,0 +1,256 @@
+use calling.omg as abi;
+use posix_byte_view_calling.omg as byte_views;
+use targets/windows_arm64/calling.omg as windows_arm64_abi;
+use targets/windows_x86_64/calling.omg as windows_x64_abi;
+use {omega}/language/core/process_authority.omg as process;
+
+// Portable standard-error output operations. Build selects a complete ordinary
+// implementation per target; shared checked adapters write bytes through it.
+public boundary trait ErrorConsole {
+    machine write_line(text: @[u8])
+    reaches |process|::StandardError;
+
+    machine write(text: @[u8])
+    reaches |process|::StandardError;
+
+    machine write_byte(byte: i32)
+    reaches |process|::StandardError;
+}
+
+trait ErrorByteOperations {
+    machine write_byte(byte: i32)
+    reaches |process|::StandardError;
+}
+
+trait PosixErrorRawOperations {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+}
+
+boundary trait WindowsX64ErrorIo: |abi|::Calling<|windows_x64_abi|::WindowsX64ScalarCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+
+    machine set_error_mode(descriptor: i32, mode: i32) -> i32
+    requires descriptor == 2 && mode == 32768
+    reaches |process|::StandardError;
+}
+
+boundary trait WindowsArm64ErrorIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+
+    machine set_error_mode(descriptor: i32, mode: i32) -> i32
+    requires descriptor == 2 && mode == 32768
+    reaches |process|::StandardError;
+}
+
+boundary trait LinuxX86ErrorIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+}
+
+boundary trait LinuxArm64ErrorIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+}
+
+boundary trait DarwinArm64ErrorIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+}
+
+boundary trait DarwinX86ErrorIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError;
+}
+
+public WindowsX64ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<WindowsX64ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<WindowsX64ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        WindowsX64ErrorBytes::write_byte(byte);
+    }
+}
+
+public WindowsArm64ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<WindowsArm64ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<WindowsArm64ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        WindowsArm64ErrorBytes::write_byte(byte);
+    }
+}
+
+public LinuxX86ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<LinuxX86ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<LinuxX86ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        LinuxX86ErrorBytes::write_byte(byte);
+    }
+}
+
+public LinuxArm64ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<LinuxArm64ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<LinuxArm64ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        LinuxArm64ErrorBytes::write_byte(byte);
+    }
+}
+
+public DarwinArm64ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<DarwinArm64ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<DarwinArm64ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        DarwinArm64ErrorBytes::write_byte(byte);
+    }
+}
+
+public DarwinX86ErrorConsole satisfies ErrorConsole {
+    machine write_line(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<DarwinX86ErrorBytes>(text, true);
+    }
+    machine write(text: @[u8]) reaches |process|::StandardError {
+        error_write_bytes::<DarwinX86ErrorBytes>(text, false);
+    }
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        DarwinX86ErrorBytes::write_byte(byte);
+    }
+}
+
+WindowsX64ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        let mutable cell: i32 = byte;
+        let _mode: i32 = WindowsX64ErrorIo::set_error_mode(2, 32768);
+        let _written: i32 = WindowsX64ErrorIo::write(2, @mutable cell, 1);
+    }
+}
+
+WindowsArm64ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        let mutable cell: i32 = byte;
+        let _mode: i32 = WindowsArm64ErrorIo::set_error_mode(2, 32768);
+        let _written: i32 = WindowsArm64ErrorIo::write(2, @mutable cell, 1);
+    }
+}
+
+LinuxX86ErrorRaw satisfies PosixErrorRawOperations {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError {
+        LinuxX86ErrorIo::write(descriptor, buffer, count)
+    }
+}
+
+LinuxX86ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        posix_error_write_byte::<LinuxX86ErrorRaw>(byte);
+    }
+}
+
+LinuxArm64ErrorRaw satisfies PosixErrorRawOperations {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError {
+        LinuxArm64ErrorIo::write(descriptor, buffer, count)
+    }
+}
+
+LinuxArm64ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        posix_error_write_byte::<LinuxArm64ErrorRaw>(byte);
+    }
+}
+
+DarwinArm64ErrorRaw satisfies PosixErrorRawOperations {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError {
+        DarwinArm64ErrorIo::write(descriptor, buffer, count)
+    }
+}
+
+DarwinArm64ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        posix_error_write_byte::<DarwinArm64ErrorRaw>(byte);
+    }
+}
+
+DarwinX86ErrorRaw satisfies PosixErrorRawOperations {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
+    requires descriptor == 2 && count <= 4
+    reaches |process|::StandardError {
+        DarwinX86ErrorIo::write(descriptor, buffer, count)
+    }
+}
+
+DarwinX86ErrorBytes satisfies ErrorByteOperations {
+    machine write_byte(byte: i32) reaches |process|::StandardError {
+        posix_error_write_byte::<DarwinX86ErrorRaw>(byte);
+    }
+}
+
+machine posix_error_write_byte<const Raw: PosixErrorRawOperations>(byte: i32)
+reaches |process|::StandardError {
+    let mutable cell: i32 = byte;
+    let _written: i64 = Raw::write(2, @mutable cell, 1);
+}
+
+machine error_write_bytes<const Bytes: ErrorByteOperations>(bytes: @[u8], newline: bool)
+terminates by bytes -> Slice::Length
+reaches |process|::StandardError {
+    transition bytes.length > 0 {
+        true -> emit(bytes[0], bytes[1..], newline),
+        false -> finish(newline)
+    }
+
+    machine emit(byte: u8, bytes: @[u8], newline: bool)
+    terminates by bytes -> Slice::Length {
+        let mutable output: u8 = byte;
+        Bytes::write_byte(output as i32);
+        transition bytes.length > 0 {
+            true -> emit(bytes[0], bytes[1..], newline),
+            false -> finish(newline)
+        }
+    }
+
+    machine finish(newline: bool) {
+        transition newline {
+            true -> emit_newline(10),
+            false -> done()
+        }
+    }
+
+    machine emit_newline(byte: u8) {
+        let mutable output: u8 = byte;
+        Bytes::write_byte(output as i32);
+    }
+
+    machine done() {}
+}
