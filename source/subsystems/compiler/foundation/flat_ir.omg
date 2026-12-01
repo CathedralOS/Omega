@@ -101,26 +101,26 @@ public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, 
 public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspend`.
 public const INST_ACK_BLOCK: u8 = 4;   // Call site written with `block`.
 
-public machine is_data_type(ty: u16) -> bool {
+public machine is_data_type(ty: u16) -> bool terminates? {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE
 }
 
-public machine data_decl_id(ty: u16) -> u64 {
+public machine data_decl_id(ty: u16) -> u64 terminates? {
     transition ty > TY_DATA_BASE && ty < TY_UINT_BASE {
         true -> (ty - TY_DATA_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine is_uint_width(ty: u16) -> bool {
+public machine is_uint_width(ty: u16) -> bool terminates? {
     ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64
 }
 
-public machine is_sint_width(ty: u16) -> bool {
+public machine is_sint_width(ty: u16) -> bool terminates? {
     ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64
 }
 
-public machine width_int_tid(is_signed: bool, w: u64) -> u16 {
+public machine width_int_tid(is_signed: bool, w: u64) -> u16 terminates? {
     transition {
         !is_signed && w == 8  -> TY_U8,
         !is_signed && w == 16 -> TY_U16,
@@ -136,7 +136,7 @@ public machine width_int_tid(is_signed: bool, w: u64) -> u16 {
     }
 }
 
-public machine int_bit_width(ty: u16) -> u64 {
+public machine int_bit_width(ty: u16) -> u64 terminates? {
     transition ty {
         2  -> 1,
         3  -> 8,
@@ -151,7 +151,7 @@ public machine int_bit_width(ty: u16) -> u64 {
         16 -> 64,
         _  -> width_other(ty)
     }
-    machine width_other(ty: u16) -> u64 {
+    machine width_other(ty: u16) -> u64 terminates? {
         transition {
             ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64 -> ((ty - TY_UINT_BASE) as u64),
             ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64 -> ((ty - TY_SINT_BASE) as u64),
@@ -160,7 +160,7 @@ public machine int_bit_width(ty: u16) -> u64 {
     }
 }
 
-public machine is_signed_type(ty: u16) -> bool {
+public machine is_signed_type(ty: u16) -> bool terminates? {
     transition ty {
         13 -> true,
         14 -> true,
@@ -170,7 +170,7 @@ public machine is_signed_type(ty: u16) -> bool {
     }
 }
 
-public machine is_borrow_type(ty: u16) -> bool {
+public machine is_borrow_type(ty: u16) -> bool terminates? {
     transition ty {
         7  -> true,
         8  -> true,
@@ -179,15 +179,15 @@ public machine is_borrow_type(ty: u16) -> bool {
     }
 }
 
-public machine is_math_type(ty: u16) -> bool {
+public machine is_math_type(ty: u16) -> bool terminates? {
     ty >= TY_PROP && ty <= TY_SQUASH
 }
 
-public machine is_math_num_type(ty: u16) -> bool {
+public machine is_math_num_type(ty: u16) -> bool terminates? {
     ty == TY_INT || ty == TY_NAT || ty == TY_RAT
 }
 
-public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
     transition {
         ty >= TY_PROP && ty <= TY_SQUASH -> true,
         ty > 0 && ty < 256 -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
@@ -195,82 +195,82 @@ public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool {
     }
 }
 
-public machine is_qual_type(ty: u16) -> bool {
+public machine is_qual_type(ty: u16) -> bool terminates? {
     ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128
 }
 
-public machine is_layout_storage_type(ty: u16) -> bool {
+public machine is_layout_storage_type(ty: u16) -> bool terminates? {
     ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256
 }
 
-public machine is_callable_type(ty: u16) -> bool {
+public machine is_callable_type(ty: u16) -> bool terminates? {
     ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512
 }
 
-public machine callable_decl_id(ty: u16) -> u64 {
+public machine callable_decl_id(ty: u16) -> u64 terminates? {
     transition ty > TY_CALLABLE_BASE && ty < TY_CALLABLE_BASE + 512 {
         true -> (ty - TY_CALLABLE_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine is_witness_type(ty: u16) -> bool {
+public machine is_witness_type(ty: u16) -> bool terminates? {
     ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256
 }
 
-public machine witness_open_id(ty: u16) -> u64 {
+public machine witness_open_id(ty: u16) -> u64 terminates? {
     transition ty > TY_WITNESS_BASE && ty < TY_WITNESS_BASE + 256 {
         true -> (ty - TY_WITNESS_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine is_reflect_desc_type(ty: u16) -> bool {
+public machine is_reflect_desc_type(ty: u16) -> bool terminates? {
     ty >= TY_FIELD_INFO && ty <= TY_CODE_LAYOUT
 }
 
-public machine is_ptr_type(ty: u16) -> bool {
+public machine is_ptr_type(ty: u16) -> bool terminates? {
     ty > TY_PTR_BASE && ty < TY_OPAQUE_BASE
 }
 
-public machine is_opaque_type(ty: u16) -> bool {
+public machine is_opaque_type(ty: u16) -> bool terminates? {
     ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64
 }
 
-public machine opaque_slot_id(ty: u16) -> u64 {
+public machine opaque_slot_id(ty: u16) -> u64 terminates? {
     transition ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64 {
         true -> (ty - TY_OPAQUE_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine layout_storage_tid(ty: u16) -> u64 {
+public machine layout_storage_tid(ty: u16) -> u64 terminates? {
     transition ty > TY_LAYOUT_BASE && ty < TY_LAYOUT_BASE + 256 {
         true -> (ty - TY_LAYOUT_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine is_float_type(ty: u16) -> bool {
+public machine is_float_type(ty: u16) -> bool terminates? {
     ty == TY_F32 || ty == TY_F64
 }
 
-public machine is_float_type_p(prog: @|arena|::ProgramArena, ty: u16) -> bool {
+public machine is_float_type_p(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
     is_float_type(strip_domains(prog, ty))
 }
 
-public machine is_simd_type(ty: u16) -> bool {
+public machine is_simd_type(ty: u16) -> bool terminates? {
     ty > TY_SIMD_BASE && ty < TY_SIMD_BASE + 256
 }
 
-public machine simd_tid(ty: u16) -> u64 {
+public machine simd_tid(ty: u16) -> u64 terminates? {
     transition ty > TY_SIMD_BASE && ty < TY_SIMD_BASE + 256 {
         true -> (ty - TY_SIMD_BASE) as u64,
         _ -> 0
     }
 }
 
-public machine simd_elem_code(ty: u16) -> u16 {
+public machine simd_elem_code(ty: u16) -> u16 terminates? {
     transition ty {
         3  -> 1,  // u8
         13 -> 2,  // i8
@@ -286,7 +286,7 @@ public machine simd_elem_code(ty: u16) -> u16 {
     }
 }
 
-public machine simd_code_to_elem(code: u64) -> u16 {
+public machine simd_code_to_elem(code: u64) -> u16 terminates? {
     transition code {
         1  -> TY_U8,
         2  -> TY_I8,
@@ -302,7 +302,7 @@ public machine simd_code_to_elem(code: u64) -> u16 {
     }
 }
 
-public machine simd_elem_ty_of(ty: u16) -> u16 {
+public machine simd_elem_ty_of(ty: u16) -> u16 terminates? {
     let tid: u64 = simd_tid(ty);
     transition tid >= 8 && tid < 256 {
         true -> simd_code_to_elem(tid >> 3),
@@ -310,7 +310,7 @@ public machine simd_elem_ty_of(ty: u16) -> u16 {
     }
 }
 
-public machine simd_lane_count_of(ty: u16) -> u64 {
+public machine simd_lane_count_of(ty: u16) -> u64 terminates? {
     let tid: u64 = simd_tid(ty);
     transition tid >= 8 && tid < 256 {
         true -> match (tid & 7) {
@@ -324,17 +324,17 @@ public machine simd_lane_count_of(ty: u16) -> u64 {
     }
 }
 
-public machine simd_elem_ty(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
+public machine simd_elem_ty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
     let _p: u64 = prog.type_count;
     simd_elem_ty_of(ty)
 }
 
-public machine simd_lane_count(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+public machine simd_lane_count(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
     let _p: u64 = prog.type_count;
     simd_lane_count_of(ty)
 }
 
-public machine simd_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+public machine simd_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
     let _p: u64 = prog.type_count;
     let ety: u16 = simd_elem_ty_of(ty);
     let n: u64 = simd_lane_count_of(ty);
@@ -345,12 +345,12 @@ public machine simd_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
     }
 }
 
-public machine is_simd_scalar_elem(ty: u16) -> bool {
+public machine is_simd_scalar_elem(ty: u16) -> bool terminates? {
     simd_elem_code(ty) != 0
 }
 
 // Validate and intern `Simd<elem_ty, lanes>` into `prog.types[]` and return self-describing `TY_SIMD_BASE + ((elem_code << 3) | lane_code)`.
-public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64) -> u16 {
+public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64) -> u16 terminates? {
     let ec: u16 = simd_elem_code(elem_ty);
     let lc: u16 = match lanes { 2 -> 1, 4 -> 2, 8 -> 3, 16 -> 4, _ -> 0 };
     let elem_sz: u64 = scalar_byte_size(elem_ty);
@@ -359,7 +359,7 @@ public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u
         _ -> TY_NONE
     }
     machine do_int(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64, elem_sz: u64, ec: u16, lc: u16) -> u16
-    requires elem_sz >= 1, elem_sz <= 8, lanes >= 2, lanes <= 16, lanes * elem_sz <= 16, ec >= 1, ec <= 10, lc >= 1, lc <= 4 {
+    requires elem_sz >= 1, elem_sz <= 8, lanes >= 2, lanes <= 16, lanes * elem_sz <= 16, ec >= 1, ec <= 10, lc >= 1, lc <= 4 terminates? {
         let total_sz: u64 = lanes * elem_sz;
         let bits: u64 = total_sz * 8;
         let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
@@ -382,7 +382,7 @@ public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u
     }
 }
 
-public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
+public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
     transition {
         ty == TY_U32_WRAP -> TY_U32,
         ty == TY_U64_WRAP -> TY_U64,
@@ -390,46 +390,46 @@ public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 {
         _ -> ty
     }
     machine read_base(prog: @|arena|::ProgramArena, slot: u64) -> u16
-    requires slot < 128 {
+    requires slot < 128 terminates? {
         prog.qual_types[slot].base_ty
     }
 }
 
-public machine type_domain_mask(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+public machine type_domain_mask(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
     transition {
         ty == TY_U32_WRAP || ty == TY_U64_WRAP -> |arena|::DOM_MASK_WRAPPING,
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_mask(prog, (ty - TY_QUAL_BASE) as u64),
         _ -> 0
     }
     machine read_mask(prog: @|arena|::ProgramArena, slot: u64) -> u64
-    requires slot < 128 {
+    requires slot < 128 terminates? {
         prog.qual_types[slot].domain_mask
     }
 }
 
-public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 {
+public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
     transition {
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_q_cl(prog, (ty - TY_QUAL_BASE) as u64),
         is_data_type(ty) -> read_d_cl(prog, data_decl_id(ty)),
         _ -> 0
     }
     machine read_q_cl(prog: @|arena|::ProgramArena, slot: u64) -> u64
-    requires slot < 128 {
+    requires slot < 128 terminates? {
         prog.qual_types[slot].cleanup_decl
     }
-    machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 {
+    machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < 512 {
             true -> read_d(prog, did),
             _ -> 0
         }
     }
     machine read_d(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 {
+    requires did < 512 terminates? {
         prog.decls[did].const_val
     }
 }
 
-public machine policy_mode_from_mask(mask: u64) -> u64 {
+public machine policy_mode_from_mask(mask: u64) -> u64 terminates? {
     let p: u64 = mask & |arena|::DOM_MASK_NUMERIC_POLICY;
     transition {
         p == |arena|::DOM_MASK_WRAPPING   -> ARITH_WRAP,
@@ -441,7 +441,7 @@ public machine policy_mode_from_mask(mask: u64) -> u64 {
 
 // Resolve the unique `dropped by` cleanup DeclId across a carrier's default domain and all bits in `mask`.
 // Returns 0 if none, `decl_id` if unique, or CLEANUP_CONFLICT if two distinct non-zero cleanup decls exist.
-public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 {
+public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 terminates? {
     let base_cl: u64 = match is_data_type(base_ty) {
         true -> type_cleanup_decl(prog, base_ty),
         _ -> 0
@@ -450,14 +450,14 @@ public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, 
         true -> base_cl,
         _ -> walk(prog, mask, 4, base_cl)
     }
-    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 {
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, mask, bit, cur),
             _ -> cur
         }
     }
     machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
-    requires bit >= 4, bit < 64 {
+    requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl, _ -> 0 };
         transition {
@@ -468,19 +468,19 @@ public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, 
     }
 }
 
-public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) -> bool {
+public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) -> bool terminates? {
     transition (mask & (~7u64)) == 0 {
         true -> false,
         _ -> walk(prog, mask, 4)
     }
-    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool {
+    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, mask, bit),
             _ -> false
         }
     }
     machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool
-    requires bit >= 4, bit < 64 {
+    requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         transition (mask & bmask) != 0 && prog.domains[bit].cleanup_decl != 0 {
             true -> true,
@@ -490,19 +490,19 @@ public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) 
 }
 
 // True if any surviving domain bit in `survive_mask` has an ancestor in `rem_mask`.
-public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool {
+public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool terminates? {
     transition (survive_mask & (~7u64)) == 0 || rem_mask == 0 {
         true -> false,
         _ -> walk(prog, survive_mask, rem_mask, 4)
     }
-    machine walk(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool {
+    machine walk(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, survive_mask, rem_mask, bit),
             _ -> false
         }
     }
     machine step(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool
-    requires bit >= 4, bit < 64 {
+    requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         let anc: u64 = prog.domains[bit].ancestor_mask;
         transition (survive_mask & bmask) != 0 && (anc & rem_mask) != 0 {
@@ -514,35 +514,35 @@ public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u6
 
 // Intern a normalized domain-qualified TypeId (base_ty must be unqualified).
 // Preserves TY_U32_WRAP / TY_U64_WRAP for backward compatibility.
-public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 {
+public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 terminates? {
     transition {
         domain_mask == 0 -> base_ty,
         base_ty == TY_U32 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
         base_ty == TY_U64 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
         _ -> walk(prog, base_ty, domain_mask, cleanup_decl, 1)
     }
-    machine walk(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 {
+    machine walk(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 terminates? {
         transition i <= prog.qual_type_count && i < 128 {
             true -> step(prog, base_ty, mask, cl, i),
             _ -> append(prog, base_ty, mask, cl)
         }
     }
     machine step(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16
-    requires i < 128 {
+    requires i < 128 terminates? {
         let q: |arena|::QualTypeEntry = prog.qual_types[i];
         transition q.base_ty == base_ty && q.domain_mask == mask {
             true -> (TY_QUAL_BASE + (i as u16)),
             _ -> walk(prog, base_ty, mask, cl, i + 1)
         }
     }
-    machine append(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 {
+    machine append(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 terminates? {
         transition prog.qual_type_count < 127 {
             true -> write_q(prog, base_ty, mask, cl),
             _ -> TY_NONE
         }
     }
     machine write_q(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
-    requires prog.qual_type_count < 127 {
+    requires prog.qual_type_count < 127 terminates? {
         let next: u64 = prog.qual_type_count + 1;
         prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
         prog.qual_type_count = next;
@@ -550,7 +550,7 @@ public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u
     }
 }
 
-public machine scalar_byte_size(ty: u16) -> u64 {
+public machine scalar_byte_size(ty: u16) -> u64 terminates? {
     transition ty {
         2  -> 1,
         3  -> 1,
@@ -577,7 +577,7 @@ public machine scalar_byte_size(ty: u16) -> u64 {
         31 -> 8,
         _  -> byte_size_other(ty)
     }
-    machine byte_size_other(ty: u16) -> u64 {
+    machine byte_size_other(ty: u16) -> u64 terminates? {
         let w: u64 = int_bit_width(ty);
         transition {
             is_callable_type(ty) || is_ptr_type(ty) -> 8,
@@ -587,11 +587,11 @@ public machine scalar_byte_size(ty: u16) -> u64 {
     }
 }
 
-public machine scalar_align(ty: u16) -> u64 {
+public machine scalar_align(ty: u16) -> u64 terminates? {
     scalar_byte_size(ty)
 }
 
-public machine align_up(offset: u64, align: u64) -> u64 {
+public machine align_up(offset: u64, align: u64) -> u64 terminates? {
     transition align > 1 && align <= 64 && offset <= 1000000 {
         true -> (((offset + (align - 1)) / align) * align),
         _ -> offset
@@ -1121,7 +1121,7 @@ public data FlatIR {
     ok: bool;     // True only if the entire machine lowered cleanly.
 }
 
-machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
+machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool terminates? {
     transition {
         a_l != b_l -> false,
         a_l == 1 && a_s < src.length && b_s < src.length -> eq1(src, a_s, b_s),
@@ -1132,30 +1132,30 @@ machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bo
         _ -> false
     }
     machine eq1(src: @[u8], a: u64, b: u64) -> bool
-    requires a < src.length, b < src.length {
+    requires a < src.length, b < src.length terminates? {
         src[a] == src[b]
     }
     machine eq2(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length {
+    requires a < 1000000000, b < 1000000000, a + 2 <= src.length, b + 2 <= src.length terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1]
     }
     machine eq3(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length {
+    requires a < 1000000000, b < 1000000000, a + 3 <= src.length, b + 3 <= src.length terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2]
     }
     machine eq4(src: @[u8], a: u64, b: u64) -> bool
-    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length {
+    requires a < 1000000000, b < 1000000000, a + 4 <= src.length, b + 4 <= src.length terminates? {
         src[a] == src[b] && src[a + 1] == src[b + 1] && src[a + 2] == src[b + 2] && src[a + 3] == src[b + 3]
     }
     machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
-    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s terminates? {
         transition i < len {
             true -> step(src, a_s, b_s, len, i),
             _ -> true
         }
     }
     machine step(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
-    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len {
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len terminates? {
         transition src[a_s + i] == src[b_s + i] {
             true -> walk(src, a_s, b_s, len, i + 1),
             _ -> false
@@ -1163,20 +1163,20 @@ machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bo
     }
 }
 
-machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
+machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
     transition l == lit.length && s <= src.length && l <= src.length - s {
         true -> walk(src, s, lit, 0),
         _ -> false
     }
     machine walk(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s {
+    requires s <= src.length, lit.length <= src.length - s terminates? {
         transition i < lit.length {
             true -> step(src, s, lit, i),
             _ -> true
         }
     }
     machine step(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= src.length, lit.length <= src.length - s, i < lit.length {
+    requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
         transition src[s + i] == lit[i] {
             true -> walk(src, s, lit, i + 1),
             _ -> false
@@ -1187,7 +1187,7 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool {
 // Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
 // in `prog.domains[1..=domain_count]`. Prefers an exact `carrier_ty` match when `carrier_ty != 0`,
 // falling back to any matching user domain so the caller can diagnose `CHK_DOMAIN_MISMATCH`.
-public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 {
+public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
     let k_wrap: [u8; 8] = "Wrapping";
     let k_sat: [u8; 10] = "Saturating";
     let k_trap: [u8; 8] = "Trapping";
@@ -1200,14 +1200,14 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         prog.domain_count >= 4 -> walk(src, prog, carrier_ty, ns, nl, 4, 0),
         _ -> 0
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 {
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(src, prog, cty, ns, nl, bit, fallback),
             _ -> fallback
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, bit: u64, fallback: u8) -> u8
-    requires bit >= 4, bit < 64 {
+    requires bit >= 4, bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
@@ -1219,14 +1219,14 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         }
     }
     machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
-    requires did < 512 {
+    requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         transition spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
             true -> true,
             _ -> check_pref(src, de.carrier_start, de.carrier_len, d.name_start, d.name_len, ns, nl)
         }
     }
-    machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool {
+    machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool terminates? {
         transition cl > 0 && cl < 1000 && ns < 1000000000 && nl < 1000000000 && nl > cl + 2
             && ns + cl < src.length && ns + cl + 1 < src.length && ns + cl + 2 <= src.length
         {
@@ -1235,32 +1235,32 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         }
     }
     machine do_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, p0: u64, p1: u64, p2: u64) -> bool
-    requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length {
+    requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length terminates? {
         src[p0] == 58 && src[p1] == 58
             && spans_equal_ir(src, cs, cl, ns, cl)
             && spans_equal_ir(src, ds, dl, p2, nl - (cl + 2))
     }
 }
 
-machine place_matches_name(src: @[u8], ir: @FlatIR, pid: u64, name_s: u64, name_l: u64) -> bool {
+machine place_matches_name(src: @[u8], ir: @FlatIR, pid: u64, name_s: u64, name_l: u64) -> bool terminates? {
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
         true -> do_m(src, ir, pid, name_s, name_l),
         _ -> false
     }
     machine do_m(src: @[u8], ir: @FlatIR, pid: u64, name_s: u64, name_l: u64) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let p: Place = ir.places[pid];
         spans_equal_ir(src, p.name_start, p.name_len, name_s, name_l)
     }
 }
 
-public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) {
+public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) terminates? {
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
         true -> start_ins(src, ir, pid),
         _ -> {}
     }
     machine start_ins(src: @[u8], ir: @mutable FlatIR, pid: u64)
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let p: Place = ir.places[pid];
         transition p.name_len > 0 {
             true -> walk(ir, pid, |arena|::fnv1a_span(src, p.name_start, p.name_len) & 255, 0),
@@ -1268,21 +1268,21 @@ public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) {
         }
     }
     machine walk(ir: @mutable FlatIR, pid: u64, slot: u64, steps: u64)
-    requires pid < 128, slot < 256 {
+    requires pid < 128, slot < 256 terminates? {
         transition steps < 256 {
             true -> step(ir, pid, slot, steps),
             _ -> {}
         }
     }
     machine step(ir: @mutable FlatIR, pid: u64, slot: u64, steps: u64)
-    requires pid < 128, slot < 256, steps < 256 {
+    requires pid < 128, slot < 256, steps < 256 terminates? {
         transition ir.place_buckets[slot] == 0 {
             true -> write_b(ir, pid, slot),
             _ -> walk(ir, pid, (slot + 1) & 255, steps + 1)
         }
     }
     machine write_b(ir: @mutable FlatIR, pid: u64, slot: u64)
-    requires pid < 128, slot < 256 {
+    requires pid < 128, slot < 256 terminates? {
         ir.place_buckets[slot] = pid as u16;
         let dc: u64 = ir.dirty_bucket_count;
         match dc < 128 {
@@ -1292,20 +1292,20 @@ public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) {
     }
 }
 
-public machine lookup_place_bucket(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64) -> u64 {
+public machine lookup_place_bucket(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64) -> u64 terminates? {
     transition name_l > 0 {
         true -> walk(src, ir, name_s, name_l, |arena|::fnv1a_span(src, name_s, name_l) & 255, 0),
         _ -> 0
     }
     machine walk(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
-    requires slot < 256 {
+    requires slot < 256 terminates? {
         transition steps < 256 {
             true -> step(src, ir, name_s, name_l, slot, steps),
             _ -> 0
         }
     }
     machine step(src: @[u8], ir: @FlatIR, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
-    requires slot < 256, steps < 256 {
+    requires slot < 256, steps < 256 terminates? {
         let cur: u64 = ir.place_buckets[slot] as u64;
         transition {
             cur == 0 -> 0,
@@ -1316,7 +1316,7 @@ public machine lookup_place_bucket(src: @[u8], ir: @FlatIR, name_s: u64, name_l:
     }
 }
 
-public machine reset_flat_ir(ir: @mutable FlatIR) {
+public machine reset_flat_ir(ir: @mutable FlatIR) terminates? {
     let dbc: u64 = ir.dirty_bucket_count;
     ir.place_count = 0;
     ir.dirty_bucket_count = 0;
@@ -1349,34 +1349,34 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
-    machine clear_dirty(ir: @mutable FlatIR, i: u64, lim: u64) {
+    machine clear_dirty(ir: @mutable FlatIR, i: u64, lim: u64) terminates? {
         transition i < lim && i < 128 {
             true -> step_d(ir, i, lim),
             _ -> {}
         }
     }
     machine step_d(ir: @mutable FlatIR, i: u64, lim: u64)
-    requires i < 128 {
+    requires i < 128 terminates? {
         let b: u64 = ir.dirty_buckets[i] as u64;
         ir.place_buckets[b] = 0;
         transition { _ -> clear_dirty(ir, i + 1, lim) }
     }
 }
 
-public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool {
+public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool terminates? {
     ir.ok = false;
     ir.err_pos = pos;
     false
 }
 
-public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool {
+public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool terminates? {
     ir.ok = false;
     ir.err_kind = kind;
     ir.err_pos = pos;
     false
 }
 
-public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 {
+public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
@@ -1387,14 +1387,14 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         _ -> fail_p(ir, err_pos)
     }
     machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
-    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
         transition end_off > 0 && end_off <= 8192 {
             true -> write_p(ir, p, fc, cslots, end_off),
             _ -> fail_p(ir, err_pos)
         }
     }
     machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64) -> u64
-    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
         let next: u64 = ir.place_count + 1;
         let cslot: u64 = ir.check_slots + 1;
         ir.places[next] = Place {
@@ -1417,14 +1417,14 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         ir.check_slots = ir.check_slots + cslots;
         next
     }
-    machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
 // Allocate an [erased] place with 0 frame bytes (byte_offset = 0) and 1 Pass 3 check_slot.
-public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
     transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots {
@@ -1432,7 +1432,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         _ -> fail_ep(ir, err_pos)
     }
     machine write_ep(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64) -> u64
-    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots {
+    requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
         let next: u64 = ir.place_count + 1;
         let cslot: u64 = ir.check_slots + 1;
         ir.places[next] = Place {
@@ -1454,20 +1454,20 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
         ir.check_slots = ir.check_slots + cslots;
         next
     }
-    machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_ep(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32) -> u16 {
+public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32) -> u16 terminates? {
     let cur: u64 = ir.proof.prop_count as u64;
     transition cur < 255 {
         true -> write_pr(ir, kind, aux, a, b, cur),
         _ -> 0
     }
     machine write_pr(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32, cur: u64) -> u16
-    requires cur < 255 {
+    requires cur < 255 terminates? {
         let next: u64 = cur + 1;
         ir.proof.prop_kind[next] = kind;
         ir.proof.prop_aux[next] = aux;
@@ -1478,7 +1478,7 @@ public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32
     }
 }
 
-public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let es: u64 = scalar_byte_size(p.elem_type);
     transition {
@@ -1491,31 +1491,31 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
     }
 }
 
-public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 {
+public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 terminates? {
     transition ir.val_count < 511 {
         true -> write_v(ir, v),
         _ -> fail_v(ir, err_pos)
     }
     machine write_v(ir: @mutable FlatIR, v: Val) -> u64
-    requires ir.val_count < 511 {
+    requires ir.val_count < 511 terminates? {
         let next: u64 = ir.val_count + 1;
         ir.vals[next] = v;
         ir.val_count = next;
         next
     }
-    machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
+public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 terminates? {
     transition ir.inst_count < 511 {
         true -> write_i(ir, ins),
         _ -> fail_i(ir, err_pos)
     }
     machine write_i(ir: @mutable FlatIR, ins: Inst) -> u64
-    requires ir.inst_count < 511 {
+    requires ir.inst_count < 511 terminates? {
         let next: u64 = ir.inst_count + 1;
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
@@ -1569,20 +1569,20 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         };
         next
     }
-    machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 {
+public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 terminates? {
     let cur: u64 = ir.crossing_count as u64;
     transition cur < 15 {
         true -> write_cr(ir, c, cur),
         _ -> 0
     }
     machine write_cr(ir: @mutable FlatIR, c: SuspensionCrossing, cur: u64) -> u64
-    requires cur < 15 {
+    requires cur < 15 terminates? {
         let next: u64 = cur + 1;
         ir.crossings[next] = c;
         ir.crossing_count = next as u8;
@@ -1590,57 +1590,57 @@ public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 
     }
 }
 
-public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 {
+public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 terminates? {
     transition ir.block_count < 31 {
         true -> write_b(ir, b),
         _ -> fail_b(ir, err_pos)
     }
     machine write_b(ir: @mutable FlatIR, b: Block) -> u64
-    requires ir.block_count < 31 {
+    requires ir.block_count < 31 terminates? {
         let next: u64 = ir.block_count + 1;
         ir.blocks[next] = b;
         ir.block_count = next;
         next
     }
-    machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64 {
+public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64 terminates? {
     transition ir.call_arg_count < 127 {
         true -> write_ca(ir, vid),
         _ -> fail_ca(ir, err_pos)
     }
     machine write_ca(ir: @mutable FlatIR, vid: u64) -> u64
-    requires ir.call_arg_count < 127 {
+    requires ir.call_arg_count < 127 terminates? {
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = 0;
         ir.call_arg_count = next;
         next
     }
-    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u64, err_pos: u64) -> u64 {
+public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u64, err_pos: u64) -> u64 terminates? {
     transition ir.call_arg_count < 127 {
         true -> write_ca(ir, vid, byte_off),
         _ -> fail_ca(ir, err_pos)
     }
     machine write_ca(ir: @mutable FlatIR, vid: u64, byte_off: u64) -> u64
-    requires ir.call_arg_count < 127 {
+    requires ir.call_arg_count < 127 terminates? {
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
         ir.call_arg_offs[next] = byte_off;
         ir.call_arg_count = next;
         next
     }
-    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
@@ -1648,31 +1648,31 @@ public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u
 
 // --- Open/close block & forward-edge patching helpers (strict DAG topological order) ---
 
-public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 {
+public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
     let ic: u64 = ir.inst_count;
     transition ic < 512 {
         true -> do_open(ir, ic + 1, pos),
         _ -> fail_open(ir, pos)
     }
-    machine do_open(ir: @mutable FlatIR, start: u64, pos: u64) -> u64 {
+    machine do_open(ir: @mutable FlatIR, start: u64, pos: u64) -> u64 terminates? {
         let bid: u64 = push_block(ir, Block { first_inst: start, inst_count: 0, term_inst: 0 }, pos);
         transition bid > 0 {
             true -> set_open(ir, bid, start),
             _ -> 0
         }
     }
-    machine set_open(ir: @mutable FlatIR, bid: u64, start: u64) -> u64 {
+    machine set_open(ir: @mutable FlatIR, bid: u64, start: u64) -> u64 terminates? {
         ir.cur_blk = bid;
         ir.cur_blk_start = start;
         bid
     }
-    machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 {
+    machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
         _ = fail_ir(ir, pos);
         0
     }
 }
 
-public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool {
+public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool terminates? {
     let bid: u64 = ir.cur_blk;
     let first: u64 = ir.cur_blk_start;
     transition bid > 0 && bid <= ir.block_count && bid < 32 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 512 {
@@ -1680,7 +1680,7 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
         _ -> fail_ir(ir, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
-    requires bid < 32, term_inst >= first, term_inst < 512 {
+    requires bid < 32, term_inst >= first, term_inst < 512 terminates? {
         ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
         ir.cur_blk = 0;
         ir.cur_blk_start = 0;
@@ -1688,37 +1688,37 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
     }
 }
 
-public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
         true -> write_j(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_j(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 {
+    requires inst_id < 512 terminates? {
         ir.insts[inst_id].arg0 = target_blk;
         true
     }
 }
 
-public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
         true -> write_bt(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_bt(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 {
+    requires inst_id < 512 terminates? {
         ir.insts[inst_id].arg1 = target_blk;
         true
     }
 }
 
-public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
     transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 512 && target_blk > 0 && target_blk < 32 {
         true -> write_bf(ir, inst_id, target_blk),
         _ -> false
     }
     machine write_bf(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
-    requires inst_id < 512 {
+    requires inst_id < 512 terminates? {
         ir.insts[inst_id].imm = target_blk;
         true
     }

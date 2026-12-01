@@ -172,7 +172,7 @@ public data TokenStream {
 //   2. Call lex_slice(@src[..], @mutable ts) and check the bool return.
 //   3. Read ts.tokens[1 ..= ts.count]; never trust tokens when ok == false.
 //   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
-public machine lifecycle_example() -> bool {
+public machine lifecycle_example() -> bool terminates? {
     let mutable ts: TokenStream;
     let src: [u8; 10] = "let x = 1;";
     let ok: bool = lex_slice(@src[..], @mutable ts);
@@ -181,7 +181,7 @@ public machine lifecycle_example() -> bool {
     ok && ts.count == 5 && ts.tokens[1].kind == TOK_LET
 }
 
-public machine reset_tokens(ts: @mutable TokenStream) {
+public machine reset_tokens(ts: @mutable TokenStream) terminates? {
     ts.count = 0;
     ts.err_pos = 0;
     ts.ok = false;
@@ -189,38 +189,38 @@ public machine reset_tokens(ts: @mutable TokenStream) {
 
 // --- Internal helpers ---
 
-machine push_token(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool {
+machine push_token(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool terminates? {
     transition ts.count < 4095 {
         true -> write_tok(ts, kind, start, len),
         _ -> fail_cap(ts, start)
     }
     machine write_tok(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool
-    requires ts.count < 4095 {
+    requires ts.count < 4095 terminates? {
         let next: u64 = ts.count + 1;
         ts.tokens[next] = Token { kind: kind, start: start, len: len };
         ts.count = next;
         true
     }
-    machine fail_cap(ts: @mutable TokenStream, pos: u64) -> bool {
+    machine fail_cap(ts: @mutable TokenStream, pos: u64) -> bool terminates? {
         ts.ok = false;
         ts.err_pos = pos;
         false
     }
 }
 
-machine is_alpha(b: u8) -> bool {
+machine is_alpha(b: u8) -> bool terminates? {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
-machine is_digit(b: u8) -> bool {
+machine is_digit(b: u8) -> bool terminates? {
     b >= 48 && b <= 57
 }
 
-machine is_hex_digit(b: u8) -> bool {
+machine is_hex_digit(b: u8) -> bool terminates? {
     is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
 }
 
-machine is_ident_cont(b: u8) -> bool {
+machine is_ident_cont(b: u8) -> bool terminates? {
     is_alpha(b) || is_digit(b)
 }
 
@@ -251,7 +251,7 @@ public data ParsedFloat [copy] {
     ok: bool;
 }
 
-machine is_radix_digit(b: u8, radix: u64) -> bool {
+machine is_radix_digit(b: u8, radix: u64) -> bool terminates? {
     transition {
         radix == 2  -> (b == 48 || b == 49),
         radix == 8  -> (b >= 48 && b <= 55),
@@ -260,7 +260,7 @@ machine is_radix_digit(b: u8, radix: u64) -> bool {
     }
 }
 
-public machine hex_digit_val(b: u8) -> u64 {
+public machine hex_digit_val(b: u8) -> u64 terminates? {
     transition {
         b >= 48 && b <= 57  -> (b - 48) as u64,
         b >= 65 && b <= 70  -> (b - 55) as u64,
@@ -269,7 +269,7 @@ public machine hex_digit_val(b: u8) -> u64 {
     }
 }
 
-machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
+machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 terminates? {
     transition {
         start >= 1000000000 -> INT_SUF_NONE,
         len == 2 && start + 2 <= src.length -> suf2(src, start),
@@ -277,7 +277,7 @@ machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
         _ -> INT_SUF_NONE
     }
     machine suf2(src: @[u8], s: u64) -> u8
-    requires s < 1000000000, s + 2 <= src.length {
+    requires s < 1000000000, s + 2 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition {
@@ -287,7 +287,7 @@ machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
         }
     }
     machine suf3(src: @[u8], s: u64) -> u8
-    requires s < 1000000000, s + 3 <= src.length {
+    requires s < 1000000000, s + 3 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         let b2: u8 = src[s + 2];
@@ -304,7 +304,7 @@ machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
 }
 
 // Validate decimal, 0x, 0b, 0o integer spellings with `_` separators and optional u8/u16/u32/u64 suffix.
-machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
+machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool terminates? {
     transition {
         len == 1 && start < src.length -> val1(src, start),
         len == 2 && start < 1000000000 && start + 2 <= src.length -> val2(src, start),
@@ -312,11 +312,11 @@ machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
         _ -> false
     }
     machine val1(src: @[u8], s: u64) -> bool
-    requires s < src.length {
+    requires s < src.length terminates? {
         src[s] >= 48 && src[s] <= 57
     }
     machine val2(src: @[u8], s: u64) -> bool
-    requires s < 1000000000, s + 2 <= src.length {
+    requires s < 1000000000, s + 2 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
@@ -325,14 +325,14 @@ machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
         }
     }
     machine check_prefix(src: @[u8], start: u64, end: u64) -> bool
-    requires start < end, end <= src.length {
+    requires start < end, end <= src.length terminates? {
         transition start + 1 < end && src[start] == 48 {
             true -> pick_radix(src, start, end),
             _ -> walk(src, start, end, 10, false)
         }
     }
     machine pick_radix(src: @[u8], start: u64, end: u64) -> bool
-    requires start < end, start + 1 < end, end <= src.length {
+    requires start < end, start + 1 < end, end <= src.length terminates? {
         let p: u8 = src[start + 1];
         transition {
             p == 120 -> walk(src, start + 2, end, 16, false), // '0x'
@@ -342,14 +342,14 @@ machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
         }
     }
     machine walk(src: @[u8], i: u64, end: u64, radix: u64, has_digit: bool) -> bool
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step(src, i, end, radix, has_digit),
             _ -> has_digit
         }
     }
     machine step(src: @[u8], i: u64, end: u64, radix: u64, has_digit: bool) -> bool
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> walk(src, i + 1, end, radix, has_digit),
@@ -360,7 +360,7 @@ machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
     }
 }
 
-machine acc_radix_byte(acc: u64, radix: u64, b: u8) -> ParsedInt {
+machine acc_radix_byte(acc: u64, radix: u64, b: u8) -> ParsedInt terminates? {
     let d: u64 = hex_digit_val(b);
     transition {
         radix == 16 && d < 16 && acc <= 1152921504606846975
@@ -378,7 +378,7 @@ machine acc_radix_byte(acc: u64, radix: u64, b: u8) -> ParsedInt {
 }
 
 // Parse decimal, 0x, 0b, 0o integer literal with `_` separators, exact u64 overflow check, and optional suffix.
-public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
+public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt terminates? {
     transition {
         len == 1 && start < src.length -> p1(src, start),
         len == 2 && start < 1000000000 && start + 2 <= src.length -> p2(src, start),
@@ -386,7 +386,7 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
     }
     machine p1(src: @[u8], s: u64) -> ParsedInt
-    requires s < src.length {
+    requires s < src.length terminates? {
         let b0: u8 = src[s];
         transition b0 >= 48 && b0 <= 57 {
             true -> ParsedInt { val: (b0 - 48) as u64, suf_kind: INT_SUF_NONE, ok: true },
@@ -394,7 +394,7 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         }
     }
     machine p2(src: @[u8], s: u64) -> ParsedInt
-    requires s < 1000000000, s + 2 <= src.length {
+    requires s < 1000000000, s + 2 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
@@ -403,14 +403,14 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         }
     }
     machine check_prefix(src: @[u8], start: u64, end: u64) -> ParsedInt
-    requires start < end, end <= src.length {
+    requires start < end, end <= src.length terminates? {
         transition start + 1 < end && src[start] == 48 {
             true -> pick_radix(src, start, end),
             _ -> walk(src, start, end, 10, 0, false)
         }
     }
     machine pick_radix(src: @[u8], start: u64, end: u64) -> ParsedInt
-    requires start < end, start + 1 < end, end <= src.length {
+    requires start < end, start + 1 < end, end <= src.length terminates? {
         let p: u8 = src[start + 1];
         transition {
             p == 120 -> walk(src, start + 2, end, 16, 0, false),
@@ -420,14 +420,14 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         }
     }
     machine walk(src: @[u8], i: u64, end: u64, radix: u64, acc: u64, has_digit: bool) -> ParsedInt
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step(src, i, end, radix, acc, has_digit),
             _ -> ParsedInt { val: acc, suf_kind: INT_SUF_NONE, ok: has_digit }
         }
     }
     machine step(src: @[u8], i: u64, end: u64, radix: u64, acc: u64, has_digit: bool) -> ParsedInt
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         let next_p: ParsedInt = acc_radix_byte(acc, radix, b);
         transition {
@@ -438,7 +438,7 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         }
     }
     machine finish_suffix(src: @[u8], i: u64, end: u64, acc: u64, has_digit: bool) -> ParsedInt
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let sk: u8 = parse_suffix_kind(src, i, end - i);
         transition has_digit && sk != INT_SUF_NONE {
             true -> ParsedInt { val: acc, suf_kind: sk, ok: true },
@@ -449,13 +449,13 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
 
 // --- M15 IEEE 754 Float Suffix, Validation & Exact Pure-Integer Parser ---
 
-public machine parse_float_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
+public machine parse_float_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 terminates? {
     transition len == 3 && start < 1000000000 && start + 3 <= src.length {
         true -> suf3(src, start),
         _ -> FLT_SUF_NONE
     }
     machine suf3(src: @[u8], s: u64) -> u8
-    requires s < 1000000000, s + 3 <= src.length {
+    requires s < 1000000000, s + 3 <= src.length terminates? {
         let b0: u8 = src[s];
         let b1: u8 = src[s + 1];
         let b2: u8 = src[s + 2];
@@ -467,20 +467,20 @@ public machine parse_float_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
     }
 }
 
-machine is_non_decimal_prefix(src: @[u8], start: u64, end: u64) -> bool {
+machine is_non_decimal_prefix(src: @[u8], start: u64, end: u64) -> bool terminates? {
     transition start < 1000000000 && start + 1 < end && end <= src.length {
         true -> chk(src, start),
         _ -> false
     }
     machine chk(src: @[u8], start: u64) -> bool
-    requires start < 1000000000, start + 1 < src.length {
+    requires start < 1000000000, start + 1 < src.length terminates? {
         let b0: u8 = src[start];
         let b1: u8 = src[start + 1];
         b0 == 48 && (b1 == 120 || b1 == 98 || b1 == 111) // 0x, 0b, 0o
     }
 }
 
-machine shl_w(x: u64, k: u64) -> u64 {
+machine shl_w(x: u64, k: u64) -> u64 terminates? {
     let xw: u64 in Wrapping = x as +Wrapping;
     transition k < 64 {
         true -> ((xw << k) as u64),
@@ -488,27 +488,27 @@ machine shl_w(x: u64, k: u64) -> u64 {
     }
 }
 
-machine add_w(a: u64, b: u64) -> u64 {
+machine add_w(a: u64, b: u64) -> u64 terminates? {
     let aw: u64 in Wrapping = a as +Wrapping;
     let bw: u64 in Wrapping = b as +Wrapping;
     (aw + bw) as u64
 }
 
 // Validate a decimal/scientific float token with optional `f32`/`f64` suffix.
-machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool {
+machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool terminates? {
     transition len > 0 && start <= src.length && len <= src.length - start {
         true -> walk_int(src, start, start + len, false, false),
         _ -> false
     }
     machine walk_int(src: @[u8], i: u64, end: u64, has_d: bool, has_dot_or_e: bool) -> bool
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_int(src, i, end, has_d, has_dot_or_e),
             _ -> (has_d && has_dot_or_e)
         }
     }
     machine step_int(src: @[u8], i: u64, end: u64, has_d: bool, has_dot_or_e: bool) -> bool
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> walk_int(src, i + 1, end, has_d, has_dot_or_e),
@@ -520,14 +520,14 @@ machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool {
         }
     }
     machine walk_frac(src: @[u8], i: u64, end: u64, has_fd: bool) -> bool
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_frac(src, i, end, has_fd),
             _ -> has_fd
         }
     }
     machine step_frac(src: @[u8], i: u64, end: u64, has_fd: bool) -> bool
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> walk_frac(src, i + 1, end, has_fd),
@@ -538,14 +538,14 @@ machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool {
         }
     }
     machine start_exp(src: @[u8], i: u64, end: u64) -> bool
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> check_sign(src, i, end),
             _ -> false
         }
     }
     machine check_sign(src: @[u8], i: u64, end: u64) -> bool
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition b == 43 || b == 45 {
             true -> walk_exp(src, i + 1, end, false),
@@ -553,14 +553,14 @@ machine validate_float_token(src: @[u8], start: u64, len: u64) -> bool {
         }
     }
     machine walk_exp(src: @[u8], i: u64, end: u64, has_ed: bool) -> bool
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_exp(src, i, end, has_ed),
             _ -> has_ed
         }
     }
     machine step_exp(src: @[u8], i: u64, end: u64, has_ed: bool) -> bool
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> walk_exp(src, i + 1, end, has_ed),
@@ -580,25 +580,25 @@ data Norm128 [copy] {
 
 // Pure-integer decimal-to-IEEE-754 converter (binary32 & binary64, round-to-nearest-ties-to-even).
 // Zero host floating-point dependency so self-hosting is bit-identical across all hosts.
-public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool) -> ParsedFloat {
+public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool) -> ParsedFloat terminates? {
     transition len > 0 && start <= src.length && len <= src.length - start {
         true -> scan_int(src, start, start + len, 0, 0, 0, false, false, want_f64),
         _ -> ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
     }
 
-    machine fail_f() -> ParsedFloat {
+    machine fail_f() -> ParsedFloat terminates? {
         ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
     }
 
     machine scan_int(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_d: bool, want_f64: bool) -> ParsedFloat
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_int(src, i, end, sig, ndig, exp10, trunc_nz, has_d, want_f64),
             _ -> finish_dec(sig, exp10, trunc_nz, has_d, FLT_SUF_NONE, want_f64)
         }
     }
     machine step_int(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_d: bool, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> scan_int(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_d, want_f64),
@@ -610,7 +610,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         }
     }
     machine add_int_d(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, d: u64, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length, d < 10 {
+    requires i < end, end <= src.length, d < 10 terminates? {
         transition {
             sig == 0 && d == 0 -> scan_int(src, i + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
             ndig < 19 && sig <= 1844674407370955160 -> scan_int(src, i + 1, end, sig * 10 + d, ndig + 1, exp10, trunc_nz, true, want_f64),
@@ -620,14 +620,14 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     machine scan_frac(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_fd: bool, want_f64: bool) -> ParsedFloat
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_frac(src, i, end, sig, ndig, exp10, trunc_nz, has_fd, want_f64),
             _ -> finish_dec(sig, exp10, trunc_nz, has_fd, FLT_SUF_NONE, want_f64)
         }
     }
     machine step_frac(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, has_fd: bool, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_fd, want_f64),
@@ -638,7 +638,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         }
     }
     machine add_frac_d(src: @[u8], i: u64, end: u64, sig: u64, ndig: u64, exp10: i64, trunc_nz: bool, d: u64, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length, d < 10 {
+    requires i < end, end <= src.length, d < 10 terminates? {
         transition {
             sig == 0 && d == 0 && exp10 > -1000000 -> scan_frac(src, i + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
             ndig < 19 && sig <= 1844674407370955160 && exp10 > -1000000 -> scan_frac(src, i + 1, end, sig * 10 + d, ndig + 1, exp10 - 1, trunc_nz, true, want_f64),
@@ -647,14 +647,14 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     machine start_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> chk_sign(src, i, end, sig, exp10, trunc_nz, want_f64),
             _ -> fail_f()
         }
     }
     machine chk_sign(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 43 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, false, 0, false, want_f64),
@@ -663,14 +663,14 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         }
     }
     machine scan_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, want_f64: bool) -> ParsedFloat
-    requires i <= end, end <= src.length {
+    requires i <= end, end <= src.length terminates? {
         transition i < end {
             true -> step_exp(src, i, end, sig, exp10, trunc_nz, eneg, eval, has_ed, want_f64),
             _ -> apply_exp(sig, exp10, trunc_nz, eneg, eval, has_ed, FLT_SUF_NONE, want_f64)
         }
     }
     machine step_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let b: u8 = src[i];
         transition {
             b == 95 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, eval, has_ed, want_f64),
@@ -680,19 +680,19 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         }
     }
     machine acc_exp(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, d: i64, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length, d >= 0, d < 10 {
+    requires i < end, end <= src.length, d >= 0, d < 10 terminates? {
         let nv: i64 = match eval >= 0 && eval < 100000 { true -> eval * 10 + d, _ -> 100000 };
         scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, nv, true, want_f64)
     }
     machine finish_exp_suf(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let sk: u8 = parse_float_suffix_kind(src, i, end - i);
         transition sk != FLT_SUF_NONE {
             true -> apply_exp(sig, exp10, trunc_nz, eneg, eval, true, sk, want_f64),
             _ -> fail_f()
         }
     }
-    machine apply_exp(sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, sk: u8, want_f64: bool) -> ParsedFloat {
+    machine apply_exp(sig: u64, exp10: i64, trunc_nz: bool, eneg: bool, eval: i64, has_ed: bool, sk: u8, want_f64: bool) -> ParsedFloat terminates? {
         let delta: i64 = match eneg && eval >= 0 && eval <= 100000 {
             true -> (0 - eval),
             _ -> match eval >= 0 && eval <= 100000 { true -> eval, _ -> 100000 }
@@ -704,7 +704,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         finish_dec(sig, total, trunc_nz, has_ed, sk, want_f64)
     }
     machine finish_suf(src: @[u8], i: u64, end: u64, sig: u64, exp10: i64, trunc_nz: bool, want_f64: bool) -> ParsedFloat
-    requires i < end, end <= src.length {
+    requires i < end, end <= src.length terminates? {
         let sk: u8 = parse_float_suffix_kind(src, i, end - i);
         transition sk != FLT_SUF_NONE {
             true -> finish_dec(sig, exp10, trunc_nz, true, sk, want_f64),
@@ -712,7 +712,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         }
     }
 
-    machine finish_dec(sig: u64, exp10: i64, trunc_nz: bool, ok_in: bool, sk: u8, want_f64: bool) -> ParsedFloat {
+    machine finish_dec(sig: u64, exp10: i64, trunc_nz: bool, ok_in: bool, sk: u8, want_f64: bool) -> ParsedFloat terminates? {
         let use_f64: bool = match sk {
             1 -> false,
             2 -> true,
@@ -729,7 +729,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     machine convert_dec(sig: u64, exp10: i64, trunc_nz: bool, use_f64: bool, sk: u8) -> ParsedFloat
-    requires sig > 0, exp10 >= -350, exp10 <= 350 {
+    requires sig > 0, exp10 >= -350, exp10 <= 350 terminates? {
         let n0: Norm128 = norm_u64(sig, 0, 0, trunc_nz);
         let n1: Norm128 = scale_pow10(n0, exp10);
         let bits: u64 = match use_f64 {
@@ -740,9 +740,9 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         ParsedFloat { bits: bits, is_f64: f64_flag, suf_kind: sk, ok: true }
     }
 
-    machine norm_u64(hi: u64, lo: u64, exp2: i64, sticky: bool) -> Norm128 {
+    machine norm_u64(hi: u64, lo: u64, exp2: i64, sticky: bool) -> Norm128 terminates? {
         walk(hi, lo, exp2, sticky, 0)
-        machine walk(hi: u64, lo: u64, exp2: i64, sticky: bool, steps: u64) -> Norm128 {
+        machine walk(hi: u64, lo: u64, exp2: i64, sticky: bool, steps: u64) -> Norm128 terminates? {
             transition (hi & 9223372036854775808u64) == 0 && (hi != 0 || lo != 0) && steps < 128 && exp2 > -100000 {
                 true -> walk(shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), exp2 - 1, sticky, steps + 1),
                 _ -> Norm128 { hi: hi, lo: lo, exp2: exp2, sticky: sticky }
@@ -751,7 +751,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     // Multiply normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
-    machine mul5_norm(n: Norm128) -> Norm128 {
+    machine mul5_norm(n: Norm128) -> Norm128 terminates? {
         // Compute (hi, lo) * 5 = (hi, lo) * 4 + (hi, lo) with exact 131-bit result:
         let lo_sh2: u64 = shl_w(n.lo, 2);
         let lo_new: u64 = add_w(lo_sh2, n.lo);
@@ -776,7 +776,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     // Divide normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
-    machine div5_norm(n: Norm128) -> Norm128 {
+    machine div5_norm(n: Norm128) -> Norm128 terminates? {
         let q_hi: u64 = n.hi / 5;
         let r_hi: u64 = n.hi % 5; // 0..4
         let mid: u64 = shl_w(r_hi, 32) | (n.lo >> 32);
@@ -791,19 +791,19 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
         norm_u64(q_hi, q_lo, ne, out_sticky)
     }
 
-    machine scale_pow10(n: Norm128, exp10: i64) -> Norm128 {
+    machine scale_pow10(n: Norm128, exp10: i64) -> Norm128 terminates? {
         transition {
             exp10 > 0 -> loop_pos(n, exp10),
             exp10 < 0 -> loop_neg(n, exp10),
             _ -> n
         }
-        machine loop_pos(n: Norm128, e: i64) -> Norm128 {
+        machine loop_pos(n: Norm128, e: i64) -> Norm128 terminates? {
             transition e > 0 && e <= 350 {
                 true -> loop_pos(mul5_norm(n), e - 1),
                 _ -> n
             }
         }
-        machine loop_neg(n: Norm128, e: i64) -> Norm128 {
+        machine loop_neg(n: Norm128, e: i64) -> Norm128 terminates? {
             transition e < 0 && e >= -350 {
                 true -> loop_neg(div5_norm(n), e + 1),
                 _ -> n
@@ -812,7 +812,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     // Pack normalized 128-bit value into IEEE 754 binary64 (round-to-nearest-ties-to-even).
-    machine pack_f64(n: Norm128) -> u64 {
+    machine pack_f64(n: Norm128) -> u64 terminates? {
         let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + 63, _ -> n.exp2 };
         transition {
             e > 1023 -> 9218868437227405312u64, // +inf
@@ -821,7 +821,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             _ -> 0u64
         }
         machine pack_normal_f64(n: Norm128, e: i64) -> u64
-        requires e >= -1022, e <= 1023 {
+        requires e >= -1022, e <= 1023 terminates? {
             let m0: u64 = n.hi >> 11; // 53 bits, bit 52 == 1
             let guard: u64 = (n.hi >> 10) & 1;
             let rs: bool = ((n.hi & 1023) != 0) || (n.lo != 0) || n.sticky;
@@ -836,7 +836,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             }
         }
         machine pack_sub_f64(n: Norm128, e: i64) -> u64
-        requires e >= -1075, e < -1022 {
+        requires e >= -1075, e < -1022 terminates? {
             // Total right shift from 64-bit n.hi to 52-bit subnormal mantissa = 11 + (-1022 - e) = -1011 - e (12..64).
             let sh: u64 = (-1011 - e) as u64;
             transition sh < 64 {
@@ -845,7 +845,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             }
         }
         machine do_sub(n: Norm128, sh: u64) -> u64
-        requires sh >= 12, sh < 64 {
+        requires sh >= 12, sh < 64 terminates? {
             let m0: u64 = n.hi >> sh;
             let g_sh: u64 = sh - 1;
             let guard: u64 = (n.hi >> g_sh) & 1;
@@ -857,7 +857,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
     }
 
     // Pack normalized 128-bit value into IEEE 754 binary32 (round-to-nearest-ties-to-even).
-    machine pack_f32(n: Norm128) -> u64 {
+    machine pack_f32(n: Norm128) -> u64 terminates? {
         let e: i64 = match n.exp2 > -100000 && n.exp2 < 100000 { true -> n.exp2 + 63, _ -> n.exp2 };
         transition {
             e > 127 -> 2139095040u64, // +inf (0x7F80_0000)
@@ -866,7 +866,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             _ -> 0u64
         }
         machine pack_normal_f32(n: Norm128, e: i64) -> u64
-        requires e >= -126, e <= 127 {
+        requires e >= -126, e <= 127 terminates? {
             let m0: u64 = n.hi >> 40; // 24 bits, bit 23 == 1
             let guard: u64 = (n.hi >> 39) & 1;
             let rs: bool = ((n.hi & 549755813887u64) != 0) || (n.lo != 0) || n.sticky;
@@ -881,7 +881,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             }
         }
         machine pack_sub_f32(n: Norm128, e: i64) -> u64
-        requires e >= -150, e < -126 {
+        requires e >= -150, e < -126 terminates? {
             // Total right shift from 64-bit n.hi to 23-bit subnormal mantissa = 40 + (-126 - e) = -86 - e (41..64).
             let sh: u64 = (-86 - e) as u64;
             transition sh < 64 {
@@ -890,7 +890,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             }
         }
         machine do_sub(n: Norm128, sh: u64) -> u64
-        requires sh >= 41, sh < 64 {
+        requires sh >= 41, sh < 64 terminates? {
             let m0: u64 = n.hi >> sh;
             let g_sh: u64 = sh - 1;
             let guard: u64 = (n.hi >> g_sh) & 1;
@@ -904,7 +904,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
 
 // Length + first-byte bucketed keyword classification (fast O(1) rejection for non-keywords).
 machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16
-requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length {
+requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length terminates? {
     let b0: u8 = src[start];
     let b1: u8 = src[start + 1];
     transition len {
@@ -919,7 +919,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         10 -> kw10(src, start, b0, b1),
         _  -> TOK_IDENT
     }
-    machine kw2(b0: u8, b1: u8) -> u16 {
+    machine kw2(b0: u8, b1: u8) -> u16 terminates? {
         transition b0 {
             97  -> match b1 == 115 { true -> TOK_AS, _ -> TOK_IDENT },
             105 -> match b1 == 110 { true -> TOK_IN, _ -> TOK_IDENT },
@@ -927,7 +927,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw3(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             97  -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 109 { true -> TOK_ASM, _ -> TOK_IDENT },
             108 -> match b1 == 101 && start + 3 <= src.length && src[start + 2] == 116 { true -> TOK_LET, _ -> TOK_IDENT },
@@ -936,7 +936,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw4(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             100 -> match b1 == 97  && start + 4 <= src.length && src[start + 2] == 116 && src[start + 3] == 97  { true -> TOK_DATA, _ -> TOK_IDENT },
             116 -> match b1 == 114 && start + 4 <= src.length && src[start + 2] == 117 && src[start + 3] == 101 { true -> TOK_TRUE, _ -> TOK_IDENT },
@@ -947,7 +947,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw5(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             102 -> match b1 == 97  && start + 5 <= src.length && src[start + 2] == 108 && src[start + 3] == 115 && src[start + 4] == 101 { true -> TOK_FALSE, _ -> TOK_IDENT },
             116 -> match b1 == 114 && start + 5 <= src.length && src[start + 2] == 97  && src[start + 3] == 105 && src[start + 4] == 116 { true -> TOK_TRAIT, _ -> TOK_IDENT },
@@ -959,7 +959,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw5_c(src: @[u8], start: u64, b1: u8) -> u16
-    requires start < 1000000000 {
+    requires start < 1000000000 terminates? {
         transition {
             b1 == 111 && start + 5 <= src.length && src[start + 2] == 110 && src[start + 3] == 115 && src[start + 4] == 116 -> TOK_CONST,
             b1 == 114 && start + 5 <= src.length && src[start + 2] == 97  && src[start + 3] == 115 && src[start + 4] == 104 -> TOK_CRASH,
@@ -967,7 +967,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw6(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             112 -> match b1 == 117 && start + 6 <= src.length && src[start + 2] == 98  && src[start + 3] == 108 && src[start + 4] == 105 && src[start + 5] == 99  { true -> TOK_PUBLIC, _ -> TOK_IDENT },
             98  -> match b1 == 108 && start + 6 <= src.length && src[start + 2] == 111 && src[start + 3] == 99  && src[start + 4] == 107 && src[start + 5] == 115 { true -> TOK_BLOCKS, _ -> TOK_IDENT },
@@ -976,7 +976,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw7(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             109 -> kw7_m(src, start, b1),
             101 -> match b1 == 110 && start + 7 <= src.length && src[start + 2] == 115 && src[start + 3] == 117 && src[start + 4] == 114 && src[start + 5] == 101 && src[start + 6] == 115 { true -> TOK_ENSURES, _ -> TOK_IDENT },
@@ -988,7 +988,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw7_m(src: @[u8], start: u64, b1: u8) -> u16
-    requires start < 1000000000 {
+    requires start < 1000000000 terminates? {
         transition {
             b1 == 97  && start + 7 <= src.length && src[start + 2] == 99  && src[start + 3] == 104 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 101 -> TOK_MACHINE,
             b1 == 117 && start + 7 <= src.length && src[start + 2] == 116 && src[start + 3] == 97  && src[start + 4] == 98  && src[start + 5] == 108 && src[start + 6] == 101 -> TOK_MUTABLE,
@@ -996,7 +996,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw8(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition b0 {
             99  -> match b1 == 108 && start + 8 <= src.length && src[start + 2] == 111 && src[start + 3] == 98  && src[start + 4] == 98  && src[start + 5] == 101 && src[start + 6] == 114 && src[start + 7] == 115 { true -> TOK_CLOBBERS, _ -> TOK_IDENT },
             114 -> match b1 == 101 && start + 8 <= src.length && src[start + 2] == 113 && src[start + 3] == 117 && src[start + 4] == 105 && src[start + 5] == 114 && src[start + 6] == 101 && src[start + 7] == 115 { true -> TOK_REQUIRES, _ -> TOK_IDENT },
@@ -1006,14 +1006,14 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         }
     }
     machine kw9(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         match b0 == 115 && b1 == 97 && start + 9 <= src.length && src[start + 2] == 116 && src[start + 3] == 105 && src[start + 4] == 115 && src[start + 5] == 102 && src[start + 6] == 105 && src[start + 7] == 101 && src[start + 8] == 115 {
             true -> TOK_SATISFIES,
             _ -> TOK_IDENT
         }
     }
     machine kw10(src: @[u8], start: u64, b0: u8, b1: u8) -> u16
-    requires start < 1000000000, start + 2 <= src.length {
+    requires start < 1000000000, start + 2 <= src.length terminates? {
         transition {
             b0 == 116 && b1 == 114 && start + 10 <= src.length && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 -> TOK_TRANSITION,
             b0 == 116 && b1 == 101 && start + 10 <= src.length && src[start + 2] == 114 && src[start + 3] == 109 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 97 && src[start + 7] == 116 && src[start + 8] == 101 && src[start + 9] == 115 -> TOK_TERMINATES,
@@ -1024,30 +1024,30 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
 
 // --- Entry point ---
 
-public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
+public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminates? {
     reset_tokens(ts);
     transition { _ -> next_tok(src, 0, ts) }
 
-    machine next_tok(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool {
+    machine next_tok(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool terminates? {
         transition idx < src.length {
             true -> dispatch(src, idx, ts),
             _ -> finish_ok(ts)
         }
     }
 
-    machine finish_ok(ts: @mutable TokenStream) -> bool {
+    machine finish_ok(ts: @mutable TokenStream) -> bool terminates? {
         ts.ok = true;
         true
     }
 
-    machine fail_at(ts: @mutable TokenStream, pos: u64) -> bool {
+    machine fail_at(ts: @mutable TokenStream, pos: u64) -> bool terminates? {
         ts.ok = false;
         ts.err_pos = pos;
         false
     }
 
     machine dispatch(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
             b == 32 && idx + 1 < src.length -> dispatch(src, idx + 1, ts),
@@ -1066,7 +1066,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- Identifiers & keywords ---
 
     machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start < idx, idx < src.length {
+    requires start < idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         let ok: bool = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
         transition {
@@ -1076,14 +1076,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine push_and_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start <= end, end <= src.length terminates? {
         transition ts.count < 4095 {
             true -> do_push_go(src, start, end, kind, ts),
             _ -> fail_at(ts, start)
         }
     }
     machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream) -> bool
-    requires ts.count < 4095, start <= end, end <= src.length {
+    requires ts.count < 4095, start <= end, end <= src.length terminates? {
         let next: u64 = ts.count + 1;
         ts.tokens[next] = Token { kind: kind, start: start, len: end - start };
         ts.count = next;
@@ -1094,7 +1094,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start < end, end <= src.length {
+    requires start < end, end <= src.length terminates? {
         let len: u64 = end - start;
         let b0: u8 = src[start];
         let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 && start + 2 <= src.length && start + len <= src.length {
@@ -1107,35 +1107,35 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- Lifetime identifiers ('a, 'buf) ---
 
     machine scan_tick_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_tick_first(src, start, idx, ts),
             _ -> fail_at(ts, start)
         }
     }
     machine check_tick_first(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         transition is_alpha(src[idx]) {
             true -> scan_tick_cont(src, start, idx + 1, ts),
             _ -> fail_at(ts, start)
         }
     }
     machine scan_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_tick_cont(src, start, idx, ts),
             _ -> emit_tick(src, start, idx, ts)
         }
     }
     machine check_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         transition is_ident_cont(src[idx]) {
             true -> scan_tick_cont(src, start, idx + 1, ts),
             _ -> emit_tick(src, start, idx, ts)
         }
     }
     machine emit_tick(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start <= end, end <= src.length terminates? {
         transition push_token(ts, TOK_TICK_IDENT, start, end - start) {
             true -> next_tok(src, end, ts),
             _ -> false
@@ -1145,7 +1145,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- Integer & IEEE 754 Float literals ---
 
     machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
         let non_dec: bool = is_non_decimal_prefix(src, start, idx);
@@ -1161,14 +1161,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine check_float_frac(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> step_ff(src, start, idx, ts),
             _ -> emit_float(src, start, idx, ts)
         }
     }
     machine step_ff(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
         let exp_sign: bool = (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
@@ -1181,14 +1181,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine check_float_exp_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> step_fe(src, start, idx, ts),
             _ -> emit_float(src, start, idx, ts)
         }
     }
     machine step_fe(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
         transition {
@@ -1198,7 +1198,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine emit_float(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start <= end, end <= src.length terminates? {
         let len: u64 = end - start;
         transition validate_float_token(src, start, len) {
             true -> push_and_go(src, start, end, TOK_FLOAT, ts),
@@ -1206,7 +1206,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine emit_int_or_flt(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start <= end, end <= src.length terminates? {
         let len: u64 = end - start;
         transition {
             len == 1 || validate_int_token(src, start, len) -> push_and_go(src, start, end, TOK_INT, ts),
@@ -1218,14 +1218,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- String literals ---
 
     machine scan_string(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_str(src, start, idx, ts),
             _ -> fail_at(ts, start)
         }
     }
     machine check_str(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
             b == 34 -> emit_str(src, start, idx + 1, ts),    // closing '"'
@@ -1235,7 +1235,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine skip_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx <= src.length {
+    requires start <= idx, idx <= src.length terminates? {
         transition idx < src.length {
             true -> check_escape_byte(src, start, idx, ts),
             _ -> fail_at(ts, start)
@@ -1244,7 +1244,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // Closed Omega escape set: \", \\, \n, \r, \t, \0, and \xHH (2 hex digits).
     // Retired \u{...} and unknown escapes fail closed at the escape byte.
     machine check_escape_byte(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         let b: u8 = src[idx];
         transition {
             b == 34 || b == 92 || b == 110 || b == 114 || b == 116 || b == 48 -> scan_string(src, start, idx + 1, ts),
@@ -1253,35 +1253,35 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine check_hex_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length {
+    requires start <= idx, idx < src.length terminates? {
         transition idx + 1 < src.length && idx + 2 < src.length {
             true -> check_hex_digits(src, start, idx, ts),
             _ -> fail_at(ts, idx)
         }
     }
     machine check_hex_digits(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
-    requires start <= idx, idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+    requires start <= idx, idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         transition is_hex_digit(src[idx + 1]) && is_hex_digit(src[idx + 2]) {
             true -> scan_string(src, start, idx + 3, ts),
             _ -> fail_at(ts, idx)
         }
     }
     machine emit_str(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
-    requires start <= end, end <= src.length {
+    requires start <= end, end <= src.length terminates? {
         push_and_go(src, start, end, TOK_STRING, ts)
     }
 
     // --- Comments & '/' ---
 
     machine check_slash(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> slash_peek(src, idx, ts),
             _ -> emit_one(src, idx, TOK_SLASH, ts)
         }
     }
     machine slash_peek(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         let n: u8 = src[idx + 1];
         transition {
             n == 47  -> skip_line_comment(src, idx + 2, ts),          // '//'
@@ -1293,21 +1293,21 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine skip_line_comment(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx <= src.length {
+    requires idx <= src.length terminates? {
         transition idx < src.length {
             true -> line_step(src, idx, ts),
             _ -> finish_ok(ts)
         }
     }
     machine line_step(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition src[idx] == 10 { // '\n'
             true -> next_tok(src, idx + 1, ts),
             _ -> skip_line_comment(src, idx + 1, ts)
         }
     }
     machine skip_block_comment(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
-    requires idx <= src.length, depth > 0 {
+    requires idx <= src.length, depth > 0 terminates? {
         transition idx < src.length && idx + 1 < src.length {
             true -> block_step(src, start, idx, depth, ts),
             _ -> fail_at(ts, start)
@@ -1316,7 +1316,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // Fail closed if nested block comment depth exceeds 64 rather than
     // silently ignoring a nested opener.
     machine block_step(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length, depth > 0 {
+    requires idx < src.length, idx + 1 < src.length, depth > 0 terminates? {
         let b0: u8 = src[idx];
         let b1: u8 = src[idx + 1];
         transition {
@@ -1326,14 +1326,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine block_open(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length, depth > 0 {
+    requires idx < src.length, idx + 1 < src.length, depth > 0 terminates? {
         transition depth < 64 {
             true -> skip_block_comment(src, start, idx + 2, depth + 1, ts),
             _ -> fail_at(ts, idx)
         }
     }
     machine block_close(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
-    requires idx <= src.length {
+    requires idx <= src.length terminates? {
         transition depth == 0 {
             true -> next_tok(src, idx, ts),
             _ -> skip_block_comment(src, start, idx, depth, ts)
@@ -1343,20 +1343,20 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     // --- Punctuation & multi-character operators ---
 
     machine emit_one(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         push_and_go(src, idx, idx + 1, kind, ts)
     }
     machine emit_two(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         push_and_go(src, idx, idx + 2, kind, ts)
     }
     machine emit_three(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         push_and_go(src, idx, idx + 3, kind, ts)
     }
 
     machine scan_punct(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition b {
             123 -> push_and_go(src, idx, idx + 1, TOK_LBRACE, ts),
             125 -> push_and_go(src, idx, idx + 1, TOK_RBRACE, ts),
@@ -1388,7 +1388,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine scan_eof_single(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition {
             (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 -> push_and_go(src, idx, idx + 1, TOK_IDENT, ts),
             b >= 48 && b <= 57 -> push_and_go(src, idx, idx + 1, TOK_INT, ts),
@@ -1397,14 +1397,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine check_two(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> check_two_byte(src, idx, second, kind2, kind1, ts),
             _ -> push_and_go(src, idx, idx + 1, kind1, ts)
         }
     }
     machine check_two_byte(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         transition src[idx + 1] == second {
             true -> push_and_go(src, idx, idx + 2, kind2, ts),
             _ -> push_and_go(src, idx, idx + 1, kind1, ts)
@@ -1412,7 +1412,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine policy_suf_b(src: @[u8], idx: u64, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition nb {
             37  -> push_and_go(src, idx, idx + 2, k_pct, ts),
@@ -1423,14 +1423,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine check_minus(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> minus_b(src, idx, ts),
             _ -> push_and_go(src, idx, idx + 1, TOK_MINUS, ts)
         }
     }
     machine minus_b(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition nb {
             62  -> push_and_go(src, idx, idx + 2, TOK_ARROW, ts),
@@ -1442,14 +1442,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine check_shift_op(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> shift_b2(src, idx, s2, k_eq, k_sh, k_pct, k_pipe, k_bang, k0, ts),
             _ -> emit_one(src, idx, k0, ts)
         }
     }
     machine shift_b2(src: @[u8], idx: u64, s2: u8, k_eq: u16, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, k0: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         let nb: u8 = src[idx + 1];
         transition {
             nb == 61 -> emit_two(src, idx, k_eq, ts),
@@ -1458,14 +1458,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         }
     }
     machine shift_b3(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         transition idx + 2 < src.length {
             true -> shift_b3_byte(src, idx, k_sh, k_pct, k_pipe, k_bang, ts),
             _ -> emit_two(src, idx, k_sh, ts)
         }
     }
     machine shift_b3_byte(src: @[u8], idx: u64, k_sh: u16, k_pct: u16, k_pipe: u16, k_bang: u16, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         let nb: u8 = src[idx + 2];
         transition {
             nb == 37  -> emit_three(src, idx, k_pct, ts),
@@ -1476,28 +1476,28 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
 
     machine check_dot(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length {
+    requires idx < src.length terminates? {
         transition idx + 1 < src.length {
             true -> dot_second(src, idx, ts),
             _ -> emit_one(src, idx, TOK_DOT, ts)
         }
     }
     machine dot_second(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         transition src[idx + 1] == 46 { // '..'
             true -> dot_third(src, idx, ts),
             _ -> emit_one(src, idx, TOK_DOT, ts)
         }
     }
     machine dot_third(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length {
+    requires idx < src.length, idx + 1 < src.length terminates? {
         transition idx + 2 < src.length {
             true -> dot_third_byte(src, idx, ts),
             _ -> emit_two(src, idx, TOK_DOT2, ts)
         }
     }
     machine dot_third_byte(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
-    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length terminates? {
         transition src[idx + 2] == 61 { // '..='
             true -> emit_three(src, idx, TOK_DOT2EQ, ts),
             _ -> emit_two(src, idx, TOK_DOT2, ts)

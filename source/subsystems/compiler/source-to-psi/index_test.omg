@@ -4,7 +4,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use index.omg as index;
 
-machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
     ok
@@ -25,7 +25,7 @@ machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|:
         && prog.decls[2].body_len == 15
 }
 
-machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Bare `use` (no alias), 0-field data, 0-param void machine, multi-param machine.
     let src: [u8; 72] = "use a.omg; data Empty {} machine noop() {} machine add(x: u8, y: u8) {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
@@ -39,7 +39,7 @@ machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStr
         && prog.decls[3].param_count == 2
 }
 
-machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
     let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
@@ -51,7 +51,7 @@ machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStrea
         && prog.decls[2].kind == |arena|::DECL_DATA
 }
 
-machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // 1. Unclosed brace  2. Bad top-level  3. Missing ';' in data  4. `public use`
     let s1: [u8; 28] = "machine bad() -> u8 { { 42 }";
     let s2: [u8; 10] = "let x = 1;";
@@ -64,7 +64,7 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
     r1 && r2 && r3 && r4
 }
 
-machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
     let pos: [u8; 138] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
@@ -133,11 +133,55 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
     ok_p && ok_paths && ok_bi && ok_dup && ok_mod
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    // Positive 1: named callable alias `ByteReader` (omitted `crashes`/`terminates` use safe defaults) + factories returning `ByteReader`.
+    let pos_factory: [u8; 327] = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 reaches none; machine read_zero(offset: u32) -> u8 requires offset < 256 reaches none { 0 } machine open_reader(ready: bool, reader: ByteReader) -> ByteReader requires ready { reader } machine make_reader(ready: bool) -> ByteReader requires ready { read_zero }";
+    let ok_pos: bool = |index|::scan_file(@pos_factory[..], ts, prog)
+        && prog.ok
+        && prog.decl_count == 4
+        && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
+        && prog.decls[1].param_count == 1
+        && prog.params[1].type_id == 4
+        && prog.callables.ret_ty[1] == 3
+        && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
+        && (prog.callables.flags[1] & |arena|::CALLF_OPEN_REACHES) == 0
+        && prog.decls[1].req_count == 1;
+
+    // Positive 2: callable alias with lifetime binder on `machine<'a>(...)`.
+    let pos_lt: [u8; 110] = "data Borrowed = machine<'a>(x: @'a u64) -> @'a u64 reaches none; machine id<'a>(f: Borrowed) -> Borrowed { f }";
+    let ok_lt: bool = |index|::scan_file(@pos_lt[..], ts, prog)
+        && prog.ok
+        && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
+        && prog.decls[1].lifetime_count == 1;
+
+    // Negative twins: inline reader signatures diagnosed at their exact use site (`CHK_CALLABLE_INLINE_TYPE`).
+    let neg_ret: [u8; 81] = "machine open_reader(ready: bool) -> machine(offset: u32) -> u8 reaches none { 0 }";
+    let neg_param: [u8; 72] = "machine bad(reader: machine(offset: u32) -> u8 reaches none) -> u8 { 0 }";
+    let neg_field: [u8; 64] = "data Holder { reader: machine(offset: u32) -> u8 reaches none; }";
+    let neg_nested_p: [u8; 84] = "data Outer = machine(r: machine(offset: u32) -> u8 reaches none) -> u8 reaches none;";
+    let neg_nested_r: [u8; 77] = "data Outer = machine(ready: bool) -> machine(offset: u32) -> u8 reaches none;";
+    let neg_gparam: [u8; 55] = "machine apply<const R: machine(offset: u32) -> u8>() {}";
+    let neg_arr_alias: [u8; 60] = "data Readers = [machine(offset: u32) -> u8 reaches none; 2];";
+    let neg_let: [u8; 141] = "machine read_zero(offset: u32) -> u8 reaches none { 0 } machine bad() -> u8 { let r: machine(offset: u32) -> u8 reaches none = read_zero; 0 }";
+    let ok_neg: bool =
+        (!|index|::scan_file(@neg_ret[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 36)
+        && (!|index|::scan_file(@neg_param[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 20)
+        && (!|index|::scan_file(@neg_field[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 22)
+        && (!|index|::scan_file(@neg_nested_p[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 24)
+        && (!|index|::scan_file(@neg_nested_r[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 37)
+        && (!|index|::scan_file(@neg_gparam[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 23)
+        && (!|index|::scan_file(@neg_arr_alias[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 16)
+        && (!|index|::scan_file(@neg_let[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 85);
+
+    ok_pos && ok_lt && ok_neg
+}
+
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)
         && test_index_braces_in_strings_and_comments(ts, prog)
         && test_index_neg_malformed(ts, prog)
         && test_index_exact_file_imports_and_refusals(ts, prog)
+        && test_index_named_callable_aliases_and_inline_refusals(ts, prog)
 }

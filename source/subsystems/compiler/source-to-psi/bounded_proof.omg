@@ -33,17 +33,17 @@ public data ProofVerdict [copy] {
     tier: u8;
 }
 
-machine pv_ok(tier: u8) -> ProofVerdict {
+machine pv_ok(tier: u8) -> ProofVerdict terminates? {
     ProofVerdict { proved: true, err_code: |chk|::CHK_OK, tier: tier }
 }
 
-machine pv_fail(code: u8, tier: u8) -> ProofVerdict {
+machine pv_fail(code: u8, tier: u8) -> ProofVerdict terminates? {
     ProofVerdict { proved: false, err_code: code, tier: tier }
 }
 
 // --- 1. `--floor-only` mode hook on CheckState (4 scalar bytes, 0 in CfgStates) ---
 
-public machine apply_floor_only_flag(cs: @mutable |chk|::CheckState, floor_only: bool) {
+public machine apply_floor_only_flag(cs: @mutable |chk|::CheckState, floor_only: bool) terminates? {
     cs.floor_only_mode = match floor_only { true -> 1, _ -> 0 };
     cs.m28_dirty = 1;
 }
@@ -56,7 +56,7 @@ public machine prove_rem_lt_divisor(
     a_hi: u64,
     d_lo: u64,
     d_hi: u64
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     transition a_lo <= a_hi && d_lo <= d_hi && d_lo >= 1 {
         true -> {
@@ -73,7 +73,7 @@ public machine prove_rem_le_dividend(
     a_hi: u64,
     d_lo: u64,
     d_hi: u64
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     transition a_lo <= a_hi && d_lo <= d_hi && d_lo >= 1 {
         true -> {
@@ -91,13 +91,13 @@ public machine prove_quot_le_dividend(
     d_lo: u64,
     d_hi: u64,
     strict_lt: bool
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     transition a_lo <= a_hi && d_lo <= d_hi && d_lo >= 1 {
         true -> check_strict(cs, a_lo, d_lo, strict_lt),
         _ -> pv_fail(|chk|::CHK_DIV_ZERO, PROOF_TIER_FLOOR)
     }
-    machine check_strict(cs: @mutable |chk|::CheckState, a_lo: u64, d_lo: u64, strict_lt: bool) -> ProofVerdict {
+    machine check_strict(cs: @mutable |chk|::CheckState, a_lo: u64, d_lo: u64, strict_lt: bool) -> ProofVerdict terminates? {
         transition strict_lt {
             true -> {
                 match a_lo >= 1 && d_lo >= 2 {
@@ -127,13 +127,13 @@ public data AffineChain [copy] {
     requires_multi_step: bool; // true => requires beyond-floor solver (refused under --floor-only)
 }
 
-public machine prove_affine_chain(cs: @mutable |chk|::CheckState, ch: AffineChain) -> ProofVerdict {
+public machine prove_affine_chain(cs: @mutable |chk|::CheckState, ch: AffineChain) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     transition ch.requires_multi_step && cs.floor_only_mode != 0 {
         true -> pv_fail(|chk|::CHK_PROOF_FLOOR_ONLY, PROOF_TIER_AFFINE),
         _ -> check_terms(cs, ch)
     }
-    machine check_terms(cs: @mutable |chk|::CheckState, ch: AffineChain) -> ProofVerdict {
+    machine check_terms(cs: @mutable |chk|::CheckState, ch: AffineChain) -> ProofVerdict terminates? {
         let n: u64 = ch.term_count as u64;
         transition n >= 1 && n <= 8 {
             true -> eval_max(cs, ch, n),
@@ -141,7 +141,7 @@ public machine prove_affine_chain(cs: @mutable |chk|::CheckState, ch: AffineChai
         }
     }
     machine eval_max(cs: @mutable |chk|::CheckState, ch: AffineChain, n: u64) -> ProofVerdict
-    requires n >= 1, n <= 8 {
+    requires n >= 1, n <= 8 terminates? {
         let max_sum: |bn|::BigInt = walk(ch, 0, n, |bn|::bi_zero());
         let rhs: |bn|::BigInt = |bn|::bi_from_i64(ch.rhs_bound);
         transition max_sum.overflow == 0 && |bn|::bi_cmp(max_sum, rhs) != |bn|::CMP_GT {
@@ -153,14 +153,14 @@ public machine prove_affine_chain(cs: @mutable |chk|::CheckState, ch: AffineChai
         }
     }
     machine walk(ch: AffineChain, i: u64, n: u64, acc: |bn|::BigInt) -> |bn|::BigInt
-    requires n <= 8, i <= n {
+    requires n <= 8, i <= n terminates? {
         transition i < n {
             true -> step(ch, i, n, acc),
             _ -> acc
         }
     }
     machine step(ch: AffineChain, i: u64, n: u64, acc: |bn|::BigInt) -> |bn|::BigInt
-    requires n <= 8, i < n {
+    requires n <= 8, i < n terminates? {
         let lo: i64 = ch.var_lo[i];
         let hi: i64 = ch.var_hi[i];
         transition lo > hi {
@@ -186,7 +186,7 @@ public data FloatOrderChain [copy] {
     operands_non_nan: bool;
 }
 
-public machine prove_float_order_chain(cs: @mutable |chk|::CheckState, ch: FloatOrderChain) -> ProofVerdict {
+public machine prove_float_order_chain(cs: @mutable |chk|::CheckState, ch: FloatOrderChain) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     let n: u64 = ch.link_count as u64;
     // Reject empty chain or NaN complement without non-NaN proof
@@ -196,7 +196,7 @@ public machine prove_float_order_chain(cs: @mutable |chk|::CheckState, ch: Float
         _ -> pv_fail(|chk|::CHK_FLOAT_ORDER_EMPTY, PROOF_TIER_FLOAT)
     }
     machine check_links(cs: @mutable |chk|::CheckState, ch: FloatOrderChain, n: u64) -> ProofVerdict
-    requires n >= 1, n <= 8 {
+    requires n >= 1, n <= 8 terminates? {
         let ok: bool = walk(ch, 0, n);
         transition ok {
             true -> {
@@ -207,14 +207,14 @@ public machine prove_float_order_chain(cs: @mutable |chk|::CheckState, ch: Float
         }
     }
     machine walk(ch: FloatOrderChain, i: u64, n: u64) -> bool
-    requires n <= 8, i <= n {
+    requires n <= 8, i <= n terminates? {
         transition i < n {
             true -> step(ch, i, n),
             _ -> true
         }
     }
     machine step(ch: FloatOrderChain, i: u64, n: u64) -> bool
-    requires n <= 8, i < n {
+    requires n <= 8, i < n terminates? {
         let a_bits: u64 = ch.node_bits[i];
         let b_bits: u64 = ch.node_bits[i + 1];
         let ea: |bn|::ExactFloat = |bn|::ef_from_f64_bits(a_bits);
@@ -237,7 +237,7 @@ public machine prove_int_to_float_exact(
     lo: i64,
     hi: i64,
     is_f64: bool
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     let lim: i64 = match is_f64 { true -> 9007199254740992i64, _ -> 16777216i64 };
     let neg_lim: i64 = 0 - lim;
@@ -257,7 +257,7 @@ public machine prove_float_to_int_exact(
     is_f64: bool,
     target_lo: i64,
     target_hi: i64
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     let ef: |bn|::ExactFloat = match is_f64 {
         true -> |bn|::ef_from_f64_bits(bits),
@@ -267,7 +267,7 @@ public machine prove_float_to_int_exact(
         true -> check_bounds(cs, ef.val.num, target_lo, target_hi),
         _ -> pv_fail(|chk|::CHK_FLOAT_EXACTNESS, PROOF_TIER_FLOAT)
     }
-    machine check_bounds(cs: @mutable |chk|::CheckState, n: |bn|::BigInt, lo: i64, hi: i64) -> ProofVerdict {
+    machine check_bounds(cs: @mutable |chk|::CheckState, n: |bn|::BigInt, lo: i64, hi: i64) -> ProofVerdict terminates? {
         let blo: |bn|::BigInt = |bn|::bi_from_i64(lo);
         let bhi: |bn|::BigInt = |bn|::bi_from_i64(hi);
         let ge_lo: bool = |bn|::bi_cmp(n, blo) != |bn|::CMP_LT;
@@ -290,7 +290,7 @@ public machine prove_float_eq_transport(
     rhs_bits: u64,
     is_f64: bool,
     bit_sensitive: bool
-) -> ProofVerdict {
+) -> ProofVerdict terminates? {
     cs.m28_dirty = 1;
     let l_nz: bool = match is_f64 {
         true -> |fbits|::f64_is_neg_zero_bits(lhs_bits),
@@ -333,16 +333,16 @@ public data CexRangeTable {
     violated_op: u8;
 }
 
-public machine reset_cex_table(tbl: @mutable CexRangeTable) {
+public machine reset_cex_table(tbl: @mutable CexRangeTable) terminates? {
     tbl.var_count = 0;
     tbl.has_witness = false;
     tbl.violated_op = 0;
     clr(tbl, 0);
-    machine clr(tbl: @mutable CexRangeTable, i: u64) {
+    machine clr(tbl: @mutable CexRangeTable, i: u64) terminates? {
         transition i < 16 { true -> step(tbl, i), _ -> {} }
     }
     machine step(tbl: @mutable CexRangeTable, i: u64)
-    requires i < 16 {
+    requires i < 16 terminates? {
         tbl.var_lo[i] = 0;
         tbl.var_hi[i] = 0;
         tbl.witness[i] = 0;
@@ -359,7 +359,7 @@ public machine synthesize_counterexample(
     lhs_var: u8,
     rhs_var: u8,
     const_bound: i64
-) -> bool {
+) -> bool terminates? {
     cs.m28_dirty = 1;
     tbl.has_witness = false;
     tbl.violated_op = op;
@@ -371,7 +371,7 @@ public machine synthesize_counterexample(
         _ -> false
     }
     machine run_op(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, op: u8, lv: u64, rv: u64, n: u64, k: i64) -> bool
-    requires lv < 16, n <= 16 {
+    requires lv < 16, n <= 16 terminates? {
         let lo: i64 = tbl.var_lo[lv];
         let hi: i64 = tbl.var_hi[lv];
         transition lo > hi {
@@ -380,7 +380,7 @@ public machine synthesize_counterexample(
         }
     }
     machine dispatch(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, op: u8, lv: u64, rv: u64, n: u64, lo: i64, hi: i64, k: i64) -> bool
-    requires lv < 16, n <= 16 {
+    requires lv < 16, n <= 16 terminates? {
         transition op {
             0 -> check_lt(cs, tbl, lv, hi, k),     // goal: x < k  -> falsified by x = hi >= k
             1 -> check_le(cs, tbl, lv, hi, k),     // goal: x <= k -> falsified by x = hi > k
@@ -389,7 +389,7 @@ public machine synthesize_counterexample(
         }
     }
     machine check_lt(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, lv: u64, hi: i64, k: i64) -> bool
-    requires lv < 16 {
+    requires lv < 16 terminates? {
         transition hi >= k {
             true -> {
                 tbl.witness[lv] = hi;
@@ -402,7 +402,7 @@ public machine synthesize_counterexample(
         }
     }
     machine check_le(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, lv: u64, hi: i64, k: i64) -> bool
-    requires lv < 16 {
+    requires lv < 16 terminates? {
         transition hi > k {
             true -> {
                 tbl.witness[lv] = hi;
@@ -415,7 +415,7 @@ public machine synthesize_counterexample(
         }
     }
     machine check_ge(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, lv: u64, lo: i64, k: i64) -> bool
-    requires lv < 16 {
+    requires lv < 16 terminates? {
         transition lo < k {
             true -> {
                 tbl.witness[lv] = lo;
@@ -428,14 +428,14 @@ public machine synthesize_counterexample(
         }
     }
     machine check_sum(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, lv: u64, rv: u64, n: u64, hi_l: i64, k: i64) -> bool
-    requires lv < 16, n <= 16 {
+    requires lv < 16, n <= 16 terminates? {
         transition rv < n && rv < 16 {
             true -> check_sum2(cs, tbl, lv, rv, hi_l, k),
             _ -> false
         }
     }
     machine check_sum2(cs: @mutable |chk|::CheckState, tbl: @mutable CexRangeTable, lv: u64, rv: u64, hi_l: i64, k: i64) -> bool
-    requires lv < 16, rv < 16 {
+    requires lv < 16, rv < 16 terminates? {
         let lo_r: i64 = tbl.var_lo[rv];
         let hi_r: i64 = tbl.var_hi[rv];
         let sum_b: |bn|::BigInt = |bn|::bi_add(|bn|::bi_from_i64(hi_l), |bn|::bi_from_i64(hi_r));
@@ -480,7 +480,7 @@ public machine bind_default_trait_args(
     spec: TraitDefaultSpec,
     explicit_count: u8,
     explicit_args: [u32; 8]
-) -> TraitBoundArgs {
+) -> TraitBoundArgs terminates? {
     let pc: u64 = spec.param_count as u64;
     let ec: u64 = explicit_count as u64;
     let mutable out: TraitBoundArgs = TraitBoundArgs {
@@ -494,7 +494,7 @@ public machine bind_default_trait_args(
         _ -> out
     }
     machine run(spec: TraitDefaultSpec, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> TraitBoundArgs
-    requires pc >= 1, pc <= 8, ec <= pc {
+    requires pc >= 1, pc <= 8, ec <= pc terminates? {
         let ok: bool = walk(spec, 0, ec, pc, ea, out);
         match ok {
             true -> {
@@ -507,14 +507,14 @@ public machine bind_default_trait_args(
         $out
     }
     machine walk(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i <= pc {
+    requires pc <= 8, i <= pc terminates? {
         transition i < pc {
             true -> step(spec, i, ec, pc, ea, out),
             _ -> true
         }
     }
     machine step(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc {
+    requires pc <= 8, i < pc terminates? {
         transition i < ec {
             true -> {
                 out.args[i] = ea[i];
@@ -524,7 +524,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_default(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs) -> bool
-    requires pc <= 8, i < pc {
+    requires pc <= 8, i < pc terminates? {
         let dk: u8 = spec.def_kind[i];
         transition dk == DEF_KIND_CONST {
             true -> {
@@ -535,7 +535,7 @@ public machine bind_default_trait_args(
         }
     }
     machine resolve_param(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, dk: u8) -> bool
-    requires pc <= 8, i < pc {
+    requires pc <= 8, i < pc terminates? {
         let ref_idx: u64 = spec.def_val[i] as u64;
         // Strict ref_idx < i guarantees acyclicity and already-bound closure!
         transition dk == DEF_KIND_PARAM && ref_idx < i && ref_idx < 8 {
@@ -544,7 +544,7 @@ public machine bind_default_trait_args(
         }
     }
     machine copy_ref(spec: TraitDefaultSpec, i: u64, ec: u64, pc: u64, ea: [u32; 8], out: @mutable TraitBoundArgs, ref_idx: u64) -> bool
-    requires pc <= 8, i < pc, ref_idx < 8 {
+    requires pc <= 8, i < pc, ref_idx < 8 terminates? {
         out.args[i] = out.args[ref_idx];
         walk(spec, i + 1, ec, pc, ea, out)
     }

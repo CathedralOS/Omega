@@ -35,7 +35,6 @@ public data ValidatedUefiApplicationGrants {
 machine address_to_u64(value: address) -> u64
     requires address::Bound == 18446744073709551616
     reaches none
-    terminates
 {
     let origin: address = 0;
     value - origin
@@ -57,7 +56,6 @@ public machine validate_uefi_application_grants(
 ) -> ValidatedUefiApplicationGrants
     requires address::Bound == 18446744073709551616
     reaches none
-    terminates
 {
     transition image_mapping.status == |boot|::EFI_SUCCESS {
         true -> check_storage_status(

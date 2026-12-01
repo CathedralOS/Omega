@@ -18,14 +18,10 @@ public data Arguments {
 public boundary trait ProcessArguments {
     machine count(args: @Arguments) -> u64
     ensures result == args.count
-    reaches none
-    crashes none
-    terminates;
+    reaches none;
 
     machine argument<'a>(args: @'a Arguments, index: u64) -> @'a [u8]
     requires index < args.count
     ensures |bytes|::no_nul(result)
-    reaches none
-    crashes none
-    terminates;
+    reaches none;
 }

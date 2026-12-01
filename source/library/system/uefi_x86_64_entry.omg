@@ -63,21 +63,18 @@ public boundary trait UefiFirmwareBootstrap {
         image_handle: EfiImageHandle,
         system_table: @EfiSystemTable
     ) -> EfiImageMapping
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine allocate_initial_storage(
         system_table: @EfiSystemTable,
         pages: u64
     ) -> EfiStorageAllocation
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine release_initial_storage(
         system_table: @EfiSystemTable,
         base: address,
         pages: u64
     ) -> u64
-        reaches |boot|::UefiBootServices
-        crashes none;
+        reaches |boot|::UefiBootServices;
     machine with_console_output(
         system_table: @EfiSystemTable,
         image: |storage|::Extent in |storage|::Extent::Granted,
