@@ -35,12 +35,12 @@ machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, 
 }
 
 machine main() crashes? Trap {
-    let mutable a1: Counter = Counter { count: 0 };
-    let mutable b1: Counter = Counter { count: 0 };
-    let mutable c1: Counter = Counter { count: 0 };
-    let mutable a2: Counter = Counter { count: 0 };
-    let mutable b2: Counter = Counter { count: 0 };
-    let mutable c2: Counter = Counter { count: 0 };
+    let mutable a1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    let mutable b1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    let mutable c1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    let mutable a2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    let mutable b2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    let mutable c2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     let m1: u64 = exercise(@mutable a1, @mutable b1, @mutable c1, true);
     let m2: u64 = exercise(@mutable a2, @mutable b2, @mutable c2, false);
     transition m1 == 40 && a1.count == 11 && b1.count == 13 && c1.count == 40

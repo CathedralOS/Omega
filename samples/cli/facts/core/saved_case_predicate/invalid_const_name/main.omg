@@ -4,7 +4,7 @@ domain u64::Divisor requires self > 0;
 data Choice [copy] { case Empty; case Full(amount: u64 in Divisor); }
 machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
 machine capture<'storage, Value>(choice: Value, other: @mutable Choice) -> Value requires Value == @'storage mutable Choice { clear(other); choice }
-const INITIAL: Choice = Choice::Full { amount: 7 };
+const INITIAL: Choice = Choice::Full { amount: 7 as +Divisor };
 const ABSENT: Choice = Choice::Empty;
 machine probe(select: bool) -> u64 {
     let mutable choice: Choice = match select { true -> INITIAL, false -> ABSENT };
@@ -13,7 +13,7 @@ machine probe(select: bool) -> u64 {
     let alias: bool = saved;
     clear(@mutable choice);
     let ordinary: u64 = 9;
-    let result: u64 = match alias { true -> 490 / choice.amount, false -> 0 };
+    let result: u64 = match alias { true -> 490 / (choice.amount as -Divisor), false -> 0 };
     transition other in Choice::Empty { true -> result, false -> 777 }
 }
 machine main() crashes? Trap {

@@ -4,10 +4,10 @@ data Cell { value: u32; }
 domain u32::Controlled;
 machine main() crashes? Trap {
     let mutable storage: Cell = Cell { value: 73 };
-    let selected: @u32 in Controlled = @storage.value;
+    let selected: @u32 in Controlled = (@storage.value) as +Controlled;
     transition { _ -> inspect(selected) }
     machine inspect(value: @u32 in Controlled) {
-        let result: u32 = $value ^ 0;
+        let result: u32 = ($value as -Controlled) ^ 0;
         transition result == 73 { true -> done(), _ -> bad() }
     }
     machine done() {}

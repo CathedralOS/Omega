@@ -23,8 +23,8 @@ requires direct == false
 
 machine main() crashes? Trap {
     let flag: bool = true;
-    let left: f64 in Marked = match flag { true -> 1.0, false -> 1.0 };
-    let right: f64 in Marked = match flag { true -> 1.0, false -> 1.0 };
+    let left: f64 in Marked = match flag { true -> 1.0 as +Marked, false -> 1.0 as +Marked };
+    let right: f64 in Marked = match flag { true -> 1.0 as +Marked, false -> 1.0 as +Marked };
     let direct: bool = compare(left, right);
     let matched: u64 = choose(left, right);
     transition hold(direct) && matched == 11 {

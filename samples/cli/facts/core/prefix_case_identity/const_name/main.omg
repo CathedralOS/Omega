@@ -17,7 +17,7 @@ data Neighbors [copy] {
     right: u64;
 }
 
-const NAMED_SAMPLE: Reading = Reading { common: 91, kind: Reading::Kind::Sample { value: 32 } };
+const NAMED_SAMPLE: Reading = Reading { common: 91, kind: Reading::Kind::Sample { value: 32 as +PayloadValue } };
 const NAMED_EMPTY: Reading = Reading { common: 73, kind: Reading::Kind::Empty };
 
 machine evaluate(reading: Reading, expected_common: u64) -> u64
@@ -31,7 +31,7 @@ crashes? Trap
     }
     machine inspect(selected: Reading) -> u64 {
         transition selected.kind {
-            Reading::Kind::Sample { value } -> (value + 10),
+            Reading::Kind::Sample { value } -> ((value as -PayloadValue) + 10),
             Reading::Kind::Empty -> 3
         }
     }

@@ -42,10 +42,10 @@ ensures result in Capacity::Available reaches Writer crashes? Trap { Writer::com
 data Main {}
 machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - value }
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire();
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
     let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896), mint_cell(37), mint_cell(1515863100)];
     let original: u64 = cells[1].value;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: @mutable cells };
+    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: @mutable cells } as +Buffer::Owned;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let forbidden: u64 = buffer.cells[1].value;
     let mutable observed: u64 = 0;

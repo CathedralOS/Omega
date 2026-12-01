@@ -37,13 +37,13 @@ machine relay<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
 ensures result in Pending::Retained { forward(pending) }
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire();
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 };
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let routed: Pending in Pending::Retained = relay(pending);
     let mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed);
+    let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let value: u64 = buffer.value;
     |drop|::drop(buffer);

@@ -27,7 +27,7 @@ data Carriers [copy] {
 }
 
 machine main() crashes? Trap {
-    let carriers: Carriers = Carriers { left: 1.0, right: 1.0 };
+    let carriers: Carriers = Carriers { left: 1.0 as +Marked, right: 1.0 as +Marked };
     let direct: bool = compare(carriers.left, carriers.right);
     let matched: u64 = choose(carriers.left, carriers.right);
     transition hold(direct) && matched == 11 {

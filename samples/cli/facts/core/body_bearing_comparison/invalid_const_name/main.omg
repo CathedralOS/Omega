@@ -21,8 +21,8 @@ requires direct == false
     true
 }
 
-const LEFT: f64 in Marked = 1.0;
-const RIGHT: f64 in Marked = 1.0;
+const LEFT: f64 in Marked =  1.0 as +Marked;
+const RIGHT: f64 in Marked =  1.0 as +Marked;
 
 machine main() crashes? Trap {
     let direct: bool = compare(LEFT, RIGHT);

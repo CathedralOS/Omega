@@ -35,13 +35,13 @@ public boundary trait Writer {
 const ORIGINAL: u64 = 37;
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire();
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: ORIGINAL } };
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: ORIGINAL } } as +Buffer::Owned;
     let original: u64 = buffer.cell.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let forbidden: u64 = buffer.cell.value;
     let mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = Writer::complete(pending, @mutable observed);
+    let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let value: u64 = buffer.cell.value;
     let marker: u64 = buffer.marker;

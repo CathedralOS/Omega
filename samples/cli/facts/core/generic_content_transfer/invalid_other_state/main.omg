@@ -34,7 +34,7 @@ machine observe(region: Region in Owned) -> u64 {
     observed
 }
 machine exercise(select: bool) -> u64 {
-    transition { _ -> retained(ConservingTransfer::transfer(Region { amount: 29 })) }
+    transition { _ -> retained(ConservingTransfer::transfer(Region { amount: 29 } as +Owned)) }
     machine retained(region: Region in Owned) -> u64 { observe(region) }
 }
 machine main() crashes? Trap {

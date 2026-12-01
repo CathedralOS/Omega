@@ -27,7 +27,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     words[1] = 23;
     words[2] = 37;
     words[3] = 0;
-    let name: Name = Name { words: @words };
+    let name: Name = Name { words: (@words) as +Terminated };
     let attributes: Attributes = Attributes { name: @name };
     transition { _ -> inspect(@attributes) }
     machine inspect(attributes: @Attributes) {

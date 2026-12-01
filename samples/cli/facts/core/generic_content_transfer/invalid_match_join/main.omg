@@ -45,7 +45,7 @@ machine choose(region: Region in Owned, select: bool) -> BranchValue {
     }
 }
 machine exercise(select: bool) -> u64 {
-    let chosen: BranchValue = choose(Region { amount: 29 }, select);
+    let chosen: BranchValue = choose(Region { amount: 29 } as +Owned, select);
     let selected: bool = chosen.selected;
     let amount: u64 = observe(chosen.region);
     transition selected == select { true -> checked(amount), _ -> wrong_arm() }

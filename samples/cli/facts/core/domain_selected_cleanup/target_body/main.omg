@@ -61,7 +61,7 @@ ArmConsume satisfies SelectedConsume {
 
 
 machine main() crashes? Trap {
-    let mutable output: Counter = Counter { value: 0, invocations: 0 };
+    let mutable output: Counter = Counter { value: 0, invocations: 0 as + |numeric_policy|::Wrapping };
     SelectedConsume::consume(Keeper { output: @mutable output, code: 7 });
     check(@output);
 }

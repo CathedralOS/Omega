@@ -34,7 +34,7 @@ ensures result.base == region.base, result.length == region.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@region)), Owned::content(@result))
 {
     let { base, length } = region;
-    Region { base: base, length: length }
+    Region { base: base, length: length } as +Owned
 }
 
 machine retire_empty_tail(left: Region in Owned, right: Region in Owned) -> Region in Owned
@@ -59,7 +59,7 @@ ensures result.base == whole.base, result.length == whole.length,
     let parts: Parts = partition(whole, 48);
     let joined: Region in Owned = retire_empty_tail(parts.left, parts.right);
     let { base, length } = joined;
-    Region { base: base, length: length }
+    Region { base: base, length: length } as +Owned
 }
 
 machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
@@ -73,7 +73,7 @@ ensures result.base == left.base, result.length == left.length + right.length,
 {
     let { base as left_base, length as left_length } = left;
     let { base as right_base, length as right_length } = right;
-    Region { base: left_base, length: left_length + right_length }
+    Region { base: left_base, length: left_length + right_length } as +Owned
 }
 
 machine partition(whole: Region in Owned, requested: u64) -> Parts
@@ -89,8 +89,8 @@ ensures
     )
 {
     let { base, length } = whole;
-    Parts { left: Region { base: base, length: requested },
-        right: Region { base: base + requested, length: length - requested } }
+    Parts { left: Region { base: base, length: requested } as +Owned,
+        right: Region { base: base + requested, length: length - requested } as +Owned }
 }
 machine rejoin(whole: Region in Owned, requested: u64) -> Region
 requires whole.base == BASE && whole.length == LENGTH && requested <= whole.length
@@ -112,7 +112,7 @@ ensures result in Owned,
 machine exercise(requested: u64) -> bool
 requires requested <= LENGTH
 {
-    let reunited: Region in Owned = rejoin(issue(), requested);
+    let reunited: Region in Owned = rejoin(issue(), requested) as +Owned;
     let correct: bool = reunited.base == BASE && reunited.length == LENGTH;
     |drop|::drop(reunited);
     correct
