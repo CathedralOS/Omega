@@ -181,7 +181,7 @@ A parent selects its generated package with an issued path. An empty relative
 path selects the held directory itself.
 
 ```omega
-let generated: BuildPath = BuildOutput::resolve(@plan.output, "");
+let generated: BuildPath = Build::output_path(plan, "");
 plan.package_root = BuildPackageRoot::Directory { path: generated };
 plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 ```
@@ -191,8 +191,8 @@ For example, a preparing Build that holds the `sdk/headers` source subtree and i
 private output can lend both to its successor.
 
 ```omega
-let headers: BuildPath = BuildSource::resolve(@plan.source, "sdk/headers");
-let out: BuildPath = BuildOutput::resolve(@plan.output, "");
+let headers: BuildPath = Build::source_path(plan, "sdk/headers");
+let out: BuildPath = Build::output_path(plan, "");
 plan.directories = Build::map_readonly(plan.directories, headers, "/sdk");
 plan.directories = Build::map_readwrite(plan.directories, out, "/results");
 plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
@@ -403,8 +403,8 @@ invocation, blocking/suspension, termination, observations, and authority
 demands compose into the root's published ceiling.
 
 Filesystem operations use ordinary explicitly supplied backing and selected
-implementations. The old BuildSource/BuildOutput filesystem facets are retired
-under `STAGED-BUILD-CAPABILITIES`, not the public dependency-helper interface.
+implementations. The old BuildSource and BuildOutput filesystem facets are
+retired, while the public dependency-helper interface remains.
 The sponsor enforces authorized roots, containment, limits and custody under
 [inputs and default filesystem](scoped_execution.md#inputs-and-default-filesystem),
 not a constructor name or a fabricated handle. Compiler publication and
