@@ -605,7 +605,9 @@ fn check_prepared_machine(
                         row.kind,
                         ObligationKind::Loan {
                             captured: loan_captured,
-                            access: language_core::ReferenceAccess::Shared,
+                            access:
+                                language_core::ReferenceAccess::Shared
+                                | language_core::ReferenceAccess::Mutable,
                             ..
                         } if loan_captured == captured
                     )

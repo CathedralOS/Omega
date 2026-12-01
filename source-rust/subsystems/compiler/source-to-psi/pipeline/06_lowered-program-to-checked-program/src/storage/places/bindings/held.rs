@@ -244,6 +244,19 @@ impl Held<'_, '_> {
                 }
                 return Ok(cast);
             }
+            if held_type == ScalarType::Boolean
+                && matches!(
+                    terminal_semantics::ScalarRepresentationViewPair::classify(
+                        scalar_type,
+                        ScalarType::Boolean,
+                    ),
+                    Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. })
+                )
+            {
+                return Err(crate::Unbound::Unproved(
+                    "the clause's observation holds a boolean written through a byte view",
+                ));
+            }
             return Err(crate::Unbound::Unsupported(
                 "a clause's observation holds a value of another type than its term",
             ));

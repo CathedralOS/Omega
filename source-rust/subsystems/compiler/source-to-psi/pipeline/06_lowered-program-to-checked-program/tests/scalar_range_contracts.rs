@@ -20,10 +20,10 @@ fn proof_gated_boolean_view_positive_and_negative_twins() {
     // requires proves byte.value == 1, discharging maybe_clear's crash guard.
     let positive = r#"
 machine maybe_clear(value: bool) -> bool
-crashes Trap value == false
+crashes? Trap value == false
 {
     transition value == false { true -> bad(), false -> (value) }
-    machine bad() -> bool { crash Trap; }
+    machine bad() -> bool crashes Trap { crash Trap; }
 }
 public data Byte requires value >= 0 && value <= 1 { value: u8; }
 public machine read_flag(byte: @Byte) -> bool
@@ -33,11 +33,11 @@ requires byte.value == 1
     let observed: bool = $view;
     maybe_clear(observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let byte: Byte = Byte { value: 1 };
     let observed: bool = read_flag(@byte);
     transition observed == true { true -> done(), false -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(positive).judged(|_| {}).accepted();
@@ -47,10 +47,10 @@ machine main() crashes Trap {
     // be rejected.
     let missing_entry_fact = r#"
 machine maybe_clear(value: bool) -> bool
-crashes Trap value == false
+crashes? Trap value == false
 {
     transition value == false { true -> bad(), false -> (value) }
-    machine bad() -> bool { crash Trap; }
+    machine bad() -> bool crashes Trap { crash Trap; }
 }
 public data Byte requires value >= 0 && value <= 1 { value: u8; }
 public machine read_flag(byte: @Byte) -> bool
@@ -219,7 +219,7 @@ requires $counter == 0
     $counter = 1;
     true
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
     let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
     let mutable visits: u64 = 0;
@@ -234,7 +234,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(positive).judged(|_| {}).accepted();
@@ -247,7 +247,7 @@ requires $counter == 0
     $counter = 1;
     true
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
     let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
     let mutable visits: u64 = 0;
@@ -263,7 +263,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_rejected(negative, "use of sum while mutable range loan is live");
@@ -322,7 +322,7 @@ machine consume(span: Interval) -> u64 {
     }
 }
 machine supply() -> Interval { Interval::Range { lo: 1, hi: 2 } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable span: Interval = supply();
     span.hi = 3;
     let empty: Interval = Interval::Empty;
@@ -331,7 +331,7 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     Program::of(positive_call_result)
@@ -359,5 +359,138 @@ machine main() crashes Trap {
     assert!(
         rejection.unestablished.is_empty(),
         "expected selected case to be proved from local call summary, got {rejection:?}"
+    );
+}
+
+#[test]
+fn exclusive_scalar_and_boolean_representation_view_twins() {
+    // Positive 1: mutable proof-gated `@mutable bool` view over a `u8` field
+    // bounded to `{0, 1}` by its enclosing data `requires`, written directly
+    // and mutated through a helper while preserving the default domain.
+    let positive_mutable_bool = r#"
+data Main
+requires
+    byte >= 0 && byte <= 1
+{
+    flag: bool;
+    byte: u8;
+}
+
+machine flip(alias: @mutable bool) {
+    $alias = !$alias;
+}
+
+machine mutate(main: @mutable Main) -> u8
+ensures result <= 1
+{
+    let byte_alias: @mutable bool = @mutable main.byte as @mutable bool;
+    $byte_alias = false;
+    let after_clear: u8 = main.byte;
+    flip(@mutable main.byte as @mutable bool);
+    let after_flip: u8 = main.byte;
+    after_clear + after_flip - after_clear
+}
+
+machine main() crashes? Trap {
+    let mutable state: Main = Main { flag: true, byte: 1 };
+    let byte_alias: @mutable bool = @mutable state.byte as @mutable bool;
+    $byte_alias = false;
+    transition state.byte == 0 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    Program::of(positive_mutable_bool).judged(|_| {}).accepted();
+
+    // Positive 2: total-to-total exclusive scalar recast (`@mutable u64 as @mutable i64`).
+    let positive_total_scalar = r#"
+machine clear_signed(bits: @mutable u64) {
+    let signed: @mutable i64 = bits as @mutable i64;
+    $signed = 0i64;
+}
+machine main() {
+    let mutable bits: u64 = 7u64;
+    clear_signed(@mutable bits);
+}
+"#;
+    Program::of(positive_total_scalar).judged(|_| {}).accepted();
+
+    // Negative twin 1: unproved `@mutable u8 as @mutable bool` rejects.
+    let unproved_mutable_bool = r#"
+data RawByte { value: u8; }
+machine set_raw(raw: @mutable RawByte) {
+    let alias: @mutable bool = @mutable raw.value as @mutable bool;
+    $alias = false;
+}
+"#;
+    assert_rejected(
+        unproved_mutable_bool,
+        "unproved @mutable u8 as @mutable bool view",
+    );
+
+    // Negative twin 2: `@mutable bool as @mutable u8` refuses because writing
+    // arbitrary u8 bits cannot preserve bool validity.
+    let unsafe_bool_as_byte = r#"
+machine corrupt_flag(flag: @mutable bool) {
+    let raw: @mutable u8 = flag as @mutable u8;
+    $raw = 2u8;
+}
+"#;
+    let verdict = Program::of(unsafe_bool_as_byte).judged(|_| {});
+    let Verdict::Unserved(refusal) = verdict else {
+        panic!(
+            "expected Unserved refusal for writable @mutable bool as @mutable u8, got {verdict:?}"
+        );
+    };
+    assert!(
+        refusal
+            .detail
+            .contains("writable reference view cannot preserve the source's validity"),
+        "expected writable source validity refusal, got {refusal:?}"
+    );
+
+    // Negative twin 3: writing `false` through `@mutable bool` violates a
+    // stricter enclosing default domain (`byte == 1`).
+    let violates_stricter_domain_write = r#"
+data AlwaysOne requires byte == 1 { byte: u8; }
+machine clear_one(owner: @mutable AlwaysOne) {
+    let alias: @mutable bool = @mutable owner.byte as @mutable bool;
+    $alias = false;
+}
+"#;
+    assert_rejected(
+        violates_stricter_domain_write,
+        "mutable bool write violating stricter data domain",
+    );
+
+    // Negative twin 4: mutating through a helper without `ensures $alias == true`
+    // violates a stricter enclosing default domain (`byte == 1`).
+    let violates_stricter_domain_call = r#"
+data AlwaysOne requires byte == 1 { byte: u8; }
+machine flip(alias: @mutable bool) { $alias = !$alias; }
+machine flip_one(owner: @mutable AlwaysOne) {
+    flip(@mutable owner.byte as @mutable bool);
+}
+"#;
+    assert_rejected(
+        violates_stricter_domain_call,
+        "mutable bool helper call violating stricter data domain",
+    );
+
+    // Negative twin 5: passing an unproved `@mutable u8 as @mutable bool`
+    // directly to a helper call rejects because `0 <= value <= 1` is not proved.
+    let unproved_mutable_bool_call = r#"
+data RawByte { value: u8; }
+machine flip(alias: @mutable bool) { $alias = !$alias; }
+machine flip_raw(raw: @mutable RawByte) {
+    flip(@mutable raw.value as @mutable bool);
+}
+"#;
+    assert_rejected(
+        unproved_mutable_bool_call,
+        "unproved @mutable u8 as @mutable bool helper call",
     );
 }

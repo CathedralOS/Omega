@@ -64,9 +64,9 @@ pub fn reference_view_offset_is_zero(
         )
 }
 
-/// A shared scalar view of an 8-bit integer as `bool` is representation-compatible
-/// when the checker proves the stored byte holds `0` or `1` at the view's formation
-/// (`wiki/spec/layouts/recasts.md#shared-and-mutable-views`).
+/// A shared or mutable scalar view of an 8-bit integer as `bool` is
+/// representation-compatible when the checker proves the stored byte holds `0`
+/// or `1` at the view's formation (`wiki/spec/layouts/recasts.md#shared-and-mutable-views`).
 pub fn is_proof_gated_boolean_view(
     module: &TerminalModule,
     reference: StructuralTypeId,
@@ -74,7 +74,8 @@ pub fn is_proof_gated_boolean_view(
 ) -> Option<ScalarType> {
     let Some(StructuralTypeShape::Reference {
         referent,
-        access: terminal_psi::StructuralAccess::SharedBorrow,
+        access:
+            terminal_psi::StructuralAccess::SharedBorrow | terminal_psi::StructuralAccess::MutableBorrow,
     }) = module.structural_type(reference).map(|row| &row.shape)
     else {
         return None;

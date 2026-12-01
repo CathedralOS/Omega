@@ -156,6 +156,17 @@ impl<'a> Storage<'a> {
             );
         };
         if held_type != result.scalar_type {
+            if let Some(equation) = self.scalar_representation_view_read_equation(
+                references,
+                tables,
+                &leaf,
+                result.id,
+                result.scalar_type,
+                (block, before),
+                concerns,
+            )? {
+                return Ok(Some(equation));
+            }
             if matches!(
                 (result.scalar_type, held_type),
                 (ScalarType::Callable(dst), ScalarType::Callable(src))
@@ -1214,7 +1225,104 @@ impl<'a> Storage<'a> {
             prefix,
         )) = single.segments.split_last()
         else {
-            return Ok(None);
+            // Symmetrically, when reading the underlying 8-bit integer leaf
+            // after a write or mutable call through a `@mutable bool` view,
+            // relate the read byte to the written Boolean (or `{0, 1}`).
+            let begin = self.log.partition_point(|row| row.block < point.0);
+            let end = self.log.partition_point(|row| row.block <= point.0);
+            let Some(row) = self.log[begin..end]
+                .iter()
+                .rev()
+                .find(|row| row.position <= point.1 && overlap(&row.backing, &backing))
+            else {
+                return Ok(None);
+            };
+            let Some(written) = row.backing.single_place() else {
+                return Ok(None);
+            };
+            let Some((
+                Segment::RepresentationView {
+                    structural_type,
+                    stored_scalar: Some(stored_scalar),
+                },
+                prefix,
+            )) = written.segments.split_last()
+            else {
+                return Ok(None);
+            };
+            if written.root != single.root
+                || prefix != single.segments.as_slice()
+                || *stored_scalar != result_type
+                || self.declaration(*structural_type, concerns)?.shape
+                    != StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+            {
+                return Ok(None);
+            }
+            let Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { integer }) =
+                terminal_semantics::ScalarRepresentationViewPair::classify(
+                    *stored_scalar,
+                    ScalarType::Boolean,
+                )
+            else {
+                return Ok(None);
+            };
+            let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
+                .map_err(|_| self.foreign(concerns, "boolean byte view has no zero carrier"))?;
+            let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
+                .map_err(|_| self.foreign(concerns, "boolean byte view has no unit carrier"))?;
+            let int_term = ScalarTerm::value(result_id, result_type);
+            let zero_term = ScalarTerm::Integer {
+                scalar_type: integer,
+                value: zero,
+            };
+            let one_term = ScalarTerm::Integer {
+                scalar_type: integer,
+                value: one,
+            };
+            return match row.stored {
+                Stored::Value(value) => {
+                    let stored_type = tables
+                        .values
+                        .checked(value, self.machine, concerns)?
+                        .scalar_type;
+                    if stored_type != ScalarType::Boolean {
+                        return Ok(None);
+                    }
+                    let bool_term = ScalarTerm::value(value, ScalarType::Boolean);
+                    let is_zero = Proposition::Equal(int_term.clone(), zero_term.clone());
+                    let is_one = Proposition::Equal(int_term.clone(), one_term.clone());
+                    let is_false =
+                        Proposition::Equal(bool_term.clone(), ScalarTerm::Boolean(false));
+                    let is_true = Proposition::Equal(bool_term, ScalarTerm::Boolean(true));
+                    Ok(Some(Proposition::Conjunction(vec![
+                        Proposition::LessOrEqual(zero_term, int_term.clone()),
+                        Proposition::LessOrEqual(int_term, one_term),
+                        Proposition::Implication {
+                            premise: Box::new(is_one.clone()),
+                            conclusion: Box::new(is_true.clone()),
+                        },
+                        Proposition::Implication {
+                            premise: Box::new(is_zero.clone()),
+                            conclusion: Box::new(is_false.clone()),
+                        },
+                        Proposition::Implication {
+                            premise: Box::new(is_true),
+                            conclusion: Box::new(is_one),
+                        },
+                        Proposition::Implication {
+                            premise: Box::new(is_false),
+                            conclusion: Box::new(is_zero),
+                        },
+                    ])))
+                }
+                Stored::MayChange { .. } | Stored::Established => {
+                    Ok(Some(Proposition::Conjunction(vec![
+                        Proposition::LessOrEqual(zero_term, int_term.clone()),
+                        Proposition::LessOrEqual(int_term, one_term),
+                    ])))
+                }
+                _ => Ok(None),
+            };
         };
         let Some(pair) =
             terminal_semantics::ScalarRepresentationViewPair::classify(*stored_scalar, result_type)
@@ -1295,8 +1403,9 @@ impl<'a> Storage<'a> {
         ])))
     }
 
-    /// Each proof-gated shared `@bool` view over an 8-bit integer storage leaf
-    /// requires proof that the stored byte is `0` or `1` at the view's formation.
+    /// Each proof-gated shared or mutable `@bool` view over an 8-bit integer
+    /// storage leaf requires proof that the stored byte is `0` or `1` at the
+    /// view's formation.
     pub(crate) fn proof_gated_boolean_view_goals(
         &self,
         references: &mut DescriptorAnalysis<'a>,
