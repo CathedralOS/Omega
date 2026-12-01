@@ -343,11 +343,8 @@ OTHER_BODY
         let RouteVerdict::Rejected { unproved, .. } = verdict else {
             panic!("the guard cannot justify indexing {input}: {verdict:?}");
         };
-        assert!(
-            unproved
-                .iter()
-                .any(|row| row.machine == id(3) && safety(&row.kind))
-        );
+        assert!(unproved.iter().any(|row| row.machine == id(3)
+            && matches!(row.kind, ObligationKind::CollectionRequirement { .. })));
     }
 
     let outside = "    machine unchecked(bytes: @[u8], index: u64) -> u8 { fetch(bytes, index) }";
@@ -355,11 +352,8 @@ OTHER_BODY
     let RouteVerdict::Rejected { unproved, .. } = verdict else {
         panic!("the unguarded caller also reaches fetch: {verdict:?}");
     };
-    assert!(
-        unproved
-            .iter()
-            .any(|row| row.machine == id(3) && safety(&row.kind))
-    );
+    assert!(unproved.iter().any(|row| row.machine == id(3)
+        && matches!(row.kind, ObligationKind::CollectionRequirement { .. })));
 }
 
 #[test]
@@ -382,7 +376,13 @@ machine write_back(bytes: @mutable [u8]) { bytes[0] = 1u8; }
                 accepted.publish_invocation().unwrap();
             }
             RouteVerdict::Rejected { unproved, .. } if !nonempty => {
-                assert!(unproved.iter().any(|row| safety(&row.kind)), "{unproved:?}");
+                assert!(
+                    unproved.iter().any(|row| matches!(
+                        row.kind,
+                        ObligationKind::CollectionRequirement { .. }
+                    )),
+                    "{unproved:?}"
+                );
             }
             other => panic!("unexpected judgment for window {window}: {other:?}"),
         }
@@ -409,7 +409,12 @@ machine read<'a>(holder: @Holder<'a>) -> u8 { holder.bytes[0] }
     let RouteVerdict::Rejected { unproved, .. } = result else {
         panic!("the nonempty sibling cannot authorize this read: {result:?}");
     };
-    assert!(unproved.iter().any(|row| safety(&row.kind)), "{unproved:?}");
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. })),
+        "{unproved:?}"
+    );
 }
 
 #[test]
@@ -447,11 +452,8 @@ machine entry(bytes: @[u8], index: u64) -> u8 {
     let RouteVerdict::Rejected { unproved, .. } = verdict else {
         panic!("the original guard does not justify a different index: {verdict:?}");
     };
-    assert!(
-        unproved
-            .iter()
-            .any(|row| row.machine == id(4) && safety(&row.kind))
-    );
+    assert!(unproved.iter().any(|row| row.machine == id(4)
+        && matches!(row.kind, ObligationKind::CollectionRequirement { .. })));
 }
 
 #[test]
@@ -725,17 +727,19 @@ fn a_recursive_call_retains_the_guard_on_its_qualified_scalar_input() {
 domain i64::FileHandle
 requires self != -1;
 
-machine walk(handle: i64 in FileHandle, again: bool) -> i64 {
+machine walk(handle: i64 in FileHandle, again: bool) -> i64 terminates? {
     transition { _ -> directory(handle, again) }
     machine directory(handle: i64 in FileHandle, again: bool) -> i64
-    requires true {
+    requires true
+    terminates? {
         transition (handle as -FileHandle) != 0 {
             true -> query(handle, again),
             false -> -3i64
         }
     }
     machine query(handle: i64 in FileHandle, again: bool) -> i64
-    requires (handle as -FileHandle) != 0 {
+    requires (handle as -FileHandle) != 0
+    terminates? {
         transition again {
             true -> directory(handle, false),
             false -> (handle as -FileHandle)
@@ -743,11 +747,11 @@ machine walk(handle: i64 in FileHandle, again: bool) -> i64 {
     }
 }
 
-machine entry() crashes? Trap {
+machine entry() crashes? Trap terminates? {
     let result: i64 = walk(41i64 as +FileHandle, true);
     transition result == 41 { true -> done(), false -> fail() }
     machine done() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
     let judge_source = |source: &str| {
@@ -822,7 +826,7 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
             None,
             "input.mask = 1u32 as +Wrapping;",
             "",
-            "block fetch(input)",
+            "blocks? fetch(input)",
             advance,
             false,
         ),
@@ -859,29 +863,29 @@ fn a_guarded_field_survives_a_wrapping_call_cycle_and_rejects_unguarded_twins() 
             Some(write) => (
                 "relay",
                 format!(
-                    "machine relay(input: @mutable Input) -> u32 {{
+                    "machine relay(input: @mutable Input) -> u32 blocks? terminates? {{
                     {write}
-                    transition {{ _ -> block handoff(input) }}
+                    transition {{ _ -> blocks? handoff(input) }}
                  }}
-                 machine handoff(input: @mutable Input) -> u32 {{
-                    transition {{ _ -> block fetch(input) }}
+                 machine handoff(input: @mutable Input) -> u32 blocks? terminates? {{
+                    transition {{ _ -> blocks? fetch(input) }}
                  }}"
                 ),
             ),
         };
         let source = format!(
             "public data Input {{ index: u32 in Wrapping; mask: u32 in Wrapping; values: [u32; 3]; }}
-            public machine entry(input: @mutable Input) -> u32 requires true {{
-                transition {{ _ -> block test(input) }}
-                machine test(input: @mutable Input) -> u32 {{
-                    transition input.index < 3u32 {{ true -> block {successor}(input), _ -> {alternative} }}
+            public machine entry(input: @mutable Input) -> u32 requires true blocks? terminates? {{
+                transition {{ _ -> blocks? test(input) }}
+                machine test(input: @mutable Input) -> u32 blocks? terminates? {{
+                    transition input.index < 3u32 {{ true -> blocks? {successor}(input), _ -> {alternative} }}
                 }}
                 {intermediate}
-                machine fetch(input: @mutable Input) -> u32 {contract} {{
+                machine fetch(input: @mutable Input) -> u32 {contract} blocks? terminates? {{
                     {write}
                     let found: u32 = input.values[input.index as -Wrapping];
                     input.index = {next_index};
-                    transition found == 0u32 {{ true -> 0u32, _ -> block test(input) }}
+                    transition found == 0u32 {{ true -> 0u32, _ -> blocks? test(input) }}
                 }}
             }}"
         );
@@ -1115,9 +1119,8 @@ fn a_guard_on_a_field_written_before_the_call_reaches_the_helper() {
                 panic!("{name}: {verdict:?}");
             };
             assert!(
-                unproved
-                    .iter()
-                    .any(|row| row.machine == id(2) && safety(&row.kind)),
+                unproved.iter().any(|row| row.machine == id(2)
+                    && matches!(row.kind, ObligationKind::CollectionRequirement { .. })),
                 "{name}: {unproved:?}"
             );
         }
@@ -1249,11 +1252,12 @@ fn an_uncovered_boundary_call_names_the_member_it_calls() {
 }
 
 #[test]
-fn a_private_helper_omitting_crashes_publishes_its_guarded_call_route() {
-    // A private nested helper that omits `crashes` infers the guarded Trap
-    // route of its `maybe_zero` call rather than unconditional `Truth`. The
-    // public caller's `requires items[index] == 7` discharges that guard;
-    // dropping the requirement refuses the call at the uncovered Trap route.
+fn a_private_helper_with_guarded_crash_route_discharges_or_refuses_at_caller() {
+    // Under `?` modality (effects.md), omitting `crashes?` means never crashes
+    // on all machines (including private helpers), so `consume` explicitly
+    // declares `crashes? Trap values[selected] == 0`. The public caller's
+    // `requires items[index] == 7` disproves that route; dropping it refuses
+    // the call at the uncovered Trap route.
     for (requires, accepted) in [("requires items[index] == 7", true), ("", false)] {
         let source = format!(
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64
@@ -1270,6 +1274,7 @@ fn a_private_helper_omitting_crashes_publishes_its_guarded_call_route() {
                 transition {{ _ -> consume(items, index) }}
                 machine consume(values: @[u64; 2], selected: u64) -> u64
                 requires selected < 2
+                crashes? Trap values[selected] == 0
                 {{ maybe_zero(values, selected) }}
             }}"
         );
@@ -1281,7 +1286,7 @@ fn a_private_helper_omitting_crashes_publishes_its_guarded_call_route() {
                     .contains("call from `entry` to `consume` has an uncovered Trap crash route")),
                 "{unproved:?}"
             ),
-            verdict => panic!("{requires:?} decides the inferred private crash route: {verdict:?}"),
+            verdict => panic!("{requires:?} decides the guarded private crash route: {verdict:?}"),
         }
     }
 }
@@ -1379,4 +1384,147 @@ fn join_arrivals_budgets_oversized_disjunction_before_canonicalization() {
         .collect();
     let joined_empty = crate::calls::entry_inputs::join_arrivals(no_shared, id(1)).unwrap();
     assert_eq!(joined_empty, Proposition::Truth);
+}
+
+#[test]
+fn nested_machine_private_predecessor_respects_authored_requires_and_callable_conversion() {
+    // local_inference_and_contracts.md:
+    // - Omitted private `requires` accepts a guarded positive call and rejects zero.
+    // - Converting the helper to a callable accepting every `u32` rejects.
+    // - Written `requires n <= 7` or `requires true` remains complete and rejects
+    //   `n - 1` even when the only caller guards `n > 0 && n <= 7`.
+    let positive = r#"
+public machine entry(n: u32) -> u32 {
+    transition n > 0 && n <= 7 { true -> previous(n), false -> 0u32 }
+    machine previous(n: u32) -> u32 { n - 1u32 }
+}
+"#;
+    let RouteVerdict::Accepted(accepted) = judge_source_arrivals(positive, &["previous"]) else {
+        panic!("guarded positive call to private predecessor must be accepted");
+    };
+    accepted.publish_invocation().unwrap();
+
+    // Zero arrival must reject.
+    let zero_call = positive.replace("false -> 0u32", "false -> previous(0u32)");
+    assert!(
+        matches!(
+            judge_source_arrivals(&zero_call, &["previous"]),
+            RouteVerdict::Rejected { .. }
+        ),
+        "zero arrival must reject private predecessor"
+    );
+
+    // Written `requires n <= 7` and `requires true` remain complete and must reject.
+    for header in ["requires n <= 7", "requires true"] {
+        let written = positive.replace(
+            "machine previous(n: u32) -> u32 {",
+            &format!("machine previous(n: u32) -> u32 {header} {{"),
+        );
+        assert!(
+            matches!(
+                judge_source_arrivals(&written, &[]),
+                RouteVerdict::Rejected { .. }
+            ),
+            "written `{header}` must not gain positivity from caller"
+        );
+    }
+
+    // Callable conversion accepting every `u32` must reject even when direct calls are guarded.
+    let callable_conversion = r#"
+data Step = machine(n: u32) -> u32 reaches none;
+machine run(f: Step, x: u32) -> u32 { f(x) }
+public machine entry(n: u32) -> u32 {
+    let f: Step = previous;
+    transition n > 0 { true -> run(f, n), false -> 0u32 }
+    machine previous(n: u32) -> u32 { n - 1u32 }
+}
+"#;
+    assert!(
+        matches!(
+            judge_source_arrivals(callable_conversion, &["run"]),
+            RouteVerdict::Rejected { .. }
+        ),
+        "converting private predecessor to Step accepting every u32 must reject"
+    );
+}
+
+#[test]
+fn nested_machine_depth_three_linear_custody_and_restoration() {
+    // Depth-3 nested machines (`entry` -> `mid` -> `inner` -> `sib`) preserve
+    // linear custody and saved-scalar restoration across nested calls.
+    let positive = r#"
+data Ticket [linear] { id: u32; }
+data Cell { value: u32; }
+machine consume(ticket: Ticket) -> u32 {
+    let Ticket { id } = ticket;
+    id
+}
+machine need_positive(cell: @Cell) -> u32 requires cell.value > 0 { cell.value }
+public machine entry(seed: u32) -> u32 {
+    transition seed > 0 {
+        true -> {
+            let mutable cell: Cell = Cell { value: seed };
+            let ticket: Ticket = Ticket { id: seed };
+            mid(ticket, @mutable cell)
+        },
+        false -> 0u32
+    }
+    machine mid(ticket: Ticket, cell: @mutable Cell) -> u32 {
+        inner(ticket, cell)
+        machine inner(ticket: Ticket, cell: @mutable Cell) -> u32 {
+            let saved: u32 = cell.value;
+            cell.value = 0u32;
+            cell.value = saved;
+            sib(ticket, cell)
+        }
+    }
+    machine sib(ticket: Ticket, cell: @mutable Cell) -> u32 {
+        let _id: u32 = consume(ticket);
+        need_positive(cell)
+    }
+}
+"#;
+    let RouteVerdict::Accepted(accepted) =
+        judge_source_arrivals(positive, &["consume", "inner", "mid", "sib"])
+    else {
+        panic!("depth-3 nested linear custody and restoration must be accepted");
+    };
+    accepted.publish_invocation().unwrap();
+
+    // Negative twin 1: omitting linear consumption must reject at linear custody.
+    let leaked_linear = positive.replace("let _id: u32 = consume(ticket);", "");
+    let leaked_typed = crate::tests::boundary_calls::typed(&leaked_linear);
+    let leaked_entry = crate::tests::boundary_calls::entry(&leaked_typed);
+    let leaked_package = leaked_typed
+        .symbols
+        .source_map()
+        .unwrap()
+        .files()
+        .next()
+        .unwrap()
+        .package_identity;
+    let leaked_refusal = crate::lowering::elaborate_for(
+        &leaked_typed,
+        crate::tests::build_purpose::roster(
+            &[leaked_entry],
+            &[leaked_package],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect_err("unconsumed linear ticket in nested machine must reject");
+    assert!(
+        leaked_refusal.detail.contains("linear value is still held"),
+        "expected linear custody refusal, got: {leaked_refusal:?}"
+    );
+
+    // Negative twin 2: omitting scalar restoration must reject at `need_positive`.
+    let unrestored = positive.replace("cell.value = saved;", "");
+    assert!(
+        matches!(
+            judge_source_arrivals(&unrestored, &["consume", "inner", "mid", "sib"]),
+            RouteVerdict::Rejected { .. }
+        ),
+        "unrestored cell.value = 0 must reject at need_positive"
+    );
 }

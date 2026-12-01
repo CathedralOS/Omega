@@ -3317,12 +3317,12 @@ requires name_idx < 4093 terminates? {
         let next_i: u64 = scan_machine(src, ts, m_idx, 0, prog);
         let impl_did: u64 = prog.decl_count;
         transition next_i > m_idx && impl_did > 0 && impl_did < 512 {
-            true -> commit_inline(next_i, sdid, impl_did, prog),
+            true -> commit_inline(src, ts, m_idx, next_i, sdid, impl_did, prog),
             _ -> 0
         }
     }
 
-    machine commit_inline(next_i: u64, sdid: u64, impl_did: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine commit_inline(src: @[u8], ts: @|lex|::TokenStream, m_idx: u64, next_i: u64, sdid: u64, impl_did: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires impl_did < 512 terminates? {
         prog.decls[impl_did].parent_decl = sdid;
         let ns: u64 = prog.decls[impl_did].name_start;
@@ -3331,7 +3331,7 @@ requires name_idx < 4093 terminates? {
             sat_decl: sdid, trait_op_decl: 0, impl_decl: impl_did, row_kind: |arena|::SAT_ROW_INLINE,
             op_name_start: ns, op_name_len: nl, sel_name_start: 0, sel_name_len: 0
         };
-        transition |arena|::push_sat_row(prog, row, ns) {
+        transition |arena|::push_sat_row(prog, row, ns) && scan_nested_machines(src, ts, m_idx, next_i, impl_did, prog) {
             true -> next_i,
             _ -> 0
         }
@@ -3378,41 +3378,55 @@ requires name_idx < 4093 terminates? {
     }
 }
 
-// Scan nested `machine ... { ... }` declarations directly inside an outer machine body (acyclic).
+// Scan nested `machine ... { ... }` declarations recursively inside an outer machine body.
+// Rejects `public` inside nested scopes and executable statements after trailing nested declarations.
 machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    walk(src, ts, start_i, end_i, 0, parent_did, prog)
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    scan_nested_machines_depth(src, ts, start_i, end_i, parent_did, 0, prog)
+}
+
+machine scan_nested_machines_depth(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    walk(src, ts, start_i, end_i, 0, false, parent_did, nest_depth, prog)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
         transition i < end_i && i < 4093 {
-            true -> step(src, ts, i, end_i, depth, parent_did, prog),
+            true -> step(src, ts, i, end_i, depth, seen_nested, parent_did, nest_depth, prog),
             _ -> true
         }
     }
-    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
     requires i < 4093 terminates? {
         let k: u16 = ts.tokens[i].kind;
         let nk: u16 = tok_kind(ts, i + 1);
         let is_inline_call: bool = k == |lex|::TOK_MACHINE && (nk == |lex|::TOK_LPAREN || nk == |lex|::TOK_LT);
         transition {
             is_inline_call -> |arena|::fail_program_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, tok_start(ts, i)),
-            k == |lex|::TOK_LBRACE && depth < 64 -> walk(src, ts, i + 1, end_i, depth + 1, parent_did, prog),
-            k == |lex|::TOK_RBRACE && depth > 0  -> walk(src, ts, i + 1, end_i, depth - 1, parent_did, prog),
-            depth == 1 && k == |lex|::TOK_MACHINE -> scan_one(src, ts, i, end_i, parent_did, prog),
-            _ -> walk(src, ts, i + 1, end_i, depth, parent_did, prog)
+            depth == 1 && k == |lex|::TOK_PUBLIC -> |arena|::fail_program(prog, tok_start(ts, i)),
+            depth == 1 && k == |lex|::TOK_MACHINE -> scan_one(src, ts, i, end_i, parent_did, nest_depth, prog),
+            depth == 1 && seen_nested && k != |lex|::TOK_RBRACE -> |arena|::fail_program(prog, tok_start(ts, i)),
+            k == |lex|::TOK_LBRACE && depth < 64 -> walk(src, ts, i + 1, end_i, depth + 1, seen_nested, parent_did, nest_depth, prog),
+            k == |lex|::TOK_RBRACE && depth > 0  -> walk(src, ts, i + 1, end_i, depth - 1, seen_nested, parent_did, nest_depth, prog),
+            _ -> walk(src, ts, i + 1, end_i, depth, seen_nested, parent_did, nest_depth, prog)
         }
     }
-    machine scan_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    machine scan_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
     requires i < 4093 terminates? {
         let next_i: u64 = scan_machine(src, ts, i, 0, prog);
         let new_did: u64 = prog.decl_count;
         transition next_i > i && new_did > 0 && new_did < 512 {
-            true -> tag_parent(src, ts, next_i, end_i, new_did, parent_did, prog),
+            true -> tag_parent(src, ts, i, next_i, end_i, new_did, parent_did, nest_depth, prog),
             _ -> false
         }
     }
-    machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, m_start: u64, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
     requires new_did < 512 terminates? {
         prog.decls[new_did].parent_decl = parent_did;
-        walk(src, ts, next_i, end_i, 1, parent_did, prog)
+        let sub_ok: bool = match nest_depth < 16 {
+            true -> scan_nested_machines_depth(src, ts, m_start, next_i, new_did, nest_depth + 1, prog),
+            _ -> false
+        };
+        transition sub_ok {
+            true -> walk(src, ts, next_i, end_i, 1, true, parent_did, nest_depth, prog),
+            _ -> false
+        }
     }
 }
 
@@ -7100,14 +7114,25 @@ machine skip_turbofish_to_lparen(ts: @|lex|::TokenStream, lt_idx: u64) -> u64 te
 }
 
 machine resolve_call_target_unqual(src: @[u8], prog: @|arena|::ProgramArena, caller: u64, ns: u64, nl: u64) -> u64 terminates? {
-    let c1: u64 = |arena|::lookup_decl_scoped(src, prog, caller, 0, |arena|::DECL_MACHINE, false, ns, nl);
-    let par: u64 = match caller > 0 && caller < 512 { true -> prog.decls[caller].parent_decl, _ -> 0 };
-    let c2: u64 = match c1 == 0 && par > 0 { true -> |arena|::lookup_decl_scoped(src, prog, par, 0, |arena|::DECL_MACHINE, false, ns, nl), _ -> 0 };
-    let c3: u64 = match c1 == 0 && c2 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ns, nl), _ -> 0 };
-    transition {
-        c1 > 0 -> c1,
-        c2 > 0 -> c2,
-        _ -> c3
+    walk(src, prog, caller, ns, nl, 0)
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, ns: u64, nl: u64, steps: u64) -> u64 terminates? {
+        transition {
+            scope == 0 -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ns, nl),
+            scope < 512 && steps < 32 -> step(src, prog, scope, ns, nl, steps),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, ns: u64, nl: u64, steps: u64) -> u64
+    requires scope < 512 terminates? {
+        let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE {
+            true -> |arena|::lookup_decl_scoped(src, prog, scope, 0, |arena|::DECL_MACHINE, false, ns, nl),
+            _ -> 0
+        };
+        let par: u64 = prog.decls[scope].parent_decl;
+        transition hit > 0 {
+            true -> hit,
+            _ -> walk(src, prog, par, ns, nl, steps + 1)
+        }
     }
 }
 
@@ -7115,8 +7140,7 @@ machine resolve_call_target_qual(src: @[u8], prog: @|arena|::ProgramArena, ps: u
     let p1: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_TRAIT, false, ps, pl);
     let p2: u64 = match p1 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ps, pl), _ -> 0 };
     let p3: u64 = match p1 == 0 && p2 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, ps, pl), _ -> 0 };
-    let p4: u64 = match p1 == 0 && p2 == 0 && p3 == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ps, pl), _ -> 0 };
-    let pid: u64 = match p1 > 0 { true -> p1, _ -> match p2 > 0 { true -> p2, _ -> match p3 > 0 { true -> p3, _ -> p4 } } };
+    let pid: u64 = match p1 > 0 { true -> p1, _ -> match p2 > 0 { true -> p2, _ -> p3 } };
     transition pid > 0 {
         true -> |arena|::lookup_decl_scoped(src, prog, pid, 0, |arena|::DECL_MACHINE, false, os, ol),
         _ -> 0
