@@ -158,10 +158,10 @@ impl<'program> Program<'program> {
                 TypeReferenceNode::Slice { element_type } => pending.push(*element_type),
                 TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
                 TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
-                TypeReferenceNode::Generic { .. } => {
-                    if typed.type_reference_mentions_any(reference, &binders) {
-                        return true;
-                    }
+                TypeReferenceNode::Generic { .. }
+                    if typed.type_reference_mentions_any(reference, &binders) =>
+                {
+                    return true;
                 }
                 _ => {}
             }
