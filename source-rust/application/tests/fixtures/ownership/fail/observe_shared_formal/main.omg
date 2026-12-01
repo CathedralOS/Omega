@@ -2,7 +2,6 @@
 machine Observe<T, machine Write>(value: @T)
 requires machine Write(value: @mutable T) reaches none;
 reaches none
-crashes none
 {
     Write(value);
 }

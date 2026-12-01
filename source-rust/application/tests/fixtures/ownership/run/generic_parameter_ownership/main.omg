@@ -7,12 +7,10 @@ machine write(value: @mutable Reading) { value.value = 9u32; }
 machine observe<T, machine Read>(value: @T) -> u32
 requires machine Read(value: @T) -> u32 reaches none;
 reaches none
-crashes none
 { Read(value) }
 machine replace<T, machine Write>(value: @mutable T)
 requires machine Write(value: @mutable T) reaches none;
 reaches none
-crashes none
 { Write(value); }
 machine entry() -> bool {
     let mutable value: Reading = relay::<Reading>(Reading { before: 19u32, value: 7u32, after: 23u32 });
@@ -24,5 +22,5 @@ machine entry() -> bool {
 machine main() crashes? Trap {
     transition entry() { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

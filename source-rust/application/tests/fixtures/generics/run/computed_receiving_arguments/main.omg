@@ -18,5 +18,5 @@ machine main() crashes? Trap {
     let chosen: Selected = Choice::<count()>::Item { item: other };
     transition project(record) == 3u8 && select(chosen) == 5u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

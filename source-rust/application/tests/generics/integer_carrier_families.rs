@@ -13,7 +13,7 @@ domain<const N: u64> u<N>::Tag requires N > 3u64;
 
 machine keep(x: u13 in Tag) -> u13 in Tag { x }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let v: u13 in Tag = 5u13 as +Tag;
     let out: u13 in Tag = keep(v);
     match (out as -Tag) == 5u13 {
@@ -73,7 +73,7 @@ domain<const N: u64, const Limit: u64> u<N>::Bound<Limit> requires N > Limit;
 
 machine keep(x: u13 in Bound<4u64>) -> u13 in Bound<4u64> { x }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let v: u13 in Bound<4u64> = 5u13 as +Bound<4u64>;
     let out: u13 in Bound<4u64> = keep(v);
     match (out as -Bound<4u64>) == 5u13 {
@@ -113,7 +113,7 @@ machine keep<const W: u64>(x: u<W> in Tag) -> u<W> in Tag requires W > 0u64 {
     x
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let v: u13 in Tag = wrap::<13u64>(5u13);
     let out: u13 in Tag = keep::<13u64>(v);
     match (out as -Tag) == 5u13 {
@@ -155,7 +155,7 @@ requires |integer|::is_integer::<T>() {
     x
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: u32 in NonZero = 5u32 as +NonZero;
     let b: i13 in NonZero = (-3i13) as +NonZero;
     let ra: u32 in NonZero = id::<u32>(keep_u32(a));
@@ -243,7 +243,7 @@ domain<T> T::AtLeastOne requires |integer|::is_unsigned_integer::<T>() && self >
 
 machine keep(x: u1 in AtLeastOne) -> u1 in AtLeastOne { x }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let v: u1 in AtLeastOne = 1u1 as +AtLeastOne;
     let out: u1 in AtLeastOne = keep(v);
     match (out as -AtLeastOne) == 1u1 {
@@ -306,7 +306,7 @@ requires |integer|::is_integer::<T>() {
     x != 0
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ok: bool =
         |integer|::is_integer::<u8>()
         && !|integer|::is_signed_integer::<u8>()

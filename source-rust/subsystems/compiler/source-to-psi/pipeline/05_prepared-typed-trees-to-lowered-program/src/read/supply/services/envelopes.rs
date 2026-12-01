@@ -116,17 +116,49 @@ impl Program<'_> {
                     .iter()
                     .any(|site| site.static_binding.is_some() || !site.forwarded_binders.is_empty())
             });
-            let self_recursive_unranked = calls.get(id).is_some_and(|uses| {
-                uses.sites
-                    .iter()
-                    .any(|site| *site.target == CallTarget::Machine(id))
-            }) && self
-                .typed
-                .machine_by_symbol(*symbol)
-                .is_some_and(|machine| machine.termination_plan.implementation_witness.is_none());
+            let in_call_cycle = {
+                let mut visited = Vec::new();
+                let mut stack: Vec<MachineId> = calls
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|uses| uses.sites.iter())
+                    .filter_map(|site| match *site.target {
+                        CallTarget::Machine(target) => Some(target),
+                        _ => None,
+                    })
+                    .collect();
+                let mut reaches_self = false;
+                while let Some(current) = stack.pop() {
+                    if current == id {
+                        reaches_self = true;
+                        break;
+                    }
+                    if visited.contains(&current) {
+                        continue;
+                    }
+                    visited.push(current);
+                    if let Some(uses) = calls.get(current) {
+                        for site in &uses.sites {
+                            if let CallTarget::Machine(next) = *site.target
+                                && !visited.contains(&next)
+                            {
+                                stack.push(next);
+                            }
+                        }
+                    }
+                }
+                reaches_self
+            };
+            let cyclic_unranked = in_call_cycle
+                && self
+                    .typed
+                    .machine_by_symbol(*symbol)
+                    .is_some_and(|machine| {
+                        machine.termination_plan.implementation_witness.is_none()
+                    });
             let callback_only_opt_out = has_binder_instance.get(id) == Some(&true)
                 && calls_static_callback
-                && !self_recursive_unranked;
+                && !cyclic_unranked;
             direct
                 || callback_only_opt_out
                 || ((has_binder_instance.get(id) == Some(&true)

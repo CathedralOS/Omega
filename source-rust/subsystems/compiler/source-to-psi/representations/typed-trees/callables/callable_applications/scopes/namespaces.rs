@@ -295,7 +295,7 @@ impl TypedTrees {
             return Ok(None);
         }
         let source = self.static_machine_application(call.authored_machine_application);
-        let identity = crate::source_state::type_identity::applied_index_identity(
+        let identity = crate::source_state::type_identity::portable_applied_index_identity(
             self,
             crate::source_state::type_identity::IndexIdentityArgument::TypeReference(
                 call.requirement_application,

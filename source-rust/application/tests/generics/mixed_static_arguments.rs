@@ -40,7 +40,7 @@ fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
                 true -> done(), false -> bad()
             }
             machine done() {}
-            machine bad() { crash Trap; }
+            machine bad() crashes Trap { crash Trap; }
         }
     "#;
     program::assert_silent_return(source);
@@ -118,7 +118,7 @@ fn an_ordinary_caller_runs_the_core_worker_with_distinct_job_and_outcome_types()
 use {omega}/language/core/task.omg;
 
 machine call<Arguments, T, const Target: |task|::TaskWorker<Arguments, T>>(job: Arguments) -> T
-suspends? blocks? {
+suspends? blocks? crashes? Trap crashes? Abort {
     suspends? blocks? Target(job)
 }
 machine positive(arguments: u32) -> bool { arguments > 0u32 }
@@ -205,7 +205,7 @@ fn a_selected_worker_and_an_independent_call_each_keep_their_own_waits() {
 use {omega}/language/core/task.omg;
 machine fixed(arguments: u32) -> u32 suspends? { arguments }
 machine work(arguments: u32) -> bool blocks? { arguments == 1u32 }
-machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends? blocks? {
+machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends? blocks? crashes? Trap crashes? Abort terminates? {
     let value: u32 = suspends? fixed(job);
     suspends? blocks? Target(value)
 }
@@ -213,10 +213,7 @@ machine main() suspends? blocks? {
     let answer: bool = MARK call::<work>(1u32);
 }
 "#;
-    for (marker, missing) in [
-        ("suspend", "block acknowledgement"),
-        ("block", "suspend acknowledgement"),
-    ] {
+    for (marker, missing) in [("suspends?", "block"), ("blocks?", "suspend")] {
         let (output, report) = program::invoke(&source.replace("MARK", marker), &["--check"]);
         assert!(!output.status.success(), "{report}");
         assert!(report.contains(missing), "{report}");

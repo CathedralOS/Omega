@@ -9,7 +9,7 @@ data Cell { value: u32; }
 domain<I> Cell::Marked<I> established by mark;
 machine mark<I>(cell: Cell) -> Cell in Cell::Marked<I> { cell as +Cell::Marked<I> }
 machine read(cell: Cell in Cell::Marked<Tag>) -> u32 { cell.value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u32 = read(mark::<Tag>(Cell { value: 33 }));
     transition observed == 33u32 { true -> done(), false -> wrong() }
     machine done() {}
