@@ -10,6 +10,7 @@ Policy satisfies |layout|::FixedLayout<Payload> {
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 0 }
     }
 }
+data ReadFn = machine() -> u64 reaches none;
 trait ReadValue { machine read() -> u64; }
 SelectedRead satisfies ReadValue {
     machine read() -> u64 {
@@ -21,8 +22,8 @@ SelectedRead satisfies ReadValue {
     }
 }
 machine main() crashes? Trap {
-    let selected: dyn ReadValue = SelectedRead as dyn ReadValue;
-    let first: u64 = ReadValue::read(selected);
+    let selected: ReadFn = SelectedRead::read;
+    let first: u64 = selected();
     transition first == 7u64 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
