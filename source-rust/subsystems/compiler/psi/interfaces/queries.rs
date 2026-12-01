@@ -1,14 +1,16 @@
 use crate::*;
-use semantic_vocabulary::{ServiceId};
+use semantic_vocabulary::ServiceId;
 
 impl Psi {
     pub fn callback_application(&self, index: u32) -> Option<&crate::TerminalCallbackApplication> {
-        self.interfaces.callback_applications
+        self.interfaces
+            .callback_applications
             .binary_search_by_key(&index, |row| row.application_index)
             .ok()
             .map(|ordinal| &self.interfaces.callback_applications[ordinal])
             .or_else(|| {
-                self.interfaces.installed_interrupt_registrations
+                self.interfaces
+                    .installed_interrupt_registrations
                     .iter()
                     .find_map(|registration| {
                         registration
@@ -31,12 +33,14 @@ impl Psi {
         // requires increasing boundary IDs. Reuse that order for each demand.
         let missing = "boundary has no unique Terminal calling declaration";
         let position = self
-            .interfaces.calling_signatures
+            .interfaces
+            .calling_signatures
             .binary_search_by_key(&boundary, |row| row.boundary)
             .map_err(|_| missing.to_owned())?;
         if (position != 0 && self.interfaces.calling_signatures[position - 1].boundary == boundary)
             || self
-                .interfaces.calling_signatures
+                .interfaces
+                .calling_signatures
                 .get(position + 1)
                 .is_some_and(|row| row.boundary == boundary)
         {
@@ -59,14 +63,18 @@ impl Psi {
         &self,
         id: semantic_vocabulary::CallingSignatureId,
     ) -> Option<&crate::CallingAbiDeclaration> {
-        self.interfaces.calling_abi_signatures
+        self.interfaces
+            .calling_abi_signatures
             .binary_search_by_key(&id, |row| row.id)
             .ok()
             .map(|position| &self.interfaces.calling_abi_signatures[position])
     }
 
     pub fn service(&self, id: ServiceId) -> Option<&ServiceDeclaration> {
-        self.interfaces.services.iter().find(|service| service.id == id)
+        self.interfaces
+            .services
+            .iter()
+            .find(|service| service.id == id)
     }
 
     pub fn boundary_machine(
@@ -79,7 +87,8 @@ impl Psi {
     /// Exact requirements whose selected service rows remain to be supplied.
     /// Keep the declaration's bound distinct from an ordinary pinned row.
     pub fn installation_reach_requirements(&self) -> Vec<semantic_vocabulary::BoundaryMachineId> {
-        self.interfaces.boundary_machines
+        self.interfaces
+            .boundary_machines
             .iter()
             .filter(|boundary| boundary.service_reach_is_installation_bound)
             .map(|boundary| boundary.id)

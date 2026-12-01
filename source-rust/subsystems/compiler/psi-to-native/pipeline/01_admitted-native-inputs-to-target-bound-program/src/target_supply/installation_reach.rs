@@ -21,7 +21,8 @@ pub(super) fn resolve_installation_reach(
     let fail = |reason: String| vec![Diagnostic::error(reason)];
     if installation_requirements.is_empty() {
         return if module
-            .interfaces.root_service_reach
+            .interfaces
+            .root_service_reach
             .installation_dependencies
             .is_empty()
         {
@@ -39,18 +40,23 @@ pub(super) fn resolve_installation_reach(
     };
     let service_name = |id| {
         module
-            .interfaces.services
+            .interfaces
+            .services
             .binary_search_by_key(&id, |service| service.id)
             .ok()
-            .and_then(|index| module.identities.text(module.interfaces.services[index].identity))
+            .and_then(|index| {
+                module
+                    .identities
+                    .text(module.interfaces.services[index].identity)
+            })
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .ok_or_else(|| fail(format!("installation reach lost exact service {id:?}")))
     };
     let graph = analyses.map_err(|error| fail(error.clone()))?.calls();
     let mut rows = Vec::new();
-    for row in
-        target_provider_admission::selected_checked_invocation_rows(selected.plans(), module).map_err(fail)?
+    for row in target_provider_admission::selected_checked_invocation_rows(selected.plans(), module)
+        .map_err(fail)?
     {
         for candidate in row.candidates {
             let supplied = candidate.conformance;

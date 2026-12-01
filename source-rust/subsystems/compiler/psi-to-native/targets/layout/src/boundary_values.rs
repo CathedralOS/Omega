@@ -717,20 +717,23 @@ mod tests {
                 },
             ),
         ] {
-            module.types.structural_types.push(StructuralTypeDeclaration {
-                declaration_identity: Default::default(),
-                requires: Vec::new(),
-                quotient_carrier: None,
-                id,
-                identity: TerminalIdentityIndex::ABSENT,
-                owns_linear_claim: false,
-                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-                no_code_affine_cleanup: true,
-                descriptor_cleanup: false,
-                nominal_cleanup: None,
-                shape,
-                scalar_restriction: None,
-            });
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    requires: Vec::new(),
+                    quotient_carrier: None,
+                    id,
+                    identity: TerminalIdentityIndex::ABSENT,
+                    owns_linear_claim: false,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: false,
+                    nominal_cleanup: None,
+                    shape,
+                    scalar_restriction: None,
+                });
         }
         for count in [2, 5] {
             let extent = |requested| {
@@ -762,7 +765,8 @@ mod tests {
             let referent = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
             let mut module = terminal_psi::TerminalModule::declarations();
             module
-                .types.structural_referents
+                .types
+                .structural_referents
                 .push(terminal_psi::StructuralReferentIdentity {
                     id: referent,
                     identity: terminal_psi::TerminalIdentityIndex::ABSENT,
@@ -823,7 +827,8 @@ mod tests {
             let id = StructuralTypeId::new(self.module.types.structural_types.len() as u64 + 1)
                 .expect("fixture type");
             self.module
-                .types.structural_types
+                .types
+                .structural_types
                 .push(StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     requires: Vec::new(),

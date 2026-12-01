@@ -38,8 +38,7 @@ macro_rules! borrowed_access_pair_pattern {
 #[macro_export]
 macro_rules! mutating_access_pair_pattern {
     () => {
-        $crate::access::StructuralAccess::MutableBorrow
-            | $crate::access::StructuralAccess::Owned
+        $crate::access::StructuralAccess::MutableBorrow | $crate::access::StructuralAccess::Owned
     };
 }
 
@@ -66,10 +65,7 @@ impl StructuralAccess {
 /// Compares access modes without establishing custody, lifetime, or storage validity.
 /// Callers must separately check those obligations and whether the requested operation
 /// reads contents, mutates storage, or transfers ownership.
-pub fn structural_access_covers(
-    available: StructuralAccess,
-    requested: StructuralAccess,
-) -> bool {
+pub fn structural_access_covers(available: StructuralAccess, requested: StructuralAccess) -> bool {
     available == requested
         || available == StructuralAccess::Owned
         || available == StructuralAccess::MutableBorrow

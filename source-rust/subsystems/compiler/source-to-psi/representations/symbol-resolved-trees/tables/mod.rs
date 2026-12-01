@@ -2,8 +2,11 @@
 pub mod lookup_indexes;
 mod storage;
 mod views;
-pub use storage::{SymbolResolvedBodyStorage, SymbolResolvedDeclarationStorage, SymbolResolvedTypeStorage};
+pub use storage::{
+    SymbolResolvedBodyStorage, SymbolResolvedDeclarationStorage, SymbolResolvedTypeStorage,
+};
 
+use crate::SymbolResolvedTrees;
 use crate::source_resolved::data::{DataField, DataMember};
 use crate::source_resolved::expression::{ExpressionSource, ExpressionTable};
 use crate::source_resolved::machine::{Machine, OwnedData};
@@ -13,7 +16,6 @@ use crate::source_resolved::signature::{StateParameter, StateSignature};
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::{Statement, StatementNode, StatementTable};
 use crate::source_resolved::types::{TypeConstraint, TypeReference, TypeReferenceTable};
-use crate::SymbolResolvedTrees;
 use arena::{Arena, HandleSpan};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -431,7 +433,9 @@ impl SymbolResolvedTreeTables {
 impl crate::SymbolResolvedTrees {
     pub fn rebuild_tables(&mut self) {
         let tables =
-            crate::tables::SymbolResolvedTreeTables::from_symbol_resolved_trees_with_state_spans(self);
+            crate::tables::SymbolResolvedTreeTables::from_symbol_resolved_trees_with_state_spans(
+                self,
+            );
         self.tables.bodies.expressions = tables.bodies.expressions;
         self.tables.bodies.statements = tables.bodies.statements;
         self.tables.types.references = tables.types.references;

@@ -4,16 +4,16 @@ mod requirements;
 mod scalar;
 pub use scalar::{
     ScalarDomainDeclaration, ScalarDomainEstablishmentRoute, ScalarDomainPredicate,
-    ScalarFieldQualification, ScalarFloatRange, ScalarIntegerRange,
-    ScalarPrimitiveQualification, ScalarQualificationCatalog, ScalarQualificationCoercion,
-    ScalarQualificationSet, ScalarReturnOrigin, ScalarReturnQualification, ScalarReturnSite,
+    ScalarFieldQualification, ScalarFloatRange, ScalarIntegerRange, ScalarPrimitiveQualification,
+    ScalarQualificationCatalog, ScalarQualificationCoercion, ScalarQualificationSet,
+    ScalarReturnOrigin, ScalarReturnQualification, ScalarReturnSite,
 };
 
 use crate::StructuralPathSegment;
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{
-    ContentAlgebra, ContentProjectionExpression, ContentProjectionIdentity,
-    DomainSemanticId, StructuralDomainId, StructuralTypeId,
+    ContentAlgebra, ContentProjectionExpression, ContentProjectionIdentity, DomainSemanticId,
+    StructuralDomainId, StructuralTypeId,
 };
 
 /// Keep the same plan while linking its descriptions to this module's

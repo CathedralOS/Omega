@@ -61,7 +61,8 @@ impl ScalarScopeInputs {
             return true;
         }
         module
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .proof_scope
             .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine))
             .is_some_and(|owner| members.contains(&owner))
@@ -415,7 +416,12 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         if self.scopes[scope].1 {
             return Err("scalar closure scope completed more than once".into());
         }
-        let catalog = &self.artifact.module().scalars.scalar_applications.conditions;
+        let catalog = &self
+            .artifact
+            .module()
+            .scalars
+            .scalar_applications
+            .conditions;
         for (position, condition) in catalog.completions().iter().enumerate() {
             if let ScalarCompletionCondition::Complete {
                 subject: ScalarConditionSubject::Application(application),
@@ -549,7 +555,12 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         if self.scopes.iter().any(|(_, complete)| !complete) {
             return Err("scalar closure has an unfinished authored scope".into());
         }
-        let conditions = &self.artifact.module().scalars.scalar_applications.conditions;
+        let conditions = &self
+            .artifact
+            .module()
+            .scalars
+            .scalar_applications
+            .conditions;
         for (position, condition) in conditions.completions().iter().enumerate() {
             let ScalarCompletionCondition::Complete { subject, .. } = condition else {
                 return Err("scalar closure has an absent completion condition".into());

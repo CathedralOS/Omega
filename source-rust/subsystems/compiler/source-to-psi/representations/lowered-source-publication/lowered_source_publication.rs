@@ -16,9 +16,9 @@ pub use correspondence::{
 };
 
 use lowered_source_publication_issuer::LoweringIssuer;
+use prepared_source::PreparedTypedTrees;
 use source_declarations::{declaration_selection, source_selections};
 use terminal_check_tables::compilation::{CompilationForPublication, TerminalCompilation};
-use prepared_source::PreparedTypedTrees;
 use typed_trees::source_state;
 
 /// A frozen source and its publication mode, bound to the exact terminal

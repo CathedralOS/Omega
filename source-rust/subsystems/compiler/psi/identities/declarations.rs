@@ -17,9 +17,7 @@ impl NominalDeclarationIdentity {
         other: &Self,
         other_identities: &TerminalIdentityTable,
     ) -> bool {
-        if identities.is_invocation_local(self.0)
-            || other_identities.is_invocation_local(other.0)
-        {
+        if identities.is_invocation_local(self.0) || other_identities.is_invocation_local(other.0) {
             return identities.same_invocation_declaration(self.0, other_identities, other.0);
         }
         let Some(identity) = identities

@@ -108,8 +108,7 @@ fn decode_canonical_structural_path(
     reader: &mut Reader<'_>,
     tag_name: &'static str,
 ) -> Result<Vec<CanonicalStructuralPathSegment>, CodecError> {
-    decode_counted(reader, |reader| {
-        match reader.u8()? {
+    decode_counted(reader, |reader| match reader.u8()? {
         1 => Ok(CanonicalStructuralPathSegment::Field(
             reader.id("StructuralFieldId")?,
         )),
@@ -119,7 +118,6 @@ fn decode_canonical_structural_path(
         )),
         4 => Ok(CanonicalStructuralPathSegment::Referent),
         tag => Err(CodecError::InvalidTag(tag_name, tag)),
-    }
     })
 }
 

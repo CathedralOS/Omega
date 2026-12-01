@@ -26,7 +26,8 @@ impl TerminalMachineProvenance {
         let mut visited = std::collections::BTreeSet::from([entry]);
         while let Some(current) = pending.pop_front() {
             let Some(body) = module
-                .execution.unoptimized_behavior
+                .execution
+                .unoptimized_behavior
                 .iter()
                 .find(|body| body.machine == current)
             else {
@@ -41,15 +42,16 @@ impl TerminalMachineProvenance {
                 };
                 match operation {
                     terminal_psi::UnoptimizedBehaviorOperation::Invocation { callee, .. }
-                    | terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { callee, .. } => {
-                        visit(*callee)
-                    }
+                    | terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup {
+                        callee, ..
+                    } => visit(*callee),
                     terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation {
                         boundary,
                         ..
                     } => {
                         for candidate in module
-                            .interfaces.provider_candidates
+                            .interfaces
+                            .provider_candidates
                             .iter()
                             .filter(|candidate| candidate.boundary == *boundary)
                         {
@@ -106,8 +108,8 @@ impl TerminalMachineProvenance {
 #[cfg(test)]
 mod tests {
     use super::TerminalMachineProvenance;
-    use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
     use semantic_vocabulary::{BlockId, InvocationSite, MachineId, OperationId};
+    use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
 
     #[test]
     fn root_attribution_uses_retained_edges_without_source_or_live_bodies() {

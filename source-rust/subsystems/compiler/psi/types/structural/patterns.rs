@@ -16,8 +16,7 @@ macro_rules! record_or_mixed_shape_pattern {
 #[macro_export]
 macro_rules! record_or_fixed_array_shape_pattern {
     () => {
-        $crate::StructuralTypeShape::Record { .. }
-            | $crate::StructuralTypeShape::FixedArray { .. }
+        $crate::StructuralTypeShape::Record { .. } | $crate::StructuralTypeShape::FixedArray { .. }
     };
 }
 

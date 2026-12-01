@@ -332,6 +332,8 @@ fn assert_unreadable_dispatch(refusal: &Refusal, machine: MachineId, name: &str)
     assert_eq!(in_machine(refusal), (machine, Construct::Machine));
     assert_eq!(
         refusal.detail,
-        format!("the selected case does not belong to the dispatch subject's sum in machine `{name}`")
+        format!(
+            "the selected case does not belong to the dispatch subject's sum in machine `{name}`"
+        )
     );
 }

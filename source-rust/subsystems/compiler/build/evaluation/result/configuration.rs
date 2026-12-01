@@ -41,8 +41,11 @@ impl ExecutedBuildEntry {
         typed: &typed_trees::source_state::TypedTrees,
     ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
         typed_trees::source_state::source_subjects::rejoin_build_activation(
-            typed, self.declaration.source().package_identity, &self.declaration,
-        ).map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])
+            typed,
+            self.declaration.source().package_identity,
+            &self.declaration,
+        )
+        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])
     }
 }
 
@@ -157,10 +160,7 @@ impl std::fmt::Debug for ComputedBuildConfig {
             )
             .field("evaluation_usage", &self.evaluation_usage)
             .field("observation_summary", &self.observation_summary)
-            .field(
-                "executed_entry",
-                &self.executed_entry,
-            )
+            .field("executed_entry", &self.executed_entry)
             .field("generated_sources", &self.generated_sources)
             .finish()
     }
@@ -175,7 +175,8 @@ impl ComputedBuildConfig {
         &self,
         typed: &typed_trees::source_state::TypedTrees,
     ) -> Result<Option<String>, Vec<diagnostics::Diagnostic>> {
-        self.executed_entry.as_ref()
+        self.executed_entry
+            .as_ref()
             .map(|entry| {
                 let selected = entry.rejoin(typed)?;
                 let machine = typed.machine(selected).ok_or_else(|| {

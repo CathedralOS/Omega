@@ -815,37 +815,41 @@ fn is_checked_export(
     {
         return false;
     }
-    let mut candidates = module.interfaces.provider_candidates.iter().filter(|candidate| {
-        module
-            .identities
-            .text(candidate.source_requirement_identity)
-            == Some(row.requirement)
-            && module.identities.text(candidate.provider_identity) == Some(plan.provider)
-            && module.identities.text(candidate.source_candidate_identity) == Some(machine)
-            && candidate
-                .source_candidate_package_identity
-                .map(|identity| identity.digest())
-                == package
-            && module
+    let mut candidates = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .filter(|candidate| {
+            module
                 .identities
-                .text(candidate.provider_declaration.identity())
-                .is_some_and(|identity| !identity.is_empty())
-            && module
-                .machine(candidate.candidate)
-                .and_then(|body| body.declaration.as_ref())
-                .is_some_and(|declaration| {
-                    module.identities.text(declaration.callable)
-                        == module.identities.text(candidate.candidate_identity)
-                        && module.identities.text(
-                            declaration
-                                .specialization
-                                .as_ref()
-                                .map_or(declaration.callable, |specialization| {
-                                    specialization.template_callable
-                                }),
-                        ) == Some(machine)
-                })
-    });
+                .text(candidate.source_requirement_identity)
+                == Some(row.requirement)
+                && module.identities.text(candidate.provider_identity) == Some(plan.provider)
+                && module.identities.text(candidate.source_candidate_identity) == Some(machine)
+                && candidate
+                    .source_candidate_package_identity
+                    .map(|identity| identity.digest())
+                    == package
+                && module
+                    .identities
+                    .text(candidate.provider_declaration.identity())
+                    .is_some_and(|identity| !identity.is_empty())
+                && module
+                    .machine(candidate.candidate)
+                    .and_then(|body| body.declaration.as_ref())
+                    .is_some_and(|declaration| {
+                        module.identities.text(declaration.callable)
+                            == module.identities.text(candidate.candidate_identity)
+                            && module.identities.text(
+                                declaration
+                                    .specialization
+                                    .as_ref()
+                                    .map_or(declaration.callable, |specialization| {
+                                        specialization.template_callable
+                                    }),
+                            ) == Some(machine)
+                    })
+        });
     candidates.next().is_some() && candidates.next().is_none()
 }
 

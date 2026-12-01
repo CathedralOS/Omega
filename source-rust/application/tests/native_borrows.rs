@@ -8,10 +8,10 @@
 mod address_forwarding;
 #[path = "native_borrows/nested_references.rs"]
 mod nested_references;
-#[path = "native_borrows/qualifications.rs"]
-mod qualifications;
 #[path = "support/project.rs"]
 mod project;
+#[path = "native_borrows/qualifications.rs"]
+mod qualifications;
 mod support;
 
 use platform_custody::temporary_directory::TemporaryDirectory;

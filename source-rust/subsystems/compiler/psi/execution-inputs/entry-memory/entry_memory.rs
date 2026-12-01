@@ -132,7 +132,8 @@ pub fn admit_private_entry_ram(
         .map_err(|reason| format!("private entry RAM lost selected geometry: {reason:?}"))?;
     let declarations = geometry.declarations().cloned().collect::<Vec<_>>();
     let plan = module
-        .access.access_view_plans
+        .access
+        .access_view_plans
         .iter()
         .find(|plan| plan.carrier == parameter.structural_type)
         .ok_or("private entry RAM has no exact placed plan")?;

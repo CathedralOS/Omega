@@ -84,10 +84,7 @@ impl UnoptimizedMachineBehavior {
                         boundary,
                     })
                 }
-                Some((
-                    _,
-                    ExternalReach::InstructionService(_) | ExternalReach::ComputedCall,
-                ))
+                Some((_, ExternalReach::InstructionService(_) | ExternalReach::ComputedCall))
                 | None => {}
             }
             if let Terminator::Crash { cause, .. } = &block.terminator {

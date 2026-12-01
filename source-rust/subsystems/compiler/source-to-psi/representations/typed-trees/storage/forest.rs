@@ -128,7 +128,6 @@ impl TypedTrees {
         !self
             .excluded_authored_selection_occurrences
             .contains(selection.occurrence_id())
-
     }
 
     pub fn authored_service_reach_rows_for(

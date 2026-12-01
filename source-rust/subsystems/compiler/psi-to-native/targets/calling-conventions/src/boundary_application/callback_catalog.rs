@@ -527,20 +527,23 @@ pub fn callback_destination_slot<'module>(
     let mut expected_identity = layout.root.identity.as_str();
     for field in layout.fields()? {
         let record = module
-            .layouts.native_layouts
+            .layouts
+            .native_layouts
             .record(record_id)
             .ok_or("installed callback field lost its native record")?;
         if module.identities.text(record.data_identity) != Some(expected_identity) {
             return Err("installed callback path changed its owning record application".into());
         }
-        let mut matching = module
-            .layouts.native_layouts
-            .fields(record)?
-            .iter()
-            .filter(|candidate| {
-                module.identities.text(candidate.declaration_identity)
-                    == Some(field.identity.as_str())
-            });
+        let mut matching =
+            module
+                .layouts
+                .native_layouts
+                .fields(record)?
+                .iter()
+                .filter(|candidate| {
+                    module.identities.text(candidate.declaration_identity)
+                        == Some(field.identity.as_str())
+                });
         let (Some(selected), None) = (matching.next(), matching.next()) else {
             return Err("installed callback path has no unique declared field".into());
         };
@@ -553,14 +556,16 @@ pub fn callback_destination_slot<'module>(
         expected_identity = &field.child.identity;
     }
     let record = module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .record(record_id)
         .ok_or("installed callback slot lost its containing native record")?;
     if module.identities.text(record.data_identity) != Some(expected_identity) {
         return Err("installed callback slot changed its containing record application".into());
     }
     let realization = module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .for_target(record, target_profile.target_name())?
         .ok_or("installed callback slot has no selected authored layout")?;
     let mut demands = realization

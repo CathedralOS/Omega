@@ -13,9 +13,7 @@ pub use queries::*;
 
 use crate::TerminalIdentityIndex;
 use language_core::BindingRelevance;
-use semantic_vocabulary::{
-    ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
-};
+use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StructuralTypeDeclaration {
@@ -241,8 +239,7 @@ impl StructuralTypeShape {
     pub fn is_composite_shape(&self) -> bool {
         matches!(
             self,
-            crate::record_or_fixed_array_shape_pattern!()
-                | crate::sum_or_mixed_shape_pattern!()
+            crate::record_or_fixed_array_shape_pattern!() | crate::sum_or_mixed_shape_pattern!()
         )
     }
 

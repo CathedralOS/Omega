@@ -665,9 +665,7 @@ impl TerminalEffectHandler for NativeImport<'_> {
                 "native original storage belongs to another invocation or artifact",
             ));
         }
-        let backings = self
-            .native
-            .prepare(requests, &self.references.codecs)?;
+        let backings = self.native.prepare(requests, &self.references.codecs)?;
         self.references.capture(requests);
         Ok(backings)
     }

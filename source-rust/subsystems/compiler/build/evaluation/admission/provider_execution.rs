@@ -113,12 +113,17 @@ impl BuildProviderScope {
                     max_reach: library.max_reach().clone(),
                 },
             );
-            let child = dependency.inputs.execution_reach_policy(DependencyPurpose::Product);
+            let child = dependency
+                .inputs
+                .execution_reach_policy(DependencyPurpose::Product);
             reach_policy.package_names.extend(child.package_names);
             reach_policy.edges.extend(child.edges);
             reach_policy.enabled_unsafe.extend(child.enabled_unsafe);
             if let Some(handoff) = &dependency.generated {
-                reach_policy.enabled_unsafe.insert(Some(handoff.package()), handoff.enabled_unsafe_atoms().clone());
+                reach_policy.enabled_unsafe.insert(
+                    Some(handoff.package()),
+                    handoff.enabled_unsafe_atoms().clone(),
+                );
             }
         }
         Self {

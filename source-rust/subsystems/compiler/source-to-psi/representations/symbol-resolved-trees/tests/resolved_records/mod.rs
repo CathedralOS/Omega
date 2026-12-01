@@ -109,7 +109,10 @@ fn ranking_views_and_signature_invokes_use_independent_arenas() {
         .append_to_span(&mut ranking_view, DiagnosticName::generated("remaining"));
     trees.declarations_mut().signature_invokes.append_to_span(
         &mut signature_invokes,
-        crate::signature::InvocationReference::Name(crate::trait_definition::TraitRequirement { name: DiagnosticName::generated("Console.write"), ..Default::default() }),
+        crate::signature::InvocationReference::Name(crate::trait_definition::TraitRequirement {
+            name: DiagnosticName::generated("Console.write"),
+            ..Default::default()
+        }),
     );
 
     assert_eq!(
@@ -117,7 +120,9 @@ fn ranking_views_and_signature_invokes_use_independent_arenas() {
         "remaining"
     );
     assert_eq!(
-        trees.signature_invokes(signature_invokes)[0].name().as_str(),
+        trees.signature_invokes(signature_invokes)[0]
+            .name()
+            .as_str(),
         "Console.write"
     );
 }
@@ -284,8 +289,7 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
         panic!("named target")
     };
     assert_eq!(target.authored_call_selection, Some(shifted));
-    let Some(statement::TransitionTarget::Named(continuation)) = &transition.continuation
-    else {
+    let Some(statement::TransitionTarget::Named(continuation)) = &transition.continuation else {
         panic!("named continuation")
     };
     assert_eq!(continuation.authored_call_selection, Some(shifted));

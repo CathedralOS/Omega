@@ -164,7 +164,6 @@ pub(crate) fn finish_crashes_none<'tokens, 'source>(
     Ok(after_none)
 }
 
-
 pub(crate) fn same_stack_demand<'tokens, 'source>(
     input: crate::token_input::cursor::Input<'tokens, 'source>,
     already_declared: u64,

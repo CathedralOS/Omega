@@ -143,9 +143,7 @@ impl NativeLayoutCatalog {
             .next()
             .ok_or("native layout has no realization for the selected target")?;
         if selected.next().is_some() {
-            return Err(
-                "native layout has multiple realizations for the selected target".into(),
-            );
+            return Err("native layout has multiple realizations for the selected target".into());
         }
         Ok(Some(result))
     }

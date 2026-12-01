@@ -44,9 +44,9 @@ pub mod embedding {
 }
 pub use execution::{
     ObservedFiles, TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,
-    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalRuntimeContainment, TerminalRuntimeError,
-    TerminalRuntimeObservation, TerminalRuntimeRequest, capture_host_x86_flags, execute,
-    execute_sliced,
+    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
+    TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
+    TerminalRuntimeRequest, capture_host_x86_flags, execute, execute_sliced,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;

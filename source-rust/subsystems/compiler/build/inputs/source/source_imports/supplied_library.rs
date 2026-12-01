@@ -205,11 +205,8 @@ impl SuppliedBuildLibrary {
         purpose: DependencyPurpose,
     ) -> Result<(), String> {
         let library = &self.dependency.inputs;
-        if joined.dependency_target_for_purpose(
-            joined.root(),
-            purpose,
-            &self.dependency.alias,
-        ) != Some(library.root())
+        if joined.dependency_target_for_purpose(joined.root(), purpose, &self.dependency.alias)
+            != Some(library.root())
             || joined.dependency_closure_for(library.root()) != library.dependency_closure()
         {
             return Err(

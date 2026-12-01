@@ -96,7 +96,8 @@ impl<'a> TargetLayoutGeometry<'a> {
     pub fn declarations(&self) -> impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone + '_ {
         self.artifact
             .module()
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .map(move |row| self.resolved_record(row.id).unwrap_or(row))
     }

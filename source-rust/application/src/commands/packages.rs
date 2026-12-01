@@ -28,20 +28,25 @@ from spinning forever.
 use crate::arguments::USAGE_ERROR_EXIT;
 use crate::arguments::audit::SourceArguments;
 mod transaction;
-use transaction::{execute_package_command, inspect_packages};
 use package_manager::operations::PackageInspectionOptions;
 use package_manager::{
-    PackageBuildSession, PackageCommand, PackageCommandError, PackageCommandKind, PackageCommandOptions,
-    PackageCommandOutcome, PackageCommandStatus, discard_package_review,
+    PackageBuildSession, PackageCommand, PackageCommandError, PackageCommandKind,
+    PackageCommandOptions, PackageCommandOutcome, PackageCommandStatus, discard_package_review,
 };
 use source_acquisition::PrimaryGitChoices;
 use std::path::Path;
+use transaction::{execute_package_command, inspect_packages};
 
 const ACCEPT_ALL_ROUNDS: usize = 4;
 
 use crate::diagnostic_output::DiagnosticOutput;
 
-pub(crate) fn run(command: PackageCommand, mut options: PackageCommandOptions, accept_all: bool, output: DiagnosticOutput) {
+pub(crate) fn run(
+    command: PackageCommand,
+    mut options: PackageCommandOptions,
+    accept_all: bool,
+    output: DiagnosticOutput,
+) {
     let result = match command {
         PackageCommand::DiscardReview => discard_package_review(&options.project_root),
         command => {
@@ -204,7 +209,8 @@ mod tests {
     #[test]
     fn accept_pending_decisions_preserves_review_line_endings() {
         let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "package-review-decisions", false,
+            "package-review-decisions",
+            false,
         )
         .unwrap();
         let path = directory.path().join("review");

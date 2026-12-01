@@ -84,8 +84,9 @@ impl ScalarApplication {
     pub const fn scalar_type(self) -> Option<ScalarType> {
         match self {
             Self::Missing => None,
-            Self::LayoutObservation { scalar_type, .. }
-            | Self::Evaluate { scalar_type, .. } => Some(scalar_type),
+            Self::LayoutObservation { scalar_type, .. } | Self::Evaluate { scalar_type, .. } => {
+                Some(scalar_type)
+            }
         }
     }
 }

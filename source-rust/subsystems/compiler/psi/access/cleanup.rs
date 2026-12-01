@@ -1,6 +1,4 @@
-use crate::{
-    ClaimTransfer, NominalDeclarationIdentity, StructuralArgument, StructuralPathSegment,
-};
+use crate::{ClaimTransfer, NominalDeclarationIdentity, StructuralArgument, StructuralPathSegment};
 use semantic_vocabulary::{MachineId, ObligationId, PlaceId, StructuralTypeId};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
