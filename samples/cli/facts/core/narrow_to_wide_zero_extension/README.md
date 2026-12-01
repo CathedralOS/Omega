@@ -52,7 +52,7 @@ omega --check samples/cli/facts/narrow_to_wide_zero_extension/<place>/invalid/ma
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Parent outcome:** `conservation contract` ([`TASKS.md`](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for narrow-to-wide zero-extension scalar casting. Specifically, zero-extending a bounded narrow unsigned integer (`u8` / `u16` / `u32` `value >= 100 && value <= 100` widened to `u64`) preserves the exact interval (`widened >= 100u64 && widened <= 100u64`), discharging exact subtraction `widened - 100u64` with exit code `0` across value transport in all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

@@ -34,7 +34,7 @@ omega --check samples/cli/facts/readonly_byte_literal_subslice/<place>/invalid/m
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `8961b6329e97401788feb69609d576d4`.
 - **Requirement established:** End-to-end nine-place fact row preservation for immutable byte-view literal subslice window bounds, length folding, and exact arithmetic subtraction.
 
@@ -74,7 +74,7 @@ Measured on `macos_arm64` at `75bef93981f9` with the optimized producer
   *build* under the native/Psi comparison but have no golden row on this host; the remaining
   open scope is dynamic runtime-indexed byte subslice mutable projections,
   non-literal slice views under content mutation, and inter-package dynamic
-  slice provider composition under `CONSERVATION-CONTRACT`.
+  slice provider composition under `conservation contract`.
 
 ### Re-verified at base 114906953e1
 

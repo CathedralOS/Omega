@@ -253,7 +253,7 @@ opt-level-1 producer at base `9ff26a870215`).
 
 ## Historical requirements and evidence
 
-- **Historical parent outcome:** `CONSERVATION-CONTRACT / TERMINAL-CONTENT-CLAIMS`
+- **Historical parent outcome:** `conservation contract / terminal content claims`
   (`TASKS.md`), under
   [content conservation](../../../../../wiki/spec/resources/content_custody.md)
   with canonical `source/library/core/content.omg` identities. This row
@@ -323,7 +323,7 @@ Cathedral's verified handoff retains its image/context and two vacant children.
 Stable access, resident initialization, readback, retirement and an allocator
 remain outside this row's evidence. A separately checked merge is implementation
 work under [library resources and language mechanisms](../../../../../wiki/spec/resources/content_custody.md#library-resources-and-language-mechanisms),
-tracked by **EXTENT-LIBRARY-TRANSFORMS** in [TASKS.md](../../../../../TASKS.md).
+tracked by **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
 Build its explicit contracts using existing general mechanisms; a new lineage
 primitive is not an owner-decision prerequisite. Numeric adjacency alone does
 not establish the required result authority, and different roots alone do not
@@ -333,7 +333,7 @@ The owning item's wider acceptance stays open: checked wrapper theorem
 propagation (a wrapper returning a match-selected completed partition call
 proving its authored conservation guarantee), canonical
 `core/content_conservation_contract` execution, the first authorized claim of
-`content_retained_custody_round_trip` (**BOUNDARY-ISSUANCE**), and the fail
+`content_retained_custody_round_trip` (**boundary issuance**), and the fail
 fixtures for overlap, gaps, wrong projection/unit/lineage, stale invocation and
 substituted theorem arguments named on that item.
 

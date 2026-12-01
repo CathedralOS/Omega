@@ -1,6 +1,6 @@
 # Unsigned Division Remainder
 
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -42,7 +42,7 @@ omega --check samples/cli/facts/unsigned_division_remainder/<place>/invalid/main
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/language/numeric_values.md#division-and-remainder` and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that unsigned integer division remainder (`500u64 % 200u64`) produces an exact remainder (`100u64`) whose static bounds preserve across all nine places and discharge exact subtraction `rem - 100u64` without underflow.
 
 - **Establishment:** Constructing and evaluating the unsigned remainder operation `500u64 % 200u64` satisfies `ExactDivisionDefined` with non-zero unsigned divisor `200u64 >= 1u64`, proving the remainder is representable and exact `100u64` from checking through proof admission without requiring any post-hoc caller equality guard (`transition x == 100`). Helper machines verify postcondition `ensures result >= 100 && result <= 100` or preconditions `requires rem >= 100 && rem <= 100`, which directly prove that exact subtraction `rem - 100u64` cannot underflow `u64`.

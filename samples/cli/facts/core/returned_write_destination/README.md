@@ -50,7 +50,7 @@ Each place has an `invalid/` reject twin (and corresponding `controls/read_desti
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 
 ### Specification and Lowering Layers
 

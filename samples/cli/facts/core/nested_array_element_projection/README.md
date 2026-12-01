@@ -69,7 +69,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `LAYOUT-PLANS` / `STRUCTURAL-ACCESS` / `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `LAYOUT-PLANS` / `STRUCTURAL-ACCESS` / `conservation contract` (`TASKS.md`).
 - **Ticket:** `28110acf535b48eab1a1b42bb7223a1d`.
 - **Requirement established:** Safe element projection from a fixed-size array field inside a structural record (`row.cells[idx]`) with a bounded index (`idx < 4u64`) and preservation of element bounds (`elem <= 80u64`) to discharge exact arithmetic (`80u64 - elem`) without overflow across all nine places, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

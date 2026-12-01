@@ -1,6 +1,6 @@
 # IEEE Float Ordered Comparison Guard and Interval Refinement
 
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -96,7 +96,7 @@ Producer: `omega` (`--build-profile` reporting `{"schema":"omega-compiler-build-
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that an IEEE `f64` ordered comparison guard establishing `reading >= 1.5 && reading <= 2.5` refines a finite, non-NaN sub-interval that strictly satisfies a downstream contract requiring `reading >= 1.0 && reading <= 3.0` across all nine places.
 
 - **Establishment:** Constructing a bounded `Reading` (`data Reading requires value >= 1.5 && value <= 2.5`) or declaring a contract `requires reading >= 1.5 && reading <= 2.5` establishes a closed, finite IEEE `f64` interval. Because `1.5 >= 1.0` and `2.5 <= 3.0`, this interval strictly entails the downstream precondition `reading >= 1.0 && reading <= 3.0` at `verify_window(reading)`. No post-hoc equality guard is required.

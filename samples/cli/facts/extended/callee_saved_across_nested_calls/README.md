@@ -1,6 +1,6 @@
 # Callee-Saved Register Restoration Across Nested Calls
 
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -42,7 +42,7 @@ omega --check samples/cli/facts/callee_saved_across_nested_calls/<place>/invalid
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/resources/activation_storage.md#callee-saved-register-groups`, `wiki/spec/build/calling_plans.md#register-preservation`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that a bounded scalar value held live across sequential interior machine calls survives caller spill allocation, nested call execution, and callee-saved register restoration epilogues, maintaining its static bounds and runtime bit-exact value across all nine places.
 
 - **Establishment:** The caller establishes `saved <= 70u64` (instantiated at `40u64`), while the two sequential callees `step_one` and `step_two` establish `ensures result == 15u64`. Holding `saved` live across both calls retains its static interval bound `[0, 70]`, which directly proves `70u64 - saved` cannot underflow `u64` without requiring any post-hoc caller equality guard (`transition x == 0`).

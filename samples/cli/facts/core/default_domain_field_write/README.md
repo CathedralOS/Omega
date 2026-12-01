@@ -36,7 +36,7 @@ places are the write of that predicate.
 field-update operation with `embed(used) + embed(free) == embed(capacity)`.
 The exclusive call temporarily breaks and then restores that complete domain;
 the caller uses exact `capacity - used` before its runtime oracle. This is the
-allocator's `BUMP-ALLOCATOR-CANARY` restoration obligation, not a new row for
+allocator's `bump allocator canary` restoration obligation, not a new row for
 another scalar width or field count. Source checking proves the mathematical
 predicate; store geometry must not reject it merely because a second bounded
 Terminal predicate spelling cannot express it. The twin changes only the final

@@ -76,7 +76,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `39711ae2ed2c49098da19a7a210bd982`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit signed saturating multiplication (`i64 in Saturating`, `[numeric values](wiki/spec/language/numeric_values.md)` & `[integer certificates](wiki/spec/terminal-psi/integer_certificates.md)`). Specifically, 64-bit signed saturating multiplication `lhs *| rhs` with bounded interval `50i64 <= prod <= 200i64` establishes `50i64 <= prod <= 200i64` across all nine places so exact subtractions `200i64 - prod` and `prod - 50i64` are safe without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

@@ -36,7 +36,7 @@ machine also composes a two-parameter wrapper, selects both call alternatives,
 and reverses the formal order in one helper.
 
 The earlier row established the same-owner numeric split/recombine prerequisite of
-**EXTENT-LIBRARY-TRANSFORMS / CONSERVATION-CONTRACT**. Physical backing,
+**extent and library transforms / conservation contract**. Physical backing,
 provider issuance, cross-owner boundary custody and Cathedral remain open.
 
 | Place | Positive | Reject twin | Transport |
@@ -76,7 +76,7 @@ different roots alone neither authorize nor forbid a combination.
 ## Requirements and evidence
 
 - **Owning contract:** [content custody](../../../../../wiki/spec/resources/content_custody.md)
-- **Parent outcome:** **EXTENT-LIBRARY-TRANSFORMS** in [TASKS.md](../../../../../TASKS.md).
+- **Parent outcome:** **extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
   This row establishes separately checked same-owner numeric reunion and its
   checked-wrapper composition. Admitted initial supply, exact cross-owner
   backing correspondence, physical storage and Cathedral acceptance remain open.

@@ -76,7 +76,7 @@ RHS: i8 = 9` to `11`), which is the fact's own domain.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 8-bit signed (`i8`) exact multiplication bounds (`[numeric values](wiki/spec/language/numeric_values.md)`). Specifically, exact 8-bit signed multiplication on bounded inputs (`lhs >= 5i8 && lhs <= 10i8`, `rhs >= 6i8 && rhs <= 10i8`) statically establishes `prod >= 30i8 && prod <= 100i8`, discharging downstream contract requirement `prod >= 30 && prod <= 100` and exact subtraction `100i8 - prod` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

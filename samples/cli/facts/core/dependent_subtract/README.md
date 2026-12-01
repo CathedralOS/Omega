@@ -4,7 +4,7 @@
 The standing `count <= 11` bound makes the exact result conversion to `i32`
 valid. Every place retains that fact, bound and operation.
 
-The parent outcomes are `CONSERVATION-CONTRACT` and
+The parent outcomes are `conservation contract` and
 `CANONICALIZE-SCALAR-RANGE-CONTRACTS` in `TASKS.md`. This row establishes exact
 relational subtraction across the nine transport places below; it does not
 close either parent outcome.

@@ -71,7 +71,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `09a5b8efcb7c42b685d6175251542e3a`.
 - **Requirement established:** Target-neutral compile-time 16-bit to 64-bit signed sign extension bounds preservation (`Psi 06–08`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)) and native realization (`Omega 00–09`). Specifically, sign extension (`narrow as i64`) on bounded 16-bit signed `i16` values (`narrow >= 300i16 && narrow <= 500i16`) establishes and preserves the exact post-extension interval (`wide >= 300i64 && wide <= 500i64`), discharging exact 64-bit signed subtractions `500i64 - wide` and `wide - 300i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

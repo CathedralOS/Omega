@@ -52,7 +52,7 @@ omega --check samples/cli/facts/signed_division_remainder/<place>/invalid/main.o
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `7ded45bde7c64d8e81894fdc953dda48`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for signed division remainder. Specifically, computing the signed remainder (`%`) of a non-negative bounded `i64` dividend (`dividend >= 0i64`) by a positive bounded `i64` divisor (`divisor == 4i64`) establishes the exact remainder interval (`0 <= rem < 4`), discharging the array index bound check `idx < 4` directly across all nine language places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

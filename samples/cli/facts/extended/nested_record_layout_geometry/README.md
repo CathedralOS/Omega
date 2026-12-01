@@ -71,7 +71,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `7b7b9ea775954d3cb5ba89d0aba3247d`.
 - **Requirement established:** Target-neutral compile-time layout geometry query proofs (`size_of` and `align_of`, [layout plans](../../../../../wiki/spec/layouts/plans.md)) and native realization for nested structural records. Specifically, querying `size_of` and `align_of` on a nested structural record (`Outer { inner: Inner, tag: u64 }` with `Inner { a: u64, b: u64 }`) establishes its exact 24-byte composite layout geometry (`size == 24u64` and `align == 8u64`), discharging exact arithmetic `size - (align * 3u64) == 0u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

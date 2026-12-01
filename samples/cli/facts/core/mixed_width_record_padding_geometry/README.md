@@ -58,7 +58,7 @@ expected fragment.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `c748de1b32944b76a08992df45b6ec83`.
 - **Requirement established:** Target-neutral compile-time layout geometry query proofs (`size_of` and `align_of`) and native realization for mixed-width structural records with alignment padding. Specifically, querying `size_of` and `align_of` on a mixed-width structural record (`Padded { tag: u8, value: u64 }`) establishes its exact 16-byte alignment-padded layout geometry (`size == 16u64` and `align == 8u64`), discharging exact arithmetic `size - (align * 2u64) == 0u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

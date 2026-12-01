@@ -71,7 +71,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit unsigned (`u64 in Wrapping`) wrapping subtraction interval bounds ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)). Specifically, 64-bit unsigned wrapping subtraction `(lhs as u64 in Wrapping) - (rhs as u64 in Wrapping)` on bounded inputs (`lhs >= 80u64 && lhs <= 120u64 && rhs >= 20u64 && rhs <= 40u64`) statically establishes `40u64 <= diff <= 100u64` upon casting back to `u64`, discharging downstream exact subtractions `100u64 - diff` and `diff - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

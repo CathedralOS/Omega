@@ -58,7 +58,7 @@ Restoring the true pre-call sum (`100u64`) restores clean compilation and zero e
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Ticket:** `7a9b4fb00e034587ad28fd21781dfc63`
 - **Pinned fixtures:**
 ### Specification and Lowering Layers

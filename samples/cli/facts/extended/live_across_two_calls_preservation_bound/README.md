@@ -63,7 +63,7 @@ all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`,
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for live-across-call values in callee-saved registers and stack spill homes (`[storage](wiki/spec/resources/storage.md)`, `[calling plans](wiki/spec/build/calling_plans.md)`). Specifically, a value live across two sequential machine calls preserves its static bound `40u64 <= saved <= 80u64` across all nine places so exact subtractions `80u64 - res` and `res - 40u64` are safe without underflow.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

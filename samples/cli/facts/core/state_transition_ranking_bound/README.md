@@ -1,6 +1,6 @@
 # State Transition Ranking Edge & Loop Exit Post-Guard Bound
 
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -62,7 +62,7 @@ two such diagnostics, the others one each).
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/terminal-psi/control_flow.md#ranked-loops`, `wiki/spec/build/machine_state_evidence.md`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that exiting a ranked state-transition countdown loop under a terminal guard (`remaining <= 60u64`) preserves the loop-exit bound across all nine places, discharging exact subtraction `60u64 - remaining` without underflow across all hosted targets.
 
 - **Establishment:** Concrete entry actuals `current == 100` satisfy `requires current <= 100 && current >= 20`. In each iteration of `state step`, `next = c - 10` decreases monotonically, satisfying the ranking measure `terminates by current`. The terminal guard `transition next <= 60` branches on the condition: when true, arrival at `machine done(rem: u64) requires rem <= 60` establishes the terminal postcondition `ensures result <= 60` for `ranked_loop`. This bound directly proves that exact subtraction `60u64 - remaining` cannot underflow `u64` without requiring any post-hoc caller equality guard.

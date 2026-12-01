@@ -61,7 +61,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `b9274c262b8d47488edd4d70db6b82b2`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for narrow-to-wide sign-extension and zero-extension scalar casting. Specifically, chaining narrow signed extensions (`i8 -> i16 -> i32 -> i64`) and narrow unsigned extensions (`u8 -> u16 -> u32 -> u64`) preserves exact arithmetic values (`-28i64 + 128i64 == 100i64`, `100u64`) across value transport in all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

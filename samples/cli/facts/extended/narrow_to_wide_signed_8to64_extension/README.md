@@ -73,7 +73,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for narrow-to-wide 8-bit to 64-bit signed sign extension (`i8 as i64`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)). Specifically, sign-extending a bounded 8-bit signed `i8` value (`narrow >= 30i8 && narrow <= 100i8`) to `i64` (`narrow as i64`) preserves the exact interval (`wide >= 30i64 && wide <= 100i64`), discharging downstream contract requirement `wide >= 30 && wide <= 100` and exact 64-bit signed subtractions `100i64 - wide` and `wide - 30i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

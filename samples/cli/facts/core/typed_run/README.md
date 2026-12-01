@@ -1,6 +1,6 @@
 # Dense runtime-count ownership
 
-Parent: **BUMP-ALLOCATOR-CANARY**.
+Parent: **bump allocator canary**.
 
 Fact: **A live run retains the actual established cells and their obligations through checked custody transfers.**
 
@@ -50,7 +50,7 @@ The ratified
 [`typed-run-cell-transfer-surface`](../../../../../wiki/spec/resources/typed_runs.md#split-and-merge-contracts)
 uses total compiler-realized `|run|::split` and `|run|::merge`. Implement their exact
 catalog entries and retained custody through both engines under
-**EXTENT-LIBRARY-TRANSFORMS** in [TASKS.md](../../../../../TASKS.md).
+**extent and library transforms** in [TASKS.md](../../../../../TASKS.md).
 The integrated Vec witness must also cover spare-tail restoration when
 initialization rejects, alongside linear elements, zero-sized cleanup, contained
 loans and failed growth. Each split/merge must perform constant runtime descriptor
