@@ -3,7 +3,7 @@
 // for the other, and the separately declared synchronous interface for both.
 use {reviewed_service}/operations.omg;
 Reader satisfies |operations|::Operations {
-    machine read(value: i32) -> i32 { read_value_provider(value) }
+    machine read(value: i32) -> i32 reaches |operations|::ReadCapability { read_value_provider(value) }
     machine identity(value: i32) -> i32 { identity_provider(value) }
 }
 machine read_value_provider(value: i32) -> i32 { value }
