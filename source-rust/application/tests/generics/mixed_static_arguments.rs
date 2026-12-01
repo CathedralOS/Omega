@@ -657,12 +657,17 @@ machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
 // Deep non-parking call chain: under Fixed every frame charges retained backing;
 // under Split it charges only borrowed execution backing.
-machine non_parking_6(seed: u32) -> u32 reaches none { seed +% 3u32 }
-machine non_parking_5(seed: u32) -> u32 reaches none { non_parking_6(seed +% 3u32) }
-machine non_parking_4(seed: u32) -> u32 reaches none { non_parking_5(seed +% 3u32) }
-machine non_parking_3(seed: u32) -> u32 reaches none { non_parking_4(seed +% 3u32) }
-machine non_parking_2(seed: u32) -> u32 reaches none { non_parking_3(seed +% 3u32) }
-machine deep_non_parking(seed: u32) -> u32 reaches none { non_parking_2(seed +% 3u32) }
+machine non_parking_leaf(seed: u32, scratch: [u8; 256]) -> u32 reaches none {
+    seed +% 12u32
+}
+machine non_parking_mid(seed: u32, scratch: [u8; 256]) -> u32 reaches none {
+    non_parking_leaf(seed +% 3u32, scratch)
+}
+machine deep_non_parking(seed: u32) -> u32 reaches none {
+    let mutable scratch: [u8; 256];
+    scratch[0] = 12u8;
+    non_parking_mid(seed +% 3u32, scratch)
+}
 
 machine child_fixed_worker(input: u32) -> u32 reaches none {
     input +% 5u32
@@ -690,7 +695,7 @@ blocks? crashes? Trap crashes? Abort terminates? {
 machine dual_worker(seed: u32) -> u32
 blocks? crashes? Trap crashes? Abort terminates? {
     let computed: u32 = deep_non_parking(seed);
-    let mutable child_stack: [u8; 1024];
+    let mutable child_stack: [u8; 64];
     blocks? run_fixed_child(computed, @mutable child_stack[..])
 }
 
@@ -757,8 +762,8 @@ reaches none crashes? Trap {
 
 machine main() blocks? crashes? Trap crashes? Abort terminates? {
     let mutable large_fixed: [u8; 4096];
-    let mutable small_retained: [u8; 16];
-    let mutable tiny_exec: [u8; 16];
+    let mutable small_retained: [u8; 200];
+    let mutable tiny_exec: [u8; 64];
     let mutable shared_exec: [u8; 4096];
 
     let fixed_rejected_small: bool = check_fixed_rejects_small_retained(@mutable small_retained[..]);
@@ -801,4 +806,157 @@ machine main() {}
 "#;
     let (output, report) = program::invoke(wrong_step, &["--check"]);
     assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn split_activation_parks_with_lent_local_and_reuses_execution_backing() {
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/generator.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/task.omg;
+
+data Packet { a: u32; b: u32; }
+data SharedReq<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data SharedPermit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data MutReq<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Packet>, |generator|::Decision>;
+data MutPermit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::MutableLease, Packet>, |generator|::Decision>;
+
+data LeaseWork<'slot> {
+    shared_req: SharedReq<'slot>;
+    mut_req: MutReq<'slot>;
+}
+
+machine helper_compute(x: u32, scratch: [u8; 256]) -> u32 reaches none {
+    x +% 7u32
+}
+
+machine lend_local_split<'slot>(work: LeaseWork<'slot>) -> u32
+reaches none suspends? {
+    let mutable scratch: [u8; 256];
+    scratch[0] = 1u8;
+    let init: u32 = helper_compute(10u32, scratch);
+    let mutable local: Packet = Packet { a: init, b: 25u32 };
+    let first: |generator|::Decision =
+        suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
+    let second: |generator|::Decision =
+        suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move work.mut_req, @mutable local);
+    match first {
+        |generator|::Decision::Continue -> match second {
+            |generator|::Decision::Stop -> local.a +% local.b,
+            |generator|::Decision::Continue -> 1u32
+        },
+        |generator|::Decision::Stop -> 2u32
+    }
+}
+
+data Ready<'back, 'slot> =
+    |activation|::ReadyActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>;
+data Parked<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>;
+data SharedLease<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
+data MutLease<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
+
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes? Trap {
+    transition ok { true -> done(), false -> failed() }
+    machine done() {}
+}
+
+machine prepare_split<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
+    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_until_park<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> Parked<'back, 'slot>
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+        |activation|::SplitActivationStep::Parked { owner } -> move owner,
+        |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine step_until_return<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+        |activation|::SplitActivationStep::Returned { value, retained } -> value,
+        |activation|::SplitActivationStep::Parked { owner } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, permit: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+        move parked, move permit
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, permit: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+        move parked, move permit
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine drive<'back, 'exec, 'slot>(
+    shared_slot: @'slot mutable |reply|::ReplySlot,
+    mut_slot: @'slot mutable |reply|::ReplySlot,
+    retained: @'back mutable [u8],
+    exec: @'exec mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let shared_pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(shared_slot);
+    let mut_pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::MutableLease, Packet, |generator|::Decision>(mut_slot);
+
+    let ready: Ready<'back, 'slot> = prepare_split(
+        LeaseWork { shared_req: move shared_pair.request, mut_req: move mut_pair.request },
+        retained
+    );
+    let parked1: Parked<'back, 'slot> = blocks? step_until_park(move ready, exec);
+    // Execution backing is released on park: caller may overwrite it while parked.
+    exec[0] = 77u8;
+
+    let shared_lease: SharedLease<'back, 'slot> = open_shared(move parked1, move shared_pair.permit);
+    let view: @Packet = |activation|::lease_get::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@shared_lease);
+    expect(view.a == 17u32 && view.b == 25u32);
+    let ready2: Ready<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(move shared_lease, |generator|::Decision::Continue);
+
+    let parked2: Parked<'back, 'slot> = blocks? step_until_park(move ready2, exec);
+    exec[0] = 88u8;
+    let mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
+    let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@mutable mut_lease);
+    view_mut.a = 30u32;
+    view_mut.b = 43u32;
+    let ready3: Ready<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(move mut_lease, |generator|::Decision::Stop);
+
+    blocks? step_until_return(move ready3, exec)
+}
+
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable shared_slot: |reply|::ReplySlot = |reply|::new_slot();
+    let mutable mut_slot: |reply|::ReplySlot = |reply|::new_slot();
+    let mutable retained: [u8; 512];
+    let mutable exec: [u8; 4096];
+    let total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable exec[..]);
+    expect(total == 73u32);
+}
+"#;
+    let (output, report) = program::invoke(source, &["run"]);
+    assert!(output.status.success(), "{report}");
 }

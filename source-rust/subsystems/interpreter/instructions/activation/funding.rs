@@ -350,12 +350,12 @@ mod tests {
     use super::*;
     use terminal_psi::{TerminalIdentityIndex, TerminalTaskFrameCall};
 
-    fn frame(identity: u64, calls: &[u64]) -> TerminalTaskFrame {
+    fn frame(identity: u64, may_suspend: bool, calls: &[u64]) -> TerminalTaskFrame {
         TerminalTaskFrame {
             identity,
             machine_callable_identity: TerminalIdentityIndex(0),
             entry: TerminalIdentityIndex(1),
-            may_suspend: false,
+            may_suspend,
             states: Vec::new(),
             calls: calls
                 .iter()
@@ -368,22 +368,46 @@ mod tests {
     #[test]
     fn fixed_storage_covers_every_enterable_frame_and_reuses_space_for_siblings() {
         let frame_list = [
-            frame(1, &[2, 3]),
-            frame(2, &[4]),
-            frame(3, &[4]),
-            frame(4, &[]),
+            frame(1, false, &[2, 3]),
+            frame(2, false, &[4]),
+            frame(3, false, &[4]),
+            frame(4, false, &[]),
         ];
         let frames = frame_list
             .iter()
             .map(|frame| (frame.identity, frame))
             .collect();
         let sizes = BTreeMap::from([(1, 8), (2, 32), (3, 64), (4, 16)]);
-        assert_eq!(path_bound(1, &frames, &sizes), Some(88));
-        let cyclic = frame(4, &[1]);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(88));
+        let cyclic = frame(4, false, &[1]);
         let mut frames = frames;
         frames.insert(4, &cyclic);
-        assert_eq!(path_bound(1, &frames, &sizes), None);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
         frames.remove(&4);
-        assert_eq!(path_bound(1, &frames, &sizes), None);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
+    }
+
+    #[test]
+    fn split_storage_separates_suspending_retained_chain_from_non_suspending_execution_chain() {
+        let frame_list = [
+            frame(1, true, &[2, 3]),
+            frame(2, true, &[]),
+            frame(3, false, &[4]),
+            frame(4, false, &[]),
+        ];
+        let frames = frame_list
+            .iter()
+            .map(|frame| (frame.identity, frame))
+            .collect();
+        let sizes = BTreeMap::from([(1, 16), (2, 24), (3, 128), (4, 64)]);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(208));
+        assert_eq!(
+            path_bound(1, &frames, &sizes, |frame| frame.may_suspend),
+            Some(40)
+        );
+        assert_eq!(
+            path_bound(3, &frames, &sizes, |frame| !frame.may_suspend),
+            Some(192)
+        );
     }
 }
