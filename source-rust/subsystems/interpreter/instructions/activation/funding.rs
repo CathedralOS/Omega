@@ -112,7 +112,11 @@ fn measure_frames<'a>(
                         .catalogs
                         .structural_type(id)
                         .is_some_and(|ty| {
-                            ty.shape == terminal_psi::StructuralTypeShape::Opaque
+                            matches!(
+                                ty.shape,
+                                terminal_psi::StructuralTypeShape::Opaque
+                                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                            )
                         }) =>
                 {
                     8

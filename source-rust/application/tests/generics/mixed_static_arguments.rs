@@ -895,18 +895,18 @@ blocks? crashes? Trap crashes? Abort terminates? {
     }
 }
 
-machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, permit: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
+machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
     match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
-        move parked, move permit
+        move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
     }
 }
 
-machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, permit: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
+machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
     match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
-        move parked, move permit
+        move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
