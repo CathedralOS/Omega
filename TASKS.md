@@ -125,7 +125,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - The [network delegation tests](source-rust/application/tests/build_network.rs) exercise a fixed UDP peer through the staged CLI, embedding and version 4 review. A parent can grant one child the same peer and byte limit. A checked recording serves the same operation offline. A separately reviewed receive reads a bounded reply from that activation’s fixed peer.
 
 - **FIXED-BUILD-IMPORTS.** Resolve only the imports needed to check each selected stage against its frozen files and bindings. Keep product registration and generated source for [later compilations](wiki/spec/build/scoped_execution.md#checked-build-stages). Migrate callers and probes, then retire self-registration through `Build::build_dependency` and the route that compiles a successor program after `Build::prepare_dependency`.
-  - Preserve [ordinary interpreter suspension](source-rust/subsystems/interpreter/embedding/program.rs) in the same checked program. Keep a borrow and an outstanding return obligation live across a wait, use the borrowed value after resumption and make a repeated initializer observable.
 
 - **LIBRARY-REPRESENTATION-FAMILIES.** Implement [representations](wiki/spec/layouts/plans.md#representation-applications), [aliases](wiki/spec/language/generics.md#transparent-type-aliases), [conversions](wiki/spec/layouts/codecs.md#representation-conversions), and [home layouts](wiki/drafts/designs/home_layout_optimization.md).
 
