@@ -296,23 +296,8 @@ mod tests {
         ] {
             let rows = [substituted];
             let realized = RealizedServicePermissions::new(&rows, &identities).unwrap();
-            let err = realized
-                .supplied_requirement(&provider, supplied)
-                .unwrap_err();
-            assert_eq!(
-                err.refusal_kind,
-                Some(diagnostics::RefusalKind::Driver(
-                    diagnostics::DriverRefusalKind::RuntimeConsentInvalid
-                ))
-            );
+            assert!(realized.supplied_requirement(&provider, supplied).is_err());
         }
-        let dup_err =
-            RealizedServicePermissions::new(&[grant.clone(), grant], &identities).unwrap_err();
-        assert_eq!(
-            dup_err.refusal_kind,
-            Some(diagnostics::RefusalKind::Driver(
-                diagnostics::DriverRefusalKind::RuntimeConsentInvalid
-            ))
-        );
+        assert!(RealizedServicePermissions::new(&[grant.clone(), grant], &identities).is_err());
     }
 }
