@@ -6,9 +6,12 @@ use psi_publication_records::{CheckedProgramEntryTerminalReceipt, TerminalMachin
 use terminal_psi::PreparedNominalRoot;
 
 fn entry_diagnostics(error: super::ProgramEntryTerminalReceiptError) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "terminal-artifact production failed: EntryReceipt({error:?})"
-    ))]
+    vec![
+        Diagnostic::error(format!(
+            "terminal-artifact production failed: EntryReceipt({error:?})"
+        ))
+        .with_refusal_kind(diagnostics::PsiRefusalKind::ArtifactCodecInvalid),
+    ]
 }
 
 #[derive(Debug, PartialEq, Eq, record_storage::Record)]
@@ -33,9 +36,12 @@ pub struct ProgramEntryReceiptRequest<'a> {
 
 impl ProgramEntryReceiptRequest<'_> {
     pub fn check(self) -> Result<CheckedProgramEntryTerminalReceipt, Vec<Diagnostic>> {
-        let artifact = self
-            .artifact
-            .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+        let artifact = self.artifact.map_err(|error| {
+            vec![
+                Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ArtifactCodecInvalid),
+            ]
+        })?;
         super::prepare_program_entry_receipt(self.entry, self.identity, artifact)
             .map_err(entry_diagnostics)
     }
@@ -90,7 +96,7 @@ impl<'a> TerminalApplicationCustody<'a> {
             if canonical.custody_identity() != view.custody_identity() {
                 return Err(vec![Diagnostic::error(
                     "application roots and receipt belong to different artifacts or invocations",
-                )]);
+                ).with_refusal_kind(diagnostics::PsiRefusalKind::ArtifactCodecInvalid)]);
             }
         }
 
@@ -101,9 +107,12 @@ impl<'a> TerminalApplicationCustody<'a> {
             if let Some(callbacks) = composition.callbacks {
                 roots.extend(callbacks.retained_roots(module).map(|root| {
                     let root = root.map_err(|reason| {
-                        vec![Diagnostic::error(format!(
-                            "callback composition root: {reason}"
-                        ))]
+                        vec![
+                            Diagnostic::error(format!("callback composition root: {reason}"))
+                                .with_refusal_kind(
+                                    diagnostics::PsiRefusalKind::ArtifactCodecInvalid,
+                                ),
+                        ]
                     })?;
                     Ok(TerminalAdmissionRoot {
                         machine: root.machine,

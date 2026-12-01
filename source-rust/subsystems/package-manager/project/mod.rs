@@ -57,14 +57,20 @@ impl PackageReviewBuilds {
             settled.inputs().root() == inputs.root() && settled.inputs().source_inputs() == source
         });
         let build = matching.next().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "package review has no settled Build for its exact acquired sources",
-            )]
+            vec![
+                Diagnostic::error(
+                    "package review has no settled Build for its exact acquired sources",
+                )
+                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+            ]
         })?;
         if matching.next().is_some() {
-            return Err(vec![Diagnostic::error(
-                "package review has multiple Build executions for the same source occurrence",
-            )]
+            return Err(vec![
+                Diagnostic::error(
+                    "package review has multiple Build executions for the same source occurrence",
+                )
+                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+            ]
             .into());
         }
         build
@@ -535,10 +541,15 @@ impl ProjectProducts {
             .iter()
             .find(|(profile, _)| *profile == target)
             .ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "project did not prepare target {}",
-                    target.target_name()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "project did not prepare target {}",
+                        target.target_name()
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    ),
+                ]
             })?
             .1
             .as_deref()
@@ -677,9 +688,11 @@ impl OpenedRoot {
     fn into_product(self) -> Result<ProjectProducts, Vec<Diagnostic>> {
         match self {
             Self::Product(products, _) => Ok(products),
-            Self::Catalog(_) => Err(vec![Diagnostic::error(
-                "a workspace catalog has no Product",
-            )]),
+            Self::Catalog(_) => Err(vec![
+                Diagnostic::error("a workspace catalog has no Product").with_refusal_kind(
+                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                ),
+            ]),
         }
     }
 }
@@ -714,12 +727,19 @@ fn open_products_with(
             .compilation_failure()
             .cloned()
             .map(|failure| failure.into_diagnostics())
-            .unwrap_or_else(|| vec![diagnostics::Diagnostic::error(error.to_string())])
+            .unwrap_or_else(|| {
+                vec![
+                    diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    ),
+                ]
+            })
     };
     let profile = TargetProfile::host_if_supported().ok_or_else(|| {
-        vec![diagnostics::Diagnostic::error(
-            "project Build execution needs a supported host",
-        )]
+        vec![
+            diagnostics::Diagnostic::error("project Build execution needs a supported host")
+                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+        ]
     })?;
     let root = input.path();
     let staged = !matches!(input, ProjectInput::File(_));
@@ -741,7 +761,16 @@ fn open_products_with(
     let result = (|| -> Result<_, PackageCommandError> {
         let rejected: Vec<_> = preparation
             .requested_target_errors()
-            .map(|(target, reason)| (target, Err(vec![Diagnostic::error(reason.to_string())])))
+            .map(|(target, reason)| {
+                (
+                    target,
+                    Err(vec![
+                        Diagnostic::error(reason.to_string()).with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        ),
+                    ]),
+                )
+            })
             .collect();
         if rejected.len() == profiles.len() {
             return Ok(OpenedRoot::Product(
@@ -864,7 +893,11 @@ fn open_products_with(
             .map(|target| {
                 (
                     target,
-                    accepted_deployment(target).map_err(|reason| vec![Diagnostic::error(reason)]),
+                    accepted_deployment(target).map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        )]
+                    }),
                 )
             })
             .collect();
@@ -909,7 +942,11 @@ fn open_products_with(
                     let consent = accepted
                         .map(|policy| policy.root_permissions())
                         .transpose()
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                            )]
+                        })?;
                     sources
                         .validate_dependencies(&root, target)
                         .map_err(|failure| error(failure.into()))?;

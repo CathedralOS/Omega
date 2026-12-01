@@ -30,7 +30,11 @@ impl TerminalPermissionAcceptance {
         self.check_subject(package, target)?;
         let rows =
             crate::encoding::runtime_permission_rows(package, target, permissions, assumptions)
-                .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason.to_string()).with_refusal_kind(
+                        diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid,
+                    )]
+                })?;
         self.compare_rows(rows)
     }
 
@@ -40,14 +44,20 @@ impl TerminalPermissionAcceptance {
         target: TargetProfile,
     ) -> Result<(), Vec<Diagnostic>> {
         if self.schema_version != PACKAGE_POLICY_ROW_VERSION {
-            return Err(vec![Diagnostic::error(
-                "accepted runtime policy uses an obsolete schema; run omega packages update",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "accepted runtime policy uses an obsolete schema; run omega packages update",
+                )
+                .with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid),
+            ]);
         }
         if package != self.package || target != self.target {
-            return Err(vec![Diagnostic::error(
-                "policy package or target differs from the accepted root activation",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "policy package or target differs from the accepted root activation",
+                )
+                .with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid),
+            ]);
         }
         Ok(())
     }
@@ -85,7 +95,7 @@ impl TerminalPermissionAcceptance {
                     Diagnostic::error(format!(
                         "the consuming project has not accepted this independent component assumption; review it with omega packages update: {}",
                         meaning.trim_end()
-                    ))
+                    )).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)
                 })
                 .collect());
         }
@@ -95,7 +105,7 @@ impl TerminalPermissionAcceptance {
         if !rows.iter().eq(accepted) {
             return Err(vec![Diagnostic::error(
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
-            )]);
+            ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
         }
         Ok(())
     }
@@ -316,6 +326,12 @@ mod tests {
                     other_permission.clone(),
                 ])
                 .unwrap_err();
+            assert_eq!(
+                failure[0].refusal_kind,
+                Some(diagnostics::RefusalKind::Package(
+                    diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid
+                ))
+            );
             assert!(failure[0].message.contains(changed.canonical_text()));
         }
     }

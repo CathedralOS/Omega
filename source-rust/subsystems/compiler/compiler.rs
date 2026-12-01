@@ -43,13 +43,17 @@ pub fn review_package(
     let (declarations, publication) =
         source_to_psi::review_package(source, target.profile.target_name(), accounting)?;
     if publication.subject() != Some(inputs.root()) {
-        return Err(vec![Diagnostic::error(
-            "package review and its deployment have different source subjects",
-        )]);
+        return Err(vec![
+            Diagnostic::error("package review and its deployment have different source subjects")
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]);
     }
-    let direct = publication
-        .independent_packages()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let direct = publication.independent_packages().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]
+    })?;
     let mut pending = direct.clone();
     let mut imported = std::collections::BTreeMap::new();
     while let Some(package) = pending.pop_first() {
@@ -57,7 +61,7 @@ pub fn review_package(
             continue;
         }
         let description = inputs.independent_component_descriptions().get(&package)
-            .ok_or_else(|| vec![Diagnostic::error(format!("the completed Product for `{}` has no separately published provider description for this target", inputs.package_label(package)))])?;
+            .ok_or_else(|| vec![Diagnostic::error(format!("the completed Product for `{}` has no separately published provider description for this target", inputs.package_label(package))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)])?;
         let verified = component_description::verify_component(
             description.description(),
             &component_description::ComponentVerificationRequest {
@@ -69,7 +73,12 @@ pub fn review_package(
                     component_description::AcceptedComponentAssumptions::PendingConsumerAcceptance,
             },
         )
-        .map_err(|why| vec![Diagnostic::error(why.to_string())])?;
+        .map_err(|why| {
+            vec![
+                Diagnostic::error(why.to_string())
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
+        })?;
         pending.extend(description.independent_suppliers().iter().copied());
         imported.insert(package, std::sync::Arc::new(verified));
     }
@@ -108,8 +117,12 @@ fn authorize_current_compilation(
     artifact: PublishedPsi,
 ) -> Result<AuthorizedTerminalArtifact, Vec<Diagnostic>> {
     let producer = HostProducerTrust::accept("current compiler invocation");
-    authorize_terminal_artifact(artifact, Some(&producer))
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])
+    authorize_terminal_artifact(artifact, Some(&producer)).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason.to_string())
+                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+        ]
+    })
 }
 
 pub enum CompileRequest<'a> {
@@ -240,7 +253,7 @@ pub fn compile_with_timings(
             if matches!(program, Program::ContainedPsi { .. }) {
                 return Err(vec![Diagnostic::error(
                     "native compilation requires producer trust; a contained program only runs on the interpreter",
-                )]
+                ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]
                 .into());
             }
             let application = program.application().clone();
@@ -287,9 +300,10 @@ impl CheckedTargetRow {
             return Err(missing.into());
         }
         let program = self.program.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "checked Build row lost its prepared native program",
-            )]
+            vec![
+                Diagnostic::error("checked Build row lost its prepared native program")
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+            ]
         })?;
         Ok((self.advisories, program))
     }
@@ -417,7 +431,7 @@ impl Program<'_> {
                         } else if assumptions.is_empty() {
                             Ok(())
                         } else {
-                            Err(assumptions.into_iter().map(|row| Diagnostic::error(format!("the consuming project has no accepted lock for the independent component assumption bound to {}", row.bound_rows.join(", ")))).collect())
+                            Err(assumptions.into_iter().map(|row| Diagnostic::error(format!("the consuming project has no accepted lock for the independent component assumption bound to {}", row.bound_rows.join(", "))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)).collect())
                         }
                     },
                 )

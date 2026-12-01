@@ -62,9 +62,10 @@ pub(super) fn compile(
     } = input;
     let (product, target, tests) = if let Some(artifact) = artifact {
         if build_snapshot.is_some() {
-            return Err(vec![Diagnostic::error(
-                "a saved Psi program cannot accept source build inputs",
-            )]);
+            return Err(vec![
+                Diagnostic::error("a saved Psi program cannot accept source build inputs")
+                    .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
+            ]);
         }
         let profile = target::TargetProfile::from_omega_target_name(target_name.as_deref())
             .map_err(|error| vec![error])?;
@@ -78,7 +79,10 @@ pub(super) fn compile(
         )
         .map_err(|error| match error {
             SavedProgramError::Diagnostics(diagnostics) => diagnostics,
-            other => vec![Diagnostic::error(other.to_string())],
+            other => vec![
+                Diagnostic::error(other.to_string())
+                    .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
+            ],
         })?;
         (product, profile, None)
     } else {
@@ -86,9 +90,10 @@ pub(super) fn compile(
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
         {
-            return Err(vec![Diagnostic::error(
-                "execution of a saved Psi program requires producer trust",
-            )]);
+            return Err(vec![
+                Diagnostic::error("execution of a saved Psi program requires producer trust")
+                    .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
+            ]);
         }
         let profile = target::TargetProfile::from_omega_target_name(target_name.as_deref())
             .map_err(|error| vec![error])?;
@@ -123,9 +128,10 @@ pub(super) fn compile(
         {
             compiler::Artifact::Runtime(product) => product,
             _ => {
-                return Err(vec![Diagnostic::error(
-                    "run request did not produce a runtime product",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("run request did not produce a runtime product")
+                        .with_refusal_kind(diagnostics::CliRefusalKind::ExecutionCompilationFailed),
+                ]);
             }
         };
         let plan =

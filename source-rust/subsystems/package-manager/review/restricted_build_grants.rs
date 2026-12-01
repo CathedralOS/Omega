@@ -176,7 +176,13 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
         for (package, context, accepted) in &self.deployments {
             let requested =
                 UngrantedRestrictedBuildRequest::project(*package, *context, None, request)
-                    .map_err(|error| vec![diagnostics::Diagnostic::error(error.to_string())])?;
+                    .map_err(|error| {
+                        vec![
+                            diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
+                                diagnostics::PackageRefusalKind::PackageReviewInvalid,
+                            ),
+                        ]
+                    })?;
             if !accepted.contains(&requested.request_meaning) {
                 return Ok(false);
             }

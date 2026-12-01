@@ -13,9 +13,10 @@ mod text;
 pub use message::{bracketed_display_names, comma_join_display, error_in_context, join_messages};
 pub use provision::{CoverageForm, ExceededProvision};
 pub use refusal_kind::{
-    BuildRefusalKind, CheckingRefusalKind, DriverRefusalKind, LexRefusalKind, LoweringRefusalKind,
-    NativeRefusalKind, ParseRefusalKind, PreparationRefusalKind, PublicationRefusalKind,
-    RefusalKind, ResolutionRefusalKind, TypingRefusalKind,
+    BuildRefusalKind, CheckingRefusalKind, CliRefusalKind, DriverRefusalKind, LexRefusalKind,
+    LoweringRefusalKind, NativeRefusalKind, PackageRefusalKind, ParseRefusalKind,
+    PreparationRefusalKind, PsiRefusalKind, PublicationRefusalKind, RefusalKind,
+    ResolutionRefusalKind, TypingRefusalKind,
 };
 pub use text::{
     WriteDiagnosticList, write_bounded_diagnostics, write_diagnostics, write_one_diagnostic,

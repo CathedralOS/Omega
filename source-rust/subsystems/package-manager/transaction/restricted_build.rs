@@ -141,7 +141,12 @@ impl RestrictedBuildGrants for BuildPhaseGrants {
     ) -> Result<bool, Vec<diagnostics::Diagnostic>> {
         for &target in &self.targets {
             let request = request.clone().for_target(Some(target));
-            let error = |why| vec![diagnostics::Diagnostic::error(why)];
+            let error =
+                |why| {
+                    vec![diagnostics::Diagnostic::error(why).with_refusal_kind(
+                        diagnostics::PackageRefusalKind::TransactionGrantInvalid,
+                    )]
+                };
             let key = self.key(site, &request).map_err(error)?;
             let description = describe(site, &request).map_err(error)?;
             if self.accepted.get(&key) != Some(&description) {
