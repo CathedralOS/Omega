@@ -144,6 +144,7 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::EstablishStructuralLocal { .. }
         | O::SelectImplementation { .. }
         | O::SelectMachine { .. }
+        | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::Call { .. }

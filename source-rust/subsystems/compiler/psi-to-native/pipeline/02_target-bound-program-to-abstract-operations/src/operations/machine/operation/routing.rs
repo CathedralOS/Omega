@@ -182,6 +182,26 @@ pub(super) fn lower(
         | OperationKind::SelectMachine { .. }
         | OperationKind::CallDynamic { .. }
         | OperationKind::CallMachine { .. } => calls::lower(operation, machine, module, packages),
+        OperationKind::MachineAddress { machine: selected } => {
+            let result = operation
+                .result
+                .scalar()
+                .filter(|result| {
+                    matches!(
+                        result.scalar_type,
+                        semantic_vocabulary::ScalarType::Integer(ty) if ty.is_address()
+                    )
+                })
+                .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
+            Ok(AbstractOperation::MachineAddress {
+                psi_operation: operation.id,
+                result: abstract_operations::AbstractResult {
+                    value: result.id,
+                    scalar_type: result.scalar_type,
+                },
+                machine: *selected,
+            })
+        }
         OperationKind::StorageAddress { source } | OperationKind::StorageAlignment { source } => {
             let query = if matches!(operation.kind, OperationKind::StorageAddress { .. }) {
                 terminal_psi::StorageLocationQuery::Address

@@ -873,6 +873,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::IsCase { .. }
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
             | ExpressionKind::ErasedApplication(_)

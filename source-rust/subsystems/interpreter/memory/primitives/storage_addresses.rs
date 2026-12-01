@@ -93,35 +93,45 @@ impl ScalarStorageAddress {
     }
 }
 
+fn append_code(bits: &mut u64, value: u64) -> Result<(), TerminalInterpretError> {
+    let value = value.checked_add(1).ok_or_else(exhausted)?;
+    let width = u64::BITS - value.leading_zeros();
+    let shift = width
+        .checked_mul(2)
+        .and_then(|width| width.checked_sub(1))
+        .ok_or_else(exhausted)?;
+    let scale = 1_u64.checked_shl(shift).ok_or_else(exhausted)?;
+    *bits = bits
+        .checked_mul(scale)
+        .and_then(|bits| bits.checked_add(value))
+        .ok_or_else(exhausted)?;
+    Ok(())
+}
+
 fn encode(namespace: u64, root: u64, path: &[Coordinate]) -> Result<u64, TerminalInterpretError> {
-    fn append(bits: &mut u64, value: u64) -> Result<(), TerminalInterpretError> {
-        let value = value.checked_add(1).ok_or_else(exhausted)?;
-        let width = u64::BITS - value.leading_zeros();
-        let shift = width
-            .checked_mul(2)
-            .and_then(|width| width.checked_sub(1))
-            .ok_or_else(exhausted)?;
-        let scale = 1_u64.checked_shl(shift).ok_or_else(exhausted)?;
-        *bits = bits
-            .checked_mul(scale)
-            .and_then(|bits| bits.checked_add(value))
-            .ok_or_else(exhausted)?;
-        Ok(())
-    }
     let mut bits = 1;
-    append(&mut bits, namespace)?;
-    append(&mut bits, root)?;
-    append(
+    append_code(&mut bits, namespace)?;
+    append_code(&mut bits, root)?;
+    append_code(
         &mut bits,
         u64::try_from(path.len()).map_err(|_| exhausted())?,
     )?;
     for (kind, coordinate) in path {
-        append(&mut bits, *kind)?;
-        append(&mut bits, *coordinate)?;
+        append_code(&mut bits, *kind)?;
+        append_code(&mut bits, *coordinate)?;
     }
     bits.checked_mul(2)
         .and_then(|bits| bits.checked_add(1))
         .ok_or_else(exhausted)
+}
+
+/// Code-entry identities occupy the even nonzero namespace (`bits * 2`),
+/// disjoint from odd storage-location identities (`bits * 2 + 1`).
+fn encode_machine_address(namespace: u64, machine: u64) -> Result<u64, TerminalInterpretError> {
+    let mut bits = 1;
+    append_code(&mut bits, namespace)?;
+    append_code(&mut bits, machine)?;
+    bits.checked_mul(2).ok_or_else(exhausted)
 }
 
 fn path_coordinates(
@@ -138,6 +148,34 @@ fn path_coordinates(
 }
 
 impl TerminalExecution<'_> {
+    pub(crate) fn execute_machine_address(
+        &mut self,
+        operation: &Operation,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Result<(), TerminalInterpretError> {
+        let _ = self.program.machine(machine)?;
+        let result = operation.result.scalar().ok_or(malformed())?;
+        let ScalarType::Integer(scalar_type) = result.scalar_type else {
+            return Err(malformed());
+        };
+        if !scalar_type.is_address() {
+            return Err(malformed());
+        }
+        let namespace = self
+            .local_structural_identities
+            .exposure_namespace
+            .ok_or_else(exhausted)?;
+        let encoded = encode_machine_address(namespace, machine.get())?;
+        self.values.insert(
+            result.id,
+            TerminalScalarValue::Integer {
+                scalar_type,
+                value: IntegerValue::Unsigned(u128::from(encoded)),
+            },
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn scalar_storage_address(
         &self,
         key: &ScalarStorageAddressKey,

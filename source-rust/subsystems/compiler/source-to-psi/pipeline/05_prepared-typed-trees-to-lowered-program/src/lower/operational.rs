@@ -198,7 +198,8 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::Slot(_)
         | ExpressionKind::SavedSubject(_)
         | ExpressionKind::MachineValue { .. }
-        | ExpressionKind::NativeCodeLayout { .. } => {}
+        | ExpressionKind::NativeCodeLayout { .. }
+        | ExpressionKind::MachineAddress { .. } => {}
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)

@@ -310,6 +310,7 @@ pub(crate) fn lower(
             | AbstractOperation::StructuralCaseMembership { result, .. }
             | AbstractOperation::SelectImplementation { result, .. }
             | AbstractOperation::SelectMachine { result, .. }
+            | AbstractOperation::MachineAddress { result, .. }
             | AbstractOperation::CallStructural {
                 result: AbstractStructuralCallResult::Scalar(result),
                 ..

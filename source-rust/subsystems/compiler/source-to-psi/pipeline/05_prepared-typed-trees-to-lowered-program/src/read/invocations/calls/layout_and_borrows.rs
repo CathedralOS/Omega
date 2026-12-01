@@ -266,6 +266,46 @@ impl<'t> Program<'t> {
         })
     }
 
+    /// `address_of::<SelectedMachine<Arguments>>()` creates an executable
+    /// demand on the exact closed machine application and exposes its runtime
+    /// entry address without invoking the body.
+    pub(in crate::read) fn machine_address_query(
+        &mut self,
+        id: MachineId,
+        operand: &crate::source_state::expression::StaticMachineArgument,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        if operand.application.is_some() {
+            return unserved("address_of requires a closed executable machine application");
+        }
+        if !operand.symbol.is_valid()
+            || operand.const_literal.is_some()
+            || operand.evidence_projection.is_some()
+            || self
+                .typed
+                .machine_by_own_or_state_symbol(operand.symbol)
+                .is_none()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "`address_of` requires one exact executable machine application; data and proof-only declarations have no executable address",
+            ));
+        }
+        let target = self.call_target_symbol(id, operand.symbol)?;
+        self.visible_to(id, target)?;
+        let machine = self.machine(target)?;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::MachineAddress { machine },
+            result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::supported_address_representation(),
+            ))),
+            source,
+        })
+    }
+
     /// A sealed ordinary borrow returns the source's existing permission.
     /// Its closed result belongs to the actual application, never to the
     /// type a caller hopes to receive. Other interpretations still need

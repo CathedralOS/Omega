@@ -138,6 +138,11 @@ define_abstract_operations! {
         result: OperationResult,
         machine: semantic_vocabulary::MachineId,
     },
+    MachineAddress {
+        psi_operation: OperationId,
+        result: AbstractResult,
+        machine: semantic_vocabulary::MachineId,
+    },
     ActivateTaskRegister {
         psi_operation: OperationId,
         service: ServiceId,
@@ -1326,6 +1331,7 @@ impl AbstractOperation {
             | Self::EstablishZeroedStructural { psi_operation, .. }
             | Self::EstablishStructuralLocal { psi_operation, .. }
             | Self::EstablishNativeCodeLayout { psi_operation, .. }
+            | Self::MachineAddress { psi_operation, .. }
             | Self::EstablishRecord { psi_operation, .. }
             | Self::BorrowAt { psi_operation, .. }
             | Self::UpgradeMutability { psi_operation, .. }

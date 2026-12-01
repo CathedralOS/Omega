@@ -888,6 +888,16 @@ impl Lowering<'_> {
             ExpressionKind::NativeCodeLayout { .. } => {
                 Err(self.internal("a native code layout requires structural result storage"))
             }
+            ExpressionKind::MachineAddress { machine } => {
+                let scalar_type = self.result_type(expression)?;
+                let operation = self.operation_identity(source);
+                self.emit(
+                    operation,
+                    Some(scalar_type),
+                    OperationKind::MachineAddress { machine: *machine },
+                )
+                .map(Reached::Value)
+            }
             ExpressionKind::Referent(_) => self.read_referent(expression),
             ExpressionKind::Field { base, field } => self.read_field(base, *field, expression),
             ExpressionKind::StorageLocation {

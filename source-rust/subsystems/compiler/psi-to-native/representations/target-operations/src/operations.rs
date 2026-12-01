@@ -208,6 +208,11 @@ pub enum TargetUnitOperation {
         execution: BoundaryExecutionBinding,
         result_home: TargetUnitScalarHomeRequirement,
     },
+    MachineAddress {
+        psi_operation: OperationId,
+        machine: semantic_vocabulary::MachineId,
+        result_home: TargetUnitScalarHomeRequirement,
+    },
     NearestIeeeFloatArithmetic {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,

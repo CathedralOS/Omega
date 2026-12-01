@@ -621,6 +621,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         OperationKind::EstablishNativeCodeLayout { .. } => {
             value_foundations::validate_native_code_layout(module, machine, operation)?;
         }
+        OperationKind::MachineAddress { .. } => {
+            value_foundations::validate_machine_address(module, operation)?;
+        }
         OperationKind::EstablishRecord { .. } => value_foundations::validate_establish_record(
             module,
             machine,

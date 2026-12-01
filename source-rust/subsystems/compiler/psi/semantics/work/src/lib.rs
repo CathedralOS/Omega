@@ -94,6 +94,7 @@ impl WorkSchedule {
             | OperationKind::RegisterAccess { .. }
             | OperationKind::IntegerConstant { .. }
             | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::MachineAddress { .. }
             | OperationKind::IeeeFloatConstant { .. }
             | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
             | OperationKind::IeeeFloatCompare { .. }

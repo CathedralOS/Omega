@@ -43,6 +43,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         | PackedFloatTernary { .. }
         | ReadScalarApplication { .. }
         | EstablishNativeCodeLayout { .. }
+        | MachineAddress { .. }
         | BorrowAt { .. }
         | UpgradeMutability { .. }
         | StorageAddress { .. }

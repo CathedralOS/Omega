@@ -881,6 +881,7 @@ impl<'a> Storage<'a> {
             }
             // The operations that only observe storage.
             OperationKind::PrimitiveScalarRead { .. }
+            | OperationKind::MachineAddress { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
             | OperationKind::FixedArrayLength { .. }

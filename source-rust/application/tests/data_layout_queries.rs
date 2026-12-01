@@ -542,3 +542,45 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
         "compile-time constant code_layout must refuse with spec reason: {neg_report}"
     );
 }
+
+#[test]
+fn address_of_selected_machine_agrees_in_native_and_psi_and_refuses_invalid_uses() {
+    let source = r#"machine selected<T, const Salt: u64>(value: T) -> T { value }
+machine main() crashes? Trap {
+    let local_value: u64 = 42u64;
+    let first: address = address_of::<selected<u64, 7>>();
+    let second: address = address_of::<selected<u64, 7>>();
+    let storage: address = address_of(@local_value);
+    transition first != 0 && first == second && first != storage && storage != 0 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}"#;
+    let fixture = project::stage(
+        "address-of-selected-machine",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+
+    for (name, bad_source, expected) in [
+        (
+            "address-of-data-type",
+            "data Boxed { value: u64; }\nmachine main() { _ = address_of::<Boxed>(); }",
+            "requires one exact executable machine application",
+        ),
+        (
+            "address-of-machine-in-const",
+            "machine selected(value: u64) -> u64 { value }\nconst ENTRY: address = address_of::<selected>();\nmachine main() { let observed: address = ENTRY; transition observed != 0 { true -> done(), _ -> done() } machine done() {} }",
+            "address exposure cannot determine a portable compile-time constant",
+        ),
+    ] {
+        let negative = project::stage(name, &[("main.omg", bad_source)]);
+        let (output, report) = check(negative.path(), "main.omg");
+        assert!(
+            !output.status.success() && report.contains(expected),
+            "{name} expected `{expected}` in: {report}"
+        );
+    }
+}

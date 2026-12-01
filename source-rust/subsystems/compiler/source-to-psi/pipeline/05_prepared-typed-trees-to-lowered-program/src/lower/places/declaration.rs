@@ -1039,6 +1039,7 @@ fn expression_homes<'b>(
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::MachineValue { .. }
         | ExpressionKind::NativeCodeLayout { .. }
+        | ExpressionKind::MachineAddress { .. }
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}

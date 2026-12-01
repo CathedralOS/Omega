@@ -254,7 +254,9 @@ pub(crate) mod places {
                     }
                 }
                 Self::ReadTaskRegister { .. } | Self::ReadSegmentSelector { .. } => {}
-                Self::EstablishNativeCodeLayout { .. } | Self::EstablishActivationClaim { .. } => {}
+                Self::EstablishNativeCodeLayout { .. }
+                | Self::MachineAddress { .. }
+                | Self::EstablishActivationClaim { .. } => {}
                 Self::TransformContent {
                     source,
                     parents,
@@ -486,7 +488,8 @@ pub(crate) mod places {
                 }
                 Self::ReadTaskRegister { .. }
                 | Self::ReadSegmentSelector { .. }
-                | Self::EstablishNativeCodeLayout { .. } => {}
+                | Self::EstablishNativeCodeLayout { .. }
+                | Self::MachineAddress { .. } => {}
                 Self::EstablishActivationClaim { backing_type, .. } => {
                     push(StructuralStorageUse::Type(*backing_type), None);
                 }

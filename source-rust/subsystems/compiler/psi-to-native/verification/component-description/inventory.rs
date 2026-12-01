@@ -114,6 +114,7 @@ pub fn derive_component_inventory(
             for operation in &block.operations {
                 match &operation.kind {
                     OperationKind::EstablishNativeCodeLayout { .. }
+                    | OperationKind::MachineAddress { .. }
                     | OperationKind::ReadScalarApplication { .. } => {}
                     OperationKind::BoundaryCall {
                         boundary,

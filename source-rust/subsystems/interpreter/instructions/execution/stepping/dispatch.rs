@@ -206,6 +206,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.execute_storage_address(operation, source)?;
                                         OperationFlow::Advance
                                     }
+                                    OperationKind::MachineAddress { machine } => {
+                                        self.execute_machine_address(operation, machine)?;
+                                        OperationFlow::Advance
+                                    }
                                     OperationKind::BorrowAt { .. } => {
                                         return Err(crate::engine::capabilities::native_address_borrow_error(
                                             &self.program, self.current_machine, operation,

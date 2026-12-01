@@ -135,6 +135,10 @@ pub enum OperationKind {
     EstablishNativeCodeLayout {
         machine: MachineId,
     },
+    /// Expose the runtime entry address of one exact selected executable machine.
+    MachineAddress {
+        machine: MachineId,
+    },
     /// Establish a typed native reference from an address. The structural
     /// result determines the referent and shared or mutable access.
     BorrowAt {

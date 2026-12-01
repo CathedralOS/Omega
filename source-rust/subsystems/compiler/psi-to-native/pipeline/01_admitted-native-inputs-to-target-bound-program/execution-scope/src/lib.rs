@@ -294,9 +294,8 @@ impl TargetReach {
                             }
                             pending.push(selected.machine);
                         }
-                        OperationKind::EstablishNativeCodeLayout { machine } => {
-                            pending.push(*machine)
-                        }
+                        OperationKind::EstablishNativeCodeLayout { machine }
+                        | OperationKind::MachineAddress { machine } => pending.push(*machine),
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,

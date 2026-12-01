@@ -542,6 +542,43 @@ pub(crate) fn select_function(
                         )?;
                         output
                     }
+                    LegalizedScalarInstructionKind::MachineAddress { machine } => {
+                        let expected_type = semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::address(64).map_err(|_| invalid())?,
+                        );
+                        if scalar_type.as_checking() != expected_type {
+                            return Err(invalid());
+                        }
+                        let image =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        let address_key = builder
+                            .constraints
+                            .keys
+                            .byte_literal_image_address
+                            .ok_or_else(invalid)?;
+                        let load_key = builder.constraints.keys.load64.ok_or_else(invalid)?;
+                        let provenance = operation_provenance(operation, vec![result.value]);
+                        builder.emit(
+                            SelectedInstructionKind::ImageAddress {
+                                reference:
+                                    selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                                        machine: *machine,
+                                    },
+                            },
+                            address_key,
+                            &[image],
+                            provenance.clone(),
+                        )?;
+                        let output =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        builder.emit(
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load_key,
+                            &[image, output],
+                            provenance,
+                        )?;
+                        output
+                    }
                     LegalizedScalarInstructionKind::PortWrite { .. }
                     | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
                     | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
