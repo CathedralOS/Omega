@@ -483,6 +483,108 @@ impl TerminalExecution<'_> {
         Ok(lanes)
     }
 
+    fn packed_input_f32_lanes(
+        &self,
+        source: &StructuralArgument,
+    ) -> Result<[f32; 4], TerminalInterpretError> {
+        if source.access != StructuralAccess::SharedBorrow {
+            return Err(malformed());
+        }
+        let root = self.live_structural_type(source.place)?;
+        let source_type = crate::engine::custody::resolve_structural_path_type(
+            &self.structural_types(),
+            root,
+            &source.path,
+        )?;
+        terminal_semantics::packed_float_array_type(self.structural_types().values(), source_type)
+            .ok_or(malformed())?;
+        let snapshot = self.scalar_array_snapshot(source, source_type)?;
+        let actual = snapshot.elements();
+        let mut lanes = [0.0_f32; 4];
+        if actual.len() != lanes.len() {
+            return Err(malformed());
+        }
+        for (lane, value) in lanes.iter_mut().zip(actual) {
+            let TerminalScalarValue::IeeeFloat(semantic_vocabulary::IeeeFloatValue::Binary32(bits)) =
+                *value
+            else {
+                return Err(malformed());
+            };
+            *lane = f32::from_bits(bits);
+        }
+        Ok(lanes)
+    }
+
+    pub(crate) fn execute_packed_float(
+        &mut self,
+        operation: &terminal_psi::Operation,
+    ) -> Result<(), TerminalInterpretError> {
+        use semantic_vocabulary::{PackedFloatBinaryOperation, PackedFloatTernaryOperation};
+        use terminal_psi::OperationKind;
+        let result = operation.result.structural().ok_or(malformed())?;
+        if !result.is_unrestricted_plain()
+            || !result.additional_input_qualifications.is_empty()
+            || !result.qualification_establishments.is_empty()
+            || self.structural_values.contains_key(&result.place)
+            || self.scalar_array_values.contains_key(&result.place)
+        {
+            return Err(malformed());
+        }
+        terminal_semantics::packed_float_array_type(
+            self.structural_types().values(),
+            result.structural_type,
+        )
+        .ok_or(malformed())?;
+        let out_vals: [f32; 4] = match &operation.kind {
+            OperationKind::PackedFloatBinary {
+                operation: op,
+                left,
+                right,
+            } => {
+                let l = self.packed_input_f32_lanes(left)?;
+                let r = self.packed_input_f32_lanes(right)?;
+                let mut out = [0.0_f32; 4];
+                for i in 0..4 {
+                    out[i] = match op {
+                        PackedFloatBinaryOperation::AddF32x4 => l[i] + r[i],
+                        PackedFloatBinaryOperation::SubF32x4 => l[i] - r[i],
+                        PackedFloatBinaryOperation::MulF32x4 => l[i] * r[i],
+                    };
+                }
+                out
+            }
+            OperationKind::PackedFloatTernary {
+                operation: PackedFloatTernaryOperation::FmaF32x4,
+                a,
+                b,
+                c,
+            } => {
+                let va = self.packed_input_f32_lanes(a)?;
+                let vb = self.packed_input_f32_lanes(b)?;
+                let vc = self.packed_input_f32_lanes(c)?;
+                let mut out = [0.0_f32; 4];
+                for i in 0..4 {
+                    out[i] = va[i].mul_add(vb[i], vc[i]);
+                }
+                out
+            }
+            _ => return Err(malformed()),
+        };
+        let elements = out_vals.into_iter().map(|v| {
+            Ok(TerminalScalarValue::IeeeFloat(
+                semantic_vocabulary::IeeeFloatValue::Binary32(v.to_bits()),
+            ))
+        });
+        let snapshot = TerminalScalarArrayValue::collect(
+            result.structural_type,
+            Vec::new(),
+            4,
+            elements,
+            self.account.as_ref(),
+        )?;
+        self.scalar_array_values.publish(result.place, snapshot)
+    }
+
     pub(crate) fn execute_packed_integer(
         &mut self,
         operation: &terminal_psi::Operation,

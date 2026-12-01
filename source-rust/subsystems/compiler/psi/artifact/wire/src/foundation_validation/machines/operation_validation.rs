@@ -554,6 +554,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         OperationKind::PackedIntegerBinary { .. } | OperationKind::PackedIntegerUnary { .. } => {
             value_foundations::validate_packed_integer(module, machine, operation)?
         }
+        OperationKind::PackedFloatBinary { .. } | OperationKind::PackedFloatTernary { .. } => {
+            value_foundations::validate_packed_float(module, machine, operation)?
+        }
         OperationKind::EstablishScalarArray { .. } => {
             value_foundations::validate_establish_scalar_array(
                 module,

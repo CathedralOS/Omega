@@ -315,7 +315,11 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedBitXorU64x2Reg
         | SelectedInstructionKind::PackedClmulStepU64x2Reg
-        | SelectedInstructionKind::PackedClmulXorU64x2Reg => Some(false),
+        | SelectedInstructionKind::PackedClmulXorU64x2Reg
+        | SelectedInstructionKind::PackedAddF32x4Reg
+        | SelectedInstructionKind::PackedSubF32x4Reg
+        | SelectedInstructionKind::PackedMulF32x4Reg
+        | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),
         _ => None,
     }
 }

@@ -767,6 +767,27 @@ impl<'a> Lowering<'a> {
                             right,
                         }
                     }
+                    crate::body::PackedIntegerOperation::FloatBinary(primitive) => {
+                        let [left, right] = arguments.try_into().map_err(|_| {
+                            self.internal("packed float binary operation requires two arrays")
+                        })?;
+                        OperationKind::PackedFloatBinary {
+                            operation: *primitive,
+                            left,
+                            right,
+                        }
+                    }
+                    crate::body::PackedIntegerOperation::FloatTernary(primitive) => {
+                        let [a, b, c] = arguments.try_into().map_err(|_| {
+                            self.internal("packed float ternary operation requires three arrays")
+                        })?;
+                        OperationKind::PackedFloatTernary {
+                            operation: *primitive,
+                            a,
+                            b,
+                            c,
+                        }
+                    }
                 };
                 let (root, place) = self.produce(operation, value_type, kind)?;
                 self.unknown_contents(place, operation)?;

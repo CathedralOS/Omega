@@ -36,7 +36,10 @@ impl WorkSchedule {
             | OperationKind::EstablishReference { .. }
             | OperationKind::ReleaseReference { .. }
             | OperationKind::EstablishScalarCase { .. }
-            | OperationKind::PackedIntegerUnary { .. } | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedIntegerUnary { .. }
+            | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedFloatBinary { .. }
+            | OperationKind::PackedFloatTernary { .. }
             | OperationKind::EstablishScalarArray { .. }
             | OperationKind::EstablishActivationClaim { .. }
             | OperationKind::ReleaseActivationClaim { .. }

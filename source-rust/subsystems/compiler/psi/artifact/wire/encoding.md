@@ -1254,6 +1254,8 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
+| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4), left and right structural arguments |
+| 149 | PackedFloatTernary | selector byte (0 FmaF32x4), a, b, and c structural arguments |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),

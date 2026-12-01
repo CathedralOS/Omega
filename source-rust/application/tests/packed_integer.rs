@@ -503,3 +503,108 @@ public machine main() {}
         "{report}"
     );
 }
+
+#[test]
+fn f32x4_arithmetic_and_fma_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+
+public machine main() crashes Trap {
+    let va_arr: [f32; 4] = [1.5f32, -2.25f32, 3.0f32, 16777217.0f32];
+    let vb_arr: [f32; 4] = [2.0f32, 4.0f32, -0.5f32, 1.0f32];
+    let vc_arr: [f32; 4] = [0.25f32, 10.0f32, 1.5f32, -16777216.0f32];
+
+    let va: |simd|::Lanes<f32, 4> = |f32x4|::load(@va_arr);
+    let vb: |simd|::Lanes<f32, 4> = |f32x4|::load(@vb_arr);
+    let vc: |simd|::Lanes<f32, 4> = |f32x4|::load(@vc_arr);
+
+    let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@va, @vb);
+    let diff: |simd|::Lanes<f32, 4> = |f32x4|::sub(@va, @vb);
+    let prod: |simd|::Lanes<f32, 4> = |f32x4|::mul(@va, @vb);
+    let acc1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@va, @vb, @vc);
+    let acc2: |simd|::Lanes<f32, 4> = |f32x4|::fma(@vb, @vb, @acc1);
+
+    let mutable out_sum: [f32; 4];
+    let mutable out_diff: [f32; 4];
+    let mutable out_prod: [f32; 4];
+    let mutable out_acc1: [f32; 4];
+    let mutable out_acc2: [f32; 4];
+    |f32x4|::store(@mutable out_sum, @sum);
+    |f32x4|::store(@mutable out_diff, @diff);
+    |f32x4|::store(@mutable out_prod, @prod);
+    |f32x4|::store(@mutable out_acc1, @acc1);
+    |f32x4|::store(@mutable out_acc2, @acc2);
+
+    // Also test single-rounding IEEE-754 FMA: (1 + 2^-12) * (1 - 2^-12) - 1 = -2^-24,
+    // which separate mul + sub rounds to 0.0f32.
+    let fma_a_arr: [f32; 4] = [1.000244140625f32, 1.000244140625f32, 1.000244140625f32, 1.000244140625f32];
+    let fma_b_arr: [f32; 4] = [0.999755859375f32, 0.999755859375f32, 0.999755859375f32, 0.999755859375f32];
+    let fma_c_arr: [f32; 4] = [-1.0f32, -1.0f32, -1.0f32, -1.0f32];
+    let fa: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_a_arr);
+    let fb: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_b_arr);
+    let fc: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_c_arr);
+    let fma_exact: |simd|::Lanes<f32, 4> = |f32x4|::fma(@fa, @fb, @fc);
+    let mutable out_exact: [f32; 4];
+    |f32x4|::store(@mutable out_exact, @fma_exact);
+
+    let ok_basic: bool =
+        out_sum[0] == 3.5f32 && out_sum[1] == 1.75f32 && out_sum[2] == 2.5f32 &&
+        out_diff[0] == -0.5f32 && out_diff[1] == -6.25f32 && out_diff[2] == 3.5f32 &&
+        out_prod[0] == 3.0f32 && out_prod[1] == -9.0f32 && out_prod[2] == -1.5f32 &&
+        out_acc1[0] == 3.25f32 && out_acc1[1] == 1.0f32 && out_acc1[2] == 0.0f32 &&
+        out_acc2[0] == 7.25f32 && out_acc2[1] == 17.0f32 && out_acc2[2] == 0.25f32;
+    let ok_fma_exact: bool =
+        out_exact[0] == -0.000000059604644775390625f32 &&
+        out_exact[1] == -0.000000059604644775390625f32 &&
+        out_exact[2] == -0.000000059604644775390625f32 &&
+        out_exact[3] == -0.000000059604644775390625f32;
+    transition ok_basic && ok_fma_exact {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn f32x4_builds_for_x86_64_and_aarch64_with_vector_promotion() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+
+public machine main() {
+    let a: [f32; 4] = [1.0f32, 2.0f32, 3.0f32, 4.0f32];
+    let b: [f32; 4] = [5.0f32, 6.0f32, 7.0f32, 8.0f32];
+    let c: [f32; 4] = [9.0f32, 10.0f32, 11.0f32, 12.0f32];
+    let la: |simd|::Lanes<f32, 4> = |f32x4|::load(@a);
+    let lb: |simd|::Lanes<f32, 4> = |f32x4|::load(@b);
+    let lc: |simd|::Lanes<f32, 4> = |f32x4|::load(@c);
+    let r: |simd|::Lanes<f32, 4> = |f32x4|::fma(@la, @lb, @lc);
+    let mutable out: [f32; 4];
+    |f32x4|::store(@mutable out, @r);
+}
+"#;
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

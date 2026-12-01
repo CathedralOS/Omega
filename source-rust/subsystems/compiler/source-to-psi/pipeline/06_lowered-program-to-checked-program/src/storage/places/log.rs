@@ -666,6 +666,74 @@ impl<'a> Storage<'a> {
                 }
                 rows.push((fresh()?, Stored::Established));
             }
+            OperationKind::PackedFloatBinary { left, right, .. } => {
+                let result = produced.ok_or_else(|| {
+                    self.foreign(concerns, "packed float operation has no owned array result")
+                })?;
+                if terminal_semantics::packed_float_array_type(
+                    self.types.iter(),
+                    result.structural_type,
+                )
+                .is_none()
+                    || !result.is_unrestricted_plain()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "packed float operation requires a plain [f32; 4] result",
+                    ));
+                }
+                for argument in [left, right] {
+                    let place = self.argument(argument, concerns)?;
+                    if argument.access != StructuralAccess::SharedBorrow
+                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
+                                .is_none()
+                        })
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "packed float operation requires shared [f32; 4] arrays",
+                        ));
+                    }
+                }
+                rows.push((fresh()?, Stored::Established));
+            }
+            OperationKind::PackedFloatTernary { a, b, c, .. } => {
+                let result = produced.ok_or_else(|| {
+                    self.foreign(concerns, "packed float operation has no owned array result")
+                })?;
+                if terminal_semantics::packed_float_array_type(
+                    self.types.iter(),
+                    result.structural_type,
+                )
+                .is_none()
+                    || !result.is_unrestricted_plain()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "packed float operation requires a plain [f32; 4] result",
+                    ));
+                }
+                for argument in [a, b, c] {
+                    let place = self.argument(argument, concerns)?;
+                    if argument.access != StructuralAccess::SharedBorrow
+                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
+                                .is_none()
+                        })
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "packed float operation requires shared [f32; 4] arrays",
+                        ));
+                    }
+                }
+                rows.push((fresh()?, Stored::Established));
+            }
             OperationKind::PackedIntegerUnary {
                 operation: primitive,
                 source,

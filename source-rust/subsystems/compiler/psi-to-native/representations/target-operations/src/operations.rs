@@ -47,7 +47,8 @@ pub struct TargetInstruction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TargetUnitOperation {    InstallStaticInterrupt {
+pub enum TargetUnitOperation {
+    InstallStaticInterrupt {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,
         arguments: [StructuralArgument; 6],
@@ -521,6 +522,21 @@ pub enum TargetUnitOperation {    InstallStaticInterrupt {
         left: terminal_psi::StructuralArgument,
         right: terminal_psi::StructuralArgument,
     },
+    PackedFloatBinary {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        operation: semantic_vocabulary::PackedFloatBinaryOperation,
+        left: terminal_psi::StructuralArgument,
+        right: terminal_psi::StructuralArgument,
+    },
+    PackedFloatTernary {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        operation: semantic_vocabulary::PackedFloatTernaryOperation,
+        a: terminal_psi::StructuralArgument,
+        b: terminal_psi::StructuralArgument,
+        c: terminal_psi::StructuralArgument,
+    },
     EstablishScalarArray {
         psi_operation: OperationId,
         result_home: TargetStructuralHomeRequirement,
@@ -805,6 +821,16 @@ impl TargetUnitOperation {
                 ..
             }
             | Self::PackedIntegerBinary {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::PackedFloatBinary {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::PackedFloatTernary {
                 psi_operation,
                 result_home,
                 ..

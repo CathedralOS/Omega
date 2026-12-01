@@ -191,6 +191,8 @@ pub fn derive_component_inventory(
                     | OperationKind::ReleaseReference { .. }
                     | OperationKind::PackedIntegerUnary { .. }
                     | OperationKind::PackedIntegerBinary { .. }
+                    | OperationKind::PackedFloatBinary { .. }
+                    | OperationKind::PackedFloatTernary { .. }
                     | OperationKind::EstablishScalarArray { .. }
                     | OperationKind::EstablishStructuralArray { .. }
                     | OperationKind::EstablishPrimitiveLocal { .. }
@@ -286,7 +288,8 @@ pub fn derive_component_inventory(
 
     let declarations: BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration> =
         module
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .iter()
             .map(|declaration| (declaration.id, declaration))
             .collect();
@@ -376,10 +379,16 @@ pub fn derive_component_inventory(
         });
     }
 
-    let concrete_service_reach: BTreeSet<ServiceId> =
-        module.interfaces.root_service_reach.concrete.iter().copied().collect();
+    let concrete_service_reach: BTreeSet<ServiceId> = module
+        .interfaces
+        .root_service_reach
+        .concrete
+        .iter()
+        .copied()
+        .collect();
     let mut service_bounds: Vec<InstallationServiceBound> = module
-        .interfaces.root_service_reach
+        .interfaces
+        .root_service_reach
         .installation_dependencies
         .iter()
         .map(|dependency| {

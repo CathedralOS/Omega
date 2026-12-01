@@ -415,6 +415,21 @@ define_abstract_operations! {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedFloatBinary {
+        psi_operation: OperationId,
+        result: OperationResult,
+        operation: semantic_vocabulary::PackedFloatBinaryOperation,
+        left: StructuralArgument,
+        right: StructuralArgument,
+    },
+    PackedFloatTernary {
+        psi_operation: OperationId,
+        result: OperationResult,
+        operation: semantic_vocabulary::PackedFloatTernaryOperation,
+        a: StructuralArgument,
+        b: StructuralArgument,
+        c: StructuralArgument,
+    },
     StructuralLeafCopy {
         psi_operation: OperationId,
         result: OperationResult,
@@ -821,8 +836,12 @@ macro_rules! structural_paths_of {
             AbstractOperation::IntegerConstant { observed: Some(source), .. }
             | AbstractOperation::GlobalDescriptorTable { source, .. }
             | AbstractOperation::PackedIntegerUnary { source, .. } => vec![source.path.$as()],
-            AbstractOperation::PackedIntegerBinary { left, right, .. } => {
+            AbstractOperation::PackedIntegerBinary { left, right, .. }
+            | AbstractOperation::PackedFloatBinary { left, right, .. } => {
                 vec![left.path.$as(), right.path.$as()]
+            }
+            AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
+                vec![a.path.$as(), b.path.$as(), c.path.$as()]
             }
             AbstractOperation::EliminateEmpty { path, .. }
             | AbstractOperation::ObserveStorageLocation { path, .. }
@@ -1191,6 +1210,8 @@ impl AbstractOperation {
             | Self::MoveStructuralField { result, .. }
             | Self::PackedIntegerUnary { result, .. }
             | Self::PackedIntegerBinary { result, .. }
+            | Self::PackedFloatBinary { result, .. }
+            | Self::PackedFloatTernary { result, .. }
             | Self::StructuralLeafCopy { result, .. }
             | Self::MoveStructuralValue { result, .. }
             | Self::TransformContent { result, .. }
@@ -1290,6 +1311,8 @@ impl AbstractOperation {
             | Self::StoreStructuralField { psi_operation, .. }
             | Self::PackedIntegerUnary { psi_operation, .. }
             | Self::PackedIntegerBinary { psi_operation, .. }
+            | Self::PackedFloatBinary { psi_operation, .. }
+            | Self::PackedFloatTernary { psi_operation, .. }
             | Self::StructuralLeafCopy { psi_operation, .. }
             | Self::MoveStructuralValue { psi_operation, .. }
             | Self::DecomposeStructuralValue { psi_operation, .. }

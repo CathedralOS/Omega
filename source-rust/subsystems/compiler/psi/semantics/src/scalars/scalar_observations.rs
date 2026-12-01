@@ -424,6 +424,8 @@ fn fresh_inline_alignment(
             | OperationKind::EstablishZeroedStructural {}
             | OperationKind::PackedIntegerUnary { .. }
             | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedFloatBinary { .. }
+            | OperationKind::PackedFloatTernary { .. }
             | OperationKind::EstablishScalarArray { .. }
             | OperationKind::EstablishStructuralArray { .. }
             | OperationKind::EstablishRecord { .. }

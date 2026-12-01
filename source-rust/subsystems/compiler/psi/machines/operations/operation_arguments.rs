@@ -44,7 +44,9 @@ impl OperationKind {
             | Self::ReleaseActivationClaim { .. }
             | Self::MergeActivationClaim { .. }
             | Self::PackedIntegerUnary { .. }
-            | Self::PackedIntegerBinary { .. } => {}
+            | Self::PackedIntegerBinary { .. }
+            | Self::PackedFloatBinary { .. }
+            | Self::PackedFloatTernary { .. } => {}
             Self::EstablishActivationClaim { committed, .. }
             | Self::SplitActivationClaim {
                 committed_at: committed,

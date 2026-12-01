@@ -644,6 +644,8 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedFloatBinary { .. }
+        | O::PackedFloatTernary { .. }
         | O::StructuralLeafCopy { .. }
         | O::StoreStructuralField { .. }
         | O::EstablishCase { .. }
@@ -836,6 +838,8 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedFloatBinary { .. }
+        | O::PackedFloatTernary { .. }
         | O::StructuralLeafCopy { .. }
         | O::StoreStructuralField { .. }
         | O::EstablishByteSequenceLiteral { .. }
@@ -978,8 +982,19 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             right,
             result,
             ..
+        }
+        | O::PackedFloatBinary {
+            left,
+            right,
+            result,
+            ..
         } => {
             places.extend([result.place, left.place, right.place]);
+        }
+        O::PackedFloatTernary {
+            a, b, c, result, ..
+        } => {
+            places.extend([result.place, a.place, b.place, c.place]);
         }
         O::StructuralLeafCopy { source, result, .. } => {
             places.insert(*source);
@@ -1166,6 +1181,8 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedFloatBinary { .. }
+        | O::PackedFloatTernary { .. }
         | O::StructuralLeafCopy { .. }
         | O::StoreStructuralField { .. }
         | O::AtomicEvent { .. }

@@ -828,7 +828,10 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedAddU32x4
             | SelectedInstructionKind::PackedUdotU8x16ToU32x4
             | SelectedInstructionKind::PackedBitXorU64x2
-            | SelectedInstructionKind::PackedClmulStepU64x2,
+            | SelectedInstructionKind::PackedClmulStepU64x2
+            | SelectedInstructionKind::PackedAddF32x4
+            | SelectedInstructionKind::PackedSubF32x4
+            | SelectedInstructionKind::PackedMulF32x4,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
                 right_pointer_operand: 1,
@@ -838,6 +841,20 @@ fn validate_non_return_effects(
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedFmaF32x4,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
                 && effects.external_operand_writes.is_empty()
         }
         (
@@ -1258,6 +1275,10 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedUdotU8x16ToU32x4
                 | SelectedInstructionKind::PackedBitXorU64x2
                 | SelectedInstructionKind::PackedClmulStepU64x2
+                | SelectedInstructionKind::PackedAddF32x4
+                | SelectedInstructionKind::PackedSubF32x4
+                | SelectedInstructionKind::PackedMulF32x4
+                | SelectedInstructionKind::PackedFmaF32x4
                 | SelectedInstructionKind::PackedAbsI16x8
         ),
         _ => false,

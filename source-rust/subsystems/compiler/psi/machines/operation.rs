@@ -85,7 +85,8 @@ impl StorageLocationQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OperationKind {    ActivateTaskRegister {
+pub enum OperationKind {
+    ActivateTaskRegister {
         service: ServiceId,
         entries: u16,
         gdt: StructuralArgument,
@@ -101,6 +102,17 @@ pub enum OperationKind {    ActivateTaskRegister {
         operation: semantic_vocabulary::PackedIntegerBinaryOperation,
         left: StructuralArgument,
         right: StructuralArgument,
+    },
+    PackedFloatBinary {
+        operation: semantic_vocabulary::PackedFloatBinaryOperation,
+        left: StructuralArgument,
+        right: StructuralArgument,
+    },
+    PackedFloatTernary {
+        operation: semantic_vocabulary::PackedFloatTernaryOperation,
+        a: StructuralArgument,
+        b: StructuralArgument,
+        c: StructuralArgument,
     },
     ReadTaskRegister {
         service: ServiceId,

@@ -796,6 +796,52 @@ pub(super) fn lower(
                 right: right.clone(),
             })
         }
+        OperationKind::PackedFloatBinary {
+            operation: binary,
+            left,
+            right,
+        } => {
+            let result =
+                operation
+                    .result
+                    .structural()
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "packed float arithmetic requires a structural result",
+                    })?;
+            Ok(AbstractOperation::PackedFloatBinary {
+                psi_operation: operation.id,
+                result: result.clone(),
+                operation: *binary,
+                left: left.clone(),
+                right: right.clone(),
+            })
+        }
+        OperationKind::PackedFloatTernary {
+            operation: ternary,
+            a,
+            b,
+            c,
+        } => {
+            let result =
+                operation
+                    .result
+                    .structural()
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "packed float ternary arithmetic requires a structural result",
+                    })?;
+            Ok(AbstractOperation::PackedFloatTernary {
+                psi_operation: operation.id,
+                result: result.clone(),
+                operation: *ternary,
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
+            })
+        }
         OperationKind::StructuralLeafCopy { source, path } => structural_leaf_copy::lower(
             operation,
             machine,

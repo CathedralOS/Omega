@@ -302,6 +302,10 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedBitXorU64x2 => return self.rows.packed_bit_xor_u64x2,
             MachineSemanticKind::PackedClmulStepU64x2 => return self.rows.packed_clmul_step_u64x2,
+            MachineSemanticKind::PackedAddF32x4 => return self.rows.packed_add_f32x4,
+            MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
+            MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
+            MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
             MachineSemanticKind::PackedLoad128 => return self.rows.packed_load_128,
             MachineSemanticKind::PackedStore128 => return self.rows.packed_store_128,
             MachineSemanticKind::PackedLoad64ZeroExtend => {
@@ -358,6 +362,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedClmulXorU64x2Reg => {
                 return self.rows.packed_clmul_xor_u64x2_reg;
             }
+            MachineSemanticKind::PackedAddF32x4Reg => return self.rows.packed_add_f32x4_reg,
+            MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
+            MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
+            MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,

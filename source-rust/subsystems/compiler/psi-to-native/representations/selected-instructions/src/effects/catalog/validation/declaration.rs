@@ -157,9 +157,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAddU32x4
         | MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedBitXorU64x2
-        | MachineSemanticKind::PackedClmulStepU64x2 => {
-            crate::MachineMemoryEffect::PackedBinary16BytesV1
-        }
+        | MachineSemanticKind::PackedClmulStepU64x2
+        | MachineSemanticKind::PackedAddF32x4
+        | MachineSemanticKind::PackedSubF32x4
+        | MachineSemanticKind::PackedMulF32x4 => crate::MachineMemoryEffect::PackedBinary16BytesV1,
+        MachineSemanticKind::PackedFmaF32x4 => crate::MachineMemoryEffect::PackedTernary16BytesV1,
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedAbsI16x8 => {
             crate::MachineMemoryEffect::PackedUnary16To16BytesV1
@@ -271,6 +273,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedBitXorU64x2
         | MachineSemanticKind::PackedClmulStepU64x2
+        | MachineSemanticKind::PackedAddF32x4
+        | MachineSemanticKind::PackedSubF32x4
+        | MachineSemanticKind::PackedMulF32x4
+        | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128

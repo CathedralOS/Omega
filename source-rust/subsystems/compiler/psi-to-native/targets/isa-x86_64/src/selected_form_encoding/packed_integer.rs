@@ -266,7 +266,10 @@ fn spec(
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
         | Kind::PackedBitAndI16x8
-        | Kind::PackedBitAndNotI16x8 => {
+        | Kind::PackedBitAndNotI16x8
+        | Kind::PackedAddF32x4
+        | Kind::PackedSubF32x4
+        | Kind::PackedMulF32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -310,6 +313,30 @@ fn spec(
                         source_xmm: 1,
                     },
                 ),
+                Kind::PackedAddF32x4 => (
+                    Family::PackedAddF32x4,
+                    Insn::Vaddps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ),
+                Kind::PackedSubF32x4 => (
+                    Family::PackedSubF32x4,
+                    Insn::Vsubps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulF32x4 => (
+                    Family::PackedMulF32x4,
+                    Insn::Vmulps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ),
                 _ => (
                     Family::PackedBitAndNotI16x8,
                     Insn::BitwiseAndNotPacked {
@@ -338,6 +365,45 @@ fn spec(
                 operands,
                 XMM01,
                 BINARY_MEM,
+            ))
+        }
+        Kind::PackedFmaF32x4 => {
+            const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
+            const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            };
+            let [a, b, c, dst] =
+                loop_regs::<4>(physical, alternative, Family::PackedFmaF32x4, operands, 4)?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: c,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: a,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 2,
+                        base: b,
+                    },
+                    Insn::Vfmadd231ps {
+                        destination_xmm: 0,
+                        a_xmm: 1,
+                        b_xmm: 2,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                XMM012,
+                TERNARY_MEM,
             ))
         }
         Kind::PackedShuffleI16x8 { lanes } => {
@@ -728,7 +794,10 @@ fn spec(
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
         | Kind::PackedBitAndI16x8Reg
-        | Kind::PackedBitAndNotI16x8Reg => {
+        | Kind::PackedBitAndNotI16x8Reg
+        | Kind::PackedAddF32x4Reg
+        | Kind::PackedSubF32x4Reg
+        | Kind::PackedMulF32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -736,6 +805,9 @@ fn spec(
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
                 Kind::PackedBitAndI16x8Reg => Family::PackedBitAndI16x8Reg,
+                Kind::PackedAddF32x4Reg => Family::PackedAddF32x4Reg,
+                Kind::PackedSubF32x4Reg => Family::PackedSubF32x4Reg,
+                Kind::PackedMulF32x4Reg => Family::PackedMulF32x4Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -778,6 +850,21 @@ fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
+                Kind::PackedAddF32x4Reg => Insn::Vaddps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubF32x4Reg => Insn::Vsubps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulF32x4Reg => Insn::Vmulps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
                 _ => Insn::Vpandn {
                     destination_xmm: d,
                     left_xmm: l,
@@ -785,6 +872,50 @@ fn spec(
                 },
             };
             Ok(pure_spec(vec![insn], operands, 2))
+        }
+        Kind::PackedFmaF32x4Reg => {
+            check_alt(physical, alternative, Family::PackedFmaF32x4Reg)?;
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (a, b, c, d) = (
+                resolve_xmm(physical, a_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, c_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insns = if d == c {
+                vec![Insn::Vfmadd231ps {
+                    destination_xmm: d,
+                    a_xmm: a,
+                    b_xmm: b,
+                }]
+            } else if d == a {
+                vec![Insn::Vfmadd132ps {
+                    destination_xmm: d,
+                    c_xmm: c,
+                    b_xmm: b,
+                }]
+            } else if d == b {
+                vec![Insn::Vfmadd132ps {
+                    destination_xmm: d,
+                    c_xmm: c,
+                    b_xmm: a,
+                }]
+            } else {
+                vec![
+                    Insn::VmovapsReg {
+                        destination_xmm: d,
+                        source_xmm: c,
+                    },
+                    Insn::Vfmadd231ps {
+                        destination_xmm: d,
+                        a_xmm: a,
+                        b_xmm: b,
+                    },
+                ]
+            };
+            Ok(pure_spec(insns, operands, 3))
         }
         Kind::PackedShuffleI16x8Reg { lanes } => {
             let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
