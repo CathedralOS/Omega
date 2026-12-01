@@ -944,14 +944,40 @@ impl Projection {
     }
 
     pub fn without_runtime_coordinates(self) -> Self {
-        self.without_runtime_coordinates_with(|_| None, |_| false)
+        self.without_runtime_coordinates_checked(|_| None, |_| false, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn without_runtime_coordinates_with(
-        mut self,
+        self,
         known_index: impl Fn(ValueId) -> Option<u64>,
         producer_position: impl Fn(Position) -> bool,
     ) -> Self {
+        self.without_runtime_coordinates_checked(known_index, producer_position, None)
+    }
+
+    pub(crate) fn without_runtime_coordinates_in_type(
+        self,
+        known_index: impl Fn(ValueId) -> Option<u64>,
+        producer_position: impl Fn(Position) -> bool,
+        bounds: Option<(
+            &[terminal_psi::StructuralTypeDeclaration],
+            semantic_vocabulary::StructuralTypeId,
+        )>,
+    ) -> Self {
+        self.without_runtime_coordinates_checked(known_index, producer_position, bounds)
+    }
+
+    fn without_runtime_coordinates_checked(
+        mut self,
+        known_index: impl Fn(ValueId) -> Option<u64>,
+        producer_position: impl Fn(Position) -> bool,
+        bounds: Option<(
+            &[terminal_psi::StructuralTypeDeclaration],
+            semantic_vocabulary::StructuralTypeId,
+        )>,
+    ) -> Self {
+        use terminal_psi::ReferenceOriginProjection;
         let has_window = self.window.is_some()
             || self
                 .path
@@ -961,6 +987,7 @@ impl Projection {
             && let Some(path) = self.fixed_storage_path_with(|at, index| {
                 producer_position(at).then(|| known_index(index)).flatten()
             })
+            && fixed_path_within_extents(bounds, &path)
         {
             // A sequence of slices followed by selection names one offset in
             // the original backing. Each window and element still owes its
@@ -974,6 +1001,8 @@ impl Projection {
             return self;
         }
         let mut resolved_index = false;
+        let mut prefix = Vec::new();
+        let mut in_window = false;
         if let Some(steps) = self.address.take() {
             let mut erased = Vec::with_capacity(steps.len());
             for step in steps {
@@ -984,6 +1013,7 @@ impl Projection {
                         at,
                         repeated,
                     } => {
+                        in_window = true;
                         let interval = (!repeated && producer_position(at))
                             .then(|| known_index(start).zip(known_index(end)))
                             .flatten();
@@ -993,13 +1023,19 @@ impl Projection {
                         let mut run = Vec::new();
                         for segment in path {
                             if let Some((value, _)) = segment.runtime_index() {
-                                if at.is_some_and(&producer_position)
+                                if !in_window
+                                    && at.is_some_and(&producer_position)
                                     && let Some(index) = known_index(value)
+                                    && index_within_fixed_extent(bounds, &prefix, index)
                                 {
                                     resolved_index = true;
-                                    run.push(StructuralPathSegment::FixedIndex(index));
+                                    let fixed = StructuralPathSegment::FixedIndex(index);
+                                    prefix.push(ReferenceOriginProjection::Exact(fixed.clone()));
+                                    run.push(fixed);
                                     continue;
                                 }
+                                in_window = false;
+                                prefix.push(ReferenceOriginProjection::Element);
                                 if !run.is_empty() {
                                     erased.push(AddressStep::Path(std::mem::take(&mut run), None));
                                 }
@@ -1007,6 +1043,11 @@ impl Projection {
                                     captured: at.is_some_and(&producer_position),
                                 });
                             } else {
+                                if matches!(segment, StructuralPathSegment::FixedRange { .. }) {
+                                    in_window = true;
+                                } else {
+                                    prefix.push(ReferenceOriginProjection::Exact(segment.clone()));
+                                }
                                 run.push(segment);
                             }
                         }
@@ -1014,8 +1055,15 @@ impl Projection {
                             erased.push(AddressStep::Path(run, None));
                         }
                     }
-                    step @ (AddressStep::ErasedElement { .. }
-                    | AddressStep::ErasedWindow { .. }) => erased.push(step),
+                    step @ AddressStep::ErasedWindow { .. } => {
+                        in_window = true;
+                        erased.push(step);
+                    }
+                    step @ AddressStep::ErasedElement { .. } => {
+                        in_window = false;
+                        prefix.push(ReferenceOriginProjection::Element);
+                        erased.push(step);
+                    }
                 }
             }
             self.address = Some(erased);
@@ -1175,35 +1223,64 @@ impl Projection {
             return None;
         }
         let mut result = Vec::new();
-        let mut offset: Option<Option<u64>> = None;
-        let append_offset = |offset: &mut Option<Option<u64>>, start: Option<u64>| {
-            *offset = Some(match (offset.unwrap_or(Some(0)), start) {
+        let mut window: Option<(Option<u64>, Option<u64>)> = None;
+        let append_window = |window: &mut Option<(Option<u64>, Option<u64>)>,
+                             start: Option<u64>,
+                             end: Option<u64>|
+         -> Option<()> {
+            let length = match (start, end) {
+                (Some(start), Some(end)) => Some(end.checked_sub(start)?),
+                _ => None,
+            };
+            let (enclosing_start, enclosing_length) = window.unwrap_or((Some(0), None));
+            if let Some(enclosing_length) = enclosing_length {
+                if let Some(end) = end
+                    && end > enclosing_length
+                {
+                    return None;
+                }
+                if let Some(start) = start
+                    && start > enclosing_length
+                {
+                    return None;
+                }
+            }
+            let next_start = match (enclosing_start, start) {
                 (Some(left), Some(right)) => Some(left.checked_add(right)?),
                 _ => None,
-            });
+            };
+            let next_length = match (length, enclosing_length, start) {
+                (Some(length), _, _) => Some(length),
+                (None, Some(enclosing_length), Some(start)) => {
+                    Some(enclosing_length.checked_sub(start)?)
+                }
+                _ => None,
+            };
+            *window = Some((next_start, next_length));
             Some(())
         };
         for step in self.address.as_ref()? {
             match step {
                 AddressStep::Window {
                     start,
+                    end,
                     at,
                     repeated,
-                    ..
                 } => {
                     let start = (!repeated).then(|| known_unsigned(*at, *start)).flatten();
-                    append_offset(&mut offset, start)?
+                    let end = (!repeated).then(|| known_unsigned(*at, *end)).flatten();
+                    append_window(&mut window, start, end)?
                 }
-                AddressStep::ErasedWindow { .. } => append_offset(&mut offset, None)?,
+                AddressStep::ErasedWindow { .. } => append_window(&mut window, None, None)?,
                 AddressStep::ErasedElement { .. } => {
-                    offset = None;
+                    window = None;
                     result.push(Element);
                 }
                 AddressStep::Path(path, at) => {
                     for segment in path {
                         match segment {
-                            StructuralPathSegment::FixedRange { start, .. } => {
-                                append_offset(&mut offset, Some(*start))?
+                            StructuralPathSegment::FixedRange { start, end } => {
+                                append_window(&mut window, Some(*start), Some(*end))?
                             }
                             StructuralPathSegment::FixedIndex(_)
                             | StructuralPathSegment::RuntimeIndex { .. } => {
@@ -1214,7 +1291,13 @@ impl Projection {
                                     }
                                     _ => unreachable!(),
                                 };
-                                result.push(match (offset.take().unwrap_or(Some(0)), index) {
+                                let (start, length) = window.take().unwrap_or((Some(0), None));
+                                if let (Some(index), Some(length)) = (index, length)
+                                    && index >= length
+                                {
+                                    return None;
+                                }
+                                result.push(match (start, index) {
                                     (Some(start), Some(index)) => {
                                         Exact(StructuralPathSegment::FixedIndex(
                                             start.checked_add(index)?,
@@ -1226,7 +1309,7 @@ impl Projection {
                             StructuralPathSegment::Field(_)
                             | StructuralPathSegment::Case(_)
                             | StructuralPathSegment::RepresentationView { .. }
-                                if offset.is_none() =>
+                                if window.is_none() =>
                             {
                                 result.push(Exact(segment.clone()))
                             }
@@ -1236,7 +1319,7 @@ impl Projection {
                 }
             }
         }
-        offset.is_none().then_some(result)
+        window.is_none().then_some(result)
     }
 
     pub fn then(&self, suffix: &Self) -> Self {
@@ -1454,5 +1537,84 @@ pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) ->
     }
     result
 }
+fn fixed_path_within_extents(
+    bounds: Option<(
+        &[terminal_psi::StructuralTypeDeclaration],
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    path: &[StructuralPathSegment],
+) -> bool {
+    use terminal_psi::ReferenceOriginProjection;
+    let Some((types, root)) = bounds else {
+        return true;
+    };
+    let mut prefix = Vec::with_capacity(path.len());
+    for segment in path {
+        if let StructuralPathSegment::FixedIndex(index) = *segment
+            && !index_within_fixed_extent(Some((types, root)), &prefix, index)
+        {
+            return false;
+        }
+        prefix.push(match segment {
+            StructuralPathSegment::RuntimeIndex { .. } => ReferenceOriginProjection::Element,
+            other => ReferenceOriginProjection::Exact(other.clone()),
+        });
+    }
+    true
+}
+
+fn index_within_fixed_extent(
+    bounds: Option<(
+        &[terminal_psi::StructuralTypeDeclaration],
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    prefix: &[terminal_psi::ReferenceOriginProjection],
+    index: u64,
+) -> bool {
+    let Some((types, root)) = bounds else {
+        return true;
+    };
+    if let Some(collection_id) = crate::reference_origin_type(types.iter(), root, prefix) {
+        let mut current = collection_id;
+        for _ in 0..=types.len() {
+            let Some(collection) = crate::structural_declaration(types.iter(), current) else {
+                return true;
+            };
+            match collection.shape {
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } => return index < length,
+                terminal_psi::StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity },
+                ) => return index < capacity,
+                terminal_psi::StructuralTypeShape::Reference { referent, .. } => {
+                    current = referent;
+                }
+                _ => return true,
+            }
+        }
+        return true;
+    }
+    let exact: Option<Vec<StructuralPathSegment>> = prefix
+        .iter()
+        .map(|segment| match segment {
+            terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step.clone()),
+            terminal_psi::ReferenceOriginProjection::Element => None,
+        })
+        .collect();
+    if let Some(exact) = exact
+        && let Some(field) = crate::runtime_structural_field(types.iter(), root, &exact)
+        && let Some(
+            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. }
+            | terminal_psi::ByteSequenceCarrier::BoundedOwned { capacity },
+        ) = field.field_type.byte_sequence_carrier()
+    {
+        return index < capacity;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests;
