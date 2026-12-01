@@ -532,6 +532,7 @@ impl FlowAdapter<'_> {
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::Prepare
                 | language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
                 | language_core::sealed_intrinsics::ActivationOperation::Resume
                 | language_core::sealed_intrinsics::ActivationOperation::OpenLease
                 | language_core::sealed_intrinsics::ActivationOperation::ResumeLease,

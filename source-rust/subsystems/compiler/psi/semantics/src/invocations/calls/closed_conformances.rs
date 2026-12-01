@@ -310,7 +310,7 @@ pub fn validate_boundary_callable(
                     );
                 }
             }
-            ActivationOperation::StepFixed => {
+            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
                 let preparation = owned_activation::preparation_for(module, boundary)?;
                 owned_activation::step_shape(module, boundary, preparation)?;
             }

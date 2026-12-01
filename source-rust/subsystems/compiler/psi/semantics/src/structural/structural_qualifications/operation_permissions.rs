@@ -1290,7 +1290,9 @@ pub(super) fn validate(
     // An opaque ready owner can be prepared and stepped by disjoint callers.
     // Include their sites even when only the preparation's actual backing
     // carries a subject policy. Each row below authenticates the operation.
-    use language_core::sealed_intrinsics::ActivationOperation::{Prepare, StepFixed};
+    use language_core::sealed_intrinsics::ActivationOperation::{
+        Prepare, StepFixed, StepFixedProgress,
+    };
     let activation_boundaries: std::collections::BTreeSet<_> = module
         .interfaces
         .boundary_machines
@@ -1298,7 +1300,9 @@ pub(super) fn validate(
         .filter_map(|boundary| {
             matches!(
                 boundary.declaration.as_ref()?.execution,
-                terminal_psi::CheckedBoundaryExecution::OwnedActivation(Prepare | StepFixed)
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    Prepare | StepFixed | StepFixedProgress
+                )
             )
             .then_some(boundary.id)
         })

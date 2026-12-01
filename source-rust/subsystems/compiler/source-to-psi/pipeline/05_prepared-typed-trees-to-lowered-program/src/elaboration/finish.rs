@@ -398,6 +398,20 @@ pub(super) fn finish_reading_into<'source>(
     // A call can forward a loan. Its published result and storage contracts
     // must exist before a crossing can name the borrower's live backing.
     lower::suspension::publish_crossings(&mut elaboration.module).map_err(declaration_error)?;
+    if !caller_entries.is_empty() {
+        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+        for plan in &elaboration.module.execution.suspension_call_plans {
+            for live in &plan.live_values {
+                if let terminal_psi::TerminalSuspensionValueType::Scalar(scalar) = live.value_type
+                    && let Some(key) =
+                        terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+                {
+                    let _ = identities.intern(&key);
+                }
+            }
+        }
+        elaboration.module.identities = identities.build();
+    }
     for entry in caller_entries {
         let demand =
             terminal_semantics::calls::owned_activation::caller_demand(&elaboration.module, entry)

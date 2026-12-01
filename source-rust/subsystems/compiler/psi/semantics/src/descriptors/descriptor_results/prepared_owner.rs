@@ -27,12 +27,14 @@ impl Transfer {
             ActivationOperation::Prepare => {
                 owned_activation::prepare_shape(module, boundary).map(Self::Prepare)
             }
-            ActivationOperation::StepFixed => owned_activation::step_shape(
-                module,
-                boundary,
-                owned_activation::preparation_for(module, boundary)?,
-            )
-            .map(Self::Step),
+            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
+                owned_activation::step_shape(
+                    module,
+                    boundary,
+                    owned_activation::preparation_for(module, boundary)?,
+                )
+                .map(Self::Step)
+            }
             ActivationOperation::Resume => owned_activation::resume_shape(
                 module,
                 boundary,

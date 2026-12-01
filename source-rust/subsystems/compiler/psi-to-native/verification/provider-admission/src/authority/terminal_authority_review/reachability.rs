@@ -125,6 +125,7 @@ impl<'a> AuthorityGraph<'a> {
                         d.execution,
                         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                             language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                                | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress,
                         )
                     )
                 }) {

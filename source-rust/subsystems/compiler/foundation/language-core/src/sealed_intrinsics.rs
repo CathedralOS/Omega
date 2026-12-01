@@ -121,6 +121,7 @@ pub enum ActivationOperation {
     Park,
     Prepare,
     StepFixed,
+    StepFixedProgress,
     Resume,
     ParkShared,
     ParkMutable,
@@ -1152,6 +1153,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "step_fixed",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixed),
+    ),
+    row(
+        "activation.omg",
+        "step_fixed_progress",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
     ),
     row(
         "activation.omg",

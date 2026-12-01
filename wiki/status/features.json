@@ -231,7 +231,7 @@
     "omega_status": "planned",
     "spec": "wiki/spec/resources/suspension.md",
     "task": "OWNED-ACTIVATIONS",
-    "summary": "Fixed-stack caller-owned activations, typed reply slots, and core rendezvous generators run on Psi and all five hosted native targets; suspension leases, pause-protocol progress contracts, Split storage plans, and TaskRuntime rebuild remain."
+    "summary": "Fixed-stack caller-owned activations, typed reply slots, suspension leases, per-step progress (`step_fixed_progress`), pause-protocol inference, core rendezvous generators, and cooperative round-robin task scheduling run on Psi and all five hosted native targets; Split storage plans (ACTIVATION-STORAGE-PLANS) and selected TaskRuntime boundary provider integration remain."
   },
   {
     "area": "Build & Packages",
