@@ -714,6 +714,28 @@ pub(crate) fn validate_establish_structural_array(
     Ok(())
 }
 
+pub(crate) fn validate_machine_address(
+    module: &TerminalModule,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let OperationKind::MachineAddress { machine: selected } = operation.kind else {
+        unreachable!()
+    };
+    let Some(result) = operation.result.scalar() else {
+        return malformed("machine address has no scalar result");
+    };
+    if module.machine(selected).is_none()
+        || !matches!(
+            result.scalar_type,
+            semantic_vocabulary::ScalarType::Integer(ty) if ty.is_address()
+        )
+        || !result.qualifications.is_empty()
+    {
+        return malformed("machine address has unavailable entry or non-address scalar result");
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_native_code_layout(
     module: &TerminalModule,
     machine: &TerminalMachine,

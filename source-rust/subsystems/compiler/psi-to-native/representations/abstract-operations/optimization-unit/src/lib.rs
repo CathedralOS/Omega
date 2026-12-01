@@ -227,9 +227,8 @@ impl PsiOptimizationUnit {
             (Some(callee), None, None)
         } else {
             match operation {
-                AbstractOperation::EstablishNativeCodeLayout { machine, .. } => {
-                    (Some(*machine), None, None)
-                }
+                AbstractOperation::EstablishNativeCodeLayout { machine, .. }
+                | AbstractOperation::MachineAddress { machine, .. } => (Some(*machine), None, None),
                 AbstractOperation::CallStructural { callee, .. } => match callee {
                     abstract_operations::AbstractCallTarget::Machine(_) => (None, None, None),
                     abstract_operations::AbstractCallTarget::Dynamic { interface, .. } => {

@@ -41,6 +41,7 @@ impl OperationKind {
         }
         match self {
             Self::EstablishNativeCodeLayout { .. }
+            | Self::MachineAddress { .. }
             | Self::ReleaseActivationClaim { .. }
             | Self::MergeActivationClaim { .. }
             | Self::PackedIntegerUnary { .. }

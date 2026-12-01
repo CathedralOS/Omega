@@ -614,6 +614,27 @@ pub(crate) fn lower_operation(
         AbstractOperation::ElementViewFixedArray { .. } => {
             super::references::establish_fixed_array_view(operation, site)
         }
+        AbstractOperation::MachineAddress {
+            psi_operation,
+            result,
+            machine,
+        } => {
+            if !matches!(
+                result.scalar_type,
+                semantic_vocabulary::ScalarType::Integer(ty) if ty.is_address()
+            ) {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
+            let result_home =
+                super::primitive_storage::retain_result(*psi_operation, *result, site.live)?;
+            site.provenance.operations.push(*psi_operation);
+            site.operations.push(TargetUnitOperation::MachineAddress {
+                psi_operation: *psi_operation,
+                machine: *machine,
+                result_home,
+            });
+            Ok(())
+        }
         AbstractOperation::SelectMachine {
             psi_operation,
             result,

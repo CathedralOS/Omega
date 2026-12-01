@@ -538,6 +538,10 @@ pub enum ExpressionKind {
     NativeCodeLayout {
         machine: MachineId,
     },
+    /// Runtime entry address query (`address_of::<SelectedMachine<Args>>()`).
+    MachineAddress {
+        machine: MachineId,
+    },
     /// Evaluate the selected callable first, then arguments in authored order.
     Call {
         callee: CallTarget,

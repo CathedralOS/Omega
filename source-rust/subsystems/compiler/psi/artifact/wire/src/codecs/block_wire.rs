@@ -368,6 +368,7 @@ operation_wire! {
         147 => FixedArrayLength { source: Argument },
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
         149 => PackedFloatTernary { operation: PackedFloatTernary, a: Argument, b: Argument, c: Argument },
+        150 => MachineAddress { machine: Id },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

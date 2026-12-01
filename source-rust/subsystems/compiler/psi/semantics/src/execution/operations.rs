@@ -205,6 +205,7 @@ operation_semantic_rows! {
     EstablishTrivialAffineLocal => ("schema:operation:establish-trivial-affine-local", LeafDenotation, None),
     EstablishRecord => ("schema:operation:establish-record", LeafDenotation, None),
     EstablishNativeCodeLayout => ("schema:operation:establish-native-code-layout", LeafDenotation, None),
+    MachineAddress => ("schema:operation:machine-address", LeafDenotation, None),
     Call => ("algebra:call:call", CallComposition, None),
     CallUnit => ("algebra:call:call-unit", CallComposition, None),
     CallStructuralScalar => ("algebra:call:call-structural-scalar", CallComposition, None),

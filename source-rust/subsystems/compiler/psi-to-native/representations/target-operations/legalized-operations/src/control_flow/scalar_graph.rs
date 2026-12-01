@@ -339,6 +339,7 @@ impl LegalizedScalarInstruction {
                 indices.iter().for_each(|index| visit(index.operand.value))
             }
             LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+            | LegalizedScalarInstructionKind::MachineAddress { .. }
             | LegalizedScalarInstructionKind::SelectImplementation { .. }
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
@@ -587,6 +588,9 @@ pub enum LegalizedScalarInstructionKind {
     },
     ProgramImageAddress {
         boundary: semantic_vocabulary::BoundaryMachineId,
+    },
+    MachineAddress {
+        machine: semantic_vocabulary::MachineId,
     },
     ObserveStorageLocation {
         query: terminal_psi::StorageLocationQuery,
@@ -1153,6 +1157,7 @@ impl LegalizedScalarInstructionKind {
             Self::ReleaseActivationClaim { .. }
             | Self::InstallStaticInterrupt { .. }
             | Self::ProgramImageAddress { .. }
+            | Self::MachineAddress { .. }
             | Self::SelectImplementation { .. }
             | Self::SelectMachine { .. }
             | Self::FloatResultPolicy { .. }

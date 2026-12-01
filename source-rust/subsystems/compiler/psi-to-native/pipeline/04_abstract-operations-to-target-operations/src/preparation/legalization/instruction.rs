@@ -168,6 +168,7 @@ pub(crate) fn project(
         Operation::ProgramImageAddress { boundary, .. } => Kind::ProgramImageAddress {
             boundary: *boundary,
         },
+        Operation::MachineAddress { machine, .. } => Kind::MachineAddress { machine: *machine },
         Operation::AccessorScalarAccess {
             boundary,
             realization,

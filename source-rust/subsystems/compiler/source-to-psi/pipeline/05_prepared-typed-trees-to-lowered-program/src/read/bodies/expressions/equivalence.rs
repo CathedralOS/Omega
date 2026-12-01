@@ -281,6 +281,7 @@ fn same_under_captures(
                 | ExpressionKind::EstablishAccessReference { .. }
                 | ExpressionKind::NativeBorrow { .. }
                 | ExpressionKind::NativeCodeLayout { .. }
+                | ExpressionKind::MachineAddress { .. }
                 | ExpressionKind::Referent(_),
                 _,
             ) => false,

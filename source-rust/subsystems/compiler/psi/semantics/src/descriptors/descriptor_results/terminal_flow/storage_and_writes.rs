@@ -584,6 +584,7 @@ impl FlowAdapter<'_> {
                 ..
             }
             | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::MachineAddress { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
             | OperationKind::FixedArrayLength { .. }

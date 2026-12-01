@@ -86,6 +86,25 @@ impl<'t> Program<'t> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        if call.target_symbol.is_valid()
+            && self
+                .typed
+                .symbols
+                .builtin_function_for_symbol(call.target_symbol)
+                == Some(symbols::BuiltinFunction::AddressOf)
+            && call.receiver.is_empty()
+            && call.evidence_arguments.is_empty()
+            && !call.machine_arguments.is_empty()
+        {
+            if call.machine_arguments.len() == 1 && call.arguments.is_empty() {
+                return self.machine_address_query(id, &call.machine_arguments[0], source);
+            }
+            return Err(crate::reject(
+                id,
+                source,
+                "`address_of` requires either one storage reference or one selected executable machine application",
+            ));
+        }
         if let Some(read) =
             self.read_call_mode(id, slots, StaticArgumentCall::Statement(call), source, None)?
         {
@@ -234,16 +253,25 @@ impl<'t> Program<'t> {
                 .builtin_function_for_symbol(call.target_symbol)
                 == Some(symbols::BuiltinFunction::AddressOf)
             && !call.receiver.is_valid()
-            && call.machine_arguments.is_empty()
             && call.evidence_arguments.is_empty()
         {
-            return self.storage_location(
+            if call.machine_arguments.is_empty() {
+                return self.storage_location(
+                    id,
+                    slots,
+                    call,
+                    source,
+                    terminal_psi::StorageLocationQuery::Address,
+                );
+            }
+            if call.machine_arguments.len() == 1 && call.arguments.is_empty() {
+                return self.machine_address_query(id, &call.machine_arguments[0], source);
+            }
+            return Err(crate::reject(
                 id,
-                slots,
-                call,
                 source,
-                terminal_psi::StorageLocationQuery::Address,
-            );
+                "`address_of` requires either one storage reference or one selected executable machine application",
+            ));
         }
         if let Some(assembly) = self.assembly_call_expression(id, slots, call, source)? {
             return Ok(assembly);

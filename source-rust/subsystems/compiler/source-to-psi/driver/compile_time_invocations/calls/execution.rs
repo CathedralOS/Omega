@@ -155,6 +155,25 @@ impl PreparedBuildMachineEntry {
         let requirements = program
             .execution_requirements(Some(&layouts))
             .map_err(|error| map_terminal_interpret_error("source invocation demands", error))?;
+        if produced
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| &machine.blocks)
+            .flat_map(|block| &block.operations)
+            .any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::MachineAddress { .. }
+                        | terminal_psi::OperationKind::StorageAddress { .. }
+                )
+            })
+        {
+            return Err(
+                "address exposure cannot determine a portable compile-time constant".into(),
+            );
+        }
         if !requirements.imports.is_empty()
             || !requirements.missing_providers.is_empty()
             || !requirements.external_completions.is_empty()

@@ -565,6 +565,7 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         }
         | O::SelectImplementation { result, .. }
         | O::SelectMachine { result, .. }
+        | O::MachineAddress { result, .. }
         | abstract_operations::primitive_storage_observation_pattern!(result, ..)
         | abstract_operations::byte_read_predicate_equal_pattern!(result, ..)
         | O::ByteSequenceLength { result, .. }
@@ -848,6 +849,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::EstablishStructuralLocal { .. }
         | O::SelectImplementation { .. }
         | O::SelectMachine { .. }
+        | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::IntegerConstant { .. }
         | O::IeeeFloatConstant { .. }
@@ -1195,6 +1197,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::EstablishRecord { .. }
         | O::SelectImplementation { .. }
         | O::SelectMachine { .. }
+        | O::MachineAddress { .. }
         | O::PortWrite { .. }
         | O::RegisterAccess { .. }
         | O::Call { .. }

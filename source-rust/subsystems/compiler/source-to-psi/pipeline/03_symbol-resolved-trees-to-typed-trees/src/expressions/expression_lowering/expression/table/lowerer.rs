@@ -393,7 +393,10 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         if matches!(self.target().expression(lowered), typed::expression::ExpressionNode::Call(call)
 if source_program.and_then(|program| program.symbols.builtin_function_for_symbol(call.target_symbol))
     == Some(symbols::BuiltinFunction::AddressOf) && !call.receiver.is_valid()
-    && call.machine_arguments.is_empty() && call.arguments.len() == 1)
+    && ((call.machine_arguments.is_empty() && call.arguments.len() == 1)
+        || (call.machine_arguments.len() == 1
+            && call.arguments.is_empty()
+            && call.evidence_arguments.is_empty())))
         {
             let result = self.retain_builtin_type_reference(symbols::BuiltinTypeAtom::Address)?;
             self.target()
