@@ -399,6 +399,39 @@ impl TypedTrees {
 
     /// Decode a closed static argument `TypeReferenceHandle` as a
     /// `FiniteFamilyValue` of `carrier`, if it is a closed literal or constant.
+    pub fn extract_const_symbol_family_value(
+        &self,
+        symbol: SymbolHandle,
+        carrier: FiniteFamilyCarrier,
+    ) -> Option<FiniteFamilyValue> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        let decl = self.const_declaration_by_symbol(symbol)?;
+        let evaluated = decl.evaluated_value.as_ref()?;
+        let encoding = evaluated.encoding()?;
+        let decoded = application_identity::const_value::CanonicalConstValue::new(
+            "",
+            encoding.to_owned(),
+            "",
+        )
+        .decode_encoding()?;
+        match (decoded, carrier) {
+            (
+                application_identity::const_value::DecodedCanonicalConstValue::Boolean(value),
+                FiniteFamilyCarrier::Boolean,
+            ) => Some(FiniteFamilyValue::Boolean(value)),
+            (
+                application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                    value,
+                    ..
+                },
+                FiniteFamilyCarrier::Integer(landed),
+            ) => fits_landed_integer(&value, landed).then_some(FiniteFamilyValue::Integer(value)),
+            _ => None,
+        }
+    }
+
     pub fn extract_static_family_value(
         &self,
         argument: TypeReferenceHandle,

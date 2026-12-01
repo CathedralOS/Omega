@@ -28,8 +28,10 @@ use crate::source_state::expression::{
 use crate::source_state::machine::{Machine, MachineBodyStatus, MachinePurpose};
 use crate::source_state::name::Identifier;
 use crate::source_state::signature::StateParameter;
-use crate::source_state::statement::{State, StatementNode};
+use crate::source_state::state::State;
+use crate::source_state::statement::StatementNode;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use crate::source_state::SubtreeEdges;
 use arena::HandleSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::finite_family::{
@@ -227,7 +229,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     record_symbol,
                     field_names
                         .iter()
-                        .map(|name| (declared_symbol, SymbolKind::DataField, name.as_str())),
+                        .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
                 );
                 let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
                 let mut members = Vec::with_capacity(row_contracts.len());
@@ -253,7 +255,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     symbol: record_symbol,
                     name: record_name.clone(),
                     properties: DataProperties {
-                        multiplicity: language_core::Multiplicity::Copy,
+                        multiplicity: language_core::Multiplicity::Unrestricted,
                     },
                     members: members_span,
                     ..Default::default()
@@ -367,16 +369,24 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 {
                     stmt_calls.push((stmt_handle, binding));
                 }
-                let mut found = Vec::new();
-                program.visit_statement_expressions(stmt_handle, &mut |expr_handle, node| {
-                    if let ExpressionNode::Call(call) = node
-                        && let Some(binding) = call.runtime_call
-                        && lowered.contains_key(&binding.contract)
-                    {
-                        found.push((expr_handle, binding));
+                let statement = program.statement_table.statement(stmt_handle);
+                for (_, root) in program.tables.expression_roots(statement) {
+                    if !root.is_valid() {
+                        continue;
                     }
-                });
-                expr_calls.extend(found);
+                    program.subtree_for_each(
+                        root,
+                        SubtreeEdges::default(),
+                        |expr_handle, node| {
+                            if let ExpressionNode::Call(call) = node
+                                && let Some(binding) = call.runtime_call
+                                && lowered.contains_key(&binding.contract)
+                            {
+                                expr_calls.push((expr_handle, binding));
+                            }
+                        },
+                    );
+                }
             }
         }
     }
@@ -624,31 +634,8 @@ fn extract_argument_static_value(
     {
         return Some(val);
     }
-    if arg.symbol.is_valid()
-        && let Some(decl) = program.const_declaration_by_symbol(arg.symbol)
-        && let Some(evaluated) = &decl.evaluated_value
-        && let Some(encoding) = evaluated.encoding()
-        && let Some(decoded) = application_identity::const_value::CanonicalConstValue::new(
-            "",
-            encoding.to_owned(),
-            "",
-        )
-        .decode_encoding()
-    {
-        return match (decoded, carrier) {
-            (
-                application_identity::const_value::DecodedCanonicalConstValue::Boolean(value),
-                FiniteFamilyCarrier::Boolean,
-            ) => Some(FiniteFamilyValue::Boolean(value)),
-            (
-                application_identity::const_value::DecodedCanonicalConstValue::Integer {
-                    value,
-                    ..
-                },
-                FiniteFamilyCarrier::Integer(landed),
-            ) => landed.admits(&value).then_some(FiniteFamilyValue::Integer(value)),
-            _ => None,
-        };
+    if let Some(val) = program.extract_const_symbol_family_value(arg.symbol, carrier) {
+        return Some(val);
     }
     if carrier == FiniteFamilyCarrier::Boolean && arg.path.len() == 1 {
         match arg.path[0].as_str() {
@@ -827,11 +814,6 @@ fn ensure_dispatch_machine(
         name: Identifier::generated("entry"),
         return_type: substituted.return_type,
         contracts: substituted.contracts,
-        service_reach: substituted.service_reach,
-        invokes: substituted.invokes,
-        suspension: substituted.suspension,
-        blocking: substituted.blocking,
-        termination: substituted.termination,
         statement_nodes,
         ..Default::default()
     };
@@ -851,14 +833,16 @@ fn ensure_dispatch_machine(
         purpose: MachinePurpose::User,
         symbol: machine_symbol,
         name: machine_name.clone(),
+        body_is_present: true,
         lifetime_parameters: declared.signature.lifetime_parameters.clone(),
-        return_type: substituted.return_type,
         contracts: substituted.contracts,
-        service_reach: substituted.service_reach,
+        service_reach_row: substituted.service_reach_row,
         invokes: substituted.invokes,
-        suspension: substituted.suspension,
-        blocking: substituted.blocking,
-        termination: substituted.termination,
+        suspends: substituted.suspends,
+        blocks: substituted.blocks,
+        suspend_modality: substituted.suspend_modality,
+        block_modality: substituted.block_modality,
+        termination_plan: substituted.termination_plan,
         states,
         ..Default::default()
     });
