@@ -2,8 +2,9 @@
 
 Entry point for the `omega` binary.
 
-Help and version print directly after argument parsing. Other commands run on
-a compiler worker. Usage and thread-start failures set the process exit code.
+Help, version, and single-file `parse` run directly on the main thread after
+argument parsing. Other commands run on a compiler worker. Usage and
+thread-start failures set the process exit code.
 The source subsystem handles authored-file operations. The other command
 adapters live in `commands::{compile, run, inspect, packages}`.
 
@@ -64,6 +65,12 @@ fn main() -> ExitCode {
             env!("OMEGA_COMMIT"),
             env!("OMEGA_HOST")
         ),
+        Invocation::ParseSource(path) => {
+            if let Err(error) = omega_source::parse_file(&path) {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        }
         command => return run_with_large_stack(command, output),
     }
     ExitCode::SUCCESS
@@ -73,11 +80,7 @@ fn run_with_large_stack(
     invocation: Invocation,
     output: diagnostic_output::DiagnosticOutput,
 ) -> ExitCode {
-    let workers = match invocation {
-        Invocation::ParseSource(_) => worker_budget::ExecutionBudget::with_workers(1),
-        _ => worker_budget::ExecutionBudget::for_host(),
-    };
-    let budget = match workers {
+    let budget = match worker_budget::ExecutionBudget::for_host() {
         Ok(budget) => budget,
         Err(error) => {
             eprintln!("failed to start compiler workers: {error}");
@@ -86,12 +89,6 @@ fn run_with_large_stack(
     };
     budget.run(move || match invocation {
         Invocation::Compile(request) => commands::compile::run(request, output),
-        Invocation::ParseSource(path) => {
-            if let Err(error) = omega_source::parse_file(&path) {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
-        }
         Invocation::Run(request) => commands::run::run(request),
         Invocation::InspectTerminal(request) => commands::inspect::run(request, output),
         Invocation::Package {
@@ -101,7 +98,9 @@ fn run_with_large_stack(
         } => commands::packages::run(command, options, accept_all, output),
         Invocation::AuditSource(request) => commands::packages::run_source_audit(request),
         Invocation::AuditPackages(request) => commands::packages::run_audit(request),
-        Invocation::Help(_) | Invocation::Version => unreachable!("handled before worker startup"),
+        Invocation::Help(_) | Invocation::Version | Invocation::ParseSource(_) => {
+            unreachable!("handled before worker startup")
+        }
     });
     ExitCode::SUCCESS
 }

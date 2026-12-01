@@ -707,3 +707,51 @@ fn read_proof_row(
         _ => Err(CodecError::NonCanonicalEncoding),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CertificateTable, canonical_certificate_bytes};
+    use crate::wire::Reader;
+    use psi_declaration_encoding::terms::table::decode_term_table;
+    use semantic_vocabulary::Proposition;
+    use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
+
+    const ONE_MIB_STACK: usize = 1024 * 1024;
+    const DEEP_CHAIN: usize = 32_768;
+
+    #[test]
+    fn deep_proof_node_certificate_round_trips_on_one_mib_stack() {
+        std::thread::Builder::new()
+            .stack_size(ONE_MIB_STACK)
+            .spawn(|| {
+                let mut proof = ProofNode {
+                    conclusion: Proposition::Truth,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                };
+                for _ in 0..DEEP_CHAIN {
+                    proof = ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::IntegerOrderWeakening {
+                            relation: Box::new(proof),
+                        },
+                    };
+                }
+                let encoded =
+                    canonical_certificate_bytes(&proof).expect("encode deep proof certificate");
+                let mut reader = Reader::new(&encoded);
+                let decoded = decode_term_table::<CertificateTable>(&mut reader)
+                    .expect("decode deep proof certificate");
+                assert_eq!(reader.remaining(), 0);
+                assert_eq!(decoded, proof);
+                assert_eq!(
+                    canonical_certificate_bytes(&decoded).expect("re-encode deep proof"),
+                    encoded
+                );
+                drop(decoded);
+                drop(proof);
+            })
+            .expect("spawn 1 MiB certificate test thread")
+            .join()
+            .expect("deep proof certificate round-trip must not overflow a 1 MiB stack");
+    }
+}
