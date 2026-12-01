@@ -1,0 +1,1341 @@
+// Core arithmetic-policy domains (`Wrapping`, `Saturating`, `Trapping`) and
+// their published unsuffixed arithmetic and comparison overloads for
+// fixed-width integers.
+//
+// Each domain is an ordinary carrier-generic declaration under
+// `wiki/spec/language/numeric_values.md#policy-domains`. Callers import this
+// file and name a policy domain through its file alias (for example,
+// `|numeric_policy|::Wrapping`). A local domain with the same spelling stays
+// distinct and selects only its own declared operators.
+//
+// Each arithmetic and comparison operator is published for the three exact
+// same-carrier shapes: `(T in D, T in D)`, `(T in D, T)`, and `(T, T in D)`.
+// Arithmetic overloads cover the eight closed fixed-width integer carriers
+// (`u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`), delegating to the
+// matching suffixed primitive after explicitly removing the parameter policy
+// and re-establishing the result policy; `Trapping` arithmetic publishes
+// `crashes? Trap`. Comparisons are carrier-generic over fixed-width integers.
+// Bitwise (`&`, `|`, `^`, `~`) and shift (`<<`, `>>`) operator declarations
+// await those fixed tokens in the operator-spelling table.
+
+use {omega}/language/core/integer/integer.omg;
+
+public domain<T> T::Wrapping
+    requires |integer|::is_fixed_width_integer::<T>();
+
+public domain<T> T::Saturating
+    requires |integer|::is_fixed_width_integer::<T>();
+
+public domain<T> T::Trapping
+    requires |integer|::is_fixed_width_integer::<T>();
+
+// --- Wrapping arithmetic --------------------------------------------------------
+
+public machine + Wrapping::add_u8(left: u8 in Wrapping, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_u8_plain_right(left: u8 in Wrapping, right: u8) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_u8_plain_left(left: u8, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u8(left: u8 in Wrapping, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u8_plain_right(left: u8 in Wrapping, right: u8) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_u8_plain_left(left: u8, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u8(left: u8 in Wrapping, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u8_plain_right(left: u8 in Wrapping, right: u8) -> u8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_u8_plain_left(left: u8, right: u8 in Wrapping) -> u8 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u8(left: u8 in Wrapping, right: u8 in Wrapping) -> u8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u8_plain_right(left: u8 in Wrapping, right: u8) -> u8 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_u8_plain_left(left: u8, right: u8 in Wrapping) -> u8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u8(left: u8 in Wrapping, right: u8 in Wrapping) -> u8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u8_plain_right(left: u8 in Wrapping, right: u8) -> u8 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_u8_plain_left(left: u8, right: u8 in Wrapping) -> u8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_u16(left: u16 in Wrapping, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_u16_plain_right(left: u16 in Wrapping, right: u16) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_u16_plain_left(left: u16, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u16(left: u16 in Wrapping, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u16_plain_right(left: u16 in Wrapping, right: u16) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_u16_plain_left(left: u16, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u16(left: u16 in Wrapping, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u16_plain_right(left: u16 in Wrapping, right: u16) -> u16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_u16_plain_left(left: u16, right: u16 in Wrapping) -> u16 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u16(left: u16 in Wrapping, right: u16 in Wrapping) -> u16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u16_plain_right(left: u16 in Wrapping, right: u16) -> u16 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_u16_plain_left(left: u16, right: u16 in Wrapping) -> u16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u16(left: u16 in Wrapping, right: u16 in Wrapping) -> u16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u16_plain_right(left: u16 in Wrapping, right: u16) -> u16 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_u16_plain_left(left: u16, right: u16 in Wrapping) -> u16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_u32(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_u32_plain_right(left: u32 in Wrapping, right: u32) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_u32_plain_left(left: u32, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u32(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u32_plain_right(left: u32 in Wrapping, right: u32) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_u32_plain_left(left: u32, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u32(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u32_plain_right(left: u32 in Wrapping, right: u32) -> u32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_u32_plain_left(left: u32, right: u32 in Wrapping) -> u32 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u32(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u32_plain_right(left: u32 in Wrapping, right: u32) -> u32 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_u32_plain_left(left: u32, right: u32 in Wrapping) -> u32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u32(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u32_plain_right(left: u32 in Wrapping, right: u32) -> u32 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_u32_plain_left(left: u32, right: u32 in Wrapping) -> u32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_u64(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_u64_plain_right(left: u64 in Wrapping, right: u64) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_u64_plain_left(left: u64, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u64(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_u64_plain_right(left: u64 in Wrapping, right: u64) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_u64_plain_left(left: u64, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u64(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_u64_plain_right(left: u64 in Wrapping, right: u64) -> u64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_u64_plain_left(left: u64, right: u64 in Wrapping) -> u64 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u64(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_u64_plain_right(left: u64 in Wrapping, right: u64) -> u64 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_u64_plain_left(left: u64, right: u64 in Wrapping) -> u64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u64(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_u64_plain_right(left: u64 in Wrapping, right: u64) -> u64 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_u64_plain_left(left: u64, right: u64 in Wrapping) -> u64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_i8(left: i8 in Wrapping, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_i8_plain_right(left: i8 in Wrapping, right: i8) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_i8_plain_left(left: i8, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i8(left: i8 in Wrapping, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i8_plain_right(left: i8 in Wrapping, right: i8) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_i8_plain_left(left: i8, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i8(left: i8 in Wrapping, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i8_plain_right(left: i8 in Wrapping, right: i8) -> i8 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_i8_plain_left(left: i8, right: i8 in Wrapping) -> i8 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i8(left: i8 in Wrapping, right: i8 in Wrapping) -> i8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i8_plain_right(left: i8 in Wrapping, right: i8) -> i8 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_i8_plain_left(left: i8, right: i8 in Wrapping) -> i8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i8(left: i8 in Wrapping, right: i8 in Wrapping) -> i8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i8_plain_right(left: i8 in Wrapping, right: i8) -> i8 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_i8_plain_left(left: i8, right: i8 in Wrapping) -> i8 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_i16(left: i16 in Wrapping, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_i16_plain_right(left: i16 in Wrapping, right: i16) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_i16_plain_left(left: i16, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i16(left: i16 in Wrapping, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i16_plain_right(left: i16 in Wrapping, right: i16) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_i16_plain_left(left: i16, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i16(left: i16 in Wrapping, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i16_plain_right(left: i16 in Wrapping, right: i16) -> i16 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_i16_plain_left(left: i16, right: i16 in Wrapping) -> i16 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i16(left: i16 in Wrapping, right: i16 in Wrapping) -> i16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i16_plain_right(left: i16 in Wrapping, right: i16) -> i16 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_i16_plain_left(left: i16, right: i16 in Wrapping) -> i16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i16(left: i16 in Wrapping, right: i16 in Wrapping) -> i16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i16_plain_right(left: i16 in Wrapping, right: i16) -> i16 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_i16_plain_left(left: i16, right: i16 in Wrapping) -> i16 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_i32(left: i32 in Wrapping, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_i32_plain_right(left: i32 in Wrapping, right: i32) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_i32_plain_left(left: i32, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i32(left: i32 in Wrapping, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i32_plain_right(left: i32 in Wrapping, right: i32) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_i32_plain_left(left: i32, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i32(left: i32 in Wrapping, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i32_plain_right(left: i32 in Wrapping, right: i32) -> i32 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_i32_plain_left(left: i32, right: i32 in Wrapping) -> i32 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i32(left: i32 in Wrapping, right: i32 in Wrapping) -> i32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i32_plain_right(left: i32 in Wrapping, right: i32) -> i32 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_i32_plain_left(left: i32, right: i32 in Wrapping) -> i32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i32(left: i32 in Wrapping, right: i32 in Wrapping) -> i32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i32_plain_right(left: i32 in Wrapping, right: i32) -> i32 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_i32_plain_left(left: i32, right: i32 in Wrapping) -> i32 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+public machine + Wrapping::add_i64(left: i64 in Wrapping, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% (right as -Wrapping))
+{ ((left as -Wrapping) +% (right as -Wrapping)) as +Wrapping }
+public machine + Wrapping::add_i64_plain_right(left: i64 in Wrapping, right: i64) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) +% right)
+{ ((left as -Wrapping) +% right) as +Wrapping }
+public machine + Wrapping::add_i64_plain_left(left: i64, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == (left +% (right as -Wrapping))
+{ (left +% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i64(left: i64 in Wrapping, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% (right as -Wrapping))
+{ ((left as -Wrapping) -% (right as -Wrapping)) as +Wrapping }
+public machine - Wrapping::sub_i64_plain_right(left: i64 in Wrapping, right: i64) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) -% right)
+{ ((left as -Wrapping) -% right) as +Wrapping }
+public machine - Wrapping::sub_i64_plain_left(left: i64, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == (left -% (right as -Wrapping))
+{ (left -% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i64(left: i64 in Wrapping, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% (right as -Wrapping))
+{ ((left as -Wrapping) *% (right as -Wrapping)) as +Wrapping }
+public machine * Wrapping::mul_i64_plain_right(left: i64 in Wrapping, right: i64) -> i64 in Wrapping
+ensures (result as -Wrapping) == ((left as -Wrapping) *% right)
+{ ((left as -Wrapping) *% right) as +Wrapping }
+public machine * Wrapping::mul_i64_plain_left(left: i64, right: i64 in Wrapping) -> i64 in Wrapping
+ensures (result as -Wrapping) == (left *% (right as -Wrapping))
+{ (left *% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i64(left: i64 in Wrapping, right: i64 in Wrapping) -> i64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% (right as -Wrapping))
+{ ((left as -Wrapping) /% (right as -Wrapping)) as +Wrapping }
+public machine / Wrapping::div_i64_plain_right(left: i64 in Wrapping, right: i64) -> i64 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) /% right)
+{ ((left as -Wrapping) /% right) as +Wrapping }
+public machine / Wrapping::div_i64_plain_left(left: i64, right: i64 in Wrapping) -> i64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left /% (right as -Wrapping))
+{ (left /% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i64(left: i64 in Wrapping, right: i64 in Wrapping) -> i64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% (right as -Wrapping))
+{ ((left as -Wrapping) %% (right as -Wrapping)) as +Wrapping }
+public machine % Wrapping::rem_i64_plain_right(left: i64 in Wrapping, right: i64) -> i64 in Wrapping
+requires right != 0
+ensures (result as -Wrapping) == ((left as -Wrapping) %% right)
+{ ((left as -Wrapping) %% right) as +Wrapping }
+public machine % Wrapping::rem_i64_plain_left(left: i64, right: i64 in Wrapping) -> i64 in Wrapping
+requires (right as -Wrapping) != 0
+ensures (result as -Wrapping) == (left %% (right as -Wrapping))
+{ (left %% (right as -Wrapping)) as +Wrapping }
+
+// --- Wrapping comparisons -------------------------------------------------------
+
+public machine == Wrapping::eq<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) == (right as -Wrapping))
+{ (left as -Wrapping) == (right as -Wrapping) }
+public machine == Wrapping::eq_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) == right)
+{ (left as -Wrapping) == right }
+public machine == Wrapping::eq_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left == (right as -Wrapping))
+{ left == (right as -Wrapping) }
+public machine != Wrapping::ne<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) != (right as -Wrapping))
+{ (left as -Wrapping) != (right as -Wrapping) }
+public machine != Wrapping::ne_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) != right)
+{ (left as -Wrapping) != right }
+public machine != Wrapping::ne_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left != (right as -Wrapping))
+{ left != (right as -Wrapping) }
+public machine < Wrapping::lt<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) < (right as -Wrapping))
+{ (left as -Wrapping) < (right as -Wrapping) }
+public machine < Wrapping::lt_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) < right)
+{ (left as -Wrapping) < right }
+public machine < Wrapping::lt_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left < (right as -Wrapping))
+{ left < (right as -Wrapping) }
+public machine <= Wrapping::le<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) <= (right as -Wrapping))
+{ (left as -Wrapping) <= (right as -Wrapping) }
+public machine <= Wrapping::le_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) <= right)
+{ (left as -Wrapping) <= right }
+public machine <= Wrapping::le_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left <= (right as -Wrapping))
+{ left <= (right as -Wrapping) }
+public machine > Wrapping::gt<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) > (right as -Wrapping))
+{ (left as -Wrapping) > (right as -Wrapping) }
+public machine > Wrapping::gt_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) > right)
+{ (left as -Wrapping) > right }
+public machine > Wrapping::gt_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left > (right as -Wrapping))
+{ left > (right as -Wrapping) }
+public machine >= Wrapping::ge<T>(left: T in Wrapping, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) >= (right as -Wrapping))
+{ (left as -Wrapping) >= (right as -Wrapping) }
+public machine >= Wrapping::ge_plain_right<T>(left: T in Wrapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Wrapping) >= right)
+{ (left as -Wrapping) >= right }
+public machine >= Wrapping::ge_plain_left<T>(left: T, right: T in Wrapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left >= (right as -Wrapping))
+{ left >= (right as -Wrapping) }
+
+// --- Saturating arithmetic ------------------------------------------------------
+
+public machine + Saturating::add_u8(left: u8 in Saturating, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_u8_plain_right(left: u8 in Saturating, right: u8) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_u8_plain_left(left: u8, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u8(left: u8 in Saturating, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u8_plain_right(left: u8 in Saturating, right: u8) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_u8_plain_left(left: u8, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u8(left: u8 in Saturating, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u8_plain_right(left: u8 in Saturating, right: u8) -> u8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_u8_plain_left(left: u8, right: u8 in Saturating) -> u8 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u8(left: u8 in Saturating, right: u8 in Saturating) -> u8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u8_plain_right(left: u8 in Saturating, right: u8) -> u8 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_u8_plain_left(left: u8, right: u8 in Saturating) -> u8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u8(left: u8 in Saturating, right: u8 in Saturating) -> u8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u8_plain_right(left: u8 in Saturating, right: u8) -> u8 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_u8_plain_left(left: u8, right: u8 in Saturating) -> u8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_u16(left: u16 in Saturating, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_u16_plain_right(left: u16 in Saturating, right: u16) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_u16_plain_left(left: u16, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u16(left: u16 in Saturating, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u16_plain_right(left: u16 in Saturating, right: u16) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_u16_plain_left(left: u16, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u16(left: u16 in Saturating, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u16_plain_right(left: u16 in Saturating, right: u16) -> u16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_u16_plain_left(left: u16, right: u16 in Saturating) -> u16 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u16(left: u16 in Saturating, right: u16 in Saturating) -> u16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u16_plain_right(left: u16 in Saturating, right: u16) -> u16 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_u16_plain_left(left: u16, right: u16 in Saturating) -> u16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u16(left: u16 in Saturating, right: u16 in Saturating) -> u16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u16_plain_right(left: u16 in Saturating, right: u16) -> u16 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_u16_plain_left(left: u16, right: u16 in Saturating) -> u16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_u32(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_u32_plain_right(left: u32 in Saturating, right: u32) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_u32_plain_left(left: u32, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u32(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u32_plain_right(left: u32 in Saturating, right: u32) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_u32_plain_left(left: u32, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u32(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u32_plain_right(left: u32 in Saturating, right: u32) -> u32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_u32_plain_left(left: u32, right: u32 in Saturating) -> u32 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u32(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u32_plain_right(left: u32 in Saturating, right: u32) -> u32 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_u32_plain_left(left: u32, right: u32 in Saturating) -> u32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u32(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u32_plain_right(left: u32 in Saturating, right: u32) -> u32 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_u32_plain_left(left: u32, right: u32 in Saturating) -> u32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_u64(left: u64 in Saturating, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_u64_plain_right(left: u64 in Saturating, right: u64) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_u64_plain_left(left: u64, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u64(left: u64 in Saturating, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_u64_plain_right(left: u64 in Saturating, right: u64) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_u64_plain_left(left: u64, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u64(left: u64 in Saturating, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_u64_plain_right(left: u64 in Saturating, right: u64) -> u64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_u64_plain_left(left: u64, right: u64 in Saturating) -> u64 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u64(left: u64 in Saturating, right: u64 in Saturating) -> u64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_u64_plain_right(left: u64 in Saturating, right: u64) -> u64 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_u64_plain_left(left: u64, right: u64 in Saturating) -> u64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u64(left: u64 in Saturating, right: u64 in Saturating) -> u64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_u64_plain_right(left: u64 in Saturating, right: u64) -> u64 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_u64_plain_left(left: u64, right: u64 in Saturating) -> u64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_i8(left: i8 in Saturating, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_i8_plain_right(left: i8 in Saturating, right: i8) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_i8_plain_left(left: i8, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i8(left: i8 in Saturating, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i8_plain_right(left: i8 in Saturating, right: i8) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_i8_plain_left(left: i8, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i8(left: i8 in Saturating, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i8_plain_right(left: i8 in Saturating, right: i8) -> i8 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_i8_plain_left(left: i8, right: i8 in Saturating) -> i8 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i8(left: i8 in Saturating, right: i8 in Saturating) -> i8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i8_plain_right(left: i8 in Saturating, right: i8) -> i8 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_i8_plain_left(left: i8, right: i8 in Saturating) -> i8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i8(left: i8 in Saturating, right: i8 in Saturating) -> i8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i8_plain_right(left: i8 in Saturating, right: i8) -> i8 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_i8_plain_left(left: i8, right: i8 in Saturating) -> i8 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_i16(left: i16 in Saturating, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_i16_plain_right(left: i16 in Saturating, right: i16) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_i16_plain_left(left: i16, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i16(left: i16 in Saturating, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i16_plain_right(left: i16 in Saturating, right: i16) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_i16_plain_left(left: i16, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i16(left: i16 in Saturating, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i16_plain_right(left: i16 in Saturating, right: i16) -> i16 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_i16_plain_left(left: i16, right: i16 in Saturating) -> i16 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i16(left: i16 in Saturating, right: i16 in Saturating) -> i16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i16_plain_right(left: i16 in Saturating, right: i16) -> i16 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_i16_plain_left(left: i16, right: i16 in Saturating) -> i16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i16(left: i16 in Saturating, right: i16 in Saturating) -> i16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i16_plain_right(left: i16 in Saturating, right: i16) -> i16 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_i16_plain_left(left: i16, right: i16 in Saturating) -> i16 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_i32(left: i32 in Saturating, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_i32_plain_right(left: i32 in Saturating, right: i32) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_i32_plain_left(left: i32, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i32(left: i32 in Saturating, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i32_plain_right(left: i32 in Saturating, right: i32) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_i32_plain_left(left: i32, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i32(left: i32 in Saturating, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i32_plain_right(left: i32 in Saturating, right: i32) -> i32 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_i32_plain_left(left: i32, right: i32 in Saturating) -> i32 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i32(left: i32 in Saturating, right: i32 in Saturating) -> i32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i32_plain_right(left: i32 in Saturating, right: i32) -> i32 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_i32_plain_left(left: i32, right: i32 in Saturating) -> i32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i32(left: i32 in Saturating, right: i32 in Saturating) -> i32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i32_plain_right(left: i32 in Saturating, right: i32) -> i32 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_i32_plain_left(left: i32, right: i32 in Saturating) -> i32 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+public machine + Saturating::add_i64(left: i64 in Saturating, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| (right as -Saturating))
+{ ((left as -Saturating) +| (right as -Saturating)) as +Saturating }
+public machine + Saturating::add_i64_plain_right(left: i64 in Saturating, right: i64) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) +| right)
+{ ((left as -Saturating) +| right) as +Saturating }
+public machine + Saturating::add_i64_plain_left(left: i64, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == (left +| (right as -Saturating))
+{ (left +| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i64(left: i64 in Saturating, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| (right as -Saturating))
+{ ((left as -Saturating) -| (right as -Saturating)) as +Saturating }
+public machine - Saturating::sub_i64_plain_right(left: i64 in Saturating, right: i64) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) -| right)
+{ ((left as -Saturating) -| right) as +Saturating }
+public machine - Saturating::sub_i64_plain_left(left: i64, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == (left -| (right as -Saturating))
+{ (left -| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i64(left: i64 in Saturating, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| (right as -Saturating))
+{ ((left as -Saturating) *| (right as -Saturating)) as +Saturating }
+public machine * Saturating::mul_i64_plain_right(left: i64 in Saturating, right: i64) -> i64 in Saturating
+ensures (result as -Saturating) == ((left as -Saturating) *| right)
+{ ((left as -Saturating) *| right) as +Saturating }
+public machine * Saturating::mul_i64_plain_left(left: i64, right: i64 in Saturating) -> i64 in Saturating
+ensures (result as -Saturating) == (left *| (right as -Saturating))
+{ (left *| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i64(left: i64 in Saturating, right: i64 in Saturating) -> i64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| (right as -Saturating))
+{ ((left as -Saturating) /| (right as -Saturating)) as +Saturating }
+public machine / Saturating::div_i64_plain_right(left: i64 in Saturating, right: i64) -> i64 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) /| right)
+{ ((left as -Saturating) /| right) as +Saturating }
+public machine / Saturating::div_i64_plain_left(left: i64, right: i64 in Saturating) -> i64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left /| (right as -Saturating))
+{ (left /| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i64(left: i64 in Saturating, right: i64 in Saturating) -> i64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| (right as -Saturating))
+{ ((left as -Saturating) %| (right as -Saturating)) as +Saturating }
+public machine % Saturating::rem_i64_plain_right(left: i64 in Saturating, right: i64) -> i64 in Saturating
+requires right != 0
+ensures (result as -Saturating) == ((left as -Saturating) %| right)
+{ ((left as -Saturating) %| right) as +Saturating }
+public machine % Saturating::rem_i64_plain_left(left: i64, right: i64 in Saturating) -> i64 in Saturating
+requires (right as -Saturating) != 0
+ensures (result as -Saturating) == (left %| (right as -Saturating))
+{ (left %| (right as -Saturating)) as +Saturating }
+
+// --- Saturating comparisons -----------------------------------------------------
+
+public machine == Saturating::eq<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) == (right as -Saturating))
+{ (left as -Saturating) == (right as -Saturating) }
+public machine == Saturating::eq_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) == right)
+{ (left as -Saturating) == right }
+public machine == Saturating::eq_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left == (right as -Saturating))
+{ left == (right as -Saturating) }
+public machine != Saturating::ne<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) != (right as -Saturating))
+{ (left as -Saturating) != (right as -Saturating) }
+public machine != Saturating::ne_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) != right)
+{ (left as -Saturating) != right }
+public machine != Saturating::ne_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left != (right as -Saturating))
+{ left != (right as -Saturating) }
+public machine < Saturating::lt<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) < (right as -Saturating))
+{ (left as -Saturating) < (right as -Saturating) }
+public machine < Saturating::lt_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) < right)
+{ (left as -Saturating) < right }
+public machine < Saturating::lt_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left < (right as -Saturating))
+{ left < (right as -Saturating) }
+public machine <= Saturating::le<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) <= (right as -Saturating))
+{ (left as -Saturating) <= (right as -Saturating) }
+public machine <= Saturating::le_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) <= right)
+{ (left as -Saturating) <= right }
+public machine <= Saturating::le_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left <= (right as -Saturating))
+{ left <= (right as -Saturating) }
+public machine > Saturating::gt<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) > (right as -Saturating))
+{ (left as -Saturating) > (right as -Saturating) }
+public machine > Saturating::gt_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) > right)
+{ (left as -Saturating) > right }
+public machine > Saturating::gt_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left > (right as -Saturating))
+{ left > (right as -Saturating) }
+public machine >= Saturating::ge<T>(left: T in Saturating, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) >= (right as -Saturating))
+{ (left as -Saturating) >= (right as -Saturating) }
+public machine >= Saturating::ge_plain_right<T>(left: T in Saturating, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Saturating) >= right)
+{ (left as -Saturating) >= right }
+public machine >= Saturating::ge_plain_left<T>(left: T, right: T in Saturating) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left >= (right as -Saturating))
+{ left >= (right as -Saturating) }
+
+// --- Trapping arithmetic --------------------------------------------------------
+
+public machine + Trapping::add_u8(left: u8 in Trapping, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_u8_plain_right(left: u8 in Trapping, right: u8) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_u8_plain_left(left: u8, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u8(left: u8 in Trapping, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u8_plain_right(left: u8 in Trapping, right: u8) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_u8_plain_left(left: u8, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u8(left: u8 in Trapping, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u8_plain_right(left: u8 in Trapping, right: u8) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_u8_plain_left(left: u8, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u8(left: u8 in Trapping, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u8_plain_right(left: u8 in Trapping, right: u8) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_u8_plain_left(left: u8, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u8(left: u8 in Trapping, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u8_plain_right(left: u8 in Trapping, right: u8) -> u8 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_u8_plain_left(left: u8, right: u8 in Trapping) -> u8 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_u16(left: u16 in Trapping, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_u16_plain_right(left: u16 in Trapping, right: u16) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_u16_plain_left(left: u16, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u16(left: u16 in Trapping, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u16_plain_right(left: u16 in Trapping, right: u16) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_u16_plain_left(left: u16, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u16(left: u16 in Trapping, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u16_plain_right(left: u16 in Trapping, right: u16) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_u16_plain_left(left: u16, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u16(left: u16 in Trapping, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u16_plain_right(left: u16 in Trapping, right: u16) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_u16_plain_left(left: u16, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u16(left: u16 in Trapping, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u16_plain_right(left: u16 in Trapping, right: u16) -> u16 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_u16_plain_left(left: u16, right: u16 in Trapping) -> u16 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_u32(left: u32 in Trapping, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_u32_plain_right(left: u32 in Trapping, right: u32) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_u32_plain_left(left: u32, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u32(left: u32 in Trapping, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u32_plain_right(left: u32 in Trapping, right: u32) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_u32_plain_left(left: u32, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u32(left: u32 in Trapping, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u32_plain_right(left: u32 in Trapping, right: u32) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_u32_plain_left(left: u32, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u32(left: u32 in Trapping, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u32_plain_right(left: u32 in Trapping, right: u32) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_u32_plain_left(left: u32, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u32(left: u32 in Trapping, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u32_plain_right(left: u32 in Trapping, right: u32) -> u32 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_u32_plain_left(left: u32, right: u32 in Trapping) -> u32 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_u64(left: u64 in Trapping, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_u64_plain_right(left: u64 in Trapping, right: u64) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_u64_plain_left(left: u64, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u64(left: u64 in Trapping, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_u64_plain_right(left: u64 in Trapping, right: u64) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_u64_plain_left(left: u64, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u64(left: u64 in Trapping, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_u64_plain_right(left: u64 in Trapping, right: u64) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_u64_plain_left(left: u64, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u64(left: u64 in Trapping, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_u64_plain_right(left: u64 in Trapping, right: u64) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_u64_plain_left(left: u64, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u64(left: u64 in Trapping, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_u64_plain_right(left: u64 in Trapping, right: u64) -> u64 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_u64_plain_left(left: u64, right: u64 in Trapping) -> u64 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_i8(left: i8 in Trapping, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_i8_plain_right(left: i8 in Trapping, right: i8) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_i8_plain_left(left: i8, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i8(left: i8 in Trapping, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i8_plain_right(left: i8 in Trapping, right: i8) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_i8_plain_left(left: i8, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i8(left: i8 in Trapping, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i8_plain_right(left: i8 in Trapping, right: i8) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_i8_plain_left(left: i8, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i8(left: i8 in Trapping, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i8_plain_right(left: i8 in Trapping, right: i8) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_i8_plain_left(left: i8, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i8(left: i8 in Trapping, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i8_plain_right(left: i8 in Trapping, right: i8) -> i8 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_i8_plain_left(left: i8, right: i8 in Trapping) -> i8 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_i16(left: i16 in Trapping, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_i16_plain_right(left: i16 in Trapping, right: i16) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_i16_plain_left(left: i16, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i16(left: i16 in Trapping, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i16_plain_right(left: i16 in Trapping, right: i16) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_i16_plain_left(left: i16, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i16(left: i16 in Trapping, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i16_plain_right(left: i16 in Trapping, right: i16) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_i16_plain_left(left: i16, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i16(left: i16 in Trapping, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i16_plain_right(left: i16 in Trapping, right: i16) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_i16_plain_left(left: i16, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i16(left: i16 in Trapping, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i16_plain_right(left: i16 in Trapping, right: i16) -> i16 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_i16_plain_left(left: i16, right: i16 in Trapping) -> i16 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_i32(left: i32 in Trapping, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_i32_plain_right(left: i32 in Trapping, right: i32) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_i32_plain_left(left: i32, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i32(left: i32 in Trapping, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i32_plain_right(left: i32 in Trapping, right: i32) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_i32_plain_left(left: i32, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i32(left: i32 in Trapping, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i32_plain_right(left: i32 in Trapping, right: i32) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_i32_plain_left(left: i32, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i32(left: i32 in Trapping, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i32_plain_right(left: i32 in Trapping, right: i32) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_i32_plain_left(left: i32, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i32(left: i32 in Trapping, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i32_plain_right(left: i32 in Trapping, right: i32) -> i32 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_i32_plain_left(left: i32, right: i32 in Trapping) -> i32 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+public machine + Trapping::add_i64(left: i64 in Trapping, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
+public machine + Trapping::add_i64_plain_right(left: i64 in Trapping, right: i64) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) +! right) as +Trapping }
+public machine + Trapping::add_i64_plain_left(left: i64, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ (left +! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i64(left: i64 in Trapping, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
+public machine - Trapping::sub_i64_plain_right(left: i64 in Trapping, right: i64) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) -! right) as +Trapping }
+public machine - Trapping::sub_i64_plain_left(left: i64, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ (left -! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i64(left: i64 in Trapping, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) *! (right as -Trapping)) as +Trapping }
+public machine * Trapping::mul_i64_plain_right(left: i64 in Trapping, right: i64) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) *! right) as +Trapping }
+public machine * Trapping::mul_i64_plain_left(left: i64, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ (left *! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i64(left: i64 in Trapping, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) /! (right as -Trapping)) as +Trapping }
+public machine / Trapping::div_i64_plain_right(left: i64 in Trapping, right: i64) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) /! right) as +Trapping }
+public machine / Trapping::div_i64_plain_left(left: i64, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ (left /! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i64(left: i64 in Trapping, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) %! (right as -Trapping)) as +Trapping }
+public machine % Trapping::rem_i64_plain_right(left: i64 in Trapping, right: i64) -> i64 in Trapping crashes? Trap
+{ ((left as -Trapping) %! right) as +Trapping }
+public machine % Trapping::rem_i64_plain_left(left: i64, right: i64 in Trapping) -> i64 in Trapping crashes? Trap
+{ (left %! (right as -Trapping)) as +Trapping }
+
+// --- Trapping comparisons -------------------------------------------------------
+
+public machine == Trapping::eq<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) == (right as -Trapping))
+{ (left as -Trapping) == (right as -Trapping) }
+public machine == Trapping::eq_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) == right)
+{ (left as -Trapping) == right }
+public machine == Trapping::eq_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left == (right as -Trapping))
+{ left == (right as -Trapping) }
+public machine != Trapping::ne<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) != (right as -Trapping))
+{ (left as -Trapping) != (right as -Trapping) }
+public machine != Trapping::ne_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) != right)
+{ (left as -Trapping) != right }
+public machine != Trapping::ne_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left != (right as -Trapping))
+{ left != (right as -Trapping) }
+public machine < Trapping::lt<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) < (right as -Trapping))
+{ (left as -Trapping) < (right as -Trapping) }
+public machine < Trapping::lt_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) < right)
+{ (left as -Trapping) < right }
+public machine < Trapping::lt_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left < (right as -Trapping))
+{ left < (right as -Trapping) }
+public machine <= Trapping::le<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) <= (right as -Trapping))
+{ (left as -Trapping) <= (right as -Trapping) }
+public machine <= Trapping::le_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) <= right)
+{ (left as -Trapping) <= right }
+public machine <= Trapping::le_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left <= (right as -Trapping))
+{ left <= (right as -Trapping) }
+public machine > Trapping::gt<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) > (right as -Trapping))
+{ (left as -Trapping) > (right as -Trapping) }
+public machine > Trapping::gt_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) > right)
+{ (left as -Trapping) > right }
+public machine > Trapping::gt_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left > (right as -Trapping))
+{ left > (right as -Trapping) }
+public machine >= Trapping::ge<T>(left: T in Trapping, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) >= (right as -Trapping))
+{ (left as -Trapping) >= (right as -Trapping) }
+public machine >= Trapping::ge_plain_right<T>(left: T in Trapping, right: T) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == ((left as -Trapping) >= right)
+{ (left as -Trapping) >= right }
+public machine >= Trapping::ge_plain_left<T>(left: T, right: T in Trapping) -> bool
+requires |integer|::is_fixed_width_integer::<T>()
+ensures result == (left >= (right as -Trapping))
+{ left >= (right as -Trapping) }
