@@ -1,10 +1,10 @@
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use semantic_vocabulary::{BlockId, PlaceId};
-use std::collections::BTreeMap;
 use target_operations::{TargetStructuralHomeOrigin, TargetStructuralHomeRequirement};
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
 pub(crate) fn block_home<'homes>(
-    homes: &'homes BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
+    homes: &'homes DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
     block: BlockId,
     parameter: &StructuralParameterDeclaration,
 ) -> Option<&'homes TargetStructuralHomeRequirement> {

@@ -2,10 +2,10 @@ use super::RowSite;
 use super::aggregate_results::publish_home;
 use super::references::retain_access_result;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation, AccessLifecycleOperands};
 use optimization_unit_semantics::access_references::borrowed_view_formation;
 use semantic_vocabulary::BoundaryMachineId;
-use std::collections::BTreeMap;
 use target_operations::{
     BoundaryExecutionBinding, BoundaryRealization, BoundarySettlementBinding,
     BoundarySettlementRealization, CompilerBuiltinExecution, TargetUnitOperation,
@@ -15,8 +15,8 @@ use terminal_psi::{StructuralAccess, TerminalAccessLifecycleExecution};
 pub(crate) fn lower(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,
-    boundaries: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundaries: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::BoundaryCall {

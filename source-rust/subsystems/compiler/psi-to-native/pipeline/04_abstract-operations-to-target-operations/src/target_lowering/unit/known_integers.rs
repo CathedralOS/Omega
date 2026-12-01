@@ -1,6 +1,6 @@
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, OperationId, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use target_operations::{TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl KnownUnitInteger {
 }
 
 pub(crate) fn insert_known_unit_integer(
-    values: &mut BTreeMap<ValueId, KnownUnitInteger>,
+    values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
     value: ValueId,
     known: KnownUnitInteger,
 ) -> Result<(), LoweringError> {
@@ -86,7 +86,7 @@ pub(crate) fn insert_known_unit_integer(
 }
 
 pub(crate) fn insert_scalar_home(
-    integers: &mut BTreeMap<ValueId, KnownUnitInteger>,
+    integers: &mut DenseIdMap<ValueId, KnownUnitInteger>,
     scalar_homes: &mut crate::target_lowering::control_flow::ScalarHomes,
     home: TargetUnitScalarHomeRequirement,
 ) -> Result<(), LoweringError> {

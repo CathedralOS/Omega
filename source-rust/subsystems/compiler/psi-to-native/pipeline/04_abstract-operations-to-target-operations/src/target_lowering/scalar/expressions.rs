@@ -1,10 +1,10 @@
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::AbstractParameter;
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, OperationId, ScalarType, ValueId,
 };
-use std::collections::BTreeMap;
 use target_operations::{
     ScalarParameterLocation, TargetBooleanExpression, TargetIntegerExpression,
     TargetScalarExpression,
@@ -83,7 +83,7 @@ pub(crate) fn scalar_parameter_location(
 }
 
 pub(crate) fn insert_value(
-    values: &mut BTreeMap<ValueId, KnownScalar>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
     id: ValueId,
     value: KnownScalar,
 ) -> Result<(), LoweringError> {
@@ -287,7 +287,7 @@ impl KnownInteger {
 }
 
 pub(crate) fn unsigned_u64_endpoint<'a, E>(
-    values: &'a BTreeMap<ValueId, KnownScalar>,
+    values: &'a DenseIdMap<ValueId, KnownScalar>,
     invalid: impl Fn() -> E + 'a,
 ) -> impl Fn(ValueId) -> Result<Box<TargetIntegerExpression>, E> + 'a {
     move |value| {

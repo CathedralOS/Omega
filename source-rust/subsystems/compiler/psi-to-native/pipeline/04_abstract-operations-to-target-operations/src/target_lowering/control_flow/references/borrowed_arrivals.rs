@@ -1,7 +1,8 @@
 use super::*;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use optimization_unit_semantics::StructuralStorageProjection;
 
-pub(crate) type BorrowedSources = std::sync::Arc<BTreeMap<PlaceId, Option<Vec<BorrowedSource>>>>;
+pub(crate) type BorrowedSources = std::sync::Arc<DenseIdMap<PlaceId, Option<Vec<BorrowedSource>>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BorrowedSource {
@@ -12,13 +13,13 @@ pub(crate) struct BorrowedSource {
 }
 
 pub(crate) fn borrowed_source_catalog(
-    functions: &BTreeMap<semantic_vocabulary::MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<semantic_vocabulary::MachineId, &AbstractFunction>,
     types: &StructuralTypeLookup<'_>,
-) -> BTreeMap<semantic_vocabulary::MachineId, BorrowedSources> {
+) -> DenseIdMap<semantic_vocabulary::MachineId, BorrowedSources> {
     functions
         .values()
         .filter_map(|function| {
-            let sources: BTreeMap<_, _> = function
+            let sources: DenseIdMap<_, _> = function
                 .block_structural_parameters()
                 .filter(|parameter| {
                     parameter.access != StructuralAccess::Owned
@@ -105,7 +106,7 @@ pub(crate) fn capture(
 
 pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
     for (place, sources) in std::sync::Arc::make_mut(left) {
-        let Some(incoming) = right.get(place).and_then(Option::as_ref) else {
+        let Some(incoming) = right.get(&place).and_then(Option::as_ref) else {
             *sources = None;
             continue;
         };

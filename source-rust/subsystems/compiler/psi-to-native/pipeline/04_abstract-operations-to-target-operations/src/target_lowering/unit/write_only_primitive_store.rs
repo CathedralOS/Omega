@@ -1,11 +1,11 @@
 use super::known_integers::KnownUnitInteger;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use target_operations::TargetStructuralArgumentSource;
 use target_operations::TargetUnitWriteOnlyPrimitiveStoreSource;
 use target_operations::{
@@ -19,12 +19,12 @@ pub(crate) fn lower_write_only_primitive_store(
     operation: &AbstractOperation,
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
-    structural_homes: &BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
-    scalar_values: &BTreeMap<ValueId, KnownUnitInteger>,
-    boolean_constants: &BTreeMap<ValueId, (OperationId, bool)>,
-    ieee_float_constants: &BTreeMap<ValueId, (OperationId, IeeeFloatValue)>,
-    scalar_homes: &BTreeMap<ValueId, TargetUnitScalarHomeRequirement>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
+    structural_homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    scalar_values: &DenseIdMap<ValueId, KnownUnitInteger>,
+    boolean_constants: &DenseIdMap<ValueId, (OperationId, bool)>,
+    ieee_float_constants: &DenseIdMap<ValueId, (OperationId, IeeeFloatValue)>,
+    scalar_homes: &DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>,
     block_value: Option<target_operations::TargetScalarBlockValue>,
     scalar_sources: &crate::target_lowering::control_flow::scalar_sources::ScalarSources<'_>,
     operations: &mut Vec<TargetUnitOperation>,

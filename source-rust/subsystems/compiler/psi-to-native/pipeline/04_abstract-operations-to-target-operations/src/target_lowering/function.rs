@@ -1,4 +1,5 @@
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId};
@@ -13,15 +14,15 @@ pub(super) fn lower_function(
     optimized: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     borrowed_reference_sources: super::control_flow::references::BorrowedSources,
     stored_reference_effects: super::control_flow::references::StoredEffectCatalog,
-    scalar_abis: &BTreeMap<MachineId, ScalarFunctionAbi>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     structural_types: &StructuralTypeLookup<'_>,
-    boundary_machines: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     native_callbacks: &BTreeMap<
         (semantic_vocabulary::MachineId, OperationId),

@@ -40,6 +40,7 @@
 mod call_result_origins;
 pub(crate) mod control_flow;
 mod coordination;
+pub(crate) mod dense_id_map;
 mod function_contract;
 mod function_signature;
 pub(crate) mod model;

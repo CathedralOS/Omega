@@ -1,3 +1,4 @@
+use crate::target_lowering::dense_id_map::DenseIdMap;
 /*
   Whole-plan target lowering coordination
   (`lower_to_target_operations_with_settlements_and_installation`), settlement
@@ -19,7 +20,6 @@ use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use installed_provider_calls::validate_installed_provider_calls;
 use provider_admission::AdmittedProviderInstallation;
 use settlement_roster::validate_settlement_roster;
-use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{BoundarySettlementBinding, TargetFunction, TargetOperationPlan};
 
@@ -57,8 +57,8 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .functions
         .iter()
         .map(|function| (function.machine, function))
-        .collect::<BTreeMap<_, _>>();
-    let mut scalar_abis = BTreeMap::new();
+        .collect::<DenseIdMap<_, _>>();
+    let mut scalar_abis = DenseIdMap::new();
     for function in &plan.functions {
         let selected = verified_input
             .and_then(|facts| facts.assembly_call_plan(function.machine))
@@ -85,7 +85,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let mut mixed_structural_scalar_abis = BTreeMap::new();
+    let mut mixed_structural_scalar_abis = DenseIdMap::new();
     for function in &plan.functions {
         if let Some(abi) =
             derive_mixed_structural_scalar_function_abi(function, target, &structural_types)?
@@ -97,7 +97,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .boundary_machines
         .iter()
         .map(|boundary| (boundary.id, boundary))
-        .collect::<BTreeMap<_, _>>();
+        .collect::<DenseIdMap<_, _>>();
     let settlements_by_boundary =
         settlement_roster::index_settlement_bindings(plan, settlement_bindings)?;
     if let Some(operation) = plan
