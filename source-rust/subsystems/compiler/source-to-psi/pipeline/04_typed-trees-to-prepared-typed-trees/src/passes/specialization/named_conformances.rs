@@ -229,7 +229,7 @@ fn copy_member(
     }
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(&arguments) {
-        let operand = Operand::read(program, parameter, argument, supplier)?;
+        let operand = Operand::read_after(program, parameter, argument, supplier, &operands)?;
         if operand.is_open(program) {
             return Err(unserved(
                 "selected implementation still has an open argument",

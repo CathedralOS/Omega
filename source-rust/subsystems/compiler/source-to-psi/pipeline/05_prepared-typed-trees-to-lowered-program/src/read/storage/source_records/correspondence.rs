@@ -663,32 +663,60 @@ impl Program<'_> {
                 let application = source.application.as_ref().ok_or_else(|| {
                     malformed(machine, "sequence storage has no retained source type")
                 })?;
-                let Some(view) = crate::read::source_views::source_view(
-                    self.typed,
-                    application.clone(),
-                    source.region_owner,
-                    machine,
-                )?
-                else {
+                let (source_access, identity, slice_element) = if let Some(view) =
+                    crate::read::source_views::source_view(
+                        self.typed,
+                        application.clone(),
+                        source.region_owner,
+                        machine,
+                    )? {
+                    let crate::read::source_views::SourceViewKind::Elements(elements) = view.kind
+                    else {
+                        return Err(malformed(
+                            machine,
+                            "sequence storage changes its source view carrier",
+                        ));
+                    };
+                    (
+                        elements.access,
+                        crate::read::places::storage_identity_for_inputs(
+                            elements.identity,
+                            source.constant_input_owner,
+                        ),
+                        view.slice.element,
+                    )
+                } else if access.is_none()
+                    && crate::read::type_parameters::is_reflection_callable_info_carrier(
+                        self.typed,
+                        application.reference,
+                    )
+                    && let crate::source_state::types::TypeReferenceNode::FixedArray {
+                        element_type,
+                        ..
+                    } = *self
+                        .typed
+                        .type_reference_table
+                        .type_reference(application.reference)
+                {
+                    let element_identity = self.data_type(machine, element)?.identity.clone();
+                    (
+                        None,
+                        crate::read::places::storage_identity_for_inputs(
+                            format!("[{element_identity}]"),
+                            source.constant_input_owner,
+                        ),
+                        SourceTypeApplication {
+                            reference: element_type,
+                            substitutions: Vec::new(),
+                            scope: application.scope.clone(),
+                        },
+                    )
+                } else {
                     return Err(malformed(
                         machine,
                         "sequence storage has no exact source view declaration",
                     ));
                 };
-                let crate::read::source_views::SourceViewKind::Elements(elements) = view.kind
-                else {
-                    return Err(malformed(
-                        machine,
-                        "sequence storage changes its source view carrier",
-                    ));
-                };
-                let (source_access, identity) = (
-                    elements.access,
-                    crate::read::places::storage_identity_for_inputs(
-                        elements.identity,
-                        source.constant_input_owner,
-                    ),
-                );
                 if source_access != access
                     || identity != declaration.identity
                     || source.declaration.is_valid()
@@ -704,7 +732,7 @@ impl Program<'_> {
                 if !self.sequence_element_matches(
                     machine,
                     source.region_owner,
-                    view.slice.element,
+                    slice_element,
                     element,
                     qualification,
                 )? {

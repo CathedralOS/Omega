@@ -62,8 +62,41 @@ struct Demand {
     /// The domain. Whoever may issue it, and how a governed value is read or
     /// written, waits on the plan.
     domain: [SymbolHandle; 1],
-    /// The policy implementation whose `plan` runs.
-    policy: [SymbolHandle; 1],
+    /// The policy implementation whose `plan` runs, plus any constants
+    /// referenced by its static arguments.
+    roots: Vec<SymbolHandle>,
+}
+
+fn policy_roots(
+    program: &TypedTrees,
+    selection: &crate::source_state::expression::StaticMachineArgument,
+) -> Vec<SymbolHandle> {
+    let mut roots = Vec::new();
+    let mut push = |symbol: SymbolHandle| {
+        if symbol.is_valid() && !roots.contains(&symbol) {
+            roots.push(symbol);
+        }
+    };
+    push(selection.symbol);
+    let mut pending = Vec::new();
+    if let Some(application) = &selection.application {
+        pending.extend(application.arguments.iter());
+    }
+    while let Some(argument) = pending.pop() {
+        if argument.symbol.is_valid()
+            && program.symbols.symbols().nodes().is_valid(argument.symbol)
+            && matches!(
+                program.symbols.get(argument.symbol).kind,
+                symbols::SymbolKind::Const | symbols::SymbolKind::Conformance
+            )
+        {
+            push(argument.symbol);
+        }
+        if let Some(application) = &argument.application {
+            pending.extend(application.arguments.iter());
+        }
+    }
+    roots
 }
 
 /// The access plans of the policy-governed domains a request demands.
@@ -93,10 +126,10 @@ impl AccessPlans {
                 call: None,
                 handle,
                 domain: [domain.symbol],
-                policy: [domain
+                roots: domain
                     .access_policy
                     .as_ref()
-                    .map_or(SymbolHandle::invalid(), |policy| policy.implementation())],
+                    .map_or_else(Vec::new, |policy| policy_roots(program, &policy.selection)),
             })
             .collect();
         Self {
@@ -117,7 +150,7 @@ impl DemandedValues for AccessPlans {
     }
 
     fn roots(&self, value: usize) -> &[SymbolHandle] {
-        &self.demands[value].policy
+        &self.demands[value].roots
     }
 
     /// A policy names its own domain whenever it reflects an issuer, as

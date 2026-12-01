@@ -238,6 +238,21 @@ pub(super) fn infer(
             } else {
                 path.resolved_symbol().and_then(|binder| {
                     let owner = program.symbols.get(binder).parent;
+                    if program.symbols.get(binder).kind == symbols::SymbolKind::TypeParameter {
+                        return program.declaration_type_parameters(owner).iter().find_map(
+                            |parameter| {
+                                (parameter.symbol == binder)
+                                    .then_some(&parameter.kind)
+                                    .and_then(|kind| match kind {
+                                        TypeParameterKind::Const { type_reference }
+                                        | TypeParameterKind::Value { type_reference } => {
+                                            Some(*type_reference)
+                                        }
+                                        _ => None,
+                                    })
+                            },
+                        );
+                    }
                     let state = program.state_by_symbol(owner).or_else(|| {
                         program
                             .machine_by_symbol(owner)

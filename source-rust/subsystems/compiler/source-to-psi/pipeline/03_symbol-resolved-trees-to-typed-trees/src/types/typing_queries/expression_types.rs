@@ -122,6 +122,36 @@ impl DeclaredExpressionTypes {
         {
             return Some(domain.target_type);
         }
+        // A runtime callable's declared contract fixes its exact result type
+        // before any surrounding domain cast accounts for that result.
+        if let ExpressionNode::Call(call) = table.expression(expression)
+            && let Some(binding) = call.runtime_call
+            && program
+                .runtime_callable_contracts
+                .is_valid(binding.contract)
+        {
+            let result = program
+                .runtime_callable_contracts
+                .get(binding.contract)
+                .signature
+                .return_type;
+            return program
+                .type_reference_table
+                .contains_type_reference(result)
+                .then_some(result);
+        }
+        // A static machine parameter's declared signature fixes its result type.
+        if let ExpressionNode::Call(call) = table.expression(expression)
+            && call.static_machine_parameter.is_valid()
+            && let Some((_, signature)) =
+                program.machine_parameter_signature(call.static_machine_parameter)
+        {
+            let result = signature.return_type;
+            return (program.type_reference_table.contains_type_reference(result)
+                && (call.carries_only_positional_arguments()
+                    || crate::source_state::domain::index_argument_is_closed(program, result)))
+            .then_some(result);
+        }
         // A requirement's namespace receiver is not a value argument. Read its
         // exact public signature before a surrounding cast accounts for the
         // result's domains; the receiving type cannot supply that information.
@@ -170,13 +200,45 @@ impl DeclaredExpressionTypes {
                         .map(|(_, signature)| signature.return_type)
                 })?;
             // A static selection cannot change a result with no free
-            // parameters. A dependent result still needs its applied type.
-            return (program.type_reference_table.contains_type_reference(result)
+            // parameters. When the return type directly names one of the
+            // callee's own type parameters, read the supplied type argument.
+            if program.type_reference_table.contains_type_reference(result)
                 && (call.carries_only_positional_arguments()
-                    || crate::source_state::domain::index_argument_is_closed(program, result)))
-            .then_some(result);
+                    || crate::source_state::domain::index_argument_is_closed(program, result))
+            {
+                return Some(result);
+            }
+            if program.type_reference_table.contains_type_reference(result)
+                && let TypeReferenceNode::Named { symbol: binder, .. } =
+                    program.type_reference_table.type_reference(result)
+                && let Some(callee) = program
+                    .machine_by_symbol(call.target_symbol)
+                    .or_else(|| program.machine_holding_state(call.target_symbol))
+            {
+                let parameters = program.machine_callable_parameters(callee);
+                let supplied = crate::source_state::references::StaticArgumentCall::Expression(
+                    expression, call,
+                )
+                .arguments(program);
+                if parameters.len() == supplied.len()
+                    && let Some(position) = parameters
+                        .iter()
+                        .position(|parameter| parameter.symbol == *binder)
+                {
+                    let argument = &supplied[position];
+                    if argument.type_reference.is_valid()
+                        && program
+                            .type_reference_table
+                            .contains_type_reference(argument.type_reference)
+                    {
+                        return Some(argument.type_reference);
+                    }
+                }
+            }
+            return None;
         }
         match table.expression(expression) {
+            ExpressionNode::Block(block) => self.get(program, owner, block.tail),
             ExpressionNode::SavedSubject(saved) => {
                 self.get(program, owner, program.saved_value_source(saved)?)
             }
@@ -186,10 +248,18 @@ impl DeclaredExpressionTypes {
             }
             // A value `match` has the one type all its arms have. Arms that
             // disagree give no type here; the receiving judgment reports
-            // them.
+            // them. Anonymous numeric arms adopt the carrier fixed by the
+            // remaining typed arms.
             ExpressionNode::Match(dispatch) => {
                 let mut joined: Option<TypeReferenceHandle> = None;
+                let mut has_anonymous = false;
                 for arm in table.match_arms(dispatch.arms) {
+                    if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                        program, arm.value,
+                    ) {
+                        has_anonymous = true;
+                        continue;
+                    }
                     let candidate = self.get(program, owner, arm.value)?;
                     if joined.is_some_and(|previous| {
                         program.normalized_type_identity(previous)
@@ -198,6 +268,27 @@ impl DeclaredExpressionTypes {
                         return None;
                     }
                     joined.get_or_insert(candidate);
+                }
+                if has_anonymous {
+                    let reference = joined?;
+                    let base = program
+                        .type_reference_table
+                        .unconstrained_type_reference(reference);
+                    let TypeReferenceNode::Named { symbol, .. } =
+                        program.type_reference_table.type_reference(base)
+                    else {
+                        return None;
+                    };
+                    if !matches!(
+                        program.symbols.builtin_type_atom(*symbol),
+                        Some(
+                            BuiltinTypeAtom::Integer(_)
+                                | BuiltinTypeAtom::F32
+                                | BuiltinTypeAtom::F64
+                        )
+                    ) {
+                        return None;
+                    }
                 }
                 joined
             }

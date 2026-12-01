@@ -235,10 +235,16 @@ impl<'t> Program<'t> {
                         id, source, referent,
                     ));
                 }
+                let mut slot_type = slots[slot].value_type;
+                if let Some(expected) = expected
+                    && self.is_const_reflection_binder(slots[slot].symbol)
+                {
+                    slot_type = crate::read::places::literal_value_type(slot_type, Some(expected));
+                }
                 let value = Expression {
                     call_context: None,
                     kind: ExpressionKind::Slot(slot),
-                    result: Some(slots[slot].value_type),
+                    result: Some(slot_type),
                     source,
                 };
                 return self.held(id, slots, handle, value, expected, source);

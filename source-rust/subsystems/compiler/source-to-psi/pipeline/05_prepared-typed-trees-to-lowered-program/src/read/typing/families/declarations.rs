@@ -545,13 +545,20 @@ impl Program<'_> {
     }
 
     /// Whether the type names mathematical data that is not itself a
-    /// family: a value a family may be indexed by.
+    /// family: a value a family may be indexed by. Probing a type here must
+    /// not mint elided input lifetimes on the enclosing signature.
     pub(in crate::read) fn names_mathematical_data(
         &mut self,
         id: MachineId,
         reference: TypeReferenceHandle,
     ) -> bool {
-        matches!(self.family_domain(id, reference), Ok(FamilyDomain::Data(_)))
+        let saved = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Declaration,
+        );
+        let result = matches!(self.family_domain(id, reference), Ok(FamilyDomain::Data(_)));
+        self.elision = saved;
+        result
     }
 
     /// The declaration a type reference applies at arguments, when it is

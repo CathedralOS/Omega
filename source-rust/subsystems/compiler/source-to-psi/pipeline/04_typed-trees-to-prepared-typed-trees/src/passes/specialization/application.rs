@@ -705,8 +705,9 @@ pub(super) fn bound_arguments(
                 unserved("a captured selection has no argument for the requested binder")
             })?;
         let actual = &selected[position].1;
-        let operand = Operand::read(program, parameter, argument, supplying_owner)?;
-        let existing = Operand::read(program, parameter, actual, supplying_owner)?;
+        let operand =
+            Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
+        let existing = Operand::read_after(program, parameter, actual, supplying_owner, &operands)?;
         if operand.is_open(program) || operand.identity != existing.identity {
             return Err(unserved(
                 "a captured static argument is open or differs from its selected value",

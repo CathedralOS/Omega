@@ -160,9 +160,9 @@ machine update(packet: @mutable Packet) {
         typed.normalized_type_identity(*plain)
     );
     assert!(
-        !typed
-            .deferred_refusals_of(owner)
-            .any(|row| row.request == DeferredRequest::DomainCastThroughReference)
+        typed.deferred_refusals_of(owner).next().is_none(),
+        "{:?}",
+        typed.deferred_refusals_of(owner).collect::<Vec<_>>()
     );
 }
 
@@ -921,4 +921,110 @@ machine put(buffer: @mutable Buffer, byte: u8 in Wrapping) {
         "{:?}",
         typed.deferred_refusals
     );
+}
+
+#[test]
+fn domain_casts_settle_on_calls_matches_annotated_locals_and_references() {
+    let (_, typed) = source(
+        r#"
+domain u32::Marked;
+domain u32::Other;
+
+machine produce() -> u32 in Marked { 1u32 as +Marked }
+machine identity<T>(value: T) -> T { value }
+
+machine cast_call_results(x: u32) -> u32 {
+    let a: u32 = produce() as -Marked;
+    let b: u32 in Marked = identity::<u32>(x) as +Marked;
+    (b as -Marked) + a
+}
+
+machine cast_match_and_block(flag: bool, x: u32) -> u32 in Marked {
+    let picked: u32 in Marked = (match flag {
+        true -> x,
+        false -> 0,
+    }) as +Marked;
+    let from_match_block: u32 = (match flag {
+        true -> {
+            let inner: u32 in Marked = picked;
+            inner
+        },
+        false -> picked,
+    }) as -Marked;
+    from_match_block as +Marked
+}
+
+machine take_ref(view: @u32 in Marked) -> u32 { $view }
+
+machine cast_direct_reference(x: u32) -> u32 {
+    take_ref((@x) as +Marked)
+}
+
+machine cast_mutable_reference(x: u32 in Marked) -> u32 {
+    let mutable slot: u32 in Marked = x;
+    let plain: @mutable u32 = (@mutable slot) as -Marked;
+    $plain
+}
+"#,
+    );
+    assert!(
+        typed.deferred_refusals.is_empty(),
+        "casts on calls, matches, annotated locals and references must settle without deferrals: {:?}",
+        typed.deferred_refusals
+    );
+}
+
+#[test]
+fn domain_casts_reject_unaccounted_domains_on_calls_matches_blocks_and_references() {
+    for (name, program, expected) in [
+        (
+            "generic_call_result",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine identity<T>(value: T) -> T { value }
+machine bad(x: u32 in Marked) -> u32 in Other {
+    identity::<u32 in Marked>(x) as +Other
+}
+"#,
+            "leaves attached domain `Marked` unaccounted for",
+        ),
+        (
+            "match_block_annotated_local",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine bad(flag: bool, x: u32 in Marked) -> u32 in Other {
+    (match flag {
+        true -> {
+            let inner: u32 in Marked = x;
+            inner
+        },
+        false -> x,
+    }) as +Other
+}
+"#,
+            "leaves attached domain `Marked` unaccounted for",
+        ),
+        (
+            "direct_borrow_reference",
+            r#"
+domain u32::Marked;
+domain u32::Other;
+machine bad(x: u32 in Marked) -> @u32 in Other {
+    (@x) as +Other
+}
+"#,
+            "leaves attached domain `Marked` unaccounted for",
+        ),
+    ] {
+        let error = source_result(program)
+            .1
+            .expect_err(&format!("{name} must be rejected"));
+        assert!(
+            error.message.contains(expected),
+            "{name}: unexpected error: {}",
+            error.message
+        );
+    }
 }

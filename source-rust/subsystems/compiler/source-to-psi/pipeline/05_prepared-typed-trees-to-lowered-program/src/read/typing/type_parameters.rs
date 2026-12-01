@@ -22,6 +22,38 @@ pub(in crate::read) struct ParameterStorage {
     multiplicity: terminal_psi::StructuralMultiplicity,
 }
 
+pub(in crate::read) fn is_reflection_callable_info_carrier(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> bool {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if !typed
+        .type_reference_table
+        .contains_type_reference(reference)
+    {
+        return false;
+    }
+    let inner = match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::FixedArray { element_type, .. } => *element_type,
+        _ => reference,
+    };
+    if !typed.type_reference_table.contains_type_reference(inner) {
+        return false;
+    }
+    let symbol = match typed.type_reference_table.type_reference(inner) {
+        TypeReferenceNode::Named { symbol, .. }
+        | TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } => *symbol,
+        _ => return false,
+    };
+    typed.core_vocabulary(symbol)
+        == Some(CoreVocabulary::Reflection(
+            ReflectionDeclaration::CallableInfo,
+        ))
+}
+
 pub(in crate::read) fn can_check_implementation_parameter(
     typed: &crate::source_state::TypedTrees,
     parameter: &crate::source_state::data::TypeParameter,
@@ -31,6 +63,7 @@ pub(in crate::read) fn can_check_implementation_parameter(
             TypeParameterKind::Type => true,
             TypeParameterKind::Const { type_reference } => {
                 crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                    || is_reflection_callable_info_carrier(typed, type_reference)
             }
             _ => false,
         }
@@ -53,6 +86,27 @@ pub(in crate::read) fn rigid_type_scope<'a>(
 }
 
 impl Program<'_> {
+    pub(in crate::read) fn is_const_reflection_binder(&self, symbol: SymbolHandle) -> bool {
+        if !symbol.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(symbol) {
+            return false;
+        }
+        let parent = self.typed.symbols.get(symbol).parent;
+        if !parent.is_valid() {
+            return false;
+        }
+        self.typed
+            .declaration_type_parameters(parent)
+            .iter()
+            .any(|parameter| {
+                parameter.symbol == symbol
+                    && matches!(
+                        parameter.kind,
+                        TypeParameterKind::Const { type_reference }
+                            if is_reflection_callable_info_carrier(self.typed, type_reference)
+                    )
+            })
+    }
+
     pub(in crate::read) fn extended_source_scope(
         &self,
         bindings: Vec<(

@@ -98,22 +98,6 @@ pub(crate) fn lower_domain_definition(
             })
             .transpose()?,
     };
-    // Binding operand declarations does not judge the policy application
-    // or evaluate its plan. Retain the application request for that later work.
-    if let Some(policy) = &domain.access_policy
-        && policy.application.is_some()
-    {
-        let source_span = policy
-            .path
-            .last()
-            .map(|name| name.source_span())
-            .unwrap_or_default();
-        lowerer.typed_trees.record_deferred_refusal(
-            domain.symbol,
-            crate::source_state::deferred_refusals::DeferredRequest::AccessPolicyApplication,
-            source_span,
-        );
-    }
 
     typed_domain.type_parameters =
         crate::signatures::type_parameters::lower_type_parameters(lowerer, domain.type_parameters)?;

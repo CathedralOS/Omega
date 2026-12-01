@@ -557,6 +557,20 @@ fn operand_type(
     if let Some(reference) = owner.and_then(|owner| declared_type(program, owner, operand)) {
         return Ok(reference);
     }
+    // A borrow of a declared place or value carries that target's type under
+    // the borrow's access mode even when no surrounding destination pre-typed
+    // the borrow expression itself (domains.md, "Mutable views").
+    if let ExpressionNode::Borrow(borrow) = *program.expression_table.expression(operand)
+        && let Some(referee) = owner.and_then(|owner| declared_type(program, owner, borrow.target))
+    {
+        return Ok(program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee,
+                access: borrow.access,
+                lifetime: None,
+            }));
+    }
     // A quoted literal is a shared view of its bytes in no domain
     // (domains.md, "Byte containers and encoding domains": "Quoted literals
     // supply raw bytes"). With a receiving view it is that view with the
