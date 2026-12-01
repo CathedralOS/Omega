@@ -92,13 +92,13 @@ pub(crate) mod nodes {
         ClosedFloatIntegerRelation,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug)]
     pub struct ProofNode {
         pub conclusion: Proposition,
         pub rule: ProofRule,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug)]
     pub enum ProofRule {
         /// Exact integer representability, including complete-carrier
         /// embedding. Provisional until derived in the mathematical core.
@@ -271,6 +271,8 @@ pub(crate) mod witnesses {
         pub conclusion: Proposition,
     }
 }
+mod node_ops;
+
 pub use admission::{
     AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute, ProofSystemMarker,
 };

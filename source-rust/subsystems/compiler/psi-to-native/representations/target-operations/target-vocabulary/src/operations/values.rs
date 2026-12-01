@@ -15,6 +15,8 @@ use semantic_vocabulary::{
 };
 use terminal_psi::StructuralPathSegment;
 
+mod expression_ops;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetStructuralParameter {
     pub place: PlaceId,
@@ -270,7 +272,7 @@ impl From<ValuePlacement> for TargetStructuralArgumentSource {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum TargetByteView {
     Result {
         psi_operation: OperationId,
@@ -423,7 +425,7 @@ impl TargetScalarExpression {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum TargetBooleanExpression {
     BlockParameter(TargetScalarBlockValue),
     ScalarHome(crate::TargetUnitScalarHomeRequirement),
@@ -499,7 +501,7 @@ pub enum TargetBooleanExpression {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum TargetIntegerExpression {
     BlockParameter(TargetScalarBlockValue),
     ScalarHome(crate::TargetUnitScalarHomeRequirement),
