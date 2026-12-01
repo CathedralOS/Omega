@@ -83,7 +83,6 @@ pub(crate) mod places {
     macro_rules! call_and_scalar_constant_operations {
         () => {
             Self::Call { .. }
-                | Self::SelectImplementation { .. }
                 | Self::SelectMachine { .. }
                 | Self::PortWrite { .. }
                 | Self::RegisterAccess { .. }

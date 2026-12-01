@@ -42,13 +42,6 @@ pub(in crate::function_fragments) fn stack_calls(
     let placed = text
         .function(machine)
         .ok_or(Error::Mismatch("stack caller has no placed function"))?;
-    let catalog = emissions
-        .emission_facts()
-        .physical
-        .contracts
-        .publication()
-        .code_catalogs()
-        .dynamic_dispatch();
     for call in &selected.calls {
         if let NativeCallTarget::Callable { callee, contract } = call.call.target {
             use terminal_semantics::callable_values::CallableInvocationTarget;
@@ -101,55 +94,6 @@ pub(in crate::function_fragments) fn stack_calls(
             }
             continue;
         }
-        let NativeCallTarget::Dynamic {
-            interface, slot, ..
-        } = call.call.target
-        else {
-            continue;
-        };
-        let instruction = call
-            .occurrence
-            .as_ref()
-            .ok_or(Error::Mismatch("dynamic stack call has no instruction"))?;
-        if instruction.target != Some(SelectedCallTarget::Dynamic { interface, slot }) {
-            return Err(Error::Mismatch("dynamic stack call target changed"));
-        }
-        let span = placed
-            .instruction_span(call.instruction)
-            .ok_or(Error::Mismatch("dynamic stack call has no emitted span"))?;
-        let position = usize::try_from(slot).map_err(|_| Error::Overflow)?;
-        if catalog
-            .interface(interface)
-            .and_then(|interface| interface.slots.get(position))
-            .is_none()
-        {
-            return Err(Error::Mismatch("dynamic stack call has no declared slot"));
-        }
-        let mut targets = Vec::new();
-        for table in catalog
-            .tables
-            .iter()
-            .filter(|table| table.interface == interface)
-        {
-            let target = table.rows.get(position).ok_or(Error::Mismatch(
-                "dynamic stack call table is missing its slot",
-            ))?;
-            if let Some(target) = target {
-                if text.function(*target).is_none() {
-                    return Err(Error::Mismatch(
-                        "dynamic stack call target has no emitted function",
-                    ));
-                }
-                targets.push(*target);
-            }
-        }
-        targets.sort();
-        targets.dedup();
-        edges.extend(targets.into_iter().map(|callee| CallStackEdge {
-            owner: call.owner,
-            callee,
-            section_offset: span.section_offset,
-        }));
     }
     Ok(edges)
 }

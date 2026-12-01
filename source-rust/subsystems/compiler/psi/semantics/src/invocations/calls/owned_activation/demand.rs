@@ -221,8 +221,6 @@ pub fn caller_demand(
                         );
                     }
                     children.extend(choices.map(|descriptor| descriptor.machine));
-                } else if matches!(op.kind, OperationKind::CallDynamic { .. }) {
-                    return Err("prepared frame has a dynamic call with no selected body bound");
                 }
                 let Some(crossing) = op.suspension_crossing else {
                     continue;

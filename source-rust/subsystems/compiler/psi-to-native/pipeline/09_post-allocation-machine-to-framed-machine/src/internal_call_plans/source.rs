@@ -52,18 +52,6 @@ pub(super) fn call_target_matches(
             operation_operands::calls::AbstractCallTarget::Machine(expected),
             target_vocabulary::NativeCallTarget::Machine(actual),
         ) => expected == actual,
-        (
-            operation_operands::calls::AbstractCallTarget::Dynamic {
-                selector,
-                interface,
-                slot,
-            },
-            target_vocabulary::NativeCallTarget::Dynamic {
-                selector: other,
-                interface: other_interface,
-                slot: other_slot,
-            },
-        ) => selector == other && interface == other_interface && slot == other_slot,
         _ => false,
     }
 }

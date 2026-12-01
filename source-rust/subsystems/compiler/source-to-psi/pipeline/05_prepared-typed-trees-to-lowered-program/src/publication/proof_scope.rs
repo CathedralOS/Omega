@@ -392,11 +392,6 @@ pub(crate) fn declare(
                         });
                     }
                 }
-                if matches!(operation.kind, OperationKind::CallDynamic { .. }) {
-                    unavailable = Some(
-                        "proof scope needs the actual selected boundary correspondence".into(),
-                    );
-                }
             }
             match &block.terminator {
                 Terminator::InvokeNoNormal { callee, .. } => match declaration_for(*callee) {

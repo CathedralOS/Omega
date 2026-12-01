@@ -1,85 +1,8 @@
 use semantic_vocabulary::StructuralTypeId;
-use terminal_psi::TerminalDynamicReferenceOrigin;
 use terminal_psi::{
-    BoundaryMachineResult, ReferenceOriginProjection, StructuralAccess, StructuralPathSegment,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalDynamicSlot,
+    ReferenceOriginProjection, StructuralAccess, StructuralPathSegment, StructuralTypeDeclaration,
+    StructuralTypeShape,
 };
-
-pub fn validate_dynamic_reference_regions<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
-    slot: &TerminalDynamicSlot,
-) -> Result<(), &'static str> {
-    let regions = &slot.result_reference_regions;
-    let BoundaryMachineResult::Structural(result) = &slot.result else {
-        return if regions.is_empty() {
-            Ok(())
-        } else {
-            Err("nonstructural dynamic result carries reference regions")
-        };
-    };
-    if regions.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return Err("dynamic reference regions are not unique and ordered");
-    }
-    let leaves = super::borrowed_result_leaves(
-        types.clone(),
-        result.structural_type,
-        result.multiplicity,
-        regions.len(),
-    )?;
-    if leaves
-        .iter()
-        .any(|leaf| !regions.iter().any(|region| region.path == leaf.path))
-    {
-        return Err("dynamic reference regions omit a result leaf");
-    }
-    for region in regions {
-        let leaf = leaves
-            .iter()
-            .find(|leaf| leaf.path == region.path)
-            .ok_or("dynamic reference region does not name an owned result leaf")?;
-        if leaf.access != region.access {
-            return Err("dynamic reference region disagrees with result access");
-        }
-        let index = match region.origin {
-            TerminalDynamicReferenceOrigin::Parameter { argument_index } => argument_index,
-            TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
-                let path = region
-                    .source_path
-                    .iter()
-                    .cloned()
-                    .map(ReferenceOriginProjection::Exact)
-                    .collect::<Vec<_>>();
-                let endpoint = super::reference_origin_type(types.clone(), carrier_type, &path)
-                    .ok_or("dynamic invocation origin has no typed provider storage")?;
-                if let super::BorrowedResultLeafKind::Reference(referent) = leaf.kind
-                    && referent != endpoint
-                {
-                    return Err("dynamic invocation origin changes its reference referent");
-                }
-                validate_input_region(
-                    types.clone(),
-                    carrier_type,
-                    StructuralAccess::Owned,
-                    &region.source_path,
-                    region.access,
-                )?;
-                continue;
-            }
-        };
-        let parameter = usize::try_from(index)
-            .ok()
-            .and_then(|index| slot.structural_parameters.get(index))
-            .ok_or("dynamic reference region has no structural input")?;
-        validate_input_region(
-            types.clone(),
-            parameter.structural_type,
-            parameter.access,
-            &region.source_path,
-            region.access,
-        )?;
-    }
-    Ok(())
-}
 
 pub(crate) fn validate_input_region<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,

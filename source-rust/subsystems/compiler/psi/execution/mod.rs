@@ -14,9 +14,7 @@ pub mod unoptimized_behavior;
 
 pub use declarations::ExecutionDeclarations;
 pub use dynamic_dispatch::{
-    TerminalDynamicClaimPath, TerminalDynamicDispatchCatalog, TerminalDynamicInterface,
-    TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion, TerminalDynamicSlot,
-    TerminalDynamicStructuralFormal, TerminalDynamicTable,
+    TerminalDynamicClaimPath, TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion,
 };
 pub use packages::{
     TerminalPackageCatalog, TerminalPackageEvent, TerminalPackageOpening, TerminalPackageSchema,

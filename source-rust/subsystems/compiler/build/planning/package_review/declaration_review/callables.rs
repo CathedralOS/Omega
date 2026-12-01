@@ -715,11 +715,6 @@ pub(in crate::planning::package_review) fn referenced_services(
 pub(in crate::planning::package_review) fn validate_body_effect_inventory(
     module: &TerminalModule,
 ) -> Result<(), Vec<Diagnostic>> {
-    if !module.execution.dynamic_dispatch.interfaces.is_empty()
-        || !module.execution.dynamic_dispatch.tables.is_empty()
-    {
-        return Err(unavailable("the accepted module's dynamic effects"));
-    }
     if module
         .execution
         .unoptimized_behavior

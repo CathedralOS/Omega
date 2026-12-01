@@ -205,15 +205,6 @@ impl TargetReach {
         }
         let mut visited = vec![false; module.machines.len()];
         let mut pending = vec![entry];
-        pending.extend(
-            module
-                .execution
-                .dynamic_dispatch
-                .tables
-                .iter()
-                .flat_map(|table| table.rows.iter().flatten())
-                .copied(),
-        );
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         while let Some(machine) = pending.pop() {

@@ -59,7 +59,6 @@ pub(crate) fn retain<'a>(
         unit.functions.iter(),
         &source.boundary_machines,
         &source.structural_types,
-        &source.dynamic_dispatch,
         &source.callables,
         |function, node| {
             if let AbstractOperation::BoundaryCall {

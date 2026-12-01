@@ -1,24 +1,20 @@
 //! A builder must answer the same whether it reads a caller's bundle or the
-//! bare module. Two twins differ only in machine 2's body: in the static
-//! twin it returns at once, in the dynamic twin it selects an implementation
-//! and calls it dynamically, so a closure that reaches it owns rows adapted
-//! against that closure. Machine 4 takes a borrowed reference and calls
-//! machine 2, so the borrowed-storage builders have a closure to build.
+//! bare module. Machine 4 takes a borrowed reference and calls machine 2, so
+//! the borrowed-storage builders have a closure to build.
 
 use super::*;
 use crate::descriptors::descriptor_results::{
     DescriptorInvocationTarget, terminal_graph_closure, terminal_graph_rows,
 };
 use semantic_vocabulary::{
-    BlockId, ContractId, EdgeId, IntegerSign, IntegerType, OperationId, PlaceId,
-    ScalarQualificationSetId, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
+    BlockId, ContractId, EdgeId, IntegerSign, IntegerType, OperationId, PlaceId, ScalarType,
+    StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use terminal_psi::{
-    Block, BoundaryMachineResult, BoundaryParameterKind, MachineContract, Operation, OperationKind,
-    OperationResult, RegisterTargetApplicability, StructuralAccess, StructuralMultiplicity,
+    Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
+    RegisterTargetApplicability, StructuralAccess, StructuralMultiplicity,
     StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralTypeDeclaration,
-    StructuralTypeShape, TerminalDynamicInterface, TerminalDynamicSlot, TerminalDynamicTable,
-    TerminalIdentityIndex, TerminalMachine, TerminalMachineResult, Terminator, ValueDeclaration,
+    StructuralTypeShape, TerminalIdentityIndex, TerminalMachine, TerminalMachineResult, Terminator,
 };
 
 const ROOT: u64 = 1;
@@ -28,7 +24,6 @@ const BORROWER: u64 = 4;
 const REALIZATION: u64 = 5;
 const CALLS_MISSING: u64 = 6;
 const MISSING: u64 = 9;
-const SELECTOR: u64 = 21;
 const SCALAR: u64 = 1;
 const REFERENCE: u64 = 2;
 
@@ -91,38 +86,6 @@ fn call(operation: u64, callee: u64) -> Operation {
     )
 }
 
-fn dynamic_call(first_operation: u64) -> Vec<Operation> {
-    let selector = ValueId::new(SELECTOR).unwrap();
-    vec![
-        Operation::unsuspended(
-            OperationId::new(first_operation).unwrap(),
-            OperationResult::Scalar(ValueDeclaration {
-                id: selector,
-                scalar_type: ScalarType::Boolean,
-                qualifications: ScalarQualificationSetId::ZERO,
-            }),
-            OperationKind::SelectImplementation { table: 0 },
-        ),
-        Operation::unsuspended(
-            OperationId::new(first_operation + 1).unwrap(),
-            OperationResult::Unit,
-            OperationKind::CallDynamic {
-                selector,
-                interface: 0,
-                slot: 0,
-                arguments: Vec::new(),
-                family_actuals: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        ),
-    ]
-}
-
 /// Takes a shared reference to a scalar and calls the selecting machine.
 fn borrower() -> TerminalMachine {
     let mut body = machine(BORROWER, vec![call(10, SELECTING)]);
@@ -175,46 +138,13 @@ fn types() -> Vec<StructuralTypeDeclaration> {
 }
 
 /// Machines are declared in identity order, as the reference-end builder
-/// requires. Machine 5 is the only realization of the dynamic slot.
-fn module(dynamic: bool) -> TerminalModule {
+/// requires.
+fn module() -> TerminalModule {
     let mut module = TerminalModule::for_entry(id(ROOT));
     module.types.structural_types = types();
-    module
-        .execution
-        .dynamic_dispatch
-        .interfaces
-        .push(TerminalDynamicInterface {
-            id: 0,
-            identity: TerminalIdentityIndex(7),
-            slots: vec![TerminalDynamicSlot {
-                slot: 0,
-                declaring_trait_identity: TerminalIdentityIndex(7),
-                requirement_identity: TerminalIdentityIndex(8),
-                family_tuple: Vec::new(),
-                scalar_parameters: Vec::new(),
-                structural_parameters: Vec::new(),
-                entry_claim_paths: Vec::new(),
-                result: BoundaryMachineResult::Unit,
-                result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
-            }],
-        });
-    module
-        .execution
-        .dynamic_dispatch
-        .tables
-        .push(TerminalDynamicTable {
-            id: 0,
-            interface: 0,
-            implementation_identity: TerminalIdentityIndex(9),
-            rows: vec![Some(id(REALIZATION))],
-        });
     module.machines = vec![
         machine(ROOT, vec![call(1, SELECTING), call(2, LEAF)]),
-        machine(
-            SELECTING,
-            if dynamic { dynamic_call(3) } else { Vec::new() },
-        ),
+        machine(SELECTING, Vec::new()),
         machine(LEAF, Vec::new()),
         borrower(),
         machine(REALIZATION, Vec::new()),
@@ -224,8 +154,8 @@ fn module(dynamic: bool) -> TerminalModule {
 
 /// `module`, plus a machine whose call names an undeclared machine, so its
 /// row fails, with the machines out of identity order.
-fn module_with_failure(dynamic: bool) -> TerminalModule {
-    let mut module = module(dynamic);
+fn module_with_failure() -> TerminalModule {
+    let mut module = module();
     module
         .machines
         .push(machine(CALLS_MISSING, vec![call(5, MISSING)]));
@@ -235,10 +165,8 @@ fn module_with_failure(dynamic: bool) -> TerminalModule {
 
 fn twins() -> Vec<(&'static str, TerminalModule)> {
     vec![
-        ("static", module(false)),
-        ("dynamic", module(true)),
-        ("static with a failed row", module_with_failure(false)),
-        ("dynamic with a failed row", module_with_failure(true)),
+        ("static", module()),
+        ("static with a failed row", module_with_failure()),
     ]
 }
 
@@ -385,7 +313,7 @@ fn successful_rows_and_module_rows_match_the_free_rows() {
 
 #[test]
 fn a_module_that_declares_one_machine_twice_is_refused_as_the_free_closures_refuse_it() {
-    let mut module = module(false);
+    let mut module = module();
     module.machines.push(machine(LEAF, Vec::new()));
     assert!(ModuleAnalyses::new(&module).is_err());
     let alone = DescriptorRowSource::new(&module);
@@ -411,7 +339,7 @@ fn a_module_that_declares_one_machine_twice_is_refused_as_the_free_closures_refu
 
 #[test]
 fn closures_of_one_source_share_the_bundle_it_builds() {
-    let module = module(false);
+    let module = module();
     let alone = DescriptorRowSource::new(&module);
     let kind = DescriptorSlotKind::BorrowedStorage;
     let first = alone.closure(kind, [id(ROOT)]).unwrap();
@@ -427,20 +355,9 @@ fn closures_of_one_source_share_the_bundle_it_builds() {
         },
     ) = (&first, &second)
     else {
-        panic!("closures without a dynamic call share their rows");
+        panic!("closures share their rows");
     };
     assert!(std::ptr::eq(*first_family, *second_family));
-
-    let module = self::module(true);
-    let alone = DescriptorRowSource::new(&module);
-    assert!(matches!(
-        alone.closure(kind, [id(BORROWER)]).unwrap(),
-        DescriptorRows::Owned(_)
-    ));
-    assert!(matches!(
-        alone.closure(kind, [id(LEAF)]).unwrap(),
-        DescriptorRows::Shared { .. }
-    ));
 }
 
 /// Candidates print but do not copy, so answers compare as text.
@@ -514,17 +431,14 @@ fn builders_reading_a_bundle_answer_as_their_module_entry_points() {
 /// its rows depend on whether machine 2 calls dynamically.
 #[test]
 fn reference_ends_read_the_borrowing_closure_from_the_bundle() {
-    for dynamic in [false, true] {
-        let module = module(dynamic);
-        let analyses = ModuleAnalyses::new(&module).unwrap();
-        let answer = candidate_answer(crate::reference_ends::candidates_in(&analyses));
-        assert_eq!(
-            answer,
-            candidate_answer(crate::reference_ends::candidates(&module))
-        );
-        let candidates = answer.unwrap_or_else(|error| {
-            panic!("dynamic {dynamic}: reference ends refused the fixture: {error:?}")
-        });
-        assert_eq!(candidates.len(), module.machines.len());
-    }
+    let module = module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    let answer = candidate_answer(crate::reference_ends::candidates_in(&analyses));
+    assert_eq!(
+        answer,
+        candidate_answer(crate::reference_ends::candidates(&module))
+    );
+    let candidates =
+        answer.unwrap_or_else(|error| panic!("reference ends refused the fixture: {error:?}"));
+    assert_eq!(candidates.len(), module.machines.len());
 }

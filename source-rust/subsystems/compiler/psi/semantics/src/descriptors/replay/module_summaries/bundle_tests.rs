@@ -1,28 +1,21 @@
 //! A `ModuleAnalyses` bundle shares borrowed-storage replay summaries only
 //! between analyses over rows its own borrowed-storage family shares. The
 //! module has two top machines that each call a middle machine, which calls a
-//! leaf. In the dynamic twin the middle machine also calls an implementation
-//! dynamically, so a closure that reaches it owns rows adapted against that
-//! closure and must replay its callees alone.
+//! leaf.
 
 use super::*;
 use crate::descriptors::descriptor_results::{DescriptorAnalysis, GenericCallInputs};
 use crate::module_analyses::{DescriptorRows, ModuleAnalyses};
-use semantic_vocabulary::{
-    BlockId, ContractId, EdgeId, OperationId, ScalarQualificationSetId, ScalarType, ValueId,
-};
+use semantic_vocabulary::{BlockId, ContractId, EdgeId, OperationId};
 use terminal_psi::{
-    Block, BoundaryMachineResult, MachineContract, Operation, OperationResult,
-    RegisterTargetApplicability, TerminalDynamicInterface, TerminalDynamicSlot,
-    TerminalDynamicTable, TerminalIdentityIndex, TerminalMachine, TerminalMachineResult,
-    Terminator, ValueDeclaration,
+    Block, MachineContract, Operation, OperationKind, OperationResult, RegisterTargetApplicability,
+    TerminalMachine, TerminalMachineResult, Terminator,
 };
 
 const TOP: u64 = 1;
 const MIDDLE: u64 = 2;
 const LEAF: u64 = 3;
 const OTHER_TOP: u64 = 4;
-const REALIZATION: u64 = 5;
 
 fn id(number: u64) -> MachineId {
     MachineId::new(number).unwrap()
@@ -76,73 +69,13 @@ fn call(operation: u64, callee: u64) -> Operation {
     )
 }
 
-fn dynamic_call(first_operation: u64) -> [Operation; 2] {
-    let selector = ValueId::new(21).unwrap();
-    [
-        Operation::unsuspended(
-            OperationId::new(first_operation).unwrap(),
-            OperationResult::Scalar(ValueDeclaration {
-                id: selector,
-                scalar_type: ScalarType::Boolean,
-                qualifications: ScalarQualificationSetId::ZERO,
-            }),
-            OperationKind::SelectImplementation { table: 0 },
-        ),
-        Operation::unsuspended(
-            OperationId::new(first_operation + 1).unwrap(),
-            OperationResult::Unit,
-            OperationKind::CallDynamic {
-                selector,
-                interface: 0,
-                slot: 0,
-                arguments: Vec::new(),
-                family_actuals: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        ),
-    ]
-}
-
-fn module(dynamic: bool) -> TerminalModule {
+fn module() -> TerminalModule {
     let mut module = TerminalModule::for_entry(id(TOP));
-    let dispatch = &mut module.execution.dynamic_dispatch;
-    dispatch.interfaces.push(TerminalDynamicInterface {
-        id: 0,
-        identity: TerminalIdentityIndex(7),
-        slots: vec![TerminalDynamicSlot {
-            slot: 0,
-            declaring_trait_identity: TerminalIdentityIndex(7),
-            requirement_identity: TerminalIdentityIndex(8),
-            family_tuple: Vec::new(),
-            scalar_parameters: Vec::new(),
-            structural_parameters: Vec::new(),
-            entry_claim_paths: Vec::new(),
-            result: BoundaryMachineResult::Unit,
-            result_claim_paths: Vec::new(),
-            result_reference_regions: Vec::new(),
-        }],
-    });
-    dispatch.tables.push(TerminalDynamicTable {
-        id: 0,
-        interface: 0,
-        implementation_identity: TerminalIdentityIndex(9),
-        rows: vec![Some(id(REALIZATION))],
-    });
-    let mut middle = vec![call(1, LEAF)];
-    if dynamic {
-        middle.extend(dynamic_call(2));
-    }
     module.machines = vec![
         machine(LEAF, Vec::new()),
         machine(TOP, vec![call(4, MIDDLE)]),
-        machine(MIDDLE, middle),
+        machine(MIDDLE, vec![call(1, LEAF)]),
         machine(OTHER_TOP, vec![call(5, MIDDLE)]),
-        machine(REALIZATION, Vec::new()),
     ];
     module
 }
@@ -156,7 +89,7 @@ fn summary(analysis: &mut DescriptorAnalysis<'_>, machine: u64) -> Arc<Summary> 
 
 #[test]
 fn bundle_analyses_over_its_borrowed_storage_family_share_one_summary() {
-    let module = module(false);
+    let module = module();
     let bundle = ModuleAnalyses::new(&module).unwrap();
     let kind = DescriptorSlotKind::BorrowedStorage;
     let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
@@ -181,7 +114,7 @@ fn bundle_analyses_over_its_borrowed_storage_family_share_one_summary() {
 
 #[test]
 fn bundle_analyses_share_nothing_with_rows_from_elsewhere_or_other_slot_kinds() {
-    let module = module(false);
+    let module = module();
     let bundle = ModuleAnalyses::new(&module).unwrap();
     let kind = DescriptorSlotKind::BorrowedStorage;
     let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
@@ -213,33 +146,4 @@ fn bundle_analyses_share_nothing_with_rows_from_elsewhere_or_other_slot_kinds() 
             .shared
             .is_none()
     );
-}
-
-#[test]
-fn closures_with_a_dynamic_call_replay_their_callees_alone() {
-    let module = module(true);
-    let bundle = ModuleAnalyses::new(&module).unwrap();
-    let kind = DescriptorSlotKind::BorrowedStorage;
-    let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
-    let other_top = bundle.descriptor_closure(kind, [id(OTHER_TOP)]).unwrap();
-    assert!(matches!(top, DescriptorRows::Owned(_)));
-    assert!(matches!(other_top, DescriptorRows::Owned(_)));
-
-    let mut first = bundle.analysis(kind, &top);
-    let mut second = bundle.analysis(kind, &other_top);
-    assert!(first.replay.shared.is_none());
-    assert!(second.replay.shared.is_none());
-    assert!(!Arc::ptr_eq(
-        &summary(&mut first, LEAF),
-        &summary(&mut second, LEAF)
-    ));
-
-    // Closures of the same module that reach no dynamic call still share.
-    let leaf = bundle.descriptor_closure(kind, [id(LEAF)]).unwrap();
-    assert!(matches!(leaf, DescriptorRows::Shared { .. }));
-    let mut alone = bundle.analysis(kind, &leaf);
-    assert!(alone.replay.shared.is_some());
-    let leaf_summary = summary(&mut alone, LEAF);
-    let mut again = bundle.analysis(kind, &leaf);
-    assert!(Arc::ptr_eq(&leaf_summary, &summary(&mut again, LEAF)));
 }

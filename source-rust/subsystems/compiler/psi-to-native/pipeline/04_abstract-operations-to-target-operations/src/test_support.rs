@@ -46,7 +46,6 @@ pub fn plan(
         boundary_machines: Vec::new(),
         provider_candidates: Vec::new(),
         callables: Default::default(),
-        dynamic_dispatch: Default::default(),
         identities: names.build(),
         functions: vec![function],
     }

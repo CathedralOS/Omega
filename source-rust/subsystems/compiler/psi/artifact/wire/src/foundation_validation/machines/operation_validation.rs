@@ -577,7 +577,6 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             value_foundations::validate_establish_byte_sequence_literal(module, machine, operation)?
         }
         OperationKind::CallUnit { .. } => validate_call_unit(module, operation)?,
-        OperationKind::CallDynamic { .. } => validate_call_dynamic(module, machine, operation)?,
         OperationKind::CallMachine { .. } => validate_call_machine(
             module,
             machine,

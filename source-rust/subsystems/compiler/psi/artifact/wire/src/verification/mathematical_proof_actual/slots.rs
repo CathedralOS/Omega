@@ -176,20 +176,6 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                         erased_proof_arguments,
                         ..
                     } => Some((4, callee, erased_proof_arguments)),
-                    OperationKind::CallDynamic {
-                        erased_proof_arguments,
-                        ..
-                    } if erased_proof_arguments.iter().any(|term| {
-                        contains_mathematical(
-                            module,
-                            term,
-                            &block.erased_proof_formals,
-                            &owner.contract.erased_proof_formals,
-                        )
-                    }) =>
-                    {
-                        return Err(Error::KernelCarrierMismatch);
-                    }
                     _ => None,
                 };
                 if let Some((kind, callee, actuals)) = direct {

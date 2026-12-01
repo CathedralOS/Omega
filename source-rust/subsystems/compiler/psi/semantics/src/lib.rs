@@ -121,7 +121,7 @@ pub use references::reference_origins::{
     ReferenceCallResult, ReferenceCallSource, ReferenceOriginBinding, ReferenceResultMemberships,
     bind_reference_call_results, bind_reference_origin, borrowed_result_leaves,
     reference_origin_type, reference_result_contents, reference_result_refines_regions,
-    validate_descriptor_result_regions, validate_dynamic_reference_regions,
+    validate_descriptor_result_regions,
 };
 pub(crate) use references::reference_origins::{ReferenceInventory, reference_inventory};
 pub use references::reference_storage_geometry::{

@@ -599,10 +599,6 @@ fn site_call_continuations(
                 | OperationKind::CallMachine {
                     crash_continuations,
                     ..
-                }
-                | OperationKind::CallDynamic {
-                    crash_continuations,
-                    ..
                 } => Some(crash_continuations.as_slice()),
                 _ => None,
             }),

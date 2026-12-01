@@ -15,7 +15,7 @@ use terminal_psi::{
     BoundaryMachineResult, BoundaryStructuralResultDeclaration as ResultDeclaration,
     OutcomeSpecificCallEvidence, StructuralArgument, StructuralMultiplicity,
     StructuralOperationResult, StructuralParameterDeclaration as ParameterDeclaration,
-    StructuralPathQualification, StructuralResultDeclaration, TerminalDynamicSlot,
+    StructuralPathQualification, StructuralResultDeclaration,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +98,6 @@ impl<'declaration> From<&'declaration ResultDeclaration> for StructuralCallResul
 #[derive(Clone, Copy)]
 pub enum AbstractCallSignature<'declaration> {
     Machine(&'declaration AbstractFunction),
-    Requirement(&'declaration TerminalDynamicSlot),
     Callable(&'declaration terminal_psi::TerminalCallableContract),
 }
 
@@ -106,7 +105,6 @@ impl<'declaration> AbstractCallSignature<'declaration> {
     pub fn scalar_parameter_count(self) -> usize {
         match self {
             Self::Machine(machine) => machine.parameters.len(),
-            Self::Requirement(requirement) => requirement.scalar_parameters.len(),
             Self::Callable(contract) => contract.scalar_parameters.len(),
         }
     }
@@ -117,7 +115,6 @@ impl<'declaration> AbstractCallSignature<'declaration> {
                 .parameters
                 .get(position)
                 .map(|parameter| parameter.scalar_type),
-            Self::Requirement(requirement) => requirement.scalar_parameters.get(position).copied(),
             Self::Callable(contract) => contract
                 .scalar_parameters
                 .get(position)
@@ -128,7 +125,6 @@ impl<'declaration> AbstractCallSignature<'declaration> {
     pub fn structural_parameter_count(self) -> usize {
         match self {
             Self::Machine(machine) => machine.structural_parameters.len(),
-            Self::Requirement(requirement) => requirement.structural_parameters.len(),
             Self::Callable(contract) => contract.structural_parameters.len(),
         }
     }
@@ -139,10 +135,6 @@ impl<'declaration> AbstractCallSignature<'declaration> {
     ) -> Option<StructuralCallFormal<'declaration>> {
         match self {
             Self::Machine(machine) => machine.structural_parameters.get(position).map(Into::into),
-            Self::Requirement(requirement) => requirement
-                .structural_parameters
-                .get(position)
-                .map(Into::into),
             Self::Callable(contract) => {
                 contract.structural_parameters.get(position).map(Into::into)
             }
@@ -152,7 +144,6 @@ impl<'declaration> AbstractCallSignature<'declaration> {
     pub fn is_unit_result(self) -> bool {
         match self {
             Self::Machine(machine) => matches!(machine.result, crate::AbstractFunctionResult::Unit),
-            Self::Requirement(requirement) => requirement.result.is_unit(),
             Self::Callable(contract) => contract.result.is_unit(),
         }
     }
@@ -164,17 +155,12 @@ impl<'declaration> AbstractCallSignature<'declaration> {
                 BoundaryMachineResult::Structural(result) => Some(result.into()),
                 BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
             },
-            Self::Requirement(requirement) => match &requirement.result {
-                BoundaryMachineResult::Structural(result) => Some(result.into()),
-                BoundaryMachineResult::Unit | BoundaryMachineResult::Scalar(_) => None,
-            },
         }
     }
 
     pub fn scalar_result(self) -> Option<ScalarType> {
         match self {
             Self::Machine(machine) => machine.result.scalar().map(|result| result.scalar_type),
-            Self::Requirement(requirement) => requirement.result.scalar(),
             Self::Callable(contract) => contract.result.scalar(),
         }
     }

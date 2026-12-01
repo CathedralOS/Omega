@@ -150,15 +150,6 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                         .push((caller, call));
                 }
             }
-            target_vocabulary::NativeCallTarget::Dynamic { .. } => {
-                self.opaque_ingress.extend(
-                    self.program
-                        .scalar_functions
-                        .iter()
-                        .filter(|function| function.call_plan == call.call_plan)
-                        .map(|function| function.machine),
-                );
-            }
         }
         Ok(())
     }

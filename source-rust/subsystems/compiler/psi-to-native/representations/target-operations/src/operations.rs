@@ -157,10 +157,6 @@ pub enum TargetUnitOperation {
         psi_operation: OperationId,
         ordering: terminal_psi::FenceOrdering,
     },
-    SelectImplementation {
-        result_home: TargetUnitScalarHomeRequirement,
-        table: u32,
-    },
     SelectMachine {
         result_home: TargetUnitScalarHomeRequirement,
         descriptor: semantic_vocabulary::MachineDescriptorId,

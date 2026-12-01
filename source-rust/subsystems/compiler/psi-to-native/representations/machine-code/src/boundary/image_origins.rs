@@ -30,7 +30,6 @@ impl ImageAddressOrigins {
         matches!(
             reference,
             SelectedImageAddressReference::MachineDescriptor { .. }
-                | SelectedImageAddressReference::ImplementationTable { .. }
                 | SelectedImageAddressReference::NativeCodeLayout { .. }
         )
     }

@@ -112,41 +112,6 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
                         break 'blocks;
                     };
                     callees.push(target);
-                } else if let OperationKind::CallDynamic {
-                    interface, slot, ..
-                } = &operation.kind
-                {
-                    let Some(slot_index) = usize::try_from(*slot).ok() else {
-                        complete = false;
-                        break 'blocks;
-                    };
-                    if module
-                        .execution
-                        .dynamic_dispatch
-                        .interface(*interface)
-                        .and_then(|iface| iface.slots.get(slot_index))
-                        .is_none()
-                    {
-                        complete = false;
-                        break 'blocks;
-                    }
-                    for table in module
-                        .execution
-                        .dynamic_dispatch
-                        .tables
-                        .iter()
-                        .filter(|table| table.interface == *interface)
-                    {
-                        let Some(Some(target_id)) = table.rows.get(slot_index) else {
-                            complete = false;
-                            break 'blocks;
-                        };
-                        let Some(target) = lookup_ordinal(&ordinals, *target_id) else {
-                            complete = false;
-                            break 'blocks;
-                        };
-                        callees.push(target);
-                    }
                 } else if matches!(operation.kind, OperationKind::CallMachine { .. }) {
                     complete = false;
                     break 'blocks;
@@ -308,9 +273,6 @@ fn for_each_claim_slot(machine: &mut TerminalMachine, mut visit: impl FnMut(Clai
                     claim_transfers, ..
                 }
                 | OperationKind::CallMachine {
-                    claim_transfers, ..
-                }
-                | OperationKind::CallDynamic {
                     claim_transfers, ..
                 } => visit(ClaimSlot::Transfers(claim_transfers)),
                 OperationKind::BoundaryCall {
@@ -527,11 +489,7 @@ mod tests {
     use super::*;
     use arena::NumericId;
     use semantic_vocabulary::{BlockId, CallableContractId, EdgeId, OperationId, ValueId};
-    use terminal_psi::{
-        Block, BoundaryMachineResult, MachineContract, Operation, OperationResult,
-        TerminalDynamicInterface, TerminalDynamicSlot, TerminalDynamicTable, TerminalIdentityIndex,
-        TerminalMachine,
-    };
+    use terminal_psi::{Block, MachineContract, Operation, OperationResult, TerminalMachine};
 
     fn id<T: NumericId>(raw: u64) -> T {
         T::new(raw).unwrap()
@@ -565,63 +523,8 @@ mod tests {
     }
 
     #[test]
-    fn static_claim_read_sets_tracks_transitive_callees_and_dynamic_dispatch() {
+    fn static_claim_read_sets_tracks_transitive_callees_and_callable_values() {
         let mut module = TerminalModule::declarations();
-        module
-            .execution
-            .dynamic_dispatch
-            .interfaces
-            .push(TerminalDynamicInterface {
-                id: 0,
-                identity: TerminalIdentityIndex(1),
-                slots: vec![
-                    TerminalDynamicSlot {
-                        slot: 0,
-                        declaring_trait_identity: TerminalIdentityIndex(1),
-                        requirement_identity: TerminalIdentityIndex(1),
-                        family_tuple: Vec::new(),
-                        scalar_parameters: Vec::new(),
-                        structural_parameters: Vec::new(),
-                        entry_claim_paths: Vec::new(),
-                        result: BoundaryMachineResult::Unit,
-                        result_claim_paths: Vec::new(),
-                        result_reference_regions: Vec::new(),
-                    },
-                    TerminalDynamicSlot {
-                        slot: 1,
-                        declaring_trait_identity: TerminalIdentityIndex(1),
-                        requirement_identity: TerminalIdentityIndex(2),
-                        family_tuple: Vec::new(),
-                        scalar_parameters: Vec::new(),
-                        structural_parameters: Vec::new(),
-                        entry_claim_paths: Vec::new(),
-                        result: BoundaryMachineResult::Unit,
-                        result_claim_paths: Vec::new(),
-                        result_reference_regions: Vec::new(),
-                    },
-                ],
-            });
-        module
-            .execution
-            .dynamic_dispatch
-            .tables
-            .push(TerminalDynamicTable {
-                id: 0,
-                interface: 0,
-                implementation_identity: TerminalIdentityIndex(3),
-                rows: vec![Some(id(2)), None],
-            });
-        module
-            .execution
-            .dynamic_dispatch
-            .tables
-            .push(TerminalDynamicTable {
-                id: 1,
-                interface: 0,
-                implementation_identity: TerminalIdentityIndex(4),
-                rows: vec![Some(id(3)), Some(id(3))],
-            });
-
         let call_m2 = Operation::unsuspended(
             id::<OperationId>(1),
             OperationResult::Unit,
@@ -646,40 +549,6 @@ mod tests {
                 crash_continuations: Vec::new(),
             },
         );
-        let call_dyn_resolved = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::CallDynamic {
-                selector: id::<ValueId>(1),
-                interface: 0,
-                slot: 0,
-                arguments: Vec::new(),
-                family_actuals: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
-        let call_dyn_unresolved = Operation::unsuspended(
-            id::<OperationId>(1),
-            OperationResult::Unit,
-            OperationKind::CallDynamic {
-                selector: id::<ValueId>(1),
-                interface: 0,
-                slot: 1,
-                arguments: Vec::new(),
-                family_actuals: Vec::new(),
-                erased_arguments: Vec::new(),
-                erased_proof_arguments: Vec::new(),
-                structural_arguments: Vec::new(),
-                claim_transfers: Vec::new(),
-                requirement_obligations: Vec::new(),
-                crash_continuations: Vec::new(),
-            },
-        );
         let call_machine_val = Operation::unsuspended(
             id::<OperationId>(1),
             OperationResult::Unit,
@@ -700,18 +569,14 @@ mod tests {
             unit_machine(1, vec![call_m2]),
             unit_machine(2, vec![call_m3]),
             unit_machine(3, Vec::new()),
-            unit_machine(4, vec![call_dyn_resolved]),
-            unit_machine(5, vec![call_dyn_unresolved]),
-            unit_machine(6, vec![call_machine_val]),
+            unit_machine(4, vec![call_machine_val]),
         ];
 
         let sets = static_claim_read_sets(&module);
         assert_eq!(sets[0], Some(vec![id(2), id(3)]));
         assert_eq!(sets[1], Some(vec![id(3)]));
         assert_eq!(sets[2], Some(Vec::new()));
-        assert_eq!(sets[3], Some(vec![id(2), id(3)]));
-        assert_eq!(sets[4], None);
-        assert_eq!(sets[5], None);
+        assert_eq!(sets[3], None);
     }
 
     #[test]

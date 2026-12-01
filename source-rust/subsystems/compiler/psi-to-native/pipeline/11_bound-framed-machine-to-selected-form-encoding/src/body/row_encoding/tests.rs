@@ -311,60 +311,43 @@ fn check_callable_rows(lends_owner: bool) {
     machine.unit_defs.sort_unstable();
     machine.unit_defs.dedup();
 
-    // Both retained target kinds address the first code cell. Exercise the
-    // real row router and independent receiver rather than an ISA helper.
-    let mut baseline = None;
-    for call_target in [
-        selected_instructions::SelectedCallTarget::Dynamic {
-            interface: 7,
-            slot: 0,
-        },
-        callable,
-    ] {
-        selected.kind = SelectedInstructionKind::CallScalar {
-            target: call_target,
-        };
-        let mut encoded = SelectedFormEncodedRowStore::new();
-        let row = encode_fixture_row(target, &selected, &machine, physical, None, &mut encoded)
-            .expect("the indirect target keeps its actual pointer operand");
-        assert!(matches!(row.state, SelectedFormEncodingState::Encoded));
-        replay_fixture_row(target, &selected, &machine, physical, &row, &encoded)
-            .expect("independent admission receives the same indirect call");
-        let bytes = encoded.bytes(row.code).to_vec();
-        if let Some(baseline) = &baseline {
-            assert_eq!(&bytes, baseline);
-        } else {
-            baseline = Some(bytes);
-        }
+    // Exercise the real row router and independent receiver rather than an ISA
+    // helper.
+    selected.kind = SelectedInstructionKind::CallScalar { target: callable };
+    let mut encoded = SelectedFormEncodedRowStore::new();
+    let row = encode_fixture_row(target, &selected, &machine, physical, None, &mut encoded)
+        .expect("the indirect target keeps its actual pointer operand");
+    assert!(matches!(row.state, SelectedFormEncodingState::Encoded));
+    replay_fixture_row(target, &selected, &machine, physical, &row, &encoded)
+        .expect("independent admission receives the same indirect call");
 
-        let mut missing = machine.clone();
-        let selector = physical.model().view_named("x16").unwrap().id;
-        missing.operands.retain(|operand| operand.view != selector);
-        assert!(matches!(
-            encode_fixture_row(
-                target,
-                &selected,
-                &missing,
-                physical,
-                None,
-                &mut SelectedFormEncodedRowStore::new()
-            ),
-            Err(Error::Aarch64ScalarCall(
-                isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
-            ))
-        ));
-        assert!(matches!(
-            replay_fixture_row(target, &selected, &missing, physical, &row, &encoded),
-            Err(Error::Aarch64ScalarCall(
-                isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
-            ))
-        ));
-        encoded.bytes_mut(row.code)[0] ^= 1;
-        assert!(matches!(
-            replay_fixture_row(target, &selected, &machine, physical, &row, &encoded),
-            Err(Error::ArtifactMismatch)
-        ));
-    }
+    let mut missing = machine.clone();
+    let selector = physical.model().view_named("x16").unwrap().id;
+    missing.operands.retain(|operand| operand.view != selector);
+    assert!(matches!(
+        encode_fixture_row(
+            target,
+            &selected,
+            &missing,
+            physical,
+            None,
+            &mut SelectedFormEncodedRowStore::new()
+        ),
+        Err(Error::Aarch64ScalarCall(
+            isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
+        ))
+    ));
+    assert!(matches!(
+        replay_fixture_row(target, &selected, &missing, physical, &row, &encoded),
+        Err(Error::Aarch64ScalarCall(
+            isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
+        ))
+    ));
+    encoded.bytes_mut(row.code)[0] ^= 1;
+    assert!(matches!(
+        replay_fixture_row(target, &selected, &machine, physical, &row, &encoded),
+        Err(Error::ArtifactMismatch)
+    ));
 }
 
 #[test]

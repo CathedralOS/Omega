@@ -546,51 +546,6 @@ pub fn writable_descriptor_slots(
     )
 }
 
-pub fn selected_stored_effects_row(
-    catalog: &terminal_psi::TerminalDynamicDispatchCatalog,
-    table: u32,
-    interface: u32,
-    slot: u32,
-) -> Option<semantic_vocabulary::MachineId> {
-    let selected = catalog.table(table)?;
-    let declaration = catalog.interface(interface)?;
-    let signature = declaration.slots.get(usize::try_from(slot).ok()?)?;
-    if selected.id != table
-        || selected.interface != interface
-        || declaration.id != interface
-        || signature.slot != slot
-        || !signature.family_tuple.is_empty()
-        || selected.rows.len() != declaration.slots.len()
-    {
-        return None;
-    }
-    catalog.row(table, slot)
-}
-
-pub fn public_realizations(
-    catalog: &terminal_psi::TerminalDynamicDispatchCatalog,
-    interface: u32,
-    slot: u32,
-) -> Option<Vec<MachineId>> {
-    catalog
-        .interface(interface)?
-        .slots
-        .get(usize::try_from(slot).ok()?)?;
-    let mut realizations = Vec::new();
-    for table in catalog
-        .tables
-        .iter()
-        .filter(|table| table.interface == interface)
-    {
-        if let Some(machine) = *table.rows.get(usize::try_from(slot).ok()?)?
-            && !realizations.contains(&machine)
-        {
-            realizations.push(machine);
-        }
-    }
-    Some(realizations)
-}
-
 #[cfg(test)]
 #[test]
 fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {

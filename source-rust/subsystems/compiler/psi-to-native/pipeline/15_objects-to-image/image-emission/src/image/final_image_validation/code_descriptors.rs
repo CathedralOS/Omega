@@ -60,17 +60,13 @@ pub(super) fn validate_targets(
         }
     }
     for descriptor in &pool.descriptors {
-        let entries = target_entries(
-            pool.catalogs.dynamic_dispatch(),
-            pool.catalogs.callables(),
-            descriptor.source,
-        )
-        .map_err(|reason| {
-            Diagnostic::error(format!(
-                "final selected machine storage is invalid: {reason:?}"
-            ))
-            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
-        })?;
+        let entries =
+            target_entries(pool.catalogs.callables(), descriptor.source).map_err(|reason| {
+                Diagnostic::error(format!(
+                    "final selected machine storage is invalid: {reason:?}"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+            })?;
         for (slot, machine) in entries.enumerate() {
             let expected_target = if let Some(machine) = machine {
                 let function = artifact.function_on_machine(machine).ok_or_else(|| {

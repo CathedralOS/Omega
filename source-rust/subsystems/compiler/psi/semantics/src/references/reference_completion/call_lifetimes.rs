@@ -369,13 +369,7 @@ fn reference_call_lifetimes_with_index(
 
     let invocation = operation.declared_invocation();
     let runtime = operation.kind.callable_invocation();
-    if invocation.is_none()
-        && runtime.is_none()
-        && !matches!(
-            operation.kind,
-            terminal_psi::OperationKind::CallDynamic { .. }
-        )
-    {
+    if invocation.is_none() && runtime.is_none() {
         return Ok(Vec::new());
     }
     let Some(result) = operation.result.as_structural().filter(|result| {

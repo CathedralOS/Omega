@@ -71,18 +71,6 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
         }
         boundary_result(&boundary.result)?;
     }
-    for slot in module
-        .execution
-        .dynamic_dispatch
-        .interfaces
-        .iter()
-        .flat_map(|interface| &interface.slots)
-    {
-        for scalar in &slot.scalar_parameters {
-            check(*scalar)?;
-        }
-        boundary_result(&slot.result)?;
-    }
     for (ordinal, contract) in module.execution.callables.contracts.iter().enumerate() {
         if usize::try_from(contract.id.get() - 1).ok() != Some(ordinal)
             || contract.requirement.is_some_and(|requirement| {

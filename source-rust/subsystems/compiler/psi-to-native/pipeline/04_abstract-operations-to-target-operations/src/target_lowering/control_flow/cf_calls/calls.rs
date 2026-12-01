@@ -157,7 +157,6 @@ pub(crate) fn lower_call(
     site: &mut RowSite<'_>,
     target: NativeTarget,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
-    dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     prepared: &PreparedFunctionSignature,
@@ -243,24 +242,6 @@ pub(crate) fn lower_call(
                 return Err(LoweringError::ValueTypeMismatch(callee));
             }
             (AbstractCallSignature::Callable(contract), None)
-        }
-        AbstractCallTarget::Dynamic {
-            interface,
-            slot,
-            selector,
-        } => {
-            let requirement = dynamic_dispatch
-                .interface(interface)
-                .and_then(|interface| interface.slots.get(slot as usize))
-                .filter(|requirement| requirement.slot == slot)
-                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let operand = super::scalar_sources::source(selector, function, live)?;
-            if !matches!(operand.scalar_type(), semantic_vocabulary::ScalarType::Integer(integer)
-            if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == Some(64))
-            {
-                return Err(LoweringError::ValueTypeMismatch(selector));
-            }
-            (AbstractCallSignature::Requirement(requirement), None)
         }
     };
     if callee_function.is_none()
@@ -402,15 +383,6 @@ pub(crate) fn lower_call(
             AbstractCallTarget::Callable { callee, contract } => {
                 target_operations::NativeCallTarget::Callable { callee, contract }
             }
-            AbstractCallTarget::Dynamic {
-                selector,
-                interface,
-                slot,
-            } => target_operations::NativeCallTarget::Dynamic {
-                selector,
-                interface,
-                slot,
-            },
         },
         call_plan: signature.call_plan.into_call_plan(),
         result,
@@ -473,14 +445,6 @@ fn land_result(
                         return Err(LoweringError::unsupported_control_flow(function.machine));
                     };
                     TargetStructuralResultContract::Callable(result_declaration.clone())
-                }
-                AbstractCallSignature::Requirement(requirement) => {
-                    let terminal_psi::BoundaryMachineResult::Structural(result_declaration) =
-                        &requirement.result
-                    else {
-                        return Err(LoweringError::unsupported_control_flow(function.machine));
-                    };
-                    TargetStructuralResultContract::Requirement(result_declaration.clone())
                 }
             };
             if live

@@ -184,7 +184,6 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
             operation: *psi_operation,
         },
         AbstractOperation::AtomicEvent { .. }
-        | AbstractOperation::SelectImplementation { .. }
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::WriteOnlyPrimitiveStore { .. }
         | abstract_operations::byte_sequence_write_pair_pattern!(..)

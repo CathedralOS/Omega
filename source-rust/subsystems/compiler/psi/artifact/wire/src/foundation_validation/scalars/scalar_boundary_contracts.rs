@@ -19,14 +19,6 @@ pub(crate) fn validate_declarations(module: &TerminalModule) -> Result<(), Codec
         .boundary_machines
         .iter()
         .map(|boundary| &boundary.result)
-        .chain(
-            module
-                .execution
-                .dynamic_dispatch
-                .interfaces
-                .iter()
-                .flat_map(|interface| interface.slots.iter().map(|slot| &slot.result)),
-        )
     {
         if let terminal_psi::BoundaryMachineResult::Scalar(result) = result {
             for membership in domains(module, result.qualifications)? {

@@ -83,7 +83,6 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
         root_service_reach: TerminalRootServiceReach::default(),
         boundary_machines: plan.boundary_machines.clone(),
         provider_candidates: plan.provider_candidates.clone(),
-        dynamic_dispatch: plan.dynamic_dispatch.clone(),
         callables: plan.callables.clone(),
         accepted_obligation_facts: Vec::new(),
         identities: plan.identities.clone(),
@@ -563,7 +562,6 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
             result: AbstractStructuralCallResult::Scalar(result),
             ..
         }
-        | O::SelectImplementation { result, .. }
         | O::SelectMachine { result, .. }
         | O::MachineAddress { result, .. }
         | abstract_operations::primitive_storage_observation_pattern!(result, ..)
@@ -847,7 +845,6 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::EstablishTrivialAffineLocal { .. }
         | O::EstablishZeroedStructural { .. }
         | O::EstablishStructuralLocal { .. }
-        | O::SelectImplementation { .. }
         | O::SelectMachine { .. }
         | O::MachineAddress { .. }
         | O::PortWrite { .. }
@@ -1195,7 +1192,6 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::EstablishZeroedStructural { .. }
         | O::EstablishStructuralLocal { .. }
         | O::EstablishRecord { .. }
-        | O::SelectImplementation { .. }
         | O::SelectMachine { .. }
         | O::MachineAddress { .. }
         | O::PortWrite { .. }

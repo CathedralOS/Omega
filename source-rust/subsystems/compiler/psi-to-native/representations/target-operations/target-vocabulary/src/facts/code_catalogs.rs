@@ -6,16 +6,14 @@
 
 use std::sync::Arc;
 
-use terminal_psi::{TerminalCallableCatalog, TerminalDynamicDispatchCatalog};
+use terminal_psi::TerminalCallableCatalog;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeCodeCatalogs(Arc<CatalogRows>);
 
 #[derive(Debug, PartialEq, Eq)]
 struct CatalogRows {
-    dynamic_dispatch: TerminalDynamicDispatchCatalog,
     callables: TerminalCallableCatalog,
-    dynamic_bytes: Vec<u8>,
     callable_bytes: Vec<u8>,
 }
 
@@ -24,22 +22,13 @@ impl NativeCodeCatalogs {
     /// Encoding checks scalar closure; it does not establish callable authority
     /// or replace source correspondence and artifact contract validation.
     pub fn seal(
-        dynamic_dispatch: TerminalDynamicDispatchCatalog,
         callables: TerminalCallableCatalog,
     ) -> Result<Self, psi_declaration_encoding::CodecError> {
-        let dynamic_bytes =
-            psi_declaration_encoding::dispatch::encode_dynamic_dispatch_catalog(&dynamic_dispatch)?;
         let callable_bytes = psi_callable_encoding::encode_callable_catalog(&callables)?;
         Ok(Self(Arc::new(CatalogRows {
-            dynamic_dispatch,
             callables,
-            dynamic_bytes,
             callable_bytes,
         })))
-    }
-
-    pub fn dynamic_dispatch(&self) -> &TerminalDynamicDispatchCatalog {
-        &self.0.dynamic_dispatch
     }
 
     pub fn callables(&self) -> &TerminalCallableCatalog {
@@ -47,17 +36,14 @@ impl NativeCodeCatalogs {
     }
 
     pub(crate) fn encode(&self, mut write: impl FnMut(&[u8])) {
-        for bytes in [&self.0.dynamic_bytes, &self.0.callable_bytes] {
-            write(&(bytes.len() as u64).to_le_bytes());
-            write(bytes);
-        }
+        write(&(self.0.callable_bytes.len() as u64).to_le_bytes());
+        write(&self.0.callable_bytes);
     }
 }
 
 impl Default for NativeCodeCatalogs {
     fn default() -> Self {
-        Self::seal(Default::default(), Default::default())
-            .expect("empty semantic catalogs have a canonical encoding")
+        Self::seal(Default::default()).expect("empty semantic catalogs have a canonical encoding")
     }
 }
 

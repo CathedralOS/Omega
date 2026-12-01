@@ -178,10 +178,9 @@ pub(super) fn lower(
                 correspondence,
             })
         }
-        OperationKind::SelectImplementation { .. }
-        | OperationKind::SelectMachine { .. }
-        | OperationKind::CallDynamic { .. }
-        | OperationKind::CallMachine { .. } => calls::lower(operation, machine, module, packages),
+        OperationKind::SelectMachine { .. } | OperationKind::CallMachine { .. } => {
+            calls::lower(operation, machine, module, packages)
+        }
         OperationKind::MachineAddress { machine: selected } => {
             let result = operation
                 .result

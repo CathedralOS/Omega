@@ -843,27 +843,6 @@ impl<'a> Calls<'a> {
                                     .is_empty(),
                             )
                         }
-                        OperationKind::CallDynamic {
-                            interface,
-                            slot,
-                            family_actuals,
-                            structural_arguments,
-                            crash_continuations,
-                            ..
-                        } => {
-                            let mut callees = graph.dynamic_callees(
-                                *interface,
-                                *slot,
-                                !family_actuals.is_empty(),
-                            )?;
-                            callees.sort_unstable();
-                            callees.dedup();
-                            (
-                                callees,
-                                structural_arguments.as_slice(),
-                                crash_continuations.is_empty(),
-                            )
-                        }
                         _ => continue,
                     };
                     calls.push(Call {

@@ -137,10 +137,9 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
                 }
                 for operation in &block.operations {
                     match &operation.kind {
-                        terminal_psi::OperationKind::CallDynamic { .. }
-                        | terminal_psi::OperationKind::BoundaryCall { .. } => {
+                        terminal_psi::OperationKind::BoundaryCall { .. } => {
                             return Err(
-                                "automatic cleanup through a dynamic or boundary callable is not served",
+                                "automatic cleanup through a boundary callable is not served",
                             );
                         }
                         terminal_psi::OperationKind::CallMachine { contract, .. } => {

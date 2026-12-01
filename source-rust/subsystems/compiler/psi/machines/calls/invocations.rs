@@ -489,7 +489,7 @@ impl OperationKind {
         }
         Some(match self {
             Self::BoundaryCall { boundary, .. } => ExternalReach::Boundary(*boundary),
-            Self::CallMachine { .. } | Self::CallDynamic { .. } => ExternalReach::ComputedCall,
+            Self::CallMachine { .. } => ExternalReach::ComputedCall,
             Self::ActivateTaskRegister { service, .. }
             | Self::ReadTaskRegister { service, .. }
             | Self::ReloadSegmentDescriptors { service, .. }

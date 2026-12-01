@@ -70,11 +70,6 @@ pub(crate) fn machine(
                     crash_continuations,
                     ..
                 }
-                | OperationKind::CallDynamic {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                }
                 | OperationKind::CallMachine {
                     erased_arguments,
                     crash_continuations,
