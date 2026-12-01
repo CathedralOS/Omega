@@ -151,9 +151,14 @@ pub(super) fn binder_shape(
     let supplied_parameters = program.machine_callable_parameters(machine);
     if !binder.conformance_bounds.is_empty()
         || !binder.native_callback_parameters.is_empty()
-        || required_parameters
-            .iter()
-            .any(|parameter| parameter.kind != TypeParameterKind::Type)
+        || required_parameters.iter().any(|parameter| {
+            !matches!(
+                parameter.kind,
+                TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
+            )
+        })
     {
         return Err(unserved(
             "a callback binder needs a refinement proof for its full interface",
@@ -161,18 +166,6 @@ pub(super) fn binder_shape(
     }
     if supplied_parameters.len() != required_parameters.len()
         || !machine.conformance_bounds.is_empty()
-        || !supplied_parameters
-            .iter()
-            .zip(required_parameters)
-            .all(|(supplied, required)| {
-                supplied.kind == required.kind
-                    && properties_match(
-                        program,
-                        required,
-                        supplied,
-                        applications.filter(|_| required_parameters.len() == 1),
-                    )
-            })
     {
         return Err(refuse("its static parameters do not match the binder's"));
     }
@@ -180,7 +173,7 @@ pub(super) fn binder_shape(
     map.extend(
         required_parameters
             .iter()
-            .zip(supplied_parameters)
+            .zip(&supplied_parameters)
             .map(|(required, supplied)| (required.symbol, Bound::Parameter(supplied.symbol))),
     );
     let entry = program
@@ -210,6 +203,81 @@ pub(super) fn binder_shape(
             Bound::Type(_) => None,
         })
         .collect::<Vec<_>>();
+    let required_binders = corresponding_parameters
+        .iter()
+        .enumerate()
+        .map(|(position, (binder, _))| (*binder, format!("$T{position}")))
+        .collect::<Vec<_>>();
+    let supplied_binders = corresponding_parameters
+        .iter()
+        .enumerate()
+        .map(|(position, (_, callback))| (*callback, format!("$T{position}")))
+        .collect::<Vec<_>>();
+    for (supplied, required) in supplied_parameters.iter().zip(required_parameters) {
+        let matched = match (&supplied.kind, &required.kind) {
+            (TypeParameterKind::Type, TypeParameterKind::Type) => properties_match(
+                program,
+                required,
+                supplied,
+                applications.filter(|_| required_parameters.len() == 1),
+            ),
+            (
+                TypeParameterKind::Const {
+                    type_reference: supplied_carrier,
+                },
+                TypeParameterKind::Const {
+                    type_reference: required_carrier,
+                },
+            )
+            | (
+                TypeParameterKind::Value {
+                    type_reference: supplied_carrier,
+                },
+                TypeParameterKind::Value {
+                    type_reference: required_carrier,
+                },
+            ) => {
+                if supplied.bounds != required.bounds {
+                    false
+                } else {
+                    if !program.contains_type_reference(*required_carrier)
+                        || !program.contains_type_reference(*supplied_carrier)
+                    {
+                        return Err(unserved(
+                            "a callback binder's static parameter type could not be compared",
+                        ));
+                    }
+                    let required_identity = program.type_identity(
+                        crate::source_state::type_identity::TypeIdentityRequest {
+                            binders: &required_binders,
+                            substitutions: &substitutions,
+                            ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                                *required_carrier,
+                            )
+                        },
+                    );
+                    let supplied_identity = program.type_identity(
+                        crate::source_state::type_identity::TypeIdentityRequest {
+                            binders: &supplied_binders,
+                            ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                                *supplied_carrier,
+                            )
+                        },
+                    );
+                    if !required_identity.is_valid() || !supplied_identity.is_valid() {
+                        return Err(unserved(
+                            "a callback binder's static parameter type could not be compared",
+                        ));
+                    }
+                    required_identity == supplied_identity
+                }
+            }
+            _ => false,
+        };
+        if !matched {
+            return Err(refuse("its static parameters do not match the binder's"));
+        }
+    }
     let mismatches = program
         .compare_callback_signature_types(
             binder,

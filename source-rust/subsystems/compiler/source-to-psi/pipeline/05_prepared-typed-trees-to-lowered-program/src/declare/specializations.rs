@@ -273,10 +273,16 @@ pub(super) fn close_specialization_wave(
                         .module
                         .machine(invocation.inputs.callee)
                         .ok_or("a polymorphic callback invocation names an absent callee")?;
-                    let selected = callee
-                        .closed_reach_application
-                        .as_ref()
-                        .ok_or("a polymorphic callback callee has no retained application")?;
+                    let selected = callee.closed_reach_application.as_ref().ok_or_else(|| {
+                        closure
+                            .undeclared
+                            .iter()
+                            .find(|(machine, _)| *machine == invocation.inputs.callee)
+                            .map_or(
+                                "a polymorphic callback callee has no retained application",
+                                |(_, reason)| *reason,
+                            )
+                    })?;
                     if selected.template_identity != schema.template_identity
                         || selected.template_commitment != schema.template_commitment
                     {

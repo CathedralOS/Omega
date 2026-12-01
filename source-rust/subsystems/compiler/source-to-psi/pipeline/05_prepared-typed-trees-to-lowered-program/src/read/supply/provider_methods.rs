@@ -244,8 +244,32 @@ impl<'program> Program<'program> {
                 "the implementation callback has no checked contract",
             )
         })?;
-        let public_signature = self.callback_requirement_signature(context, required)?;
-        let private_signature = self.callback_requirement_signature(context, implementation)?;
+        let has_value_parameters = |sig: &StateSignature| {
+            self.typed
+                .state_signature_type_parameters(sig)
+                .iter()
+                .any(|param| {
+                    matches!(
+                        param.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                })
+        };
+        let public_values = if has_value_parameters(required) {
+            crate::read::machine::RequirementValues::Rigid
+        } else {
+            crate::read::machine::RequirementValues::Bound(&[])
+        };
+        let private_values = if has_value_parameters(implementation) {
+            crate::read::machine::RequirementValues::Rigid
+        } else {
+            crate::read::machine::RequirementValues::Bound(&[])
+        };
+        let public_signature =
+            self.applied_requirement_signature(context, required, public_values)?;
+        let private_signature =
+            self.applied_requirement_signature(context, implementation, private_values)?;
         let required_is_boundary = self
             .typed
             .trait_machine_signature(required.symbol)
@@ -265,7 +289,11 @@ impl<'program> Program<'program> {
                 "the method requires a different callback contract from its public requirement",
             ));
         }
-        self.binder_requirement(parameter, required, &[])?;
+        if has_value_parameters(required) {
+            self.rigid_binder_requirement(parameter, required)?;
+        } else {
+            self.binder_requirement(parameter, required, &[])?;
+        }
         Ok(())
     }
 
