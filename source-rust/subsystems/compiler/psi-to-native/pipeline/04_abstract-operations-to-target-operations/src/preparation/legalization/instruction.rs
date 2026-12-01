@@ -307,6 +307,32 @@ pub(crate) fn project(
             left: left.clone(),
             right: right.clone(),
         },
+        Operation::PackedFloatBinary {
+            result_home,
+            operation,
+            left,
+            right,
+            ..
+        } => Kind::PackedFloatBinary {
+            result: result(result_home)?,
+            operation: *operation,
+            left: left.clone(),
+            right: right.clone(),
+        },
+        Operation::PackedFloatTernary {
+            result_home,
+            operation,
+            a,
+            b,
+            c,
+            ..
+        } => Kind::PackedFloatTernary {
+            result: result(result_home)?,
+            operation: *operation,
+            a: a.clone(),
+            b: b.clone(),
+            c: c.clone(),
+        },
         Operation::EstablishStructuralArray {
             result_home,
             elements,

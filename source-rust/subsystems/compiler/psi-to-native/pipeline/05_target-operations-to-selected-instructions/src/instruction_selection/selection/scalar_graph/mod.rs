@@ -648,6 +648,8 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::EstablishCase { .. }
                     | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
                     | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
                     | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
                     | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
                     | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }

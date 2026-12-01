@@ -96,6 +96,12 @@ memory_effects! {
         pointer_operand: u16,
         byte_count: u16,
     },
+    38 => PackedTernary16BytesV1 {
+        a_pointer_operand: u16,
+        b_pointer_operand: u16,
+        c_pointer_operand: u16,
+        destination_pointer_operand: u16,
+    },
     9 => CopyBytesV1 {
         source_pointer_operand: u16,
         destination_pointer_operand: u16,

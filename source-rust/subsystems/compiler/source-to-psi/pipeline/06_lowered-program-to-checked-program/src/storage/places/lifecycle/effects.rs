@@ -73,9 +73,15 @@ impl<'a> Storage<'a> {
                 &self.byte_field_argument(*source, path, *field, concerns)?,
                 concerns,
             )?]),
-            OperationKind::PackedIntegerBinary { left, right, .. } => Ok(vec![
+            OperationKind::PackedIntegerBinary { left, right, .. }
+            | OperationKind::PackedFloatBinary { left, right, .. } => Ok(vec![
                 self.observed_argument(left, concerns)?,
                 self.observed_argument(right, concerns)?,
+            ]),
+            OperationKind::PackedFloatTernary { a, b, c, .. } => Ok(vec![
+                self.observed_argument(a, concerns)?,
+                self.observed_argument(b, concerns)?,
+                self.observed_argument(c, concerns)?,
             ]),
             OperationKind::PackedIntegerUnary { source, .. } => {
                 Ok(vec![self.observed_argument(source, concerns)?])

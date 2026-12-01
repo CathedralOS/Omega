@@ -90,6 +90,33 @@ fn packed_array_lane_type<'types>(
     (plain && integer.sign() == sign && integer.bits() == Some(bits)).then_some(integer)
 }
 
+pub fn packed_float_array_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+) -> Option<semantic_vocabulary::IeeeFloatFormat> {
+    let array = crate::structural_declaration(types.clone(), root)?;
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(4),
+    } = array.shape
+    else {
+        return None;
+    };
+    let leaf = crate::structural_declaration(types, element)?;
+    let StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(format)) = leaf.shape else {
+        return None;
+    };
+    let plain = [array, leaf].iter().all(|ty| {
+        ty.is_copyable()
+            && !ty.owns_linear_claim
+            && ty.scalar_restriction.is_none()
+            && ty.requires.is_empty()
+            && ty.quotient_carrier.is_none()
+            && ty.nominal_cleanup.is_none()
+    });
+    (plain && format == semantic_vocabulary::IeeeFloatFormat::Binary32).then_some(format)
+}
+
 pub fn scalar_array_leaf_path<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,

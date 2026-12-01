@@ -96,8 +96,12 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
                     source.place == place
                 }
-                LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }
+                | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
                     left.place == place || right.place == place
+                }
+                LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+                    a.place == place || b.place == place || c.place == place
                 }
                 LegalizedScalarInstructionKind::EstablishElementView { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewRead { source, .. }

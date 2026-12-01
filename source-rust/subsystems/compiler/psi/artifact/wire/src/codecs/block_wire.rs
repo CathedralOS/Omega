@@ -366,6 +366,8 @@ operation_wire! {
         145 => BorrowAt { address: Id },
         146 => UpgradeMutability { source: Argument },
         147 => FixedArrayLength { source: Argument },
+        148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
+        149 => PackedFloatTernary { operation: PackedFloatTernary, a: Argument, b: Argument, c: Argument },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

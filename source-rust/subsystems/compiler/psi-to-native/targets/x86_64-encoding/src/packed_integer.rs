@@ -238,6 +238,35 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vaddps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vsubps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vmulps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    VmovapsReg {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    Vfmadd231ps {
+        destination_xmm: u8,
+        a_xmm: u8,
+        b_xmm: u8,
+    },
+    Vfmadd132ps {
+        destination_xmm: u8,
+        c_xmm: u8,
+        b_xmm: u8,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -460,6 +489,65 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x67, destination_xmm, left_xmm, right_xmm),
+            Self::Vaddps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x58, destination_xmm, left_xmm, right_xmm),
+            Self::Vsubps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5c, destination_xmm, left_xmm, right_xmm),
+            Self::Vmulps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x59, destination_xmm, left_xmm, right_xmm),
+            Self::VmovapsReg {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: 0,
+                opcode: 0x28,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd231ps {
+                destination_xmm,
+                a_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: a_xmm,
+                opcode: 0xb8,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132ps {
+                destination_xmm,
+                c_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: c_xmm,
+                opcode: 0x98,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             _ => None,
         }
     }
@@ -567,6 +655,53 @@ impl Instruction {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x58) => (
+                    Self::Vaddps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5c) => (
+                    Self::Vsubps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x59) => (
+                    Self::Vmulps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x28) if vvvv == 0 => (
+                    Self::VmovapsReg {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0xb8) => (
+                    Self::Vfmadd231ps {
+                        destination_xmm: reg,
+                        a_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x98) => (
+                    Self::Vfmadd132ps {
+                        destination_xmm: reg,
+                        c_xmm: vvvv,
+                        b_xmm: rm,
                     },
                     after_modrm,
                 ),

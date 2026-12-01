@@ -326,9 +326,10 @@ pub(crate) fn operation(
         Kind::EstablishCase { .. } => scalar_case::establish(source, row, builder)?,
         Kind::StructuralLeafCopy { .. } => leaf_copy::copy(source, row, builder)?,
         Kind::StoreStructuralField { .. } => leaf_copy::reseat(source, row, builder)?,
-        Kind::PackedIntegerUnary { .. } | Kind::PackedIntegerBinary { .. } => {
-            packed_integer::emit(source, row, builder)?
-        }
+        Kind::PackedIntegerUnary { .. }
+        | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedFloatBinary { .. }
+        | Kind::PackedFloatTernary { .. } => packed_integer::emit(source, row, builder)?,
         Kind::EstablishStructuralArray { .. } => structural_array::establish(source, row, builder)?,
         Kind::EstablishScalarArray { .. } => scalar_array::establish(source, row, builder)?,
         Kind::EstablishZeroedStructural { .. } => zeroed::establish(source, row, builder)?,

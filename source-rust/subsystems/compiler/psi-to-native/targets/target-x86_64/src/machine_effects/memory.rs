@@ -31,6 +31,10 @@ macro_rules! declared_semantics {
             | Semantic::PackedUdotU8x16ToU32x4
             | Semantic::PackedBitXorU64x2
             | Semantic::PackedClmulStepU64x2
+            | Semantic::PackedAddF32x4
+            | Semantic::PackedSubF32x4
+            | Semantic::PackedMulF32x4
+            | Semantic::PackedFmaF32x4
             | Semantic::PackedLoad128
             | Semantic::PackedStore128
             | Semantic::PackedLoad64ZeroExtend
@@ -109,7 +113,10 @@ pub(super) fn declaration(
         | Semantic::PackedAddU32x4
         | Semantic::PackedUdotU8x16ToU32x4
         | Semantic::PackedBitXorU64x2
-        | Semantic::PackedClmulStepU64x2 => (
+        | Semantic::PackedClmulStepU64x2
+        | Semantic::PackedAddF32x4
+        | Semantic::PackedSubF32x4
+        | Semantic::PackedMulF32x4 => (
             MachineMemoryEffect::PackedBinary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2],
@@ -119,7 +126,20 @@ pub(super) fn declaration(
                 right_pointer_operand: 1,
                 destination_pointer_operand: 2,
             },
-            crate::encoder_resolved(16, Some(22)),
+            crate::encoder_resolved(15, Some(22)),
+        ),
+        Semantic::PackedFmaF32x4 => (
+            MachineMemoryEffect::PackedTernary16BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3],
+            vec![],
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            crate::encoder_resolved(21, Some(30)),
         ),
         Semantic::PackedShuffleI16x8 => (
             MachineMemoryEffect::PackedBinary16BytesV1,

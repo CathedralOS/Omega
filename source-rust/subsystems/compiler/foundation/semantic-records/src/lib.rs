@@ -59,6 +59,20 @@ pub enum PackedIntegerUnaryOperation {
     AbsI16x8,
 }
 
+/// Two four-lane binary32 arrays supply packed IEEE-754 floating-point arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedFloatBinaryOperation {
+    AddF32x4,
+    SubF32x4,
+    MulF32x4,
+}
+
+/// Three four-lane binary32 arrays supply packed IEEE-754 fused multiply-add.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedFloatTernaryOperation {
+    FmaF32x4,
+}
+
 // Call obligations and runtime lowering use the same two declaration
 // namespaces. Keeping this existing target identity in the shared vocabulary
 // lets check tables name a boundary without depending on the artifact crate.

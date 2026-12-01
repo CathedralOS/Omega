@@ -205,7 +205,11 @@ impl<'t> Program<'t> {
                 .parameters
                 .iter()
                 .all(|param| matches!(param, ValueType::Record(..)));
-        let same_inputs = inputs != 2 || signature.parameters[0] == signature.parameters[1];
+        let same_inputs = inputs < 2
+            || signature
+                .parameters
+                .windows(2)
+                .all(|pair| pair[0] == pair[1]);
         let result_ok = matches!(signature.result, Some(ValueType::Record(..)));
         if !all_record_params
             || !same_inputs
@@ -358,7 +362,11 @@ impl<'t> Program<'t> {
                 && signature.parameters[..inputs]
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
-            let same_inputs = inputs != 2 || signature.parameters[0] == signature.parameters[1];
+            let same_inputs = inputs < 2
+                || signature
+                    .parameters
+                    .windows(2)
+                    .all(|pair| pair[0] == pair[1]);
             let result_ok = matches!(signature.result, Some(ValueType::Record(..)));
             if !all_record_params
                 || !same_inputs

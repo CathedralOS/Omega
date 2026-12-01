@@ -106,6 +106,10 @@ struct PackedRegKeys {
     bit_xor_u64x2_reg: Option<RegisterConstraintKey>,
     clmul_step_u64x2_reg: Option<RegisterConstraintKey>,
     clmul_xor_u64x2_reg: Option<RegisterConstraintKey>,
+    add_f32x4_reg: Option<RegisterConstraintKey>,
+    sub_f32x4_reg: Option<RegisterConstraintKey>,
+    mul_f32x4_reg: Option<RegisterConstraintKey>,
+    fma_f32x4_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -140,6 +144,10 @@ impl PackedRegKeys {
             bit_xor_u64x2_reg: keys.packed_bit_xor_u64x2_reg,
             clmul_step_u64x2_reg: keys.packed_clmul_step_u64x2_reg,
             clmul_xor_u64x2_reg: keys.packed_clmul_xor_u64x2_reg,
+            add_f32x4_reg: keys.packed_add_f32x4_reg,
+            sub_f32x4_reg: keys.packed_sub_f32x4_reg,
+            mul_f32x4_reg: keys.packed_mul_f32x4_reg,
+            fma_f32x4_reg: keys.packed_fma_f32x4_reg,
         };
         for key in [
             out.load_128,
@@ -242,7 +250,7 @@ struct FoldedExtLoadGroup {
 
 #[derive(Clone, Copy)]
 struct PackedOpSpec {
-    in_widths: [u32; 2],
+    in_widths: [u32; 3],
     in_count: usize,
     out_bytes: u32,
 }
@@ -260,35 +268,43 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedAddU32x4
         | SelectedInstructionKind::PackedUdotU8x16ToU32x4
         | SelectedInstructionKind::PackedBitXorU64x2
-        | SelectedInstructionKind::PackedClmulStepU64x2 => Some(PackedOpSpec {
-            in_widths: [16, 16],
+        | SelectedInstructionKind::PackedClmulStepU64x2
+        | SelectedInstructionKind::PackedAddF32x4
+        | SelectedInstructionKind::PackedSubF32x4
+        | SelectedInstructionKind::PackedMulF32x4 => Some(PackedOpSpec {
+            in_widths: [16, 16, 0],
             in_count: 2,
+            out_bytes: 16,
+        }),
+        SelectedInstructionKind::PackedFmaF32x4 => Some(PackedOpSpec {
+            in_widths: [16, 16, 16],
+            in_count: 3,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
         | SelectedInstructionKind::PackedAbsI16x8 => Some(PackedOpSpec {
-            in_widths: [16, 0],
+            in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenU8x8ToI16x8
         | SelectedInstructionKind::PackedLoadI16x4ZeroExtend => Some(PackedOpSpec {
-            in_widths: [8, 0],
+            in_widths: [8, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenU8x4ToI16x8 => Some(PackedOpSpec {
-            in_widths: [4, 0],
+            in_widths: [4, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating => Some(PackedOpSpec {
-            in_widths: [16, 0],
+            in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 8,
         }),
         SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => Some(PackedOpSpec {
-            in_widths: [16, 0],
+            in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
         }),

@@ -254,8 +254,7 @@ pub(crate) mod places {
                     }
                 }
                 Self::ReadTaskRegister { .. } | Self::ReadSegmentSelector { .. } => {}
-                Self::EstablishNativeCodeLayout { .. }
-                | Self::EstablishActivationClaim { .. } => {}
+                Self::EstablishNativeCodeLayout { .. } | Self::EstablishActivationClaim { .. } => {}
                 Self::TransformContent {
                     source,
                     parents,
@@ -294,9 +293,23 @@ pub(crate) mod places {
                     source.place = map(source.place, source.access);
                 }
                 Self::MergeActivationClaim { lower, upper, .. }
-                | Self::PackedIntegerBinary { left: lower, right: upper, .. } => {
+                | Self::PackedIntegerBinary {
+                    left: lower,
+                    right: upper,
+                    ..
+                }
+                | Self::PackedFloatBinary {
+                    left: lower,
+                    right: upper,
+                    ..
+                } => {
                     lower.place = map(lower.place, lower.access);
                     upper.place = map(upper.place, upper.access);
+                }
+                Self::PackedFloatTernary { a, b, c, .. } => {
+                    a.place = map(a.place, a.access);
+                    b.place = map(b.place, b.access);
+                    c.place = map(c.place, c.access);
                 }
                 Self::ElementViewLength { source }
                 | Self::ElementViewRead { source, .. }
@@ -372,8 +385,7 @@ pub(crate) mod places {
                         argument.place = map(argument.place, argument.access);
                     }
                 }
-                Self::EstablishRecord { fields }
-                | Self::EstablishStructuralCase { fields, .. } => {
+                Self::EstablishRecord { fields } | Self::EstablishStructuralCase { fields, .. } => {
                     for field in fields {
                         match &mut field.value {
                             crate::RecordFieldValue::Structural(value) => {
@@ -534,9 +546,17 @@ pub(crate) mod places {
                     push(argument_projection(source).into(), None);
                     push(StructuralStorageUse::Type(*element), None);
                 }
-                Self::PackedIntegerUnary { source, .. } => push(argument_projection(source).into(), Some(Read)),
-                Self::PackedIntegerBinary { left, right, .. } => {
+                Self::PackedIntegerUnary { source, .. } => {
+                    push(argument_projection(source).into(), Some(Read))
+                }
+                Self::PackedIntegerBinary { left, right, .. }
+                | Self::PackedFloatBinary { left, right, .. } => {
                     for source in [left, right] {
+                        push(argument_projection(source).into(), Some(Read));
+                    }
+                }
+                Self::PackedFloatTernary { a, b, c, .. } => {
+                    for source in [a, b, c] {
                         push(argument_projection(source).into(), Some(Read));
                     }
                 }
@@ -748,8 +768,7 @@ pub(crate) mod places {
                         );
                     }
                 }
-                Self::EstablishRecord { fields }
-                | Self::EstablishStructuralCase { fields, .. } => {
+                Self::EstablishRecord { fields } | Self::EstablishStructuralCase { fields, .. } => {
                     for field in fields {
                         if let crate::RecordFieldValue::Structural(value) = &field.value {
                             push(
@@ -876,9 +895,23 @@ pub(crate) mod places {
                     paths.push(&mut source.path);
                 }
                 Self::MergeActivationClaim { lower, upper, .. }
-                | Self::PackedIntegerBinary { left: lower, right: upper, .. } => {
+                | Self::PackedIntegerBinary {
+                    left: lower,
+                    right: upper,
+                    ..
+                }
+                | Self::PackedFloatBinary {
+                    left: lower,
+                    right: upper,
+                    ..
+                } => {
                     paths.push(&mut lower.path);
                     paths.push(&mut upper.path);
+                }
+                Self::PackedFloatTernary { a, b, c, .. } => {
+                    paths.push(&mut a.path);
+                    paths.push(&mut b.path);
+                    paths.push(&mut c.path);
                 }
                 Self::TransformContent {
                     source, parents, ..
@@ -1172,8 +1205,7 @@ pub(crate) mod places {
         #[test]
         fn structural_use_mapping_preserves_scalar_and_proof_call_operands() {
             let scalar = ValueId::new(1).unwrap();
-            let evidence =
-                ScalarTerm::boolean_field(place(1), StructuralFieldId::new(1).unwrap());
+            let evidence = ScalarTerm::boolean_field(place(1), StructuralFieldId::new(1).unwrap());
             let mut operation = OperationKind::CallStructuralScalar {
                 callee: MachineId::new(1).unwrap(),
                 arguments: vec![scalar],

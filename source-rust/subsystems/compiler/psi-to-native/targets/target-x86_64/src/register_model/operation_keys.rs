@@ -90,6 +90,14 @@ pub const X86_64_PACKED_CMPGT_I16X8_REG: Key = Key::instruction(844);
 pub const X86_64_PACKED_BIT_AND_I16X8_REG: Key = Key::instruction(845);
 pub const X86_64_PACKED_BIT_ANDNOT_I16X8_REG: Key = Key::instruction(846);
 pub const X86_64_PACKED_ABS_I16X8_REG: Key = Key::instruction(847);
+pub const X86_64_PACKED_ADD_F32X4: Key = Key::instruction(961);
+pub const X86_64_PACKED_SUB_F32X4: Key = Key::instruction(962);
+pub const X86_64_PACKED_MUL_F32X4: Key = Key::instruction(963);
+pub const X86_64_PACKED_FMA_F32X4: Key = Key::instruction(964);
+pub const X86_64_PACKED_ADD_F32X4_REG: Key = Key::instruction(965);
+pub const X86_64_PACKED_SUB_F32X4_REG: Key = Key::instruction(966);
+pub const X86_64_PACKED_MUL_F32X4_REG: Key = Key::instruction(967);
+pub const X86_64_PACKED_FMA_F32X4_REG: Key = Key::instruction(968);
 pub const X86_64_COPY_BYTES: Key = Key::instruction(736);
 
 pub const X86_64_LOAD_ENCODED_SCALAR: Key = Key::instruction(758);
@@ -203,7 +211,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 141] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 149] = [
     X86_64_PACKED_ADD_I16X8,
     X86_64_PACKED_SUB_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8,
@@ -241,6 +249,14 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 141] = [
     X86_64_PACKED_BIT_AND_I16X8_REG,
     X86_64_PACKED_BIT_ANDNOT_I16X8_REG,
     X86_64_PACKED_ABS_I16X8_REG,
+    X86_64_PACKED_ADD_F32X4,
+    X86_64_PACKED_SUB_F32X4,
+    X86_64_PACKED_MUL_F32X4,
+    X86_64_PACKED_FMA_F32X4,
+    X86_64_PACKED_ADD_F32X4_REG,
+    X86_64_PACKED_SUB_F32X4_REG,
+    X86_64_PACKED_MUL_F32X4_REG,
+    X86_64_PACKED_FMA_F32X4_REG,
     X86_64_SYSTEM_V_CALL,
     X86_64_MICROSOFT_CALL,
     X86_64_SYSTEM_V_RETURN,

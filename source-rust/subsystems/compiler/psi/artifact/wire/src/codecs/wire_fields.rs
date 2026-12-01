@@ -293,6 +293,56 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
     }
 }
 
+pub(crate) struct PackedFloatBinary;
+impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinary {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::PackedFloatBinaryOperation,
+    ) -> Result<(), CodecError> {
+        use semantic_vocabulary::PackedFloatBinaryOperation::*;
+        match value {
+            AddF32x4 => writer.u8(0),
+            SubF32x4 => writer.u8(1),
+            MulF32x4 => writer.u8(2),
+        }
+        Ok(())
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<semantic_vocabulary::PackedFloatBinaryOperation, CodecError> {
+        use semantic_vocabulary::PackedFloatBinaryOperation::*;
+        Ok(match reader.u8()? {
+            0 => AddF32x4,
+            1 => SubF32x4,
+            2 => MulF32x4,
+            tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
+        })
+    }
+}
+
+pub(crate) struct PackedFloatTernary;
+impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTernary {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::PackedFloatTernaryOperation,
+    ) -> Result<(), CodecError> {
+        use semantic_vocabulary::PackedFloatTernaryOperation::*;
+        match value {
+            FmaF32x4 => writer.u8(0),
+        }
+        Ok(())
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<semantic_vocabulary::PackedFloatTernaryOperation, CodecError> {
+        use semantic_vocabulary::PackedFloatTernaryOperation::*;
+        Ok(match reader.u8()? {
+            0 => FmaF32x4,
+            tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
+        })
+    }
+}
+
 delegated_fields! {
     Arguments: Vec<StructuralArgument> => encode_structural_arguments, decode_structural_arguments;
     ScalarTermField: ScalarTerm

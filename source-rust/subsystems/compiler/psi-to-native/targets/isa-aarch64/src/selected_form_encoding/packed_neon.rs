@@ -47,6 +47,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedUdotU8x16ToU32x4
             | Kind::PackedBitXorU64x2
             | Kind::PackedClmulStepU64x2
+            | Kind::PackedAddF32x4
+            | Kind::PackedSubF32x4
+            | Kind::PackedMulF32x4
+            | Kind::PackedFmaF32x4
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -73,6 +77,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitXorU64x2Reg
             | Kind::PackedClmulStepU64x2Reg
             | Kind::PackedClmulXorU64x2Reg
+            | Kind::PackedAddF32x4Reg
+            | Kind::PackedSubF32x4Reg
+            | Kind::PackedMulF32x4Reg
+            | Kind::PackedFmaF32x4Reg
     )
 }
 
@@ -234,7 +242,10 @@ fn encode(
         | Kind::PackedBitAndI16x8
         | Kind::PackedBitAndNotI16x8
         | Kind::PackedAddU32x4
-        | Kind::PackedBitXorU64x2 => {
+        | Kind::PackedBitXorU64x2
+        | Kind::PackedAddF32x4
+        | Kind::PackedSubF32x4
+        | Kind::PackedMulF32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -245,6 +256,9 @@ fn encode(
                 Kind::PackedBitAndNotI16x8 => (Fam::PackedBitAndNotI16x8, 0x4e60_1c20_u32),
                 Kind::PackedAddU32x4 => (Fam::PackedAddU32x4, 0x4ea1_8400_u32),
                 Kind::PackedBitXorU64x2 => (Fam::PackedBitXorU64x2, 0x6e21_1c00_u32),
+                Kind::PackedAddF32x4 => (Fam::PackedAddF32x4, 0x4e21_d400_u32),
+                Kind::PackedSubF32x4 => (Fam::PackedSubF32x4, 0x4ea1_d400_u32),
+                Kind::PackedMulF32x4 => (Fam::PackedMulF32x4, 0x6e21_dc00_u32),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -264,6 +278,33 @@ fn encode(
                 Vec::new(),
                 &["q0", "q1"],
                 BINARY_MEM,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedFmaF32x4 => {
+            check_alt(physical, alternative, Fam::PackedFmaF32x4)?;
+            let r: [u8; 4] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words = [
+                0x3dc0_0000 | (u32::from(r[2]) << 5), // ldr q0, [c]
+                0x3dc0_0001 | (u32::from(r[0]) << 5), // ldr q1, [a]
+                0x3dc0_0002 | (u32::from(r[1]) << 5), // ldr q2, [b]
+                0x4e22_cc20,                          // fmla v0.4s, v1.4s, v2.4s
+                0x3d80_0000 | (u32::from(r[3]) << 5), // str q0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                Vec::new(),
+                &["q0", "q1", "q2"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
                 Trap::MayArchitecturalFaultV1,
             ))
         }
@@ -598,7 +639,10 @@ fn encode(
         | Kind::PackedBitAndI16x8Reg
         | Kind::PackedBitAndNotI16x8Reg
         | Kind::PackedAddU32x4Reg
-        | Kind::PackedBitXorU64x2Reg => {
+        | Kind::PackedBitXorU64x2Reg
+        | Kind::PackedAddF32x4Reg
+        | Kind::PackedSubF32x4Reg
+        | Kind::PackedMulF32x4Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -608,6 +652,9 @@ fn encode(
                 Kind::PackedBitAndI16x8Reg => Fam::PackedBitAndI16x8Reg,
                 Kind::PackedAddU32x4Reg => Fam::PackedAddU32x4Reg,
                 Kind::PackedBitXorU64x2Reg => Fam::PackedBitXorU64x2Reg,
+                Kind::PackedAddF32x4Reg => Fam::PackedAddF32x4Reg,
+                Kind::PackedSubF32x4Reg => Fam::PackedSubF32x4Reg,
+                Kind::PackedMulF32x4Reg => Fam::PackedMulF32x4Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -628,6 +675,9 @@ fn encode(
                 Kind::PackedBitAndNotI16x8Reg => neon_rrr(0x4e60_1c00, d, r, l),
                 Kind::PackedAddU32x4Reg => neon_rrr(0x4ea0_8400, d, l, r),
                 Kind::PackedBitXorU64x2Reg => neon_rrr(0x6e20_1c00, d, l, r),
+                Kind::PackedAddF32x4Reg => neon_rrr(0x4e20_d400, d, l, r),
+                Kind::PackedSubF32x4Reg => neon_rrr(0x4ea0_d400, d, l, r),
+                Kind::PackedMulF32x4Reg => neon_rrr(0x6e20_dc00, d, l, r),
                 _ => unreachable!(),
             };
             Ok(make_encoded(
@@ -635,6 +685,32 @@ fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedFmaF32x4Reg => {
+            check_alt(physical, alternative, Fam::PackedFmaF32x4Reg)?;
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let a = resolve_vec(physical, a_id)?;
+            let b = resolve_vec(physical, b_id)?;
+            let c = resolve_vec(physical, c_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            if d == a || d == b {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let words = [
+                neon_rrr(0x4ea0_1c00, d, c, c), // orr vd.16b, vc.16b, vc.16b
+                neon_rrr(0x4e20_cc00, d, a, b), // fmla vd.4s, va.4s, vb.4s
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![3],
                 &[],
                 MemEff::NoneV1,
                 Trap::NeverV1,

@@ -380,7 +380,9 @@ fn validate_machine_transfers(
                     }
                 }
                 OperationKind::PackedIntegerUnary { .. }
-                | OperationKind::PackedIntegerBinary { .. } => {
+                | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedFloatBinary { .. }
+                | OperationKind::PackedFloatTernary { .. } => {
                     let result = operation.result.structural().ok_or(
                         ScalarQualificationError::MalformedStructuralFoundation(
                             "packed integer operation requires an array result",

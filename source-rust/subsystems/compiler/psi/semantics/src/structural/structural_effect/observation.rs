@@ -42,6 +42,19 @@ pub enum StructuralEffectObservation {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedFloatBinary {
+        operation: semantic_vocabulary::PackedFloatBinaryOperation,
+        destination: PlaceId,
+        left: StructuralArgument,
+        right: StructuralArgument,
+    },
+    PackedFloatTernary {
+        operation: semantic_vocabulary::PackedFloatTernaryOperation,
+        destination: PlaceId,
+        a: StructuralArgument,
+        b: StructuralArgument,
+        c: StructuralArgument,
+    },
     ScalarArrayEstablished {
         destination: PlaceId,
         elements: Vec<ValueId>,
@@ -729,6 +742,46 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 destination: result.place,
                 left: left.clone(),
                 right: right.clone(),
+            }
+        }
+        (
+            StructuralEffectAction::PackedFloatBinary,
+            OperationKind::PackedFloatBinary {
+                operation: packed,
+                left,
+                right,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedFloatBinary {
+                operation: *packed,
+                destination: result.place,
+                left: left.clone(),
+                right: right.clone(),
+            }
+        }
+        (
+            StructuralEffectAction::PackedFloatTernary,
+            OperationKind::PackedFloatTernary {
+                operation: packed,
+                a,
+                b,
+                c,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedFloatTernary {
+                operation: *packed,
+                destination: result.place,
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
             }
         }
         (

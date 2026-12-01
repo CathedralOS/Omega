@@ -126,9 +126,15 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
                     mark(source.place)
                 }
-                LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerBinary { left, right, .. }
+                | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
                     mark(left.place);
                     mark(right.place);
+                }
+                LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+                    mark(a.place);
+                    mark(b.place);
+                    mark(c.place);
                 }
                 LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
                     for argument in elements {

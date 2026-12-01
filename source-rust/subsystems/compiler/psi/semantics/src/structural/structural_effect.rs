@@ -129,6 +129,8 @@ pub enum StructuralEffectAction {
     EstablishStructuralCase,
     PackedIntegerUnary,
     PackedIntegerBinary,
+    PackedFloatBinary,
+    PackedFloatTernary,
     EstablishScalarArray,
 }
 
@@ -350,6 +352,8 @@ structural_effect_rows! {
     ReleaseReference => (Unit, ExactReferenceCarrier, ReleaseReference, None, ReleasesReferenceCarrier),
     PackedIntegerUnary => (Structural, ExactScalarArray, PackedIntegerUnary, None, AddsUnrestrictedPlace),
     PackedIntegerBinary => (Structural, ExactScalarArray, PackedIntegerBinary, None, AddsUnrestrictedPlace),
+    PackedFloatBinary => (Structural, ExactScalarArray, PackedFloatBinary, None, AddsUnrestrictedPlace),
+    PackedFloatTernary => (Structural, ExactScalarArray, PackedFloatTernary, None, AddsUnrestrictedPlace),
     EstablishScalarArray => (Structural, ExactScalarArray, EstablishScalarArray, None, AddsUnrestrictedPlace),
     EstablishPrimitiveLocal => (Structural, ExactPrimitiveLocal, EstablishPrimitiveLocal, None, AddsUnrestrictedPlace),
     PrimitiveScalarRead => (Scalar, ExactReadablePrimitiveRoot, ReadPrimitive, None, RequiresAndKeepsStructuralPlace),
@@ -498,6 +502,8 @@ fn validate_structural_effect_schema(
         }
         StructuralEffectAction::PackedIntegerUnary => OperationSemanticTag::PackedIntegerUnary,
         StructuralEffectAction::PackedIntegerBinary => OperationSemanticTag::PackedIntegerBinary,
+        StructuralEffectAction::PackedFloatBinary => OperationSemanticTag::PackedFloatBinary,
+        StructuralEffectAction::PackedFloatTernary => OperationSemanticTag::PackedFloatTernary,
         StructuralEffectAction::EstablishScalarArray => OperationSemanticTag::EstablishScalarArray,
     };
     let expected_goal = match schema.action {
@@ -771,6 +777,8 @@ fn validate_structural_effect_schema(
             }
             StructuralEffectAction::PackedIntegerUnary
             | StructuralEffectAction::PackedIntegerBinary
+            | StructuralEffectAction::PackedFloatBinary
+            | StructuralEffectAction::PackedFloatTernary
             | StructuralEffectAction::EstablishScalarArray => {
                 schema.result == StructuralEffectResultShape::Structural
                     && schema.custody == StructuralEffectCustody::ExactScalarArray

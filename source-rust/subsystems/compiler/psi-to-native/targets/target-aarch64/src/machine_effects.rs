@@ -236,8 +236,13 @@ fn declaration(
                 | MachineSemanticKind::PackedUdotU8x16ToU32x4
                 | MachineSemanticKind::PackedBitXorU64x2
                 | MachineSemanticKind::PackedClmulStepU64x2
+                | MachineSemanticKind::PackedAddF32x4
+                | MachineSemanticKind::PackedSubF32x4
+                | MachineSemanticKind::PackedMulF32x4
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
+        } else if semantic == MachineSemanticKind::PackedFmaF32x4 {
+            MachineMemoryEffect::PackedTernary16BytesV1
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedLoad128
@@ -315,6 +320,10 @@ fn declaration(
                 | MachineSemanticKind::PackedUdotU8x16ToU32x4
                 | MachineSemanticKind::PackedBitXorU64x2
                 | MachineSemanticKind::PackedClmulStepU64x2
+                | MachineSemanticKind::PackedAddF32x4
+                | MachineSemanticKind::PackedSubF32x4
+                | MachineSemanticKind::PackedMulF32x4
+                | MachineSemanticKind::PackedFmaF32x4
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedLoadI16x4ZeroExtend
@@ -647,7 +656,10 @@ fn encoded_effects(
         | S::PackedBitAndI16x8
         | S::PackedBitAndNotI16x8
         | S::PackedAddU32x4
-        | S::PackedBitXorU64x2 => {
+        | S::PackedBitXorU64x2
+        | S::PackedAddF32x4
+        | S::PackedSubF32x4
+        | S::PackedMulF32x4 => {
             let mut effects = memory(
                 vec![0, 1, 2],
                 vec![],
@@ -672,6 +684,25 @@ fn encoded_effects(
                     left_pointer_operand: 0,
                     right_pointer_operand: 1,
                     destination_pointer_operand: 2,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.extend(units("q2")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedFmaF32x4 => {
+            let mut effects = memory(
+                vec![0, 1, 2, 3],
+                vec![],
+                MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
                 },
             );
             let mut clobbers = units("q0")?;
@@ -747,7 +778,11 @@ fn encoded_effects(
         | S::PackedBitAndNotI16x8Reg
         | S::PackedAddU32x4Reg
         | S::PackedUdotU8x16ToU32x4Reg
-        | S::PackedBitXorU64x2Reg => plain(vec![0, 1], vec![2]),
+        | S::PackedBitXorU64x2Reg
+        | S::PackedAddF32x4Reg
+        | S::PackedSubF32x4Reg
+        | S::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
+        S::PackedFmaF32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedClmulStepU64x2Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             let mut clobbers = Vec::new();
@@ -894,10 +929,17 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedBitAndI16x8
         | MachineSemanticKind::PackedBitAndNotI16x8
         | MachineSemanticKind::PackedAddU32x4
-        | MachineSemanticKind::PackedBitXorU64x2 => MachineSizeKnowledge::ExactBytes(16),
-        MachineSemanticKind::PackedUdotU8x16ToU32x4 => MachineSizeKnowledge::ExactBytes(20),
+        | MachineSemanticKind::PackedBitXorU64x2
+        | MachineSemanticKind::PackedAddF32x4
+        | MachineSemanticKind::PackedSubF32x4
+        | MachineSemanticKind::PackedMulF32x4 => MachineSizeKnowledge::ExactBytes(16),
+        MachineSemanticKind::PackedUdotU8x16ToU32x4 | MachineSemanticKind::PackedFmaF32x4 => {
+            MachineSizeKnowledge::ExactBytes(20)
+        }
         MachineSemanticKind::PackedClmulStepU64x2 => MachineSizeKnowledge::ExactBytes(24),
-        MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedUdotU8x16ToU32x4Reg | MachineSemanticKind::PackedFmaF32x4Reg => {
+            MachineSizeKnowledge::ExactBytes(8)
+        }
         MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg => MachineSizeKnowledge::ExactBytes(12),
         MachineSemanticKind::PackedShuffleI16x8 => MachineSizeKnowledge::EncoderResolved {

@@ -146,3 +146,25 @@ public machine vclmul_step<'left, 'right>(acc: @'left [u8; 16], k: @'right [u8; 
 reaches none
 crashes none
 terminates;
+
+// IEEE-754 binary32 4-lane packed arithmetic.
+public machine vaddps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+crashes none
+terminates;
+
+public machine vsubps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+crashes none
+terminates;
+
+public machine vmulps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+crashes none
+terminates;
+
+// IEEE-754 binary32 4-lane fused multiply-add: a * b + c with single rounding.
+public machine vfmaddps<'a, 'b, 'c>(a: @'a [f32; 4], b: @'b [f32; 4], c: @'c [f32; 4]) -> [f32; 4]
+reaches none
+crashes none
+terminates;

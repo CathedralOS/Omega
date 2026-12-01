@@ -308,6 +308,7 @@ fn packed_integer_header(
     let u8_atom = symbols::BuiltinTypeAtom::U8;
     let u32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
+    let f32_atom = symbols::BuiltinTypeAtom::F32;
     let lane_array = |reference: TypeReferenceHandle, element_atom, expected_length: usize| {
         table.contains_type_reference(reference)
             && matches!(
@@ -328,6 +329,10 @@ fn packed_integer_header(
         | PackedIntegerPrimitive::BitXorU64x2
         | PackedIntegerPrimitive::ClmulStepU64x2 => (u8_atom, 16),
         PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
+        PackedIntegerPrimitive::AddF32x4
+        | PackedIntegerPrimitive::SubF32x4
+        | PackedIntegerPrimitive::MulF32x4
+        | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
         PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
         PackedIntegerPrimitive::WidenU8x4ToI16x8 => (u8_atom, 4),
         PackedIntegerPrimitive::LoadI16x4ZeroExtend => (i16_atom, 4),
@@ -340,6 +345,10 @@ fn packed_integer_header(
         PackedIntegerPrimitive::WrappingAddU32x4 | PackedIntegerPrimitive::UdotU8x16ToU32x4 => {
             (u32_atom, 4)
         }
+        PackedIntegerPrimitive::AddF32x4
+        | PackedIntegerPrimitive::SubF32x4
+        | PackedIntegerPrimitive::MulF32x4
+        | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
         PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating => (u8_atom, 8),
         PackedIntegerPrimitive::NarrowI16x8ToU8x4Saturating => (u8_atom, 4),
         _ => (i16_atom, 8),

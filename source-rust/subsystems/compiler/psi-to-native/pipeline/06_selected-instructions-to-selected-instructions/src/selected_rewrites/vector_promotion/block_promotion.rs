@@ -862,7 +862,10 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedAddU32x4
             | SelectedInstructionKind::PackedUdotU8x16ToU32x4
             | SelectedInstructionKind::PackedBitXorU64x2
-            | SelectedInstructionKind::PackedClmulStepU64x2 => {
+            | SelectedInstructionKind::PackedClmulStepU64x2
+            | SelectedInstructionKind::PackedAddF32x4
+            | SelectedInstructionKind::PackedSubF32x4
+            | SelectedInstructionKind::PackedMulF32x4 => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedAddU8x16 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -908,6 +911,24 @@ impl<'a> BlockCtx<'a> {
                             .clmul_step_u64x2_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
+                    SelectedInstructionKind::PackedAddF32x4 => (
+                        SelectedInstructionKind::PackedAddF32x4Reg,
+                        self.packed_keys
+                            .add_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSubF32x4 => (
+                        SelectedInstructionKind::PackedSubF32x4Reg,
+                        self.packed_keys
+                            .sub_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulF32x4 => (
+                        SelectedInstructionKind::PackedMulF32x4Reg,
+                        self.packed_keys
+                            .mul_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
                     _ => unreachable!(),
                 };
                 let (id, v) = if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
@@ -943,6 +964,22 @@ impl<'a> BlockCtx<'a> {
                     }
                     (id, v)
                 };
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedFmaF32x4 => {
+                let reg_key = self
+                    .packed_keys
+                    .fma_f32x4_reg
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedFmaF32x4Reg,
+                    reg_key,
+                    &[inputs[0], inputs[1], inputs[2]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }

@@ -232,6 +232,10 @@ pub enum SelectedInstructionKind {
     PackedUdotU8x16ToU32x4,
     PackedBitXorU64x2,
     PackedClmulStepU64x2,
+    PackedAddF32x4,
+    PackedSubF32x4,
+    PackedMulF32x4,
+    PackedFmaF32x4,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -274,6 +278,10 @@ pub enum SelectedInstructionKind {
     PackedBitXorU64x2Reg,
     PackedClmulStepU64x2Reg,
     PackedClmulXorU64x2Reg,
+    PackedAddF32x4Reg,
+    PackedSubF32x4Reg,
+    PackedMulF32x4Reg,
+    PackedFmaF32x4Reg,
     PackedAbsI16x8Reg,
     CopyBytes,
     ZeroBytes,
@@ -581,6 +589,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4
             | $crate::SelectedInstructionKind::PackedBitXorU64x2
             | $crate::SelectedInstructionKind::PackedClmulStepU64x2
+            | $crate::SelectedInstructionKind::PackedAddF32x4
+            | $crate::SelectedInstructionKind::PackedSubF32x4
+            | $crate::SelectedInstructionKind::PackedMulF32x4
+            | $crate::SelectedInstructionKind::PackedFmaF32x4
             | $crate::SelectedInstructionKind::PackedAbsI16x8
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
@@ -607,6 +619,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedBitXorU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
             | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
+            | $crate::SelectedInstructionKind::PackedAddF32x4Reg
+            | $crate::SelectedInstructionKind::PackedSubF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulF32x4Reg
+            | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
             | $crate::SelectedInstructionKind::CopyBytes
             | $crate::SelectedInstructionKind::ZeroBytes

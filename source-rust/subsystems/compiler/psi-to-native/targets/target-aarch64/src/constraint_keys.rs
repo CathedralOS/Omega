@@ -121,6 +121,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_udot_u8x16_to_u32x4: Some(crate::AARCH64_PACKED_UDOT_U8X16_TO_U32X4),
             packed_bit_xor_u64x2: Some(crate::AARCH64_PACKED_BIT_XOR_U64X2),
             packed_clmul_step_u64x2: Some(crate::AARCH64_PACKED_CLMUL_STEP_U64X2),
+            packed_add_f32x4: Some(crate::AARCH64_PACKED_ADD_F32X4),
+            packed_sub_f32x4: Some(crate::AARCH64_PACKED_SUB_F32X4),
+            packed_mul_f32x4: Some(crate::AARCH64_PACKED_MUL_F32X4),
+            packed_fma_f32x4: Some(crate::AARCH64_PACKED_FMA_F32X4),
             packed_add_u8x16_reg: Some(crate::AARCH64_PACKED_ADD_U8X16_REG),
             packed_min_i16x8_reg: Some(crate::AARCH64_PACKED_MIN_I16X8_REG),
             packed_cmpgt_i16x8_reg: Some(crate::AARCH64_PACKED_CMPGT_I16X8_REG),
@@ -136,6 +140,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             } else {
                 None
             },
+            packed_add_f32x4_reg: Some(crate::AARCH64_PACKED_ADD_F32X4_REG),
+            packed_sub_f32x4_reg: Some(crate::AARCH64_PACKED_SUB_F32X4_REG),
+            packed_mul_f32x4_reg: Some(crate::AARCH64_PACKED_MUL_F32X4_REG),
+            packed_fma_f32x4_reg: Some(crate::AARCH64_PACKED_FMA_F32X4_REG),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),
             scan_byte_sequence: Some(crate::AARCH64_SCAN_BYTE_SEQUENCE),

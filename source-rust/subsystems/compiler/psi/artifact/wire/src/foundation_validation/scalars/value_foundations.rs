@@ -87,6 +87,64 @@ pub(crate) fn validate_packed_integer(
     Ok(())
 }
 
+pub(crate) fn validate_packed_float(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let Some(result) = operation.result.structural() else {
+        return malformed("packed float operation has no structural result");
+    };
+    let types = module.types.structural_types.iter();
+    if !result.is_unrestricted_plain()
+        || !result.qualification_establishments.is_empty()
+        || !result.additional_input_qualifications.is_empty()
+        || terminal_semantics::packed_float_array_type(types.clone(), result.structural_type)
+            .is_none()
+        || !super::super::is_op_result_place(machine, operation, result)
+    {
+        return malformed("packed float operation requires a plain [f32; 4] result");
+    }
+    let operands: Vec<&terminal_psi::StructuralArgument> = match &operation.kind {
+        OperationKind::PackedFloatBinary { left, right, .. } => vec![left, right],
+        OperationKind::PackedFloatTernary { a, b, c, .. } => vec![a, b, c],
+        _ => unreachable!("dispatched packed float operation"),
+    };
+    for operand in operands {
+        let Some(root) = super::super::structural_place_type(machine, operand.place) else {
+            return malformed("packed float operand references an unknown place");
+        };
+        let (multiplicity, access) =
+            if let Some(parameter) = machine.structural_parameter(operand.place) {
+                (parameter.multiplicity, parameter.access)
+            } else if let Some(source) = machine
+                .producing_operation(operand.place)
+                .and_then(|(producer, _)| producer.result.structural())
+                .filter(|source| source.place == operand.place)
+            {
+                (source.multiplicity, StructuralAccess::Owned)
+            } else {
+                return malformed("packed float operand has no storage authority");
+            };
+        let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
+        if operand.access != StructuralAccess::SharedBorrow
+            || input_type != result.structural_type
+            || terminal_semantics::packed_float_array_type(types.clone(), input_type).is_none()
+            || !terminal_semantics::reference_source_projection_accessible(
+                types.clone(),
+                root,
+                multiplicity,
+                access,
+                &operand.path,
+                StructuralAccess::SharedBorrow,
+            )
+        {
+            return malformed("packed float operands must borrow readable [f32; 4] arrays");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_establish_scalar_array(
     module: &TerminalModule,
     machine: &TerminalMachine,

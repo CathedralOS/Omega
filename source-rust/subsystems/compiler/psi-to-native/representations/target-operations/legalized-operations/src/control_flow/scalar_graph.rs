@@ -343,6 +343,8 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
             | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+            | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+            | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
             | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
             | LegalizedScalarInstructionKind::Constant(_)
             | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
@@ -698,6 +700,19 @@ pub enum LegalizedScalarInstructionKind {
         operation: semantic_vocabulary::PackedIntegerBinaryOperation,
         left: terminal_psi::StructuralArgument,
         right: terminal_psi::StructuralArgument,
+    },
+    PackedFloatBinary {
+        result: terminal_psi::StructuralOperationResult,
+        operation: semantic_vocabulary::PackedFloatBinaryOperation,
+        left: terminal_psi::StructuralArgument,
+        right: terminal_psi::StructuralArgument,
+    },
+    PackedFloatTernary {
+        result: terminal_psi::StructuralOperationResult,
+        operation: semantic_vocabulary::PackedFloatTernaryOperation,
+        a: terminal_psi::StructuralArgument,
+        b: terminal_psi::StructuralArgument,
+        c: terminal_psi::StructuralArgument,
     },
     EstablishStructuralArray {
         result: terminal_psi::StructuralOperationResult,
@@ -1101,6 +1116,8 @@ impl LegalizedScalarInstructionKind {
             Self::EstablishByteSequenceConcatenation { result, .. }
             | Self::PackedIntegerUnary { result, .. }
             | Self::PackedIntegerBinary { result, .. }
+            | Self::PackedFloatBinary { result, .. }
+            | Self::PackedFloatTernary { result, .. }
             | Self::EstablishStructuralArray { result, .. }
             | Self::EstablishScalarArray { result, .. }
             | Self::EstablishActivationClaim { result, .. }

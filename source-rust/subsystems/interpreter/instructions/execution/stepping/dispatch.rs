@@ -234,6 +234,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.execute_packed_integer(operation)?;
                                         OperationFlow::Advance
                                     }
+                                    OperationKind::PackedFloatBinary { .. } | OperationKind::PackedFloatTernary { .. } => {
+                                        self.execute_packed_float(operation)?;
+                                        OperationFlow::Advance
+                                    }
                                     OperationKind::EstablishScalarArray { ref elements } => {
                                         self.execute_scalar_array_establishment(operation, elements)?;
                                         OperationFlow::Advance

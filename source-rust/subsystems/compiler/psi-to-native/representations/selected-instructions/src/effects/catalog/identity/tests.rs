@@ -128,11 +128,19 @@ fn keys() -> SelectedConstraintKeys {
             packed_udot_u8x16_to_u32x4: Some(instruction(958)),
             packed_bit_xor_u64x2: Some(instruction(959)),
             packed_clmul_step_u64x2: Some(instruction(960)),
+            packed_add_f32x4: Some(instruction(966)),
+            packed_sub_f32x4: Some(instruction(967)),
+            packed_mul_f32x4: Some(instruction(968)),
+            packed_fma_f32x4: Some(instruction(969)),
             packed_add_u32x4_reg: Some(instruction(961)),
             packed_udot_u8x16_to_u32x4_reg: Some(instruction(962)),
             packed_bit_xor_u64x2_reg: Some(instruction(963)),
             packed_clmul_step_u64x2_reg: Some(instruction(964)),
             packed_clmul_xor_u64x2_reg: Some(instruction(965)),
+            packed_add_f32x4_reg: Some(instruction(970)),
+            packed_sub_f32x4_reg: Some(instruction(971)),
+            packed_mul_f32x4_reg: Some(instruction(972)),
+            packed_fma_f32x4_reg: Some(instruction(973)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -810,7 +818,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 198] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 206] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -901,6 +909,14 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 198] = [
     (MachineAlternativeFamily::PackedBitXorU64x2Reg, 317),
     (MachineAlternativeFamily::PackedClmulStepU64x2Reg, 318),
     (MachineAlternativeFamily::PackedClmulXorU64x2Reg, 319),
+    (MachineAlternativeFamily::PackedAddF32x4, 320),
+    (MachineAlternativeFamily::PackedSubF32x4, 321),
+    (MachineAlternativeFamily::PackedMulF32x4, 322),
+    (MachineAlternativeFamily::PackedFmaF32x4, 323),
+    (MachineAlternativeFamily::PackedAddF32x4Reg, 324),
+    (MachineAlternativeFamily::PackedSubF32x4Reg, 325),
+    (MachineAlternativeFamily::PackedMulF32x4Reg, 326),
+    (MachineAlternativeFamily::PackedFmaF32x4Reg, 327),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

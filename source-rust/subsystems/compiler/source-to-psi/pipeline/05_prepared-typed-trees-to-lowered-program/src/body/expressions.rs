@@ -134,6 +134,8 @@ impl AtomicOperation {
 pub enum PackedIntegerOperation {
     Unary(semantic_vocabulary::PackedIntegerUnaryOperation),
     Binary(semantic_vocabulary::PackedIntegerBinaryOperation),
+    FloatBinary(semantic_vocabulary::PackedFloatBinaryOperation),
+    FloatTernary(semantic_vocabulary::PackedFloatTernaryOperation),
 }
 
 #[derive(Debug, Clone, PartialEq)]

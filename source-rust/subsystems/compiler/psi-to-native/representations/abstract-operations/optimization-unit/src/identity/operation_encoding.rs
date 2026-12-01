@@ -224,6 +224,20 @@ field!(
     }
 );
 field!(
+    semantic_vocabulary::PackedFloatBinaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => bytes.u8(0),
+        semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => bytes.u8(1),
+        semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => bytes.u8(2),
+    }
+);
+field!(
+    semantic_vocabulary::PackedFloatTernaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),
+    }
+);
+field!(
     terminal_psi::ElementViewRegion,
     |bytes, value| match value {
         terminal_psi::ElementViewRegion::WholeCollection => bytes.u8(0),
