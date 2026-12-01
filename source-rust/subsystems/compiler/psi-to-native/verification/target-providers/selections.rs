@@ -23,7 +23,7 @@ pub fn selected_checked_adapter_header<'module>(
     if callable.is_empty() {
         return Err("checked adapter has no complete callable identity".into());
     }
-    let target = selected_plan_target(plan)?;
+    let _ = selected_plan_target(plan)?;
     let mut matches = module
         .scalars
         .scalar_applications
@@ -34,10 +34,6 @@ pub fn selected_checked_adapter_header<'module>(
         .filter(|header| {
             header.product_eligible
                 && header.package == *machine_package_identity
-                && header
-                    .source_target
-                    .as_deref()
-                    .is_none_or(|source| source == target)
                 && header
                     .callable
                     .as_ref()
@@ -87,7 +83,7 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
         if *machine_package_identity != plan.origin_package_identity {
             return Err("checked adapter differs from its retained package identity".into());
         }
-        let target = selected_plan_target(plan)?;
+        let _ = selected_plan_target(plan)?;
         let mut candidates = Vec::with_capacity(selected.candidates.len());
         for candidate in selected.candidates {
             let callable = terminal_psi::TargetMachineCallable::Machine(candidate.candidate);
@@ -108,10 +104,6 @@ pub fn selected_checked_invocation_rows<'plan, 'module>(
             if !header.product_eligible
                 || !header.supplies_checked_body
                 || header.package != *machine_package_identity
-                || header
-                    .source_target
-                    .as_deref()
-                    .is_some_and(|source| source != target)
                 || !header
                     .callable
                     .as_ref()

@@ -8,8 +8,8 @@ use super::super::boundary_application_wire::{decode_requirement, encode_require
 use crate::term_table::{decode_rows, encode_rows};
 use arena::{Arena, HandleSpan};
 use proof_applications::{
-    ProofApplicationCall, ProofApplicationMachine, ProofApplicationTargetMember, ProofCallGraph,
-    ProofCallMachine, ProofDeclarationDependencies, ProofStaticBinding,
+    ProofApplicationCall, ProofApplicationMachine, ProofCallGraph, ProofCallMachine,
+    ProofDeclarationDependencies, ProofStaticBinding,
 };
 use semantic_vocabulary::compiler_evaluation::{
     CompilerEvaluationDeclaration, CompilerEvaluationEffects, DeclarationAuthorityRequest,
@@ -64,8 +64,6 @@ impl Field<DeclarationAuthorityRequest> for AuthorityRequest {
 #[cfg(test)]
 use terminal_psi::TerminalIdentityIndex;
 
-type ScopeTargetMember = ProofApplicationTargetMember<ProofDeclarationId>;
-
 wire_record! {
     EvalEffects: CompilerEvaluationEffects {
         services: Strings,
@@ -91,14 +89,12 @@ wire_record! {
         declaration: DeclId,
         callable: ResultField<Index, Text>,
         package: ProviderPackage,
-        source_target: Optional<Text>,
         product_eligible: Flag,
         supplies_checked_body: Flag,
         type_parameter_count: UsizeCount,
         compiler_evaluation: ResultField<EvalDecl, Text>,
         synchronous_invocations: ResultField<List<SyncTarget>, Text>,
     }
-    TargetMember: ScopeTargetMember { target: Text, machine: DeclId }
     RecursiveCall: ProofCheckedRecursiveCall {
         caller: DeclId,
         call_ordinal: U32,
@@ -180,14 +176,7 @@ pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Resu
         references(writer, &plan.symbols, row.states)?;
         references(writer, &plan.symbols, row.binders)?;
         references(writer, &plan.symbols, row.dynamic_realizations)?;
-        Optional::<Text>::write(writer, &row.authored_target)?;
-        Optional::<Text>::write(writer, &row.source_target)?;
-        writer.boolean(row.family_interface);
         writer.boolean(row.product_selected);
-        let members = plan.target_members.span(row.family_members).ok_or(
-            CodecError::MalformedStructuralFoundation("proof scope lost its family member span"),
-        )?;
-        writer.counted("proof scope target members", members, TargetMember::write)?;
     }
     writer.len(
         "proof scope declaration dependencies",
@@ -344,23 +333,13 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
         let states = read_references(reader, &mut plan.symbols)?;
         let binders = read_references(reader, &mut plan.symbols)?;
         let dynamic_realizations = read_references(reader, &mut plan.symbols)?;
-        let authored_target = Optional::<Text>::read(reader)?;
-        let source_target = Optional::<Text>::read(reader)?;
-        let family_interface = reader.boolean()?;
         let product_selected = reader.boolean()?;
-        let family_members = plan
-            .target_members
-            .insert_many(List::<TargetMember>::read(reader)?);
         plan.machines.insert(ProofApplicationMachine {
             machine,
             states,
             binders,
             dynamic_realizations,
-            authored_target,
-            source_target,
-            family_interface,
             product_selected,
-            family_members,
         });
     }
     for _ in 0..reader.count()? {
@@ -440,8 +419,6 @@ mod tests {
         for ordinal in [1, 2, 3, 4, 7, 8] {
             scope.plan.machines.insert(ProofApplicationMachine {
                 machine: ProofDeclarationId(ordinal),
-                authored_target: (ordinal == 1 || ordinal == 8).then(|| "macos_arm64".into()),
-                source_target: (ordinal == 1 || ordinal == 8).then(|| "macos_arm64".into()),
                 product_selected: ordinal != 8,
                 ..Default::default()
             });
@@ -534,10 +511,10 @@ mod tests {
         assert_eq!(reader.remaining(), 0);
         let before = scope
             .applications()
-            .membership("macos_arm64", false, &[], None);
+            .membership(false, &[], Some(&[ProofDeclarationId(1)]));
         let after = decoded
             .applications()
-            .membership("macos_arm64", false, &[], None);
+            .membership(false, &[], Some(&[ProofDeclarationId(1)]));
         assert_eq!(before, after);
         let mut machines = after.0;
         machines.sort_unstable();

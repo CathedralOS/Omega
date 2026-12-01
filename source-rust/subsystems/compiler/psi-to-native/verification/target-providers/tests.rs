@@ -143,7 +143,6 @@ fn invocation_fixture() -> (ProviderPlan, TerminalModule) {
                 declaration,
                 callable: Ok(candidate.candidate_identity),
                 package: None,
-                source_target: Some("macos_arm64".into()),
                 product_eligible: true,
                 supplies_checked_body: true,
                 type_parameter_count: 0,
@@ -157,7 +156,6 @@ fn invocation_fixture() -> (ProviderPlan, TerminalModule) {
             declaration: terminal_psi::ProofDeclarationId(3),
             callable: Ok(candidates[0].source_candidate_identity),
             package: None,
-            source_target: None,
             product_eligible: true,
             supplies_checked_body: true,
             type_parameter_count: 1,
@@ -249,7 +247,6 @@ fn closed_invocation_headers_retain_selected_eligibility_and_instance_obligation
     for mismatch in [
         "origin",
         "package",
-        "target",
         "callable",
         "product",
         "body",
@@ -282,15 +279,6 @@ fn closed_invocation_headers_retain_selected_eligibility_and_instance_obligation
                     .callable_headers
                     .get_mut(header)
                     .package = semantic_vocabulary::PackageKeyIdentity::from_digest([9; 32])
-            }
-            "target" => {
-                changed
-                    .scalars
-                    .scalar_applications
-                    .proof_scope
-                    .callable_headers
-                    .get_mut(header)
-                    .source_target = Some("windows_x86_64".into())
             }
             "callable" => {
                 changed

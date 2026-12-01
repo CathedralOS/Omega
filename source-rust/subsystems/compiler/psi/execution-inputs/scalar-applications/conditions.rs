@@ -13,13 +13,12 @@ use terminal_semantics::scalar_conditions::{
 };
 pub(super) fn invocation_membership(
     scope: &ProofApplicationScope,
-    target: Option<&str>,
     providers: &[(ProofDeclarationId, ProofDeclarationId)],
     roots: &[ProofDeclarationId],
 ) -> (Vec<ProofDeclarationId>, Vec<ProofDeclarationId>) {
     let machines = scope
         .applications()
-        .invocation_reachability(target, providers, roots)
+        .invocation_reachability(providers, roots)
         .machines;
     let declarations = invocation_declarations(scope, roots, &machines);
     (machines, declarations)
@@ -54,13 +53,13 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
         let applications = scope.applications();
         let (machines, declarations) = match condition_scope {
             super::ScalarConditionScope::Source => {
-                applications.membership(target, primary, &selected, None)
+                applications.membership(primary, &selected, None)
             }
             super::ScalarConditionScope::SourceRoots(roots) => {
-                applications.membership(target, primary, &selected, Some(roots))
+                applications.membership(primary, &selected, Some(roots))
             }
             super::ScalarConditionScope::Invocation(roots) => {
-                invocation_membership(scope, target, &selected, roots)
+                invocation_membership(scope, &selected, roots)
             }
             super::ScalarConditionScope::AbiStorage(_) => (Vec::new(), Vec::new()),
         };
@@ -351,7 +350,6 @@ pub(crate) mod tests {
         for ordinal in 1..=3 {
             scope.plan.machines.insert(ProofApplicationMachine {
                 machine: ProofDeclarationId(ordinal),
-                source_target: (ordinal == 1).then(|| "macos_arm64".into()),
                 product_selected: true,
                 ..Default::default()
             });
@@ -448,6 +446,7 @@ pub(crate) mod tests {
     fn scalar_condition_scope_uses_selected_edges_not_available_candidates() {
         let (scope, conditions) = fixture();
         let boundary = BoundaryMachineId::new(1).unwrap();
+        let roots = ScalarConditionScope::SourceRoots(vec![ProofDeclarationId(1)]);
         for (body, ranges, predicates) in [
             (2, vec![0, 1, 3, 5], vec![0, 1, 5]),
             (3, vec![0, 2, 5], vec![0, 2, 5]),
@@ -459,7 +458,7 @@ pub(crate) mod tests {
                 false,
                 [(boundary, MachineId::new(body).unwrap())],
                 &[],
-                &ScalarConditionScope::Source,
+                &roots,
             )
             .unwrap();
             assert_eq!(selected.ranges(), ranges);
@@ -476,7 +475,7 @@ pub(crate) mod tests {
             false,
             [],
             &[],
-            &ScalarConditionScope::Source,
+            &roots,
         )
         .unwrap();
         assert_eq!(none.ranges(), [0, 5]);
@@ -488,7 +487,7 @@ pub(crate) mod tests {
                 false,
                 [(boundary, MachineId::new(99).unwrap())],
                 &[],
-                &ScalarConditionScope::Source
+                &roots
             )
             .is_err()
         );
@@ -520,68 +519,8 @@ pub(crate) mod tests {
             &ScalarConditionScope::Source,
         )
         .unwrap();
-        assert_eq!(primary.ranges(), [1, 2, 3, 4, 5, 6]);
-        assert_eq!(primary.predicates(), [1, 2, 5, 6]);
-    }
-
-    #[test]
-    fn scalar_condition_scope_selects_family_members_without_rooting_other_targets() {
-        use proof_applications::ProofApplicationTargetMember;
-        let (mut scope, conditions) = fixture();
-        let members = scope.plan.target_members.insert_many([
-            ProofApplicationTargetMember {
-                target: "macos_arm64".into(),
-                machine: ProofDeclarationId(2),
-            },
-            ProofApplicationTargetMember {
-                target: "windows_x86_64".into(),
-                machine: ProofDeclarationId(3),
-            },
-        ]);
-        scope.plan.machines.for_each_mut(|_, row| {
-            row.source_target = None;
-            if row.machine == ProofDeclarationId(1) {
-                row.family_interface = true;
-                row.family_members = members;
-            } else {
-                let target = if row.machine == ProofDeclarationId(2) {
-                    "macos_arm64"
-                } else {
-                    "windows_x86_64"
-                };
-                row.source_target = Some(target.into());
-                row.authored_target = Some(target.into());
-            }
-        });
-        for (target, predicate) in [("macos_arm64", 1), ("windows_x86_64", 2)] {
-            let selected = ScalarConditionSelection::select(
-                &scope,
-                &conditions,
-                target,
-                true,
-                [],
-                &[],
-                &ScalarConditionScope::Source,
-            )
-            .unwrap();
-            assert_eq!(selected.predicates(), [predicate, 5]);
-            assert!(
-                !selected.predicates().contains(&0),
-                "family head is not a selected body"
-            );
-        }
-        let unavailable = ScalarConditionSelection::select(
-            &scope,
-            &conditions,
-            "linux_arm64",
-            false,
-            [],
-            &[],
-            &ScalarConditionScope::Source,
-        )
-        .unwrap();
-        assert_eq!(unavailable.predicates(), [5]);
-        assert_eq!(unavailable.ranges(), [5]);
+        assert_eq!(primary.ranges(), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(primary.predicates(), [0, 1, 2, 5, 6]);
     }
 
     #[test]
