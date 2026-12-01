@@ -176,6 +176,49 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
     ok_pos && ok_lt && ok_neg
 }
 
+machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    // Positive 1: positional & named evidence binders (`Order satisfies Trait<...>` and `const Buf: Trait<'a, T>`) across trait, machine, data, trait requirement, and concrete conformance.
+    let pos_mixed: [u8; 546] = "trait Reading { machine floor() -> u64; } trait Ranked<T> { machine cmp(a: T, b: T) -> bool; } trait Buffered<'a, T> {} trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 { Reading::floor::<Reader>() } } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } machine pick<'a, T, Order satisfies Ranked<T>, const Buf: Buffered<'a, T>>(x: T) -> T { x } data Boxed<T, Order satisfies Ranked<T>> { value: T; } Seven satisfies Reading { machine floor() -> u64 { 7 } } Chosen satisfies Carrier<u64, Seven, i32> {}";
+    let p1_scan: bool = |index|::scan_file(@pos_mixed[..], ts, prog);
+    let gp_base: u64 = prog.decls[6].first_gparam;
+    let ok_p1: bool = p1_scan
+        && prog.ok
+        && prog.decls[6].kind == |arena|::DECL_TRAIT
+        && prog.decls[6].gparam_count == 3
+        && gp_base < 255
+        && prog.gparams[gp_base + 1].kind == |arena|::GPARAM_TRAIT_IMPL
+        && prog.gparams[gp_base + 1].trait_decl_id == 1;
+
+    // Positive 2: generic trait requirement with evidence binder implemented using renamed binders (`<U, Cmp satisfies Ranked<U>>`).
+    let pos_rename: [u8; 208] = "trait Ranked<T> { machine cmp(a: T) -> T; } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } MySort satisfies Sorter { machine sort<U, Cmp satisfies Ranked<U>>(x: U) -> U { Cmp::cmp(x) } }";
+    let ok_p2: bool = |index|::scan_file(@pos_rename[..], ts, prog) && prog.ok;
+
+    // Negative twins: malformed, misordered, unknown, non-conforming, or missing evidence binders with exact diagnostic kinds and byte positions.
+    let neg_subj: [u8; 75] = "trait Ranked {} machine sort<Element, Order: Element satisfies Ranked>() {}";
+    let neg_missing: [u8; 34] = "machine bad<Order satisfies >() {}";
+    let neg_nonident: [u8; 37] = "machine bad<Order satisfies 123>() {}";
+    let neg_lt_sat: [u8; 66] = "trait Buf<'a, T> {} machine bad<'a, S satisfies Buf<u64, 'a>>() {}";
+    let neg_lt_const: [u8; 63] = "trait Buf<'a, T> {} machine bad<'a, const S: Buf<u64, 'a>>() {}";
+    let neg_unknown: [u8; 45] = "machine bad<Order satisfies NoSuchTrait>() {}";
+    let neg_data: [u8; 61] = "data NotTrait { x: u64; } machine bad<const O: NotTrait>() {}";
+    let neg_sat_arg: [u8; 145] = "trait Reading {} trait Loose {} Other satisfies Loose {} trait Carrier<M, R satisfies Reading, T> {} Chosen satisfies Carrier<u64, Other, i32> {}";
+    let neg_sat_miss: [u8; 90] = "trait Reading {} trait Carrier<M, R satisfies Reading> {} Chosen satisfies Carrier<u64> {}";
+    let neg_req_gp: [u8; 132] = "trait A {} trait B {} trait S { machine f<T, const O: A>(x: T) -> T; } Bad satisfies S { machine f<T, const O: B>(x: T) -> T { x } }";
+    let ok_neg: bool =
+        (!|index|::scan_file(@neg_subj[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 43)
+        && (!|index|::scan_file(@neg_missing[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|index|::scan_file(@neg_nonident[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|index|::scan_file(@neg_lt_sat[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 57)
+        && (!|index|::scan_file(@neg_lt_const[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 54)
+        && (!|index|::scan_file(@neg_unknown[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
+        && (!|index|::scan_file(@neg_data[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 47)
+        && (!|index|::scan_file(@neg_sat_arg[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 131)
+        && (!|index|::scan_file(@neg_sat_miss[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 83)
+        && (!|index|::scan_file(@neg_req_gp[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH && prog.err_pos == 97);
+
+    ok_p1 && ok_p2 && ok_neg
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
@@ -184,4 +227,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_index_neg_malformed(ts, prog)
         && test_index_exact_file_imports_and_refusals(ts, prog)
         && test_index_named_callable_aliases_and_inline_refusals(ts, prog)
+        && test_index_evidence_binders_and_refusals(ts, prog)
 }

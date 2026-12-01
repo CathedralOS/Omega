@@ -2005,7 +2005,7 @@ public machine resolve_type_mono(
 
 // --- M7 Trait implementation & boundary-slot argument validation ---
 
-data TraitImplArgRes [copy] {
+public data TraitImplArgRes [copy] {
     ok: bool;
     kind: u8;
     decl_id: u64;
@@ -2026,16 +2026,48 @@ machine compare_one_trait_arg(
     let nd: u64 = match depth < 64 { true -> depth + 1, _ -> 64 };
     let el: u64 = match e_end >= es { true -> e_end - es, _ -> 0 };
     let al: u64 = match a_end >= a_s { true -> a_end - a_s, _ -> 0 };
-    let ert: ResolvedType = resolve_type_mono(src, prog, mono, es, el, esub, nd);
-    let art: ResolvedType = resolve_type_mono(src, prog, mono, a_s, al, asub, nd);
-    transition ert.ok && art.ok {
-        true -> (ert.type_id == art.type_id),
-        _ -> cmp_const(src, prog, es, el, esub, a_s, al, asub)
+    let e_lt: bool = el > 0 && es < src.length && src[es] == 39;
+    let a_lt: bool = al > 0 && a_s < src.length && src[a_s] == 39;
+    transition {
+        e_lt && a_lt -> true,
+        e_lt || a_lt -> false,
+        _ -> cmp_non_lt(src, prog, mono, es, el, esub, a_s, al, asub, nd)
+    }
+    machine cmp_non_lt(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, es: u64, el: u64, esub: @TypeSubst, a_s: u64, al: u64, asub: @TypeSubst, nd: u64) -> bool terminates? {
+        let ert: ResolvedType = resolve_type_mono(src, prog, mono, es, el, esub, nd);
+        let art: ResolvedType = resolve_type_mono(src, prog, mono, a_s, al, asub, nd);
+        transition ert.ok && art.ok {
+            true -> (ert.type_id == art.type_id),
+            _ -> cmp_const(src, prog, es, el, esub, a_s, al, asub)
+        }
     }
     machine cmp_const(src: @[u8], prog: @|arena|::ProgramArena, es: u64, el: u64, esub: @TypeSubst, a_s: u64, al: u64, asub: @TypeSubst) -> bool terminates? {
         let ec: ConstEvalRes = eval_const_u64(src, prog, es, el, esub);
         let ac: ConstEvalRes = eval_const_u64(src, prog, a_s, al, asub);
-        ec.ok && ac.ok && ec.val == ac.val
+        transition ec.ok && ac.ok {
+            true -> (ec.val == ac.val),
+            _ -> cmp_impl(src, prog, es, el, esub, a_s, al, asub)
+        }
+    }
+    machine cmp_impl(src: @[u8], prog: @|arena|::ProgramArena, es: u64, el: u64, esub: @TypeSubst, a_s: u64, al: u64, asub: @TypeSubst) -> bool terminates? {
+        let ed: u64 = resolve_impl_id(src, prog, es, el, esub);
+        let ad: u64 = resolve_impl_id(src, prog, a_s, al, asub);
+        ed > 0 && ed == ad
+    }
+    machine resolve_impl_id(src: @[u8], prog: @|arena|::ProgramArena, s: u64, l: u64, sub: @TypeSubst) -> u64 terminates? {
+        let sd: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_SATISFIES, false, s, l);
+        let bd: u64 = match sd == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, s, l), _ -> 0 };
+        let fi: u64 = match sd == 0 && bd == 0 { true -> find_non_lt_gparam(src, prog, sub.template_decl, |arena|::GPARAM_TRAIT_IMPL, s, l), _ -> 0 };
+        transition {
+            sd > 0 -> sd,
+            bd > 0 -> bd,
+            fi > 0 && fi <= 4 -> read_sub_const(sub, fi - 1),
+            _ -> 0
+        }
+    }
+    machine read_sub_const(sub: @TypeSubst, k: u64) -> u64
+    requires k < 4 terminates? {
+        sub.arg_consts[k]
     }
 }
 
@@ -2121,7 +2153,7 @@ machine trait_matches_or_inherits(
     }
 }
 
-machine resolve_trait_impl_arg(
+public machine resolve_trait_impl_arg(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable MonoTable,
@@ -2138,7 +2170,7 @@ machine resolve_trait_impl_arg(
     transition {
         sat_did > 0 && sat_did < 512 -> check_sat(src, prog, mono, gp, sat_did, a_s, out_subst, depth),
         bnd_did > 0 && bnd_did < 512 -> check_bnd(src, prog, mono, gp, bnd_did, a_s, out_subst, depth),
-        fwd_idx > 0 && fwd_idx <= 4 -> forward_sub(cur_subst, fwd_idx - 1),
+        fwd_idx > 0 && fwd_idx <= 4 -> forward_sub(src, prog, mono, gp, cur_subst, fwd_idx - 1, a_s, out_subst, depth),
         _ -> fail_ti(mono, a_s)
     }
 
@@ -2166,9 +2198,15 @@ machine resolve_trait_impl_arg(
         }
     }
 
-    machine forward_sub(cur_subst: @TypeSubst, k: u64) -> TraitImplArgRes
+    machine forward_sub(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, gp: |arena|::GenericParam, cur_subst: @TypeSubst, k: u64, pos: u64, out_subst: @TypeSubst, depth: u64) -> TraitImplArgRes
     requires k < 4 terminates? {
-        TraitImplArgRes { ok: true, kind: cur_subst.arg_kinds[k], decl_id: cur_subst.arg_consts[k] }
+        let sk: u8 = cur_subst.arg_kinds[k];
+        let did: u64 = cur_subst.arg_consts[k];
+        transition {
+            sk == |arena|::GPARAM_TRAIT_IMPL && did > 0 && did < 512 -> check_sat(src, prog, mono, gp, did, pos, out_subst, depth),
+            sk == |arena|::GPARAM_BOUNDARY && did > 0 && did < 512 -> check_bnd(src, prog, mono, gp, did, pos, out_subst, depth),
+            _ -> fail_ti(mono, pos)
+        }
     }
 }
 

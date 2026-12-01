@@ -1950,10 +1950,50 @@ machine test_check_named_callable_factory(ts: @mutable |lex|::TokenStream, prog:
     ok_open && ok_make
 }
 
+machine test_check_evidence_binder_parity(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
+    // Positive 1: positional evidence binder in mixed trait telescope (`Carrier<Mark, Reader satisfies Reading, Tag>`) + default `Reading::floor::<Reader>()` dispatch + exact subtraction `v - 7`.
+    let pos_carrier: [u8; 374] = "trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} machine main() -> u64 { let v: u64 = Chosen::floor(); v - 7 }";
+    let ok_p1: bool = compile_and_check_mono(@pos_carrier[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: `O satisfies Op<T>` forwarded to `const O: Op<T>` helper with precondition propagation.
+    let pos_fwd: [u8; 342] = "trait Op<T> { machine f(x: T) -> T requires x <= 100; } Inc satisfies Op<u64> { machine f(x: u64) -> u64 requires x <= 100 { x + 1 } } machine inner<T, const O: Op<T>>(x: T) -> T requires x <= 100 { O::f(x) } machine outer<T, O satisfies Op<T>>(x: T) -> T requires x <= 100 { inner::<T, O>(x) } machine main() -> u64 { outer::<u64, Inc>(41) }";
+    let ok_p2: bool = compile_and_check_mono(@pos_fwd[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 3: generic trait requirement with evidence binder implemented using renamed binders and called via `MySort::run::<u64, Inc>(41)`.
+    let pos_gen_req: [u8; 369] = "trait Op<T> { machine f(x: T) -> T requires x <= 100; } Inc satisfies Op<u64> { machine f(x: u64) -> u64 requires x <= 100 { x + 1 } } trait Sorter { machine run<T, const O: Op<T>>(x: T) -> T requires x <= 100; } MySort satisfies Sorter { machine run<U, F satisfies Op<U>>(x: U) -> U requires x <= 100 { F::f(x) } } machine main() -> u64 { MySort::run::<u64, Inc>(41) }";
+    let ok_p3: bool = compile_and_check_mono(@pos_gen_req[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: positional implementation binder twin (`Other` satisfies `Loose`, not `Reading`) rejected at `Other`.
+    let neg_carrier: [u8; 412] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Other, i32> {} machine main() -> u64 { Chosen::floor() }";
+    let ok_n1: bool = !compile_and_check_mono(@neg_carrier[..], ts, prog, mono, ir, cs)
+        && prog.err_kind == |chk|::CHK_TRAIT_IMPL_MISMATCH
+        && prog.err_pos == 356;
+
+    // Negative 2: direct `Reading::floor::<Other>()` with non-conforming `Other` rejected at `Other`.
+    let neg_direct_tr: [u8; 188] = "machine main() -> u64 { Reading::floor::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } }";
+    let ok_n2: bool = !compile_and_check_mono(@neg_direct_tr[..], ts, prog, mono, ir, cs)
+        && mono.err_code == |chk|::CHK_TRAIT_IMPL_MISMATCH
+        && mono.err_pos == 41;
+
+    // Negative 3: forwarding a `Loose` evidence binder to `inner` requiring `Reading` rejected at `O`.
+    let neg_fwd: [u8; 294] = "machine main() -> u64 { outer::<Other>() } trait Reading { machine floor() -> u64; } trait Loose { machine floor() -> u64; } Other satisfies Loose { machine floor() -> u64 { 6 } } machine inner<const R: Reading>() -> u64 { R::floor() } machine outer<O satisfies Loose>() -> u64 { inner::<O>() }";
+    let ok_n3: bool = !compile_and_check_mono(@neg_fwd[..], ts, prog, mono, ir, cs)
+        && mono.err_code == |chk|::CHK_TRAIT_IMPL_MISMATCH
+        && mono.err_pos == 288;
+
+    // Negative 4: missing evidence argument at call site rejected with `CHK_GENERIC_ARITY`.
+    let neg_arity: [u8; 138] = "machine main() -> u64 { outer::<u64>(5) } trait Op<T> { machine f(x: T) -> T; } machine outer<T, O satisfies Op<T>>(x: T) -> T { O::f(x) }";
+    let ok_n4: bool = !compile_and_check_mono(@neg_arity[..], ts, prog, mono, ir, cs)
+        && mono.err_code == |chk|::CHK_GENERIC_ARITY;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+}
+
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
         !test_check_named_callable_factory(ts, prog, mono, ir, cs) -> 99,
+        !test_check_evidence_binder_parity(ts, prog, mono, ir, cs) -> 100,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,
