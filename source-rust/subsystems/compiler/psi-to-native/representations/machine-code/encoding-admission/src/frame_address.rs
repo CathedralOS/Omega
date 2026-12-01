@@ -598,7 +598,7 @@ pub fn validate_address(
                 || (!local && byte_offset >= size)
                 || u64::from(byte_offset) + width > u64::from(size)
                 || frame_offset.is_none_or(|offset| {
-                    offset < u64::from(geometry.outgoing_abi_area.shadow_bytes)
+                    (local && offset < u64::from(geometry.outgoing_abi_area.shadow_bytes))
                         || offset + width > limit
                 })
                 || i32::try_from(candidate.displacement).is_err()

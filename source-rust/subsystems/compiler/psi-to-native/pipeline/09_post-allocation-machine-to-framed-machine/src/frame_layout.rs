@@ -168,10 +168,13 @@ fn function_layout(
     };
     let mut outgoing_extent = u64::from(shadow_bytes);
     for (index, slot) in outgoing_arguments.iter().enumerate() {
+        // Each call's own calling policy validates its stack offsets against its
+        // own `shadow_bytes`; an authored policy on Windows x86-64 may use
+        // `shadow_bytes = 0` and place an outgoing argument below 32 while
+        // `outgoing_extent` still reserves at least the caller ABI's shadow area.
         if !contains_call
             || slot.byte_size == 0
             || !slot.alignment.is_power_of_two()
-            || slot.abi_stack_byte_offset < u32::from(shadow_bytes)
             || !slot.abi_stack_byte_offset.is_multiple_of(u32::from(
                 slot.reservation_alignment(call_site.stack_alignment_bytes),
             ))
