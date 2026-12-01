@@ -474,8 +474,9 @@ const BadView: OtherClockOps<NoState> = WallClock;
     assert!(!report.is_empty());
 }
 
-/// Case 6: A parent whose requirement leaves `reaches` or `crashes` open
-/// rejects at the boundary trait's declaration.
+/// Case 6: A parent whose requirement leaves `reaches` open rejects at the
+/// boundary trait's declaration, while omitting `crashes` (closed non-crashing
+/// by default under `?` operational modality) is accepted.
 #[test]
 fn case_6_open_reaches_or_crashes_on_inherited_parent_rejects_at_declaration() {
     let open_reaches = r#"
@@ -494,21 +495,21 @@ boundary trait BadWallClock: OpenReachClock<NoState> {}
         "missing reaches on inherited parent must reject at BadWallClock declaration: {report}"
     );
 
-    let open_crashes = r#"
+    let closed_non_crashing = r#"
 boundary trait TimeObservation {}
 data NoState {}
 
-trait OpenCrashClock<S> {
+trait NonCrashingClock<S> {
     machine now(state: @mutable S) -> u64
         reaches TimeObservation;
 }
 
-boundary trait BadWallClock: OpenCrashClock<NoState> {}
+boundary trait GoodWallClock: NonCrashingClock<NoState> {}
 "#;
-    let (ok, report) = check_source("bsv-case-6-crashes", open_crashes);
+    let (ok, report) = check_source("bsv-case-6-non-crashing", closed_non_crashing);
     assert!(
-        !ok && report.contains("crashes") && report.contains("BadWallClock"),
-        "missing crashes on inherited parent must reject at BadWallClock declaration: {report}"
+        ok,
+        "omitting crashes on inherited parent is closed non-crashing by default: {report}"
     );
 }
 

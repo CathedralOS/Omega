@@ -222,6 +222,16 @@ impl ProviderPlan {
         (!identity.is_empty()).then_some(identity)
     }
 
+    /// Two selected plans do not compete over a shared inherited receiver when
+    /// both slots bind the exact same provider implementation.
+    pub fn same_selected_provider(&self, other: &Self) -> bool {
+        self.provider_type == other.provider_type
+            && self.provider_type_package_identity == other.provider_type_package_identity
+            && self.provider_declaration == other.provider_declaration
+            && self.identity_text(self.provider_application)
+                == other.identity_text(other.provider_application)
+    }
+
     pub fn identity_digest(&self) -> ProviderPlanDigest {
         *self
             .digest_memo
