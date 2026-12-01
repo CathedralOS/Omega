@@ -101,9 +101,10 @@ pub(crate) fn export_directory_bytes(
     directory_rva: u32,
 ) -> Result<Vec<u8>, Diagnostic> {
     if exports.is_empty() {
-        return Err(Diagnostic::error(
-            "shared component has no selected exports",
-        ));
+        return Err(
+            Diagnostic::error("shared component has no selected exports")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+        );
     }
     let mut order: Vec<usize> = (0..exports.len()).collect();
     order.sort_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
@@ -124,7 +125,8 @@ pub(crate) fn export_directory_bytes(
         {
             return Err(Diagnostic::error(
                 "shared component has absent, duplicate or invalid export custody",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
         }
         let symbol = image.symbol_table.symbols.get(export.symbol);
         if symbol.kind != SymbolKind::Function
@@ -137,12 +139,15 @@ pub(crate) fn export_directory_bytes(
         {
             return Err(Diagnostic::error(
                 "component export is not a complete emitted text function",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
         }
     }
 
-    let count = u32::try_from(exports.len())
-        .map_err(|_| Diagnostic::error("shared component export count overflows"))?;
+    let count = u32::try_from(exports.len()).map_err(|_| {
+        Diagnostic::error("shared component export count overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })?;
     let functions_at = 40usize;
     let names_at = functions_at + exports.len() * 4;
     let ordinals_at = names_at + exports.len() * 4;
@@ -178,11 +183,14 @@ pub(crate) fn export_directory_bytes(
     for (sorted, &index) in order.iter().enumerate() {
         let symbol = image.symbol_table.symbols.get(exports[index].symbol);
         let function_rva = TEXT_RVA
-            .checked_add(
-                u32::try_from(symbol.offset)
-                    .map_err(|_| Diagnostic::error("component export offset exceeds a PE RVA"))?,
-            )
-            .ok_or_else(|| Diagnostic::error("component export RVA overflows"))?;
+            .checked_add(u32::try_from(symbol.offset).map_err(|_| {
+                Diagnostic::error("component export offset exceeds a PE RVA")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?)
+            .ok_or_else(|| {
+                Diagnostic::error("component export RVA overflows")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?;
         write_u32_at(&mut bytes, functions_at + sorted * 4, function_rva);
         let name_rva = directory_rva_of(directory_rva, name_offsets[sorted])?;
         write_u32_at(&mut bytes, names_at + sorted * 4, name_rva);
@@ -198,12 +206,14 @@ pub(crate) fn export_directory_bytes(
 
 pub(crate) fn directory_rva_of(directory_rva: u32, offset: usize) -> Result<u32, Diagnostic> {
     directory_rva
-        .checked_add(
-            u32::try_from(offset).map_err(|_| {
-                Diagnostic::error("PE export directory offset exceeds a 32-bit RVA")
-            })?,
-        )
-        .ok_or_else(|| Diagnostic::error("PE export directory RVA overflows"))
+        .checked_add(u32::try_from(offset).map_err(|_| {
+            Diagnostic::error("PE export directory offset exceeds a 32-bit RVA")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })?)
+        .ok_or_else(|| {
+            Diagnostic::error("PE export directory RVA overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })
 }
 
 fn failure(
@@ -214,7 +224,8 @@ fn failure(
     Box::new(PeSharedComponentEmissionError {
         image,
         exports,
-        diagnostic: Diagnostic::error(message),
+        diagnostic: Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
     })
 }
 

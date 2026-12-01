@@ -28,7 +28,10 @@ pub fn prepare_component_function_image(
     transport: published_object::CallableEntryTransport,
     slot_commitment: [u8; 32],
 ) -> Result<ComponentFunctionImage, Diagnostic> {
-    let invalid = |reason: &str| Diagnostic::error(format!("component function image: {reason}"));
+    let invalid = |reason: &str| {
+        Diagnostic::error(format!("component function image: {reason}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    };
     if slot_commitment == [0; 32]
         || body.hosted_receiver_binding().is_some()
         || body.physical_entry_binding().is_some()

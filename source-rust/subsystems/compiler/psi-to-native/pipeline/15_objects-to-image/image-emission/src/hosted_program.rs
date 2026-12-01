@@ -22,11 +22,15 @@ pub fn bind_hosted_program_entry(
     {
         return Err(Diagnostic::error(
             "hosted entry program belongs to another body, target or arrival binding",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
     }
     std::sync::Arc::make_mut(&mut artifact.imports)
         .join(encoded.imports())
-        .map_err(Diagnostic::error)?;
+        .map_err(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        })?;
     artifact.hosted_entry = Some(encoded);
     Ok(())
 }

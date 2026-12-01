@@ -144,6 +144,7 @@ pub fn validate_macho_object_fixups(
 
 fn invalid() -> Diagnostic {
     Diagnostic::error("Mach-O loader fixups differ from the exact object pointer obligations")
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
 struct Stream<'image> {

@@ -68,7 +68,8 @@ pub(crate) fn canonical_referenced_imports(
         if row_for(import.symbol_handle) != Some(row) {
             return Err(Diagnostic::error(
                 "ELF final image retains duplicate import rows for one symbol handle",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
         let symbol = image
             .symbol_table
@@ -77,6 +78,7 @@ pub(crate) fn canonical_referenced_imports(
             .then(|| image.symbol_table.symbols.get(import.symbol_handle))
             .ok_or_else(|| {
                 Diagnostic::error("ELF final image import names an invalid symbol handle")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
         if symbol.kind != SymbolKind::Import
             || symbol.section != FinalImageSection::None
@@ -86,7 +88,8 @@ pub(crate) fn canonical_referenced_imports(
             return Err(Diagnostic::error(format!(
                 "ELF import `{}` is not an unresolved zero-width import symbol",
                 symbol.name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
         let locator = match &import.import {
             FinalImageImportPlan::Normalized(locator) => {
@@ -100,6 +103,9 @@ pub(crate) fn canonical_referenced_imports(
                         else {
                             return Err(Diagnostic::error(
                                 "normalized non-ELF foreign locator reached ELF image planning",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ElfImageEmissionFailed,
                             ));
                         };
                         ElfImportLocator::Versioned {
@@ -128,7 +134,7 @@ pub(crate) fn canonical_referenced_imports(
                         locator.non_authoritative_compatibility_fingerprint(),
                         locator.target().target_name(),
                         image.target,
-                    )));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
                 }
                 if let Some((earlier_handle, earlier_locator)) = normalized_imports.insert(
                     locator.non_authoritative_compatibility_fingerprint(),
@@ -144,7 +150,7 @@ pub(crate) fn canonical_referenced_imports(
                         locator.non_authoritative_compatibility_fingerprint(),
                         earlier_handle,
                         import.symbol_handle,
-                    )));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
                 }
                 normalized
             }
@@ -152,7 +158,8 @@ pub(crate) fn canonical_referenced_imports(
                 return Err(Diagnostic::error(format!(
                     "ELF import `{}` has no retained physical import plan",
                     symbol.name
-                )));
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
             }
         };
 
@@ -178,6 +185,7 @@ pub(crate) fn canonical_referenced_imports(
                     "ELF relocation references import `{}` without one exact import row",
                     symbol.name
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
             requests[row].relocations.push(relocation.clone());
         }

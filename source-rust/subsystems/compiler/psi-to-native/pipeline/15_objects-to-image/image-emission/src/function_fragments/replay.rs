@@ -32,12 +32,14 @@ impl FragmentReplay {
         {
             return Err(diagnostics::Diagnostic::error(
                 "retained object belongs to another publication",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
         }
         if artifact.fragment_replay.is_some() {
             return Err(diagnostics::Diagnostic::error(
                 "object already has retained replay inputs",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
         }
         artifact.fragment_replay = Some(self);
         Ok(())
@@ -75,6 +77,8 @@ impl PartialEq for FragmentReplay {
 impl Eq for FragmentReplay {}
 
 pub(crate) fn validate(artifact: &crate::ObjectArtifact) -> Result<(), diagnostics::Diagnostic> {
-    super::validation::validate_available(artifact)
-        .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))
+    super::validation::validate_available(artifact).map_err(|error| {
+        diagnostics::Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    })
 }

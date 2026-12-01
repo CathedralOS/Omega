@@ -26,7 +26,8 @@ impl crate::ObjectArtifact {
         if sections.next().is_some() {
             return Err(diagnostics::Diagnostic::error(
                 "entry stack requires a unique BSS section",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
         }
         Ok(existing)
     }

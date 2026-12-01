@@ -23,6 +23,7 @@ fn invalid(target: target::NativeTarget) -> Diagnostic {
     Diagnostic::error(format!(
         "hosted entry lost exact stack or auxiliary backing for {target:?}"
     ))
+    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
 fn place(
@@ -192,6 +193,7 @@ pub(crate) fn validate_partitions(
                 Diagnostic::error(
                     "fixed hosted stack cannot replay an unknown foreign-stack demand",
                 )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
             })?
         || stack_end != partitions.allocation_offset
         || partitions.allocation_offset > partitions.end_offset

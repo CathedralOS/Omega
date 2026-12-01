@@ -6,6 +6,7 @@ use crate::isa::MachoIsa;
 
 fn invalid() -> Diagnostic {
     Diagnostic::error("Mach-O loader mapping differs from the supported final image")
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
 pub(crate) fn region(bytes: &[u8], offset: usize, count: usize) -> Result<&[u8], Diagnostic> {

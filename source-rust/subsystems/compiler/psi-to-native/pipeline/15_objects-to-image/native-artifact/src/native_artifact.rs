@@ -79,7 +79,8 @@ impl NativeArtifactValidationError {
     pub fn into_diagnostic(self) -> Diagnostic {
         match self {
             Self::ImageReplay(diagnostic) => diagnostic,
-            Self::Invariant(reason) => Diagnostic::error(reason),
+            Self::Invariant(reason) => Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ObjectPublicationFailed),
         }
     }
 }
@@ -392,9 +393,14 @@ impl RequestedNativeArtifact {
                 NativeArtifact::from_emitted_parts(parts.with_image(image))
                     .map(Self::Direct)
                     .map_err(|error| {
-                        vec![Diagnostic::error(format!(
-                            "native artifact publication failed: {error}"
-                        ))]
+                        vec![
+                            Diagnostic::error(format!(
+                                "native artifact publication failed: {error}"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ObjectPublicationFailed,
+                            ),
+                        ]
                     })
             }
             RequestedExecutableImage::DynamicElf(image) => Ok(Self::DynamicElf(

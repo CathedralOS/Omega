@@ -59,11 +59,12 @@ fn relocation_range(
 ) -> Result<Range<usize>, Diagnostic> {
     let end = offset.checked_add(width).ok_or_else(|| {
         Diagnostic::error(format!("{relocation_name} relocation offset overflow"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
     })?;
     if end > bytes_len {
         return Err(Diagnostic::error(format!(
             "{relocation_name} relocation spans bytes {offset}..{end} in a section of {bytes_len} bytes"
-        )));
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     Ok(offset..end)
 }

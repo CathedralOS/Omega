@@ -59,14 +59,16 @@ pub(crate) fn validate_terminal_image(
     if output.final_image_imports != expected_imports {
         return Err(Diagnostic::error(
             "terminal-Psi image import count drifted from its exact object plan",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     if output.final_image_relocations != relocations.record_count() {
         return Err(Diagnostic::error(format!(
             "terminal-Psi image retained {} relocation(s), expected {}",
             output.final_image_relocations,
             relocations.record_count()
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     if output.final_image_layout.text_address != output.executable_regions.text_address
         || output.final_text_bytes.len() != output.executable_regions.text_byte_count
@@ -76,7 +78,8 @@ pub(crate) fn validate_terminal_image(
     {
         return Err(Diagnostic::error(
             "terminal-Psi image section layout does not match its exact placed inventories",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     image::validate_placed_executable_region_inventory(
         &output.executable_regions,
@@ -89,26 +92,33 @@ pub(crate) fn validate_terminal_image(
             .final_image_layout
             .text_address
             .checked_add(output.final_text_bytes.len() as u64)
-            .ok_or_else(|| Diagnostic::error("terminal-Psi final text placement overflows"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("terminal-Psi final text placement overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
         if output.final_image_layout.data_address < text_end
             || !output.final_image_layout.data_address.is_multiple_of(8)
         {
             return Err(Diagnostic::error(
                 "terminal-Psi initialized data has an invalid final placement",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
     if let Some(gap) = output.executable_regions.unclassified_gaps.first() {
         return Err(Diagnostic::error(format!(
             "terminal-Psi executable inventory left {} unclassified byte(s) at .text offset {}",
             gap.byte_count, gap.section_offset
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     if let Some(gap) = output.data_regions.unclassified_gaps.first() {
         return Err(Diagnostic::error(format!(
             "terminal-Psi data inventory left {} unclassified byte(s) at .data offset {}",
             gap.byte_count, gap.section_offset
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let compiler_regions = output
         .executable_regions
@@ -130,7 +140,8 @@ pub(crate) fn validate_terminal_image(
             "terminal-Psi image retained {} compiler function region(s), expected {}",
             compiler_regions.len(),
             expected_region_count
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     for function in &artifact.functions {
         let symbol = native_object::object_symbol_name(object, function.symbol);
@@ -146,7 +157,7 @@ pub(crate) fn validate_terminal_image(
             return Err(Diagnostic::error(format!(
                 "terminal-Psi function {} must bind exactly one final executable region; found {matching}",
                 function.machine
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
     for private in &artifact.private_functions {
@@ -156,7 +167,8 @@ pub(crate) fn validate_terminal_image(
         else {
             return Err(Diagnostic::error(
                 "compiler-private callback function has no exact object identity binding",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         };
         if symbol_handle != function.symbol
             || symbol_plan.offset != function.text_offset
@@ -164,7 +176,8 @@ pub(crate) fn validate_terminal_image(
         {
             return Err(Diagnostic::error(
                 "compiler-private callback function identity changed its exact object span",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let matching = compiler_regions
             .iter()
@@ -177,20 +190,27 @@ pub(crate) fn validate_terminal_image(
         if matching != 1 {
             return Err(Diagnostic::error(format!(
                 "compiler-private callback function must bind exactly one final executable region; found {matching}"
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         for helper in
             private.body.functions.iter().filter(|helper| {
                 helper.machine != private.body.entry || private.entry_bridge.is_some()
             })
         {
-            let symbol = remap(&private.symbol_bindings, helper.symbol)
-                .map_err(|error| Diagnostic::error(error.to_string()))?;
+            let symbol = remap(&private.symbol_bindings, helper.symbol).map_err(|error| {
+                Diagnostic::error(error.to_string()).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
             let name = native_object::object_symbol_name(object, symbol);
             let offset = private
                 .text_offset
                 .checked_add(helper.text_offset)
-                .ok_or_else(|| Diagnostic::error("private helper text offset overflows"))?;
+                .ok_or_else(|| {
+                    Diagnostic::error("private helper text offset overflows").with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
             if compiler_regions
                 .iter()
                 .filter(|region| {
@@ -203,7 +223,8 @@ pub(crate) fn validate_terminal_image(
             {
                 return Err(Diagnostic::error(
                     "private helper has no exact final executable region",
-                ));
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
             }
         }
     }
@@ -249,13 +270,16 @@ pub(crate) fn validate_terminal_image(
     if output.data_bytes != output.final_data_bytes.len() {
         return Err(Diagnostic::error(
             "terminal-Psi image initialized-data count does not match its exact final bytes",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let encoded_final_data =
         encoded_final_data_with_image_import_slots(artifact, object, relocations)?;
     output.validate_final_initialized_data_relocation_envelope(&encoded_final_data, relocations)?;
-    validate_image_data_relocations(artifact, object, relocations)
-        .map_err(|error| Diagnostic::error(error.to_string()))?;
+    validate_image_data_relocations(artifact, object, relocations).map_err(|error| {
+        Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    })?;
     for namespace in namespaces(artifact) {
         code_descriptors::validate_targets(&namespace, output)?;
         native_code_layouts::validate_targets(&namespace, output)?;
@@ -280,27 +304,43 @@ fn validate_byte_literal_address_targets(
                 ..namespace.text_offset(
                     pool.text_offset
                         .checked_add(pool.byte_count)
-                        .ok_or_else(|| Diagnostic::error("literal pool range overflows"))?,
+                        .ok_or_else(|| {
+                            Diagnostic::error("literal pool range overflows").with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                            )
+                        })?,
                 )?,
         )
-        .ok_or_else(|| Diagnostic::error("final byte-literal pool is truncated"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("final byte-literal pool is truncated")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     if artifact.text_bytes().get(
         pool.text_offset
             ..pool
                 .text_offset
                 .checked_add(pool.byte_count)
-                .ok_or_else(|| Diagnostic::error("literal pool range overflows"))?,
+                .ok_or_else(|| {
+                    Diagnostic::error("literal pool range overflows").with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?,
     ) != Some(final_pool)
     {
-        return Err(Diagnostic::error(
-            "final byte-literal pool differs from its object octets",
-        ));
+        return Err(
+            Diagnostic::error("final byte-literal pool differs from its object octets")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+        );
     }
     let to_offset = |offset: u64| {
         usize::try_from(offset)
             .ok()
             .and_then(|offset| offset.checked_add(namespace.text_offset))
-            .ok_or_else(|| Diagnostic::error("byte-literal address field offset overflows"))
+            .ok_or_else(|| {
+                Diagnostic::error("byte-literal address field offset overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })
     };
     for address in &pool.addresses {
         let expected_target = output
@@ -308,7 +348,11 @@ fn validate_byte_literal_address_targets(
             .text_address
             .checked_add(namespace.text_offset(pool.text_offset)? as u64)
             .and_then(|pool_address| pool_address.checked_add(address.pool_offset as u64))
-            .ok_or_else(|| Diagnostic::error("byte-literal target address overflows"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("byte-literal target address overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
         let actual_target = match address.fields {
             machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
                 decode_x86_relative_target(output, to_offset(patch_offset)?)?
@@ -325,7 +369,8 @@ fn validate_byte_literal_address_targets(
         if actual_target != expected_target {
             return Err(Diagnostic::error(
                 "final byte-literal address does not resolve to its pool octets",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
     Ok(())
@@ -357,10 +402,15 @@ fn encoded_final_data_with_image_import_slots(
             .len()
             .checked_add(7)
             .map(|length| length & !7)
-            .ok_or_else(|| Diagnostic::error("Mach-O import-pointer alignment overflows"))?;
-        let end = aligned
-            .checked_add(8)
-            .ok_or_else(|| Diagnostic::error("Mach-O import-pointer data size overflows"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("Mach-O import-pointer alignment overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
+        let end = aligned.checked_add(8).ok_or_else(|| {
+            Diagnostic::error("Mach-O import-pointer data size overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
         encoded.resize(end, 0);
     }
     Ok(encoded)
@@ -380,7 +430,7 @@ fn validate_callback_relocation_targets(
                     .function_on_machine(call.machine)
                     .ok_or_else(|| Diagnostic::error(
                         "callback registrar call has no exact semantic function in the final image",
-                    ))?;
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed))?;
                 let operation = match call.owner {
                     target_vocabulary::CallSiteOwner::Operation(operation) => operation,
                     target_vocabulary::CallSiteOwner::InvokeNoNormal(_)
@@ -389,7 +439,7 @@ fn validate_callback_relocation_targets(
                     | target_vocabulary::CallSiteOwner::ExternalCompletion(_) => {
                         return Err(Diagnostic::error(
                             "callback address relocation is not owned by a semantic registrar operation",
-                        ));
+                        ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
                     }
                 };
                 let (callback_symbol, callback_symbol_plan) =
@@ -401,6 +451,9 @@ fn validate_callback_relocation_targets(
                         Diagnostic::error(
                             "callback address relocation lost its compiler-private function symbol",
                         )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
                     })?;
                 let relocation_text_offset = |relative: usize| -> Result<usize, Diagnostic> {
                     if relative
@@ -409,16 +462,26 @@ fn validate_callback_relocation_targets(
                     {
                         return Err(Diagnostic::error(
                             "callback relocation field escapes its registrar function",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                         ));
                     }
                     namespace.text_offset(function.text_offset.checked_add(relative).ok_or_else(
-                        || Diagnostic::error("callback relocation function offset overflows"),
+                        || {
+                            Diagnostic::error("callback relocation function offset overflows")
+                                .with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                                )
+                        },
                     )?)
                 };
                 let expected_origin = native_object::RelocationOrigin::SemanticOperation {
-                    function_symbol_handle: namespace
-                        .symbol(function.symbol)
-                        .map_err(|error| Diagnostic::error(error.to_string()))?,
+                    function_symbol_handle: namespace.symbol(function.symbol).map_err(|error| {
+                        Diagnostic::error(error.to_string()).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
+                    })?,
                     operation_identity: operation.get(),
                 };
                 let expected = match callback.encoding {
@@ -476,7 +539,7 @@ fn validate_callback_relocation_targets(
                 {
                     return Err(Diagnostic::error(
                         "callback address relocation set does not exactly target its private function",
-                    ));
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
                 }
                 let expected_target = output
                     .executable_regions
@@ -484,6 +547,9 @@ fn validate_callback_relocation_targets(
                     .checked_add(callback_symbol_plan.offset as u64)
                     .ok_or_else(|| {
                         Diagnostic::error("callback private function address overflows")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                            )
                     })?;
                 let actual_target = match callback.encoding {
                     machine_code::CallbackAddressEncoding::X86_64Relative32 {
@@ -504,6 +570,9 @@ fn validate_callback_relocation_targets(
                 if actual_target != expected_target {
                     return Err(Diagnostic::error(
                         "final callback address does not resolve to its exact private function",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     ));
                 }
             }
@@ -521,14 +590,20 @@ fn decode_x86_relative_target(
         .get(relocation_offset..relocation_offset.saturating_add(4))
         .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
         .map(i32::from_le_bytes)
-        .ok_or_else(|| Diagnostic::error("final callback rel32 field is truncated"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("final callback rel32 field is truncated")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     output
         .executable_regions
         .text_address
         .checked_add(relocation_offset as u64)
         .and_then(|address| address.checked_add(4))
         .and_then(|instruction_end| instruction_end.checked_add_signed(i64::from(displacement)))
-        .ok_or_else(|| Diagnostic::error("final callback rel32 target overflows"))
+        .ok_or_else(|| {
+            Diagnostic::error("final callback rel32 target overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })
 }
 
 fn decode_aarch64_page_target(
@@ -542,7 +617,12 @@ fn decode_aarch64_page_target(
             .get(offset..offset.saturating_add(4))
             .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
             .map(u32::from_le_bytes)
-            .ok_or_else(|| Diagnostic::error("final callback AArch64 address field is truncated"))
+            .ok_or_else(|| {
+                Diagnostic::error("final callback AArch64 address field is truncated")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+            })
     };
     let adrp = read_word(page_relocation_offset)?;
     let add = read_word(page_offset_relocation_offset)?;
@@ -553,18 +633,24 @@ fn decode_aarch64_page_target(
         .text_address
         .checked_add(page_relocation_offset as u64)
         .map(|address| address & !0xfff)
-        .ok_or_else(|| Diagnostic::error("final callback ADRP address overflows"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("final callback ADRP address overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     let page_target = instruction_page
-        .checked_add_signed(
-            signed_pages
-                .checked_mul(4096)
-                .ok_or_else(|| Diagnostic::error("final callback ADRP page delta overflows"))?,
-        )
-        .ok_or_else(|| Diagnostic::error("final callback ADRP target overflows"))?;
+        .checked_add_signed(signed_pages.checked_mul(4096).ok_or_else(|| {
+            Diagnostic::error("final callback ADRP page delta overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?)
+        .ok_or_else(|| {
+            Diagnostic::error("final callback ADRP target overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     let page_offset = u64::from((add >> 10) & 0xfff);
-    page_target
-        .checked_add(page_offset)
-        .ok_or_else(|| Diagnostic::error("final callback ADD target overflows"))
+    page_target.checked_add(page_offset).ok_or_else(|| {
+        Diagnostic::error("final callback ADD target overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+    })
 }
 
 #[cfg(test)]

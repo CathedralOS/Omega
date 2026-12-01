@@ -443,6 +443,7 @@ pub(super) fn emit(
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("ELF shared component: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
 }
 fn align(value: usize, alignment: usize) -> Result<usize, Diagnostic> {
     if !alignment.is_power_of_two() {

@@ -11,7 +11,8 @@ fn require_ordinary_image_root(
     if artifact.installed_entry_execution().is_some() {
         return Err(diagnostics::Diagnostic::error(
             "an installed private body cannot be emitted as an ordinary image root",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
     }
     Ok(())
 }

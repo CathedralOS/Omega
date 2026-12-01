@@ -85,6 +85,7 @@ impl SlotThunkIsa {
 
 fn thunk_error(format: &str, symbol: &str, detail: &str) -> Diagnostic {
     Diagnostic::error(format!("{format} import thunk `{symbol}` {detail}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
 }
 
 impl FinalImage {
@@ -116,7 +117,8 @@ impl FinalImage {
         if body.bytes.len() != isa.byte_count() || body.operands != isa.operands() {
             return Err(Diagnostic::error(format!(
                 "{format} import body has a different encoded operand contract"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let footprint = body.resources.effects.footprint().clone();
         let bytes = body.bytes.clone();

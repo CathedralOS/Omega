@@ -137,7 +137,8 @@ pub(crate) fn classify_import_relocations(
         _ => {
             return Err(Diagnostic::error(
                 "ELF procedure linkage requires an exact Linux x86-64 or AArch64 profile",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
     };
 
@@ -149,6 +150,7 @@ pub(crate) fn classify_import_relocations(
         let logical_ordinal = checked_u32(index, "logical procedure-linkage slot ordinal")?;
         let request = imports.get(binding.request_index).ok_or_else(|| {
             Diagnostic::error("ELF dynamic binding request index exceeds canonical imports")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
         require(
             !request.relocations.is_empty(),
@@ -224,14 +226,16 @@ fn validate_call_site(
         "ELF dynamic import call relocation",
     )?;
     if end > text.len() {
-        return Err(Diagnostic::error(
-            "ELF dynamic import call relocation exceeds .text",
-        ));
+        return Err(
+            Diagnostic::error("ELF dynamic import call relocation exceeds .text")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+        );
     }
     let instruction_offset = match target {
         TargetProfile::LinuxX64 => {
             let instruction_offset = relocation.offset.checked_sub(1).ok_or_else(|| {
                 Diagnostic::error("x86-64 import call relocation lacks its opcode byte")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
             require(
                 text.get(instruction_offset) == Some(&0xe8)
@@ -272,9 +276,10 @@ fn validate_general_slot(
     )?;
     let end = checked_sum(relocation.offset, 8, "general import relocation end")?;
     if end > data_len {
-        return Err(Diagnostic::error(
-            "ELF dynamic import data slot exceeds .data",
-        ));
+        return Err(
+            Diagnostic::error("ELF dynamic import data slot exceeds .data")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+        );
     }
     Ok(GeneralImportRelocation {
         dynamic_symbol_index,
@@ -290,11 +295,10 @@ pub(crate) fn resolve_dynamic_relocations(
     image: &FinalImage,
     plan: &DynamicLayoutPlan,
 ) -> Result<ResolvedDynamicRelocations, Diagnostic> {
-    let resolver = image
-        .import_program
-        .resolver
-        .as_ref()
-        .ok_or_else(|| Diagnostic::error("ELF imports have no previously encoded resolver"))?;
+    let resolver = image.import_program.resolver.as_ref().ok_or_else(|| {
+        Diagnostic::error("ELF imports have no previously encoded resolver")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
 
     let mut plt_bytes = resolver.bytes.clone();
     let mut plt_entry_offsets = Vec::with_capacity(plan.linkage.slots.len());
@@ -529,6 +533,9 @@ pub(crate) fn resolve_dynamic_relocations(
                     FinalImageSection::None => {
                         return Err(Diagnostic::error(
                             "general relocation targets no materialized image section",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ElfImageEmissionFailed,
                         ));
                     }
                 };
@@ -555,8 +562,10 @@ pub(crate) fn resolve_dynamic_relocations(
         let request = &plan.imports[slot.request_index];
         let (ElfImportLocator::Versioned { symbol, .. }
         | ElfImportLocator::Component { symbol, .. }) = &request.locator;
-        let symbol = String::from_utf8(symbol.clone())
-            .map_err(|_| Diagnostic::error("dynamic ELF import symbol spelling is not UTF-8"))?;
+        let symbol = String::from_utf8(symbol.clone()).map_err(|_| {
+            Diagnostic::error("dynamic ELF import symbol spelling is not UTF-8")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
         import_regions.push(FinalDataRegion {
             origin: FinalDataRegionOrigin::ImportBindingSlot,
             section_offset: (GOT_PLT_HEADER_WORDS + slot.logical_ordinal as usize)
@@ -597,19 +606,23 @@ fn patch_binding_ordinal(
     if target == TargetProfile::LinuxX64 {
         let operand = ordinals.next().ok_or_else(|| {
             Diagnostic::error("ELF import lacks an encoded binding ordinal operand")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
         if operand.kind != ImportOperandKind::X86SignedOrdinal32 || ordinals.next().is_some() {
-            return Err(Diagnostic::error(
-                "ELF binding ordinal operand has a different encoding",
-            ));
+            return Err(
+                Diagnostic::error("ELF binding ordinal operand has a different encoding")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+            );
         }
         let ordinal = i32::try_from(logical_ordinal).map_err(|_| {
             Diagnostic::error("x86-64 lazy-binding relocation index exceeds signed imm32")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
         let end = checked_sum(operand.offset, 4, "ELF binding ordinal operand")?;
-        let field = bytes
-            .get_mut(operand.offset..end)
-            .ok_or_else(|| Diagnostic::error("ELF binding ordinal operand is out of bounds"))?;
+        let field = bytes.get_mut(operand.offset..end).ok_or_else(|| {
+            Diagnostic::error("ELF binding ordinal operand is out of bounds")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
         require(
             field == [0; 4],
             "ELF binding ordinal is not an encoded zero placeholder",
@@ -618,7 +631,8 @@ fn patch_binding_ordinal(
     } else if ordinals.next().is_some() {
         return Err(Diagnostic::error(
             "AArch64 import carries an unexpected binding ordinal operand",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
     Ok(())
 }
@@ -634,7 +648,8 @@ fn collect_plt_operands(
             if ordinal.is_none() || operand.kind != ImportOperandKind::X86SignedOrdinal32 {
                 return Err(Diagnostic::error(
                     "ELF binding ordinal is outside an encoded import entry",
-                ));
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
             }
             continue;
         }
@@ -643,12 +658,16 @@ fn collect_plt_operands(
             ImportOperandKind::Aarch64Page21 => FixupKind::Aarch64Page21,
             ImportOperandKind::Aarch64PageOffset12 { scale: 3 } => FixupKind::Aarch64Load64Low12,
             ImportOperandKind::Aarch64PageOffset12 { scale: 0 } => FixupKind::Aarch64AddLow12,
-            _ => return Err(Diagnostic::error("unsupported encoded ELF import operand")),
+            _ => {
+                return Err(Diagnostic::error("unsupported encoded ELF import operand")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
+            }
         };
         let target = match operand.target {
             ImportOperandTarget::BindingSlot => FixupTarget::GotPltSlot {
                 logical_ordinal: ordinal.ok_or_else(|| {
                     Diagnostic::error("ELF resolver refers to an import-local binding slot")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
                 })?,
             },
             ImportOperandTarget::LoaderContext if ordinal.is_none() => {
@@ -661,7 +680,8 @@ fn collect_plt_operands(
             _ => {
                 return Err(Diagnostic::error(
                     "encoded ELF import operand has an invalid symbolic target",
-                ));
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
             }
         };
         fixups.push((
@@ -714,9 +734,10 @@ fn apply_fixup(
         FixupKind::Absolute64 => (8, u64::MAX),
     };
     let end = checked_sum(offset, width, "fixup field end")?;
-    let slice = bytes
-        .get_mut(offset..end)
-        .ok_or_else(|| Diagnostic::error("procedure-linkage fixup exceeds section storage"))?;
+    let slice = bytes.get_mut(offset..end).ok_or_else(|| {
+        Diagnostic::error("procedure-linkage fixup exceeds section storage")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
     let original = if width == 4 {
         u64::from(u32::from_le_bytes(slice.try_into().expect("4-byte field")))
     } else {
@@ -735,6 +756,7 @@ fn apply_fixup(
                 Diagnostic::error(format!(
                     "x86-64 procedure relocation is out of signed-32 range: {delta} byte(s)"
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?;
             u64::from(disp as u32)
         }

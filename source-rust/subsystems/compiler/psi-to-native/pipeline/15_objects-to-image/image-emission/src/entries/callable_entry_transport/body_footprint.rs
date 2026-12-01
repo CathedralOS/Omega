@@ -60,7 +60,12 @@ pub(super) fn collect_from(
         &body.physical_facts().contracts,
         entry,
     )
-    .map_err(|reason| Error::PhysicalEntry(diagnostics::Diagnostic::error(reason)))?;
+    .map_err(|reason| {
+        Error::PhysicalEntry(
+            diagnostics::Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed),
+        )
+    })?;
     let model = source.physical().model();
     let origins = &body.emission_input.emission_facts().physical.cpu;
     let encoded_rows = index_encoded_rows(

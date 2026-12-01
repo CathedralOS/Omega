@@ -94,7 +94,8 @@ pub(crate) fn native_artifact_error(
     context: &str,
     error: impl std::fmt::Display,
 ) -> Vec<diagnostics::Diagnostic> {
-    vec![diagnostics::Diagnostic::error(format!(
-        "native artifact {context} failed: {error}"
-    ))]
+    vec![
+        diagnostics::Diagnostic::error(format!("native artifact {context} failed: {error}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ObjectPublicationFailed),
+    ]
 }

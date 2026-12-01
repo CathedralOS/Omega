@@ -9,6 +9,7 @@ struct Node {
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("Mach-O component export trie: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
 pub(super) fn encode(exports: &[(Vec<u8>, u64)]) -> Result<Vec<u8>, Diagnostic> {

@@ -37,12 +37,14 @@ pub fn validate_requested_dynamic_elf_image(
     {
         return Err(Diagnostic::error(
             "dynamic ELF image custody requires exact normalized ELF imports",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     if image.artifact != *artifact {
         return Err(Diagnostic::error(
             "dynamic ELF image custody does not retain the exact source object artifact",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     validate_dynamic_elf_image_emission(artifact, &image.emission)
 }
@@ -177,7 +179,8 @@ fn validate_target(artifact: &ObjectArtifact, image: &image::FinalImage) -> Resu
     {
         return Err(Diagnostic::error(
             "admitted dynamic ELF target does not match the exact Linux object artifact",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     Ok(())
 }
@@ -203,7 +206,8 @@ pub(crate) fn validate_dynamic_elf_image_emission(
     {
         return Err(Diagnostic::error(
             "admitted dynamic ELF final image does not replay from the exact object artifact",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     Ok(())
 }

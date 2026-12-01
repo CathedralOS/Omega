@@ -186,8 +186,12 @@ pub(crate) fn unit_entry_form(target: target::NativeTarget) -> Option<UnitEntryF
 pub(crate) fn prepare(
     artifact: &crate::ObjectArtifact,
 ) -> Result<Option<PreparedEntry>, Diagnostic> {
-    crate::object_artifact::installed_stack::require_installed_root_provision(artifact)
-        .map_err(|error| Diagnostic::error(error.to_string()))?;
+    crate::object_artifact::installed_stack::require_installed_root_provision(artifact).map_err(
+        |error| {
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        },
+    )?;
     if artifact.physical_entry_binding().is_some() {
         return crate::entries::physical_entry::prepare(artifact).map(Some);
     }
@@ -252,8 +256,10 @@ pub(crate) fn validate_unit_shim(
     relocations: &native_object::RelocationPlan,
     output: &image::EmittedImageOutput,
 ) -> Result<(), Diagnostic> {
-    let form = unit_entry_form(artifact.target)
-        .ok_or_else(|| Diagnostic::error("Unit entry has no mechanics row"))?;
+    let form = unit_entry_form(artifact.target).ok_or_else(|| {
+        Diagnostic::error("Unit entry has no mechanics row")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    })?;
     if shim.surface == EntrySurface::ProvisionedUnit {
         owned_stack::validate(&form, artifact, object, text, shim, output)
     } else {
