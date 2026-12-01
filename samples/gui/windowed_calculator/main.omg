@@ -231,12 +231,12 @@ blocks? terminates? {
     }
     machine wrap_frame(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    { main.frame = 0; transition { _ -> blocks? pump_init(main, window) } }
+    blocks? terminates? { main.frame = 0; transition { _ -> blocks? pump_init(main, window) } }
 
     // Drain at most 16 messages so the title bar, move loop, and close button stay alive.
     machine pump_init(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    { main.pumped = 0; transition { _ -> blocks? pump_loop(main, window) } }
+    blocks? terminates? { main.pumped = 0; transition { _ -> blocks? pump_loop(main, window) } }
     machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window)
     requires true
     blocks? terminates? {

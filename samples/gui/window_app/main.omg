@@ -212,7 +212,9 @@ blocks? terminates? {
     }
     // GetAsyncKeyState is GLOBAL: without this gate an ESC pressed in ANY app
     // (even the Ctrl+Shift+Esc chord) would close this window.
-    machine focus_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+    machine focus_check(main: @mutable Main, window: |macos_gui|::Window)
+    requires true
+    blocks? terminates? {
         main.fw = Gui::foreground_window(@window);
         transition main.fw == main.hwnd { true -> blocks? esc_check(main, window), _ -> blocks? fill_init(main, window) }
     }
