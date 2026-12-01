@@ -195,6 +195,8 @@ fn membership_behind_pointer() -> String {
         source: place(1),
         path: vec![StructuralPathSegment::Referent],
         tag_byte_offset: 0,
+        tag_byte_size: 4,
+        discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
         case: case_id(1),
         case_tag: 0,
         indices: Vec::new(),

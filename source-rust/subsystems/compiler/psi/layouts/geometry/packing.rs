@@ -1,5 +1,7 @@
 //! Compute field offsets and aggregate size from supplied storage geometry.
-use crate::{AggregateGeometryError, ConventionalSumGeometry, StorageGeometry};
+use crate::{
+    AggregateGeometryError, ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding,
+};
 
 pub fn conventional_sum_geometry(
     tag: StorageGeometry,
@@ -42,6 +44,28 @@ pub fn conventional_sum_geometry(
         common_field_offsets,
         payload_byte_offset,
         case_field_offsets,
+        discriminant: SumDiscriminantEncoding::Tagged,
+    })
+}
+
+/// Compact two-case sum geometry where payload-free case 0 is encoded as zero
+/// in the storage of case 1's single provably nonzero scalar payload.
+pub fn zero_sentinel_sum_geometry(
+    payload: StorageGeometry,
+) -> Result<ConventionalSumGeometry, AggregateGeometryError> {
+    valid_alignment(payload.byte_alignment)?;
+    let storage = StorageGeometry {
+        byte_size: align_up(payload.byte_size, payload.byte_alignment)?,
+        byte_alignment: payload.byte_alignment,
+    };
+    Ok(ConventionalSumGeometry {
+        tag_byte_offset: 0,
+        tag: payload,
+        storage,
+        common_field_offsets: Vec::new(),
+        payload_byte_offset: 0,
+        case_field_offsets: vec![Vec::new(), vec![0]],
+        discriminant: SumDiscriminantEncoding::ZeroSentinel,
     })
 }
 

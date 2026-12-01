@@ -854,6 +854,8 @@ pub enum LegalizedScalarInstructionKind {
         case: semantic_vocabulary::StructuralCaseId,
         case_tag: u32,
         tag_byte_offset: u32,
+        tag_byte_size: u8,
+        discriminant: calling_conventions::SumDiscriminantEncoding,
         indices: Vec<LegalizedRuntimeIndexOperand>,
         /// Pointer words the target membership row already recorded.
         pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,

@@ -69,8 +69,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
-- **LIBRARY-REPRESENTATION-FAMILIES.** Implement [representations](wiki/spec/layouts/plans.md#representation-applications), [aliases](wiki/spec/language/generics.md#transparent-type-aliases), [conversions](wiki/spec/layouts/codecs.md#representation-conversions), and [home layouts](wiki/drafts/designs/home_layout_optimization.md).
-
 - **STATE-LOCAL-VALUE-FRONTIER.** (covers **REFERENCE-LOCAL-BINDING-ROUTES**, **BORROWED-STORAGE-RESTORATION**, **MATCH-SELECTIVE-LOWERING**) Carry exact value and backing identity through [borrows and restoration](wiki/spec/language/ownership.md#borrowed-storage-invariant-windows) and [match joins](wiki/spec/language/patterns.md). Prove valid mutable moves and repairs across aliases and suspension. Refuse shared moves, unclosed linear obligations, stale backing and joins with incompatible loan states.
 
 - **MODULE-NAMESPACE-RESOLUTION.** (covers **RUNTIME-VALUE-GENERICS**, **STRUCTURAL-GENERIC-MATCHING**, **FINITE-GENERIC-DISPATCH**) Complete [generics](wiki/spec/language/generics.md).

@@ -19,6 +19,8 @@ pub(crate) fn observe(
         path,
         case_tag,
         tag_byte_offset,
+        tag_byte_size,
+        discriminant,
         indices,
         pointer_slots,
         ..
@@ -28,6 +30,10 @@ pub(crate) fn observe(
     };
     let result = row.result.ok_or_else(|| invalid())?;
     if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+        return Err(invalid());
+    }
+    let width = u32::from(*tag_byte_size);
+    if !matches!(width, 1 | 2 | 4 | 8) {
         return Err(invalid());
     }
     let place = *place;
@@ -41,21 +47,46 @@ pub(crate) fn observe(
         let indices = indices.get(leaf_index..).ok_or(invalid())?;
         let pointer = scale(builder, row, place, *tag_byte_offset, pointer, indices)?;
         let (pointer, displacement) =
-            super::super::memory_pointer(builder, row, place, pointer, *tag_byte_offset, 4)?;
+            super::super::memory_pointer(builder, row, place, pointer, *tag_byte_offset, width)?;
         super::super::runtime_address::footprint(
             builder,
             row,
             place,
             *tag_byte_offset,
-            4,
+            width,
             indices,
             super::super::runtime_address::Written::None,
         )?;
+        let (load_kind, load_key) = match width {
+            1 => (
+                SelectedInstructionKind::Load8 {
+                    byte_offset: displacement,
+                },
+                builder.constraints.keys.load8,
+            ),
+            2 => (
+                SelectedInstructionKind::Load16 {
+                    byte_offset: displacement,
+                },
+                builder.constraints.keys.load16,
+            ),
+            4 => (
+                SelectedInstructionKind::Load32 {
+                    byte_offset: displacement,
+                },
+                builder.constraints.keys.load32,
+            ),
+            8 => (
+                SelectedInstructionKind::Load64 {
+                    byte_offset: displacement,
+                },
+                builder.constraints.keys.load64,
+            ),
+            _ => return Err(invalid()),
+        };
         builder.emit(
-            SelectedInstructionKind::Load32 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load32.ok_or_else(|| invalid())?,
+            load_kind,
+            load_key.ok_or_else(|| invalid())?,
             &[pointer, tag],
             provenance,
         )?;
@@ -70,37 +101,77 @@ pub(crate) fn observe(
             .find(|(stored, offset, _)| *stored == place && *offset == 0)
             .map(|(_, _, register)| *register)
             .ok_or_else(|| invalid())?;
+        let extend_kind = match width {
+            1 => SelectedInstructionKind::ZeroExtendU8,
+            2 => SelectedInstructionKind::ZeroExtendU16,
+            4 => SelectedInstructionKind::ZeroExtendU32,
+            8 => SelectedInstructionKind::CopyI64,
+            _ => return Err(invalid()),
+        };
         builder.emit(
-            SelectedInstructionKind::ZeroExtendU32,
+            extend_kind,
             builder.constraints.keys.copy_i64,
             &[fragment, tag],
             provenance,
         )?;
     }
-    let expected = transport_register(builder, place, 0)?;
-    builder.emit_materialize_i64(
-        IntegerValue::Unsigned(u128::from(*case_tag)),
-        expected,
-        Default::default(),
-    )?;
-    builder.emit(
-        SelectedInstructionKind::CompareI64,
-        builder.constraints.keys.compare_i64,
-        &[tag, expected],
-        Default::default(),
-    )?;
     let output = builder.register(
         result.value,
         result.definition_site,
         semantic_vocabulary::ClosedScalarType::Boolean,
     )?;
-    builder.emit(
-        SelectedInstructionKind::MaterializeBooleanEqual,
-        builder.constraints.keys.materialize_boolean,
-        &[output],
-        crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
-            result.value,
-        ),
-    )?;
+    match discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged => {
+            let expected = transport_register(builder, place, 0)?;
+            builder.emit_materialize_i64(
+                IntegerValue::Unsigned(u128::from(*case_tag)),
+                expected,
+                Default::default(),
+            )?;
+            builder.emit(
+                SelectedInstructionKind::CompareI64,
+                builder.constraints.keys.compare_i64,
+                &[tag, expected],
+                Default::default(),
+            )?;
+            builder.emit(
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                builder.constraints.keys.materialize_boolean,
+                &[output],
+                crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
+                    result.value,
+                ),
+            )?;
+        }
+        calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
+            let zero = transport_register(builder, place, 0)?;
+            builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, Default::default())?;
+            let (operands, materialize) = match *case_tag {
+                0 => (
+                    [tag, zero],
+                    SelectedInstructionKind::MaterializeBooleanEqual,
+                ),
+                1 => (
+                    [zero, tag],
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                ),
+                _ => return Err(invalid()),
+            };
+            builder.emit(
+                SelectedInstructionKind::CompareI64,
+                builder.constraints.keys.compare_i64,
+                &operands,
+                Default::default(),
+            )?;
+            builder.emit(
+                materialize,
+                builder.constraints.keys.materialize_boolean,
+                &[output],
+                crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
+                    result.value,
+                ),
+            )?;
+        }
+    }
     Ok(output)
 }

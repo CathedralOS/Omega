@@ -640,14 +640,18 @@ pub(super) fn storage_scalars_satisfy<'types>(
     if active.len() >= 128 || active.contains(&root) {
         return false;
     }
-    let Some(shape) = crate::structural_shape(types.clone(), root) else {
+    let Some(declaration) = crate::structural_declaration(types.clone(), root) else {
         return false;
     };
     active.push(root);
-    let valid = match shape {
+    let valid = match &declaration.shape {
         StructuralTypeShape::PrimitiveScalar(scalar) => accepts(*scalar),
         StructuralTypeShape::FixedArray { element, .. } => {
             storage_scalars_satisfy(types.clone(), *element, active, accepts)
+        }
+        StructuralTypeShape::Sum { .. } => {
+            terminal_psi::sum_zero_sentinel_total_integer(types.clone(), declaration)
+                .is_some_and(|integer| accepts(ScalarType::Integer(integer)))
         }
         StructuralTypeShape::Record { fields, .. } => fields
             .iter()

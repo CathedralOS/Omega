@@ -232,23 +232,44 @@ impl ValueImageDecoder<'_, '_> {
         bytes: &[u8],
     ) -> Result<(), TerminalInterpretError> {
         let layout = self.geometry.sum_layout(root)?;
-        let width = self.geometry.tag_width()?;
-        let mut tag = [0_u8; 8];
-        tag[..width].copy_from_slice(bytes.get(..width).ok_or(malformed())?);
-        let case_position = usize::try_from(u64::from_le_bytes(tag)).map_err(|_| malformed())?;
-        let case = cases.get(case_position).ok_or(
-            TerminalInterpretError::ContentTransformationMismatch(
-                "resident image contains an invalid case tag",
-            ),
-        )?;
-        self.storage.stage_case(self.home.clone(), root, case.id)?;
-        self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
-        self.sum_fields(
-            &case.fields,
-            &layout.case_field_offsets[case_position],
-            bytes,
-            Some(case.id),
-        )
+        match layout.discriminant {
+            layout_plans::SumDiscriminantEncoding::Tagged => {
+                let width = self.geometry.tag_width()?;
+                let mut tag = [0_u8; 8];
+                tag[..width].copy_from_slice(bytes.get(..width).ok_or(malformed())?);
+                let case_position =
+                    usize::try_from(u64::from_le_bytes(tag)).map_err(|_| malformed())?;
+                let case = cases.get(case_position).ok_or(
+                    TerminalInterpretError::ContentTransformationMismatch(
+                        "resident image contains an invalid case tag",
+                    ),
+                )?;
+                self.storage.stage_case(self.home.clone(), root, case.id)?;
+                self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
+                self.sum_fields(
+                    &case.fields,
+                    &layout.case_field_offsets[case_position],
+                    bytes,
+                    Some(case.id),
+                )
+            }
+            layout_plans::SumDiscriminantEncoding::ZeroSentinel => {
+                let width = usize::try_from(layout.storage.byte_size).map_err(|_| malformed())?;
+                let slice = bytes.get(..width).ok_or(malformed())?;
+                let case_position = usize::from(!slice.iter().all(|&byte| byte == 0));
+                let case = cases.get(case_position).ok_or(malformed())?;
+                self.storage.stage_case(self.home.clone(), root, case.id)?;
+                if case_position == 1 {
+                    self.sum_fields(
+                        &case.fields,
+                        &layout.case_field_offsets[case_position],
+                        bytes,
+                        Some(case.id),
+                    )?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn sum_fields(

@@ -127,6 +127,8 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
         source: place(1),
         path: path.clone(),
         tag_byte_offset: 8,
+        tag_byte_size: 4,
+        discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
         case: case_id(1),
         case_tag: 0,
         indices: vec![index.clone()],
