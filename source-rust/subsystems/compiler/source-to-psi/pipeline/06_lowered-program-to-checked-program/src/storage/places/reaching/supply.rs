@@ -40,13 +40,34 @@ impl<'a> Storage<'a> {
                 // A partial transfer can introduce an unavailable element;
                 // a vacancy, unknown alias effect or non-array producer has
                 // no whole-array proof. Let the caller judge individual cells.
-                if !row.backing.definitely_contains(watched)
+                if !row.backing.covers_whole_storage(watched)
                     || !matches!(
                         row.stored,
-                        Stored::Moved(_) | Stored::Zeroed | Stored::Established
+                        Stored::Moved(_) | Stored::Zeroed | Stored::Established | Stored::Case(_)
                     )
                 {
                     return Ok(Supply::Direct(Reached::Unestablished));
+                }
+                if matches!(
+                    row.stored,
+                    Stored::Zeroed | Stored::Established | Stored::Case(_)
+                ) {
+                    return Ok(Supply::Direct(Reached::Established(
+                        watched.place.segments.len(),
+                    )));
+                }
+                if let Stored::Moved(source) = &row.stored
+                    && !row.backing.definitely_contains(watched)
+                {
+                    return self.reaching_supply(
+                        references,
+                        tables,
+                        Asked::Contents(source),
+                        row.block,
+                        row.position - 1,
+                        budget,
+                        concerns,
+                    );
                 }
             }
             if matches!(

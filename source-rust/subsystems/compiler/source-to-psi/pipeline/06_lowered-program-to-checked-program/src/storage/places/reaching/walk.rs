@@ -396,17 +396,38 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         row: &Logged,
+        partial_write_depth: u8,
         concerns: Construct,
     ) -> Checked<bool> {
         match &row.stored {
-            Stored::Value(_) | Stored::Zeroed | Stored::Established => Ok(true),
+            Stored::Value(_)
+            | Stored::ErasedScalar(_)
+            | Stored::Zeroed
+            | Stored::Established
+            | Stored::Case(_) => Ok(true),
             Stored::Moved(source) => {
                 let before = (row.block, row.position - 1);
                 let missing = self.any_leaf(
                     source,
                     concerns,
                     references,
-                    |_, _| false,
+                    |references, whole| {
+                        if partial_write_depth >= 8 || !self.cleanup_writes.is_empty() {
+                            return false;
+                        }
+                        let mut budget = self.initialization_budget();
+                        budget.initialization = Initialization::WholeArray;
+                        budget.partial_write_depth = partial_write_depth + 1;
+                        self.reaching(
+                            references,
+                            tables,
+                            Asked::Contents(whole),
+                            before,
+                            &mut budget,
+                            concerns,
+                        )
+                        .is_ok_and(|reached| reached != Reached::Unestablished)
+                    },
                     |references, leaf| {
                         let mut budget = self.initialization_budget();
                         Ok(self.reaching(
@@ -460,7 +481,9 @@ impl<'a> Storage<'a> {
             return Ok(Supply::transfer(address).within(projection));
         }
         let address = budget.add_equation();
-        if budget.initialization == Initialization::WholeArray && resolved.single_place().is_none()
+        if budget.initialization == Initialization::WholeArray
+            && resolved.single_place().is_none()
+            && !resolved.supports_whole_storage_walk()
         {
             budget.add_supply(address, Supply::Direct(Reached::Unestablished));
             return Ok(Supply::transfer(address));
@@ -534,9 +557,13 @@ impl<'a> Storage<'a> {
                         );
                     if !ended
                         || budget.initialization == Initialization::WholeArray
-                            && !row.backing.definitely_contains(resolved)
+                            && !row.backing.covers_whole_storage(resolved)
                             && self.partial_write_preserves_initialization(
-                                references, tables, row, concerns,
+                                references,
+                                tables,
+                                row,
+                                budget.partial_write_depth,
+                                concerns,
                             )?
                         || self.call_preserves_extent(references, asked, row, concerns)?
                     {
@@ -601,119 +628,165 @@ impl<'a> Storage<'a> {
                     });
                     destination = upstream;
                 }
-                // A block formal is a new owner of the selected edge's actual
-                // value. Follow that exact region before the edge consumes it;
-                // do not invent initial contents or pick one predecessor's value.
-                if let StructuralPlaceKind::BlockParameter {
-                    block: owner,
-                    position,
-                } = self.root_kind(asked_root(asked), concerns)?
-                    && owner == block
+                if budget.initialization == Initialization::WholeArray
+                    && resolved.single_place().is_none()
                 {
-                    let target = self.block(block)?;
-                    let position = usize::try_from(position).map_err(|_| {
-                        self.foreign(concerns, "a block formal position exceeds usize")
-                    })?;
-                    let parameter =
-                        target.structural_parameters.get(position).ok_or_else(|| {
-                            self.foreign(concerns, "a block formal is outside its telescope")
-                        })?;
-                    if parameter.place != asked_root(asked)
-                        || usize::try_from(parameter.position).ok() != Some(position)
-                    {
-                        return Err(self.foreign(concerns, "a block formal has another owner"));
+                    let mut enters_block_param = false;
+                    for root in resolved.region_roots() {
+                        if let StructuralPlaceKind::BlockParameter { block: owner, .. } =
+                            self.root_kind(root, concerns)?
+                            && owner == block
+                        {
+                            enters_block_param = true;
+                            break;
+                        }
                     }
-                    // A transfer establishes a whole value, as a whole store
-                    // closes any window on the destination. A window on its
-                    // source is owed at the edge's ordinary consumption point.
-                    if matches!(asked, Asked::Window { .. }) {
-                        budget.add_supply(destination, Supply::Direct(Reached::Closed));
+                    if enters_block_param {
+                        budget.add_supply(destination, Supply::Direct(Reached::Unestablished));
                         continue;
                     }
-                    budget.crossed_entries[index(block.get())] = true;
-                    self.visit_incoming_storage(
-                        target,
-                        position,
-                        concerns,
-                        |predecessor, actual| {
-                            let mut source = actual.clone();
-                            let beneath = &asked.place().segments;
-                            source.segments.extend_from_slice(beneath);
-                            let asked = match asked {
-                                Asked::Contents(_) => Asked::Contents(&source),
-                                Asked::Case(_, excluded) => Asked::Case(&source, excluded),
-                                Asked::Window { .. } => {
-                                    unreachable!("windows close at the binding")
-                                }
-                            };
-                            let supply = self
-                                .reaching_supply(
-                                    references,
-                                    tables,
-                                    asked,
-                                    predecessor,
-                                    usize::MAX,
-                                    budget,
-                                    concerns,
-                                )?
-                                .within(beneath.len());
-                            budget.add_supply(destination, supply);
-                            Ok(())
-                        },
-                    )?;
-                    continue;
-                }
-                if block == self.graph.entry() {
-                    let supply = match (asked, self.root_kind(asked_root(asked), concerns)?) {
-                        // A path that never passed the opening write.
-                        (Asked::Window { .. }, _) => Supply::Direct(Reached::Closed),
-                        // A formal arrives with its declared type established.
-                        // A selected field need not name one entry value,
-                        // especially when its index changes in a ranked loop.
-                        (Asked::Contents(leaf), StructuralPlaceKind::Parameter { .. }) => {
-                            let depth = leaf.segments.len();
-                            if budget.observations == Observations::WholeInput && depth == 0 {
-                                Supply::Direct(Reached::Input(leaf.root))
-                            } else if budget.observations == Observations::WholeInput
-                                && let Some(exact) = self.interned(tables, leaf, concerns)?
-                            {
-                                Supply::Direct(Reached::InputProjection(exact))
-                            } else if budget.observations == Observations::None {
-                                Supply::Direct(Reached::Established(depth))
-                            } else {
-                                self.interned(tables, leaf, concerns)?
-                                    .and_then(|place| {
-                                        self.boundaries.entry.get(index(place.get())).copied()
-                                    })
-                                    .flatten()
-                                    .map_or(Supply::Direct(Reached::Established(depth)), |value| {
-                                        Supply::Boundary { value, depth }
-                                    })
+                    if block == self.graph.entry() {
+                        let mut any_root = false;
+                        let mut all_readable_params = true;
+                        for root in resolved.region_roots() {
+                            any_root = true;
+                            let readable_param =
+                                matches!(
+                                    self.root_kind(root, concerns)?,
+                                    StructuralPlaceKind::Parameter { .. }
+                                ) && !self.lowered.structural_parameters.iter().any(|parameter| {
+                                    parameter.place == root
+                                        && parameter.access
+                                            == terminal_psi::StructuralAccess::WriteOnlyBorrow
+                                });
+                            if !readable_param {
+                                all_readable_params = false;
+                                break;
                             }
                         }
-                        // A formal holds at entry the case its entry names
-                        // stand for, and what the machine's own `requires`
-                        // says of them is assumed there. Other storage
-                        // holds nothing at entry; that it holds nothing is
-                        // the contents question's answer to give.
-                        (Asked::Case(sum, _), _) => Supply::Direct(self.named_case(
-                            tables,
-                            sum,
-                            None,
-                            &self.boundaries.entry_cases,
+                        let supply = if any_root && all_readable_params {
+                            Supply::Direct(Reached::Established(resolved.place.segments.len()))
+                        } else {
+                            Supply::Direct(Reached::Unestablished)
+                        };
+                        budget.add_supply(destination, supply);
+                    }
+                } else {
+                    // A block formal is a new owner of the selected edge's actual
+                    // value. Follow that exact region before the edge consumes it;
+                    // do not invent initial contents or pick one predecessor's value.
+                    if let StructuralPlaceKind::BlockParameter {
+                        block: owner,
+                        position,
+                    } = self.root_kind(asked_root(asked), concerns)?
+                        && owner == block
+                    {
+                        let target = self.block(block)?;
+                        let position = usize::try_from(position).map_err(|_| {
+                            self.foreign(concerns, "a block formal position exceeds usize")
+                        })?;
+                        let parameter =
+                            target.structural_parameters.get(position).ok_or_else(|| {
+                                self.foreign(concerns, "a block formal is outside its telescope")
+                            })?;
+                        if parameter.place != asked_root(asked)
+                            || usize::try_from(parameter.position).ok() != Some(position)
+                        {
+                            return Err(self.foreign(concerns, "a block formal has another owner"));
+                        }
+                        // A transfer establishes a whole value, as a whole store
+                        // closes any window on the destination. A window on its
+                        // source is owed at the edge's ordinary consumption point.
+                        if matches!(asked, Asked::Window { .. }) {
+                            budget.add_supply(destination, Supply::Direct(Reached::Closed));
+                            continue;
+                        }
+                        budget.crossed_entries[index(block.get())] = true;
+                        self.visit_incoming_storage(
+                            target,
+                            position,
                             concerns,
-                        )?),
-                        (
-                            Asked::Contents(_),
-                            StructuralPlaceKind::BlockParameter { .. }
-                            | StructuralPlaceKind::Result
-                            | StructuralPlaceKind::OperationResult { .. }
-                            | StructuralPlaceKind::ByteSequenceLiteral { .. }
-                            | StructuralPlaceKind::ProviderAttachment { .. }
-                            | StructuralPlaceKind::TrivialAffineLocal { .. },
-                        ) => Supply::Direct(Reached::Unestablished),
-                    };
-                    budget.add_supply(destination, supply);
+                            |predecessor, actual| {
+                                let mut source = actual.clone();
+                                let beneath = &asked.place().segments;
+                                source.segments.extend_from_slice(beneath);
+                                let asked = match asked {
+                                    Asked::Contents(_) => Asked::Contents(&source),
+                                    Asked::Case(_, excluded) => Asked::Case(&source, excluded),
+                                    Asked::Window { .. } => {
+                                        unreachable!("windows close at the binding")
+                                    }
+                                };
+                                let supply = self
+                                    .reaching_supply(
+                                        references,
+                                        tables,
+                                        asked,
+                                        predecessor,
+                                        usize::MAX,
+                                        budget,
+                                        concerns,
+                                    )?
+                                    .within(beneath.len());
+                                budget.add_supply(destination, supply);
+                                Ok(())
+                            },
+                        )?;
+                        continue;
+                    }
+                    if block == self.graph.entry() {
+                        let supply = match (asked, self.root_kind(asked_root(asked), concerns)?) {
+                            // A path that never passed the opening write.
+                            (Asked::Window { .. }, _) => Supply::Direct(Reached::Closed),
+                            // A formal arrives with its declared type established.
+                            // A selected field need not name one entry value,
+                            // especially when its index changes in a ranked loop.
+                            (Asked::Contents(leaf), StructuralPlaceKind::Parameter { .. }) => {
+                                let depth = leaf.segments.len();
+                                if budget.observations == Observations::WholeInput && depth == 0 {
+                                    Supply::Direct(Reached::Input(leaf.root))
+                                } else if budget.observations == Observations::WholeInput
+                                    && let Some(exact) = self.interned(tables, leaf, concerns)?
+                                {
+                                    Supply::Direct(Reached::InputProjection(exact))
+                                } else if budget.observations == Observations::None {
+                                    Supply::Direct(Reached::Established(depth))
+                                } else {
+                                    self.interned(tables, leaf, concerns)?
+                                        .and_then(|place| {
+                                            self.boundaries.entry.get(index(place.get())).copied()
+                                        })
+                                        .flatten()
+                                        .map_or(
+                                            Supply::Direct(Reached::Established(depth)),
+                                            |value| Supply::Boundary { value, depth },
+                                        )
+                                }
+                            }
+                            // A formal holds at entry the case its entry names
+                            // stand for, and what the machine's own `requires`
+                            // says of them is assumed there. Other storage
+                            // holds nothing at entry; that it holds nothing is
+                            // the contents question's answer to give.
+                            (Asked::Case(sum, _), _) => Supply::Direct(self.named_case(
+                                tables,
+                                sum,
+                                None,
+                                &self.boundaries.entry_cases,
+                                concerns,
+                            )?),
+                            (
+                                Asked::Contents(_),
+                                StructuralPlaceKind::BlockParameter { .. }
+                                | StructuralPlaceKind::Result
+                                | StructuralPlaceKind::OperationResult { .. }
+                                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                                | StructuralPlaceKind::ProviderAttachment { .. }
+                                | StructuralPlaceKind::TrivialAffineLocal { .. },
+                            ) => Supply::Direct(Reached::Unestablished),
+                        };
+                        budget.add_supply(destination, supply);
+                    }
                 }
                 budget.crossed_entries[index(block.get())] = true;
                 let predecessors = self.graph.predecessors(block)?;

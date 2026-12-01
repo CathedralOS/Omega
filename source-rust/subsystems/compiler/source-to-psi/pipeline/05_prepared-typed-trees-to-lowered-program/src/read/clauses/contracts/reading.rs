@@ -810,8 +810,7 @@ impl Program<'_> {
                 // guards the conjuncts that project its payload wherever it
                 // stands: substitution decides a connective by any one part
                 // (`substitute_clause`).
-                return canonical::clauses(conjuncts, Repeated::Merge, id)
-                    .map(Proposition::Conjunction);
+                return canonical::conjunction(conjuncts, id);
             }
             BinaryOperator::Or => {
                 return self.disjunctive_clause(id, scope, &[binary.left, binary.right]);

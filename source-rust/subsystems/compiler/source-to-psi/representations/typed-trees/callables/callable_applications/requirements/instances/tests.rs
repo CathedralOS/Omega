@@ -546,3 +546,176 @@ fn prepare_requirement_in_scope_keeps_polymorphic_lifetimes_and_refuses_explicit
             if message == "a requirement application still has its own lifetime arguments"
     ));
 }
+
+#[test]
+fn closed_requirement_application_recovers_only_supplied_invocation_types() {
+    let mut symbols = SymbolTableBuilder::default();
+    let trait_symbol = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Bindings"));
+    let role_param = symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("Role"));
+    let extra_param =
+        symbols.insert_root(SymbolKind::TypeParameter, SymbolNameRef::Static("Extra"));
+    let template = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("dispatch"));
+    let caller = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("caller"));
+    let supplied_data = symbols.insert_root(SymbolKind::BuiltinType, SymbolNameRef::Static("u64"));
+    let extra_data = symbols.insert_root(SymbolKind::BuiltinType, SymbolNameRef::Static("u32"));
+    let unsupplied_data =
+        symbols.insert_root(SymbolKind::BuiltinType, SymbolNameRef::Static("u16"));
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    program.push_machine(Machine {
+        symbol: caller,
+        name: Identifier::generated("caller"),
+        ..Default::default()
+    });
+    let supplied_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: supplied_data,
+            name: Identifier::generated("u64"),
+        });
+    program
+        .type_reference_table
+        .retain_operand_lifetime_owner(supplied_ref, caller)
+        .unwrap();
+    let extra_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: extra_data,
+            name: Identifier::generated("u32"),
+        });
+    program
+        .type_reference_table
+        .retain_operand_lifetime_owner(extra_ref, caller)
+        .unwrap();
+    let unsupplied_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: unsupplied_data,
+            name: Identifier::generated("u16"),
+        });
+    program
+        .type_reference_table
+        .retain_operand_lifetime_owner(unsupplied_ref, caller)
+        .unwrap();
+    let role_ref = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: role_param,
+            name: Identifier::generated("Role"),
+        });
+    let trait_type_parameters =
+        program
+            .data_type_parameters
+            .insert_many([crate::source_state::data::TypeParameter {
+                symbol: role_param,
+                name: Identifier::generated("Role"),
+                kind: data::TypeParameterKind::Type,
+                ..Default::default()
+            }]);
+    let mut declaration = crate::source_state::trait_definition::TraitDefinition {
+        symbol: trait_symbol,
+        name: Identifier::generated("Bindings"),
+        is_boundary: true,
+        type_parameters: trait_type_parameters,
+        ..Default::default()
+    };
+    program.push_trait_machine_signature(
+        &mut declaration,
+        signature::StateSignature {
+            symbol: template,
+            name: Identifier::generated("dispatch"),
+            return_type: role_ref,
+            ..Default::default()
+        },
+    );
+    program.push_trait_definition(declaration);
+    let generic_args = program
+        .type_reference_table
+        .insert_type_reference_handles([supplied_ref]);
+    let generic_trait = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Generic {
+            base_symbol: trait_symbol,
+            base_name: Identifier::generated("Bindings"),
+            arguments: generic_args,
+            lifetime_arguments: Vec::new(),
+        });
+    let environment =
+        crate::source_state::trait_definition::AppliedTraitScope::from_type_reference(
+            &program,
+            generic_trait,
+            caller,
+        )
+        .expect("closed generic trait application resolves its scope")
+        .environment();
+
+    let app = program.expression_table.retain_static_machine_application(
+        template,
+        Identifier::generated("dispatch"),
+        &[],
+    );
+    program
+        .expression_table
+        .static_machine_application_mut(app)
+        .lexical_owner = caller;
+    program
+        .expression_table
+        .set_static_machine_application_bindings(
+            app,
+            &[static_applications::StaticMachineBinding {
+                parameter: extra_param,
+                value: static_applications::StaticMachineBindingValue::Type(extra_ref),
+            }],
+        );
+    let closed = crate::static_operand_binding::prepare_requirement_in_scope(
+        &mut program,
+        &environment,
+        template,
+        app,
+        &[],
+    )
+    .expect("closed requirement application should prepare cleanly")
+    .expect("generic trait application produces a closed requirement instance");
+
+    // Positive: substituted trait argument owned by the caller is recovered.
+    let (_, signature) = program.trait_machine_signature(closed).unwrap();
+    let (owner, actual) = program
+        .supplied_invocation_type(closed, signature.return_type)
+        .expect("trait argument lookup must succeed")
+        .expect("closed requirement trait argument must recover its caller supplier");
+    assert_eq!(owner, caller);
+    assert_eq!(
+        program.type_reference_table.type_symbol(actual),
+        supplied_data
+    );
+
+    // Positive: a second type reference carrying the same supplied type and caller
+    // lifetime owner also recovers the supplied trait argument.
+    let supplied_copy = program
+        .type_reference_table
+        .insert(types::TypeReferenceNode::Named {
+            symbol: supplied_data,
+            name: Identifier::generated("u64"),
+        });
+    program
+        .type_reference_table
+        .retain_operand_lifetime_owner(supplied_copy, caller)
+        .unwrap();
+    assert_eq!(
+        program
+            .supplied_invocation_type(closed, supplied_copy)
+            .expect("copied supplied type lookup must succeed"),
+        Some((caller, actual))
+    );
+
+    // Negative twin: an unrelated type merely stamped with the caller's region owner
+    // was not supplied by the closed requirement application and must return None.
+    assert_eq!(
+        program
+            .supplied_invocation_type(closed, unsupplied_ref)
+            .expect("unsupplied lookup must not error"),
+        None
+    );
+}

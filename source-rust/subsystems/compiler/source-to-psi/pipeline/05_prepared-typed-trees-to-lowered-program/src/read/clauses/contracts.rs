@@ -25,7 +25,7 @@ use terminal_check_tables::{Checked, Construct};
 
 use crate::StorageShape;
 use crate::body::ValueType;
-use crate::canonical::{self, Repeated};
+use crate::canonical;
 use crate::read::authority::Access;
 use crate::read::clause_terms::{ClauseTerm, ClauseUse};
 use crate::read::places::Member;

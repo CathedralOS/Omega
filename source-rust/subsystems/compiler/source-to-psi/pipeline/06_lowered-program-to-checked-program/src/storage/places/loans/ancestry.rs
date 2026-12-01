@@ -82,6 +82,13 @@ impl<'a> super::super::Storage<'a> {
                     {
                         true
                     }
+                    (LoanRegion::Storage(child), LoanRegion::Storage(parent))
+                        if self.parent_covers_complete_fixed_array_reborrow(
+                            parent, child, concerns,
+                        )? =>
+                    {
+                        true
+                    }
                     _ => loan.lineage.respects_parent(&owner.lineage),
                 };
                 if !preserves_backing {
@@ -115,6 +122,26 @@ impl<'a> super::super::Storage<'a> {
                 ..
             }
         ) && child.is_access_formation_of(self.machine, operation.id)
+    }
+
+    fn parent_covers_complete_fixed_array_reborrow(
+        &self,
+        parent: &Backing,
+        child: &Backing,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        parent.covers_complete_fixed_array_reborrow(child, |place| {
+            let Some(ty) = self.projection_type(place, concerns) else {
+                return Ok(None);
+            };
+            match self.declaration(ty, concerns)?.shape {
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } if length > 0 => Ok(Some(length)),
+                _ => Ok(None),
+            }
+        })
     }
 
     pub(super) fn loan_parent<'loans>(

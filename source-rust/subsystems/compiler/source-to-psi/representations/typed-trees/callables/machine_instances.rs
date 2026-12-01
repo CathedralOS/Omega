@@ -390,6 +390,65 @@ impl TypedTrees {
         if !source.is_valid() || source == reader {
             return Ok(None);
         }
+        let matches_actual = |actual| -> Result<bool, &'static str> {
+            let table = &self.type_reference_table;
+            let same_alias_applications = table.type_alias_applications(actual).count()
+                == table.type_alias_applications(reference).count()
+                && table
+                    .type_alias_applications(actual)
+                    .zip(table.type_alias_applications(reference))
+                    .all(|(left, right)| {
+                        left.application == right.application
+                            && left.declaration == right.declaration
+                            && left.declaration_source == right.declaration_source
+                            && left.reference == right.reference
+                            && left.arguments == right.arguments
+                            && left.lifetime_arguments == right.lifetime_arguments
+                            && left.supplied_operand_owner == right.supplied_operand_owner
+                    });
+            Ok(actual == reference
+                || (table.operand_lifetime_owner(actual) == source
+                    && table.type_symbol(actual) == table.type_symbol(reference)
+                    && table.operand_origin(actual) == table.operand_origin(reference)
+                    && same_alias_applications
+                    && self.specialization_carriers_match(actual, source, reference, source)?))
+        };
+        if let Some(closed) = self.closed_requirement_application(reader) {
+            if let Some(scope) = closed.trait_scope.scope(self) {
+                if scope.argument_owner == source {
+                    for &actual in closed.trait_arguments {
+                        if matches_actual(actual)? {
+                            return Ok(Some((source, actual)));
+                        }
+                    }
+                }
+                for frame in self.enclosing_invocation_frames(scope.argument_owner)? {
+                    if frame.argument_owner != source {
+                        continue;
+                    }
+                    for binding in frame.bindings {
+                        let StaticMachineBindingValue::Type(actual) = binding.value else {
+                            continue;
+                        };
+                        if matches_actual(actual)? {
+                            return Ok(Some((source, actual)));
+                        }
+                    }
+                }
+            }
+            if closed.application.is_valid() {
+                let app = self.static_machine_application(closed.application);
+                if app.lexical_owner == source {
+                    for binding in self.static_machine_application_bindings(closed.application) {
+                        if let StaticMachineBindingValue::Type(actual) = binding.value
+                            && matches_actual(actual)?
+                        {
+                            return Ok(Some((source, actual)));
+                        }
+                    }
+                }
+            }
+        }
         for frame in self.enclosing_invocation_frames(reader)? {
             if frame.argument_owner != source {
                 continue;
@@ -398,28 +457,7 @@ impl TypedTrees {
                 let StaticMachineBindingValue::Type(actual) = binding.value else {
                     continue;
                 };
-                let table = &self.type_reference_table;
-                let same_alias_applications = table.type_alias_applications(actual).count()
-                    == table.type_alias_applications(reference).count()
-                    && table
-                        .type_alias_applications(actual)
-                        .zip(table.type_alias_applications(reference))
-                        .all(|(left, right)| {
-                            left.application == right.application
-                                && left.declaration == right.declaration
-                                && left.declaration_source == right.declaration_source
-                                && left.reference == right.reference
-                                && left.arguments == right.arguments
-                                && left.lifetime_arguments == right.lifetime_arguments
-                                && left.supplied_operand_owner == right.supplied_operand_owner
-                        });
-                if actual == reference
-                    || (table.operand_lifetime_owner(actual) == source
-                        && table.type_symbol(actual) == table.type_symbol(reference)
-                        && table.operand_origin(actual) == table.operand_origin(reference)
-                        && same_alias_applications
-                        && self.specialization_carriers_match(actual, source, reference, source)?)
-                {
+                if matches_actual(actual)? {
                     return Ok(Some((source, actual)));
                 }
             }

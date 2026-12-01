@@ -318,6 +318,7 @@ fn check_partial_array_storage(source: &str) {
                 &mut references,
                 tables,
                 &storage.log[*second],
+                0,
                 Construct::Machine,
             )
             .unwrap()
@@ -1320,4 +1321,87 @@ machine step(p: Point, choose: bool, v: u32) -> u32 {
             Reached::Unestablished
         );
     }
+}
+
+#[test]
+fn fixed_array_callee_window_reborrow_and_duplicate_conjuncts_stay_canonical() {
+    let elaboration = storage_fixture(
+        "data Item {
+             id: [u8; 8];
+             len: u64;
+         }
+         data Catalog {
+             items: [Item; 4];
+             count: u64;
+         }
+         data Choice {
+             case Empty;
+             case Full(payload: [u8; 64]);
+         }
+         machine get_item(c: @Catalog, pos: u64) -> @Item
+             requires pos < 4 && pos < 4 && pos < c.count
+         {
+             (@c.items[pos])
+         }
+         machine get_id(item: @Item) -> @[u8] {
+             transition item.len <= 8 {
+                 true -> (@item.id[0..item.len]),
+                 _ -> (@item.id[0..8])
+             }
+         }
+         machine check_id(s: @[u8]) -> bool {
+             (s.length > 0)
+         }
+         machine dup_bound(x: u64) -> u64
+             requires x < 4 && x < 4
+         {
+             (x)
+         }
+         machine empty_choice() -> Choice {
+             (Choice::Empty)
+         }
+         machine entry(c: @Catalog) -> u64 terminates? {
+             let _empty: Choice = empty_choice();
+             let _bounded: u64 = dup_bound(1);
+             transition { _ -> each(c, 0, 0) }
+             machine each(c: @Catalog, pos: u64, acc: u64) -> u64
+                 terminates?
+                 requires acc <= pos
+             {
+                 transition pos < c.count && pos < 4 {
+                     true -> consider(c, pos, acc),
+                     false -> (acc)
+                 }
+             }
+             machine consider(c: @Catalog, pos: u64, acc: u64) -> u64
+                 terminates?
+                 requires pos < 4 && pos < c.count && acc <= pos
+             {
+                 let item: @Item = get_item(c, pos);
+                 let ok: bool = check_id(get_id(item));
+                 transition ok {
+                     true -> each(c, pos + 1, acc + 1),
+                     _ -> each(c, pos + 1, acc)
+                 }
+             }
+         }",
+    );
+    // Every lowered proposition must satisfy canonical wire validation
+    // (e.g., duplicate `pos < 4 && pos < 4` must not emit a 1-element Conjunction).
+    for machine in &elaboration.module.machines {
+        for clause in machine
+            .contract
+            .requires
+            .iter()
+            .chain(&machine.contract.source_checked_requires)
+        {
+            clause
+                .validate()
+                .expect("lowered contract clause must be canonically valid");
+        }
+    }
+    assert!(matches!(
+        crate::judge(Ok(elaboration)).unwrap(),
+        crate::RouteVerdict::Accepted(_)
+    ));
 }

@@ -285,6 +285,7 @@ pub(crate) struct Reaching {
     /// same storage boundary on every arrival.
     pub(super) use_case_edges: bool,
     pub(super) remaining: usize,
+    pub(super) partial_write_depth: u8,
     pub(super) crossed_entries: Vec<bool>,
     // Entries whose current selector evaluations justify a reaching store.
     // A later-discovered backedge retires this correspondence too.
