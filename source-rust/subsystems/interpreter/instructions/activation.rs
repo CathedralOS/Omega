@@ -10,6 +10,51 @@ use crate::storage::storage_addresses::ScalarStorageAddress;
 use crate::{TerminalEffectWait, TerminalInterpretError, TerminalSuspension};
 pub(crate) use driver::OwnedActivations;
 
+/// Which activation storage plans this executor can realize and resume.
+/// Restricting the supported set rejects preparing or resuming an activation
+/// whose plan is unsupported without substituting another plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SupportedActivationStoragePlans {
+    pub fixed: bool,
+    pub split: bool,
+}
+
+impl SupportedActivationStoragePlans {
+    pub const fn all() -> Self {
+        Self {
+            fixed: true,
+            split: true,
+        }
+    }
+
+    pub const fn fixed_only() -> Self {
+        Self {
+            fixed: true,
+            split: false,
+        }
+    }
+
+    pub const fn split_only() -> Self {
+        Self {
+            fixed: false,
+            split: true,
+        }
+    }
+
+    pub const fn supports(self, storage: terminal_psi::TerminalActivationStorage) -> bool {
+        match storage {
+            terminal_psi::TerminalActivationStorage::Fixed => self.fixed,
+            terminal_psi::TerminalActivationStorage::Split => self.split,
+        }
+    }
+}
+
+impl Default for SupportedActivationStoragePlans {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
 /// Installed programs keep the checked field path and reply type for each
 /// park. Stepping does not revisit domain policies or search record fields.
 #[derive(Default)]
@@ -276,7 +321,9 @@ impl crate::engine::execution::TerminalExecution<'_> {
             ActivationOperation::Prepare => {
                 return self.prepare_activation(operation, boundary_declaration);
             }
-            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
+            ActivationOperation::StepFixed
+            | ActivationOperation::StepFixedProgress
+            | ActivationOperation::StepSplit => {
                 return self.step_activation(operation, boundary_declaration);
             }
             ActivationOperation::Resume => {

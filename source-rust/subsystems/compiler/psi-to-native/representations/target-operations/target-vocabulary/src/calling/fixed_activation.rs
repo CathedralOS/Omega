@@ -146,6 +146,7 @@ impl FixedActivationBinding {
             ActivationOperation::LeaseGetMutable => 8,
             ActivationOperation::ResumeLease => 9,
             ActivationOperation::StepFixedProgress => 10,
+            ActivationOperation::StepSplit => 11,
         });
     }
 }

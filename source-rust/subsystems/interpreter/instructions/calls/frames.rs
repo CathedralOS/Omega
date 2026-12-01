@@ -328,6 +328,33 @@ impl TerminalExecution<'_> {
         structural_arguments: &[StructuralArgument],
         prepared_arguments: StructuralCallArguments,
         claim_transfers: &[ClaimTransfer],
+        result: SuspendedCallResult,
+    ) -> Result<(), TerminalInterpretError> {
+        self.enter_call_without_split_tracking(
+            callee_id,
+            callee,
+            scalar_arguments,
+            structural_arguments,
+            prepared_arguments,
+            claim_transfers,
+            result,
+        )?;
+        let may_suspend = callee
+            .declaration
+            .as_ref()
+            .is_some_and(|d| d.published_may_suspend);
+        self.owned_activations
+            .record_split_frame_entry(self.call_stack.current(), may_suspend)
+    }
+
+    pub(crate) fn enter_call_without_split_tracking(
+        &mut self,
+        callee_id: MachineId,
+        callee: &terminal_psi::TerminalMachine,
+        scalar_arguments: &[TerminalScalarValue],
+        structural_arguments: &[StructuralArgument],
+        prepared_arguments: StructuralCallArguments,
+        claim_transfers: &[ClaimTransfer],
         mut result: SuspendedCallResult,
     ) -> Result<(), TerminalInterpretError> {
         let values = bind_arguments(&callee.parameters, scalar_arguments, self.account.as_ref())

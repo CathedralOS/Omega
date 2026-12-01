@@ -151,6 +151,7 @@ impl TerminalExecution<'_> {
         if self.returning_owned_activation() {
             return self.finish_owned_activation(completed);
         }
+        let finished_home = self.call_stack.current();
         let Some(mut caller) = self.call_stack.pop() else {
             if completed.destination.is_some() {
                 self.failed_return = Some(FailedReturn {
@@ -183,6 +184,8 @@ impl TerminalExecution<'_> {
                 completed.value,
             )));
         };
+        self.owned_activations
+            .record_split_frame_exit(finished_home);
         let loan_completions = std::mem::take(&mut caller.loan_completions);
         let expected = self.restore_return_caller(caller);
         if let Err(error) = self.install_return(&mut completed, &expected, &loan_completions) {

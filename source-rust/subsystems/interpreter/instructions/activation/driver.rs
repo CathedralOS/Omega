@@ -29,11 +29,43 @@ struct Parked {
     control: StepControl,
 }
 
+struct ExecutionLease {
+    backing: RetainedBacking,
+    execution_frames: Vec<usize>,
+    peak_execution_frames: usize,
+}
+
+impl ExecutionLease {
+    fn new(backing: RetainedBacking) -> Self {
+        Self {
+            backing,
+            execution_frames: Vec::new(),
+            peak_execution_frames: 0,
+        }
+    }
+
+    fn enter_non_parking(&mut self, home: usize) {
+        self.execution_frames.push(home);
+        self.peak_execution_frames = self.peak_execution_frames.max(self.execution_frames.len());
+    }
+
+    fn leave_frame(&mut self, home: usize) {
+        if self.execution_frames.last() == Some(&home) {
+            self.execution_frames.pop();
+        }
+    }
+
+    fn has_live_execution_frames(&self) -> bool {
+        !self.execution_frames.is_empty()
+    }
+}
+
 struct Running {
     shape: StepShape,
     operation: Operation,
     root: usize,
     backing: RetainedBacking,
+    execution_lease: Option<ExecutionLease>,
     result_backings: ResultBackings,
     caller_control: Option<StepControl>,
 }
@@ -42,6 +74,8 @@ pub(crate) struct OwnedActivations {
     parked: RuntimeRows<u64, Parked>,
     running: Vec<Running>,
     next_token: u64,
+    last_split_peak_execution_frames: usize,
+    last_split_retained_frames: usize,
 }
 
 impl OwnedActivations {
@@ -50,11 +84,73 @@ impl OwnedActivations {
             parked: RuntimeRows::new(account),
             running: Vec::new(),
             next_token: 0,
+            last_split_peak_execution_frames: 0,
+            last_split_retained_frames: 0,
         }
     }
 
     pub(crate) fn has_retained_backing(&self) -> bool {
         !self.parked.is_empty() || !self.running.is_empty()
+    }
+
+    pub(crate) fn active_execution_lease_count(&self) -> usize {
+        self.running
+            .iter()
+            .filter(|running| running.execution_lease.is_some())
+            .count()
+    }
+
+    pub(crate) fn has_active_execution_lease(&self) -> bool {
+        self.active_execution_lease_count() > 0
+    }
+
+    pub(crate) fn last_split_peak_execution_frames(&self) -> usize {
+        self.last_split_peak_execution_frames
+    }
+
+    pub(crate) fn last_split_retained_frames(&self) -> usize {
+        self.last_split_retained_frames
+    }
+
+    pub(crate) fn record_split_frame_entry(
+        &mut self,
+        home: usize,
+        may_suspend: bool,
+    ) -> Result<(), TerminalInterpretError> {
+        let Some(running) = self.running.last_mut() else {
+            return Ok(());
+        };
+        let Some(lease) = &mut running.execution_lease else {
+            return Ok(());
+        };
+        if !may_suspend {
+            lease.enter_non_parking(home);
+        } else if lease.has_live_execution_frames() {
+            return Err(malformed());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_split_frame_exit(&mut self, home: usize) {
+        if let Some(running) = self.running.last_mut()
+            && let Some(lease) = &mut running.execution_lease
+        {
+            lease.leave_frame(home);
+        }
+    }
+
+    pub(crate) fn verify_running_plans(
+        &self,
+        supported: super::SupportedActivationStoragePlans,
+    ) -> Result<(), TerminalInterpretError> {
+        for running in &self.running {
+            if !supported.supports(running.shape.selected.storage) {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "cannot resume activation on an executor that lacks its storage plan; no other plan is substituted",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn insert(&mut self, parked: Parked) -> Result<u64, TerminalInterpretError> {
@@ -79,7 +175,12 @@ impl OwnedActivations {
             .parked
             .values()
             .map(|parked| &parked.backing)
-            .chain(self.running.iter().map(|running| &running.backing));
+            .chain(self.running.iter().map(|running| &running.backing))
+            .chain(
+                self.running
+                    .iter()
+                    .filter_map(|running| running.execution_lease.as_ref().map(|l| &l.backing)),
+            );
         backings.into_iter().any(|backing| {
             matches!(backing.binding(), super::results::RetainedDescriptor::Bytes(binding) if matches(binding))
         }) || self.parked.values().any(|parked| {
@@ -98,6 +199,9 @@ impl OwnedActivations {
         }
         for running in &self.running {
             running.backing.retain_storage(kept);
+            if let Some(lease) = &running.execution_lease {
+                lease.backing.retain_storage(kept);
+            }
             for source in running.result_backings.iter().flatten() {
                 source.retain_storage(kept);
             }
@@ -244,7 +348,7 @@ impl TerminalExecution<'_> {
                 path: receipt.path.clone(),
             })
             .collect();
-        self.enter_call(
+        self.enter_call_without_split_tracking(
             worker,
             callee,
             &scalars,
@@ -271,6 +375,20 @@ impl TerminalExecution<'_> {
         Ok(OperationFlow::Redispatch)
     }
 
+    pub(crate) fn verify_running_activation_plans(&self) -> Result<(), TerminalInterpretError> {
+        self.owned_activations
+            .verify_running_plans(self.supported_activation_storage)
+    }
+
+    pub fn try_release_execution_backing(&mut self) -> Result<(), TerminalInterpretError> {
+        if self.owned_activations.has_active_execution_lease() {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "cannot release split activation execution backing during an interpreter budget pause; only source suspension or return may release execution backing",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn step_activation(
         &mut self,
         operation: &Operation,
@@ -283,8 +401,10 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let [owner] = structural_arguments.as_slice() else {
-            return Err(malformed());
+        let (owner, execution_arg) = match structural_arguments.as_slice() {
+            [owner] => (owner, None),
+            [owner, execution] => (owner, Some(execution)),
+            _ => return Err(malformed()),
         };
         let token = self.activation_token(owner)?;
         let parked = self
@@ -292,6 +412,14 @@ impl TerminalExecution<'_> {
             .parked
             .get(&token)
             .ok_or(malformed())?;
+        if !self
+            .supported_activation_storage
+            .supports(parked.selected.storage)
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "cannot resume activation on an executor that lacks its storage plan; no other plan is substituted",
+            ));
+        }
         if matches!(
             parked.control,
             StepControl::Waiting(_) | StepControl::Leased(_)
@@ -304,6 +432,25 @@ impl TerminalExecution<'_> {
             parked.selected.preparation,
         )
         .map_err(|_| malformed())?;
+        let execution_lease = match (shape.selected.storage, execution_arg) {
+            (terminal_psi::TerminalActivationStorage::Fixed, None) => None,
+            (terminal_psi::TerminalActivationStorage::Split, Some(execution_arg)) => {
+                let formal = boundary.structural_parameters.get(1).ok_or(malformed())?;
+                let backing = RetainedBacking::capture(
+                    self,
+                    execution_arg,
+                    formal,
+                    formal.structural_type,
+                )?;
+                if !super::funding::supports_execution(self, shape.selected, &backing)? {
+                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                        "split activation execution backing is smaller than execution demand; retained backing is never substituted",
+                    ));
+                }
+                Some(ExecutionLease::new(backing))
+            }
+            _ => return Err(malformed()),
+        };
         self.consume_activation_input(operation, owner)?;
         let parked = self
             .owned_activations
@@ -331,11 +478,24 @@ impl TerminalExecution<'_> {
                     .is_some_and(|op| op.id == answer.0.site.operation) => {}
             _ => return Err(malformed()),
         }
+        let mut execution_lease = execution_lease;
+        if let Some(lease) = &mut execution_lease {
+            let current_may_suspend = self
+                .program
+                .verified_machine(self.current_machine)?
+                .declaration
+                .as_ref()
+                .is_some_and(|d| d.published_may_suspend);
+            if !current_may_suspend {
+                lease.enter_non_parking(self.call_stack.current());
+            }
+        }
         let caller_control = self.owned_step.replace(parked.control);
         self.owned_activations.running.push(Running {
             root,
             shape,
             backing: parked.backing,
+            execution_lease,
             result_backings: parked.result_backings,
             operation: operation.clone(),
             caller_control,
@@ -347,9 +507,30 @@ impl TerminalExecution<'_> {
         &mut self,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let running = self.owned_activations.running.pop().ok_or(malformed())?;
+        if let Some(lease) = &running.execution_lease {
+            if lease.has_live_execution_frames() {
+                return Err(malformed());
+            }
+            self.owned_activations.last_split_peak_execution_frames = lease.peak_execution_frames;
+        }
         let control =
             std::mem::replace(&mut self.owned_step, running.caller_control).ok_or(malformed())?;
         let (frames, resume_sites) = self.save_activation_frames(running.root, &running.backing)?;
+        if running.execution_lease.is_some() {
+            for home in self.call_stack.parked_homes(&frames) {
+                let saved = self.call_stack.get(home).ok_or(malformed())?;
+                let may_suspend = self
+                    .program
+                    .verified_machine(saved.current_machine)?
+                    .declaration
+                    .as_ref()
+                    .is_some_and(|d| d.published_may_suspend);
+                if !may_suspend {
+                    return Err(malformed());
+                }
+            }
+            self.owned_activations.last_split_retained_frames = resume_sites.len();
+        }
         let spills = super::spills::ScalarSpills::save(self, &running.backing, &frames, false)?;
         let token = self.owned_activations.insert(Parked {
             selected: running.shape.selected,
@@ -382,6 +563,10 @@ impl TerminalExecution<'_> {
         completed: CompletedReturn,
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         let running = self.owned_activations.running.pop().ok_or(malformed())?;
+        if let Some(lease) = &running.execution_lease {
+            self.owned_activations.last_split_peak_execution_frames = lease.peak_execution_frames;
+            self.owned_activations.last_split_retained_frames = 0;
+        }
         self.owned_step = running.caller_control;
         let caller = self.call_stack.pop().ok_or(malformed())?;
         self.restore_return_caller(caller);
@@ -416,6 +601,14 @@ impl TerminalExecution<'_> {
             .parked
             .get(&token)
             .ok_or(malformed())?;
+        if !self
+            .supported_activation_storage
+            .supports(parked.selected.storage)
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "cannot resume activation on an executor that lacks its storage plan; no other plan is substituted",
+            ));
+        }
         let StepControl::Waiting(waiting) = &parked.control else {
             return Err(malformed());
         };
@@ -726,6 +919,14 @@ impl TerminalExecution<'_> {
             .parked
             .get(&token)
             .ok_or(malformed())?;
+        if !self
+            .supported_activation_storage
+            .supports(parked.selected.storage)
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "cannot resume activation on an executor that lacks its storage plan; no other plan is substituted",
+            ));
+        }
         let program = std::sync::Arc::clone(&self.program);
         let shape = owned_activation::resume_lease_shape(
             &program.catalogs,

@@ -612,29 +612,39 @@ use {omega}/language/core/task.omg;
 machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
 machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
-machine try_split<'storage>(backing: @'storage mutable [u8]) crashes? Trap {
-    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
-        |activation|::ActivationPreparation::Ready { owner } -> failed(),
-        |activation|::ActivationPreparation::Rejected { arguments, retained } -> done()
+machine run_split<'storage>(
+    retained: @'storage mutable [u8],
+    execution: @mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, retained) {
+        |activation|::ActivationPreparation::Ready { owner } -> step_it(move owner, execution),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
-    machine done() {}
+    machine step_it<'back>(
+        ready: |activation|::ReadyActivation<'back, u32, u32, worker, |task|::ActivationStorage::Split>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_split::<u32, u32, worker>(move ready, execution) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        }
+    }
 }
 
-machine main() crashes? Trap {
-    let mutable stack: [u8; 65536];
-    try_split(@mutable stack[..]);
+public machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable retained: [u8; 256];
+    let mutable execution: [u8; 4096];
+    let out: u32 = blocks? run_split(@mutable retained[..], @mutable execution[..]);
+    transition out == 2u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
-    // Psi interpreter refuses unrealized Split explicitly instead of silently rejecting or falling back to Fixed.
+    // Psi interpreter realizes Split in Stage 3.
     let (output, report) = program::invoke(source, &["run"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("Split") && report.contains("Fixed is never substituted"),
-        "{report}"
-    );
+    assert!(output.status.success(), "{report}");
 
-    // Native build admission refuses unrealized Split explicitly with no fallback to Fixed.
-    let native_main = source.replace("machine main()", "public machine main()");
+    // Native build admission still refuses unrealized Split explicitly with no fallback to Fixed until Stage 4.
     let build = r#"
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
@@ -644,7 +654,7 @@ machine build(plan: @mutable BuildPlan) {
 "#;
     let (built, diagnostic) = program::project::check(
         "split-activation-storage-rejected",
-        &[("build.omg", build), ("main.omg", &native_main)],
+        &[("build.omg", build), ("main.omg", source)],
         &["build", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(!built, "{diagnostic}");
@@ -653,3 +663,467 @@ machine build(plan: @mutable BuildPlan) {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn one_entry_machine_runs_under_both_fixed_and_split_activation_storage_in_one_program() {
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/task.omg;
+
+data Req<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, u32>;
+data Permit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, u32>;
+
+data Work<'slot> {
+    seed: u32;
+    req: Req<'slot>;
+}
+
+// Deep non-parking call chain: must execute on execution backing under Split
+// and leave no per-activation retained reservation after it returns.
+machine deep_4(a: u64, b: u64, c: u64, d: u64) -> u32 reaches none {
+    ((a +% b +% c +% d) & 0xffu64) as u32
+}
+machine deep_3(x: u64, y: u64, z: u64) -> u32 reaches none {
+    deep_4(x, y, z, x +% 1u64) +% 1u32
+}
+machine deep_2(x: u64, y: u64) -> u32 reaches none {
+    deep_3(x, y, x +% y) +% 2u32
+}
+machine deep_1(x: u64) -> u32 reaches none {
+    deep_2(x, x +% 3u64) +% 3u32
+}
+
+// One entry machine started under both Fixed and Split plans.
+machine shared_worker<'slot>(work: Work<'slot>) -> u32 reaches none suspends? {
+    let before: u32 = deep_1(work.seed as u64);
+    let reply: u32 = suspends? |activation|::park::<u32>(move work.req);
+    let after: u32 = deep_1((work.seed +% reply) as u64);
+    before +% reply +% after
+}
+
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes Trap {
+    transition ok { true -> done(), false -> failed() }
+    machine done() {}
+}
+
+machine run_fixed<'back, 'slot>(
+    work: Work<'slot>,
+    permit: Permit<'slot>,
+    backing: @'back mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<Work<'slot>, u32, shared_worker, |task|::ActivationStorage::Fixed>(move work, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> step_first(move owner, move permit),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+    machine step_first<'b, 's>(
+        ready: |activation|::ReadyActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Fixed>,
+        permit: Permit<'s>
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_fixed::<Work<'s>, u32, shared_worker>(move ready) {
+            |activation|::ActivationStep::Parked { owner } -> answer_and_finish(move owner, move permit),
+            |activation|::ActivationStep::Returned { value, retained } -> failed()
+        }
+    }
+    machine answer_and_finish<'b, 's>(
+        parked: |activation|::SuspendedActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Fixed>,
+        permit: Permit<'s>
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match |activation|::resume::<Work<'s>, u32, u32, shared_worker, |task|::ActivationStorage::Fixed>(move parked, move permit, 10u32) {
+            |activation|::ResumeAttempt::Ready { owner } -> step_second(move owner),
+            |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
+        }
+    }
+    machine step_second<'b, 's>(
+        ready: |activation|::ReadyActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Fixed>
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_fixed::<Work<'s>, u32, shared_worker>(move ready) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        }
+    }
+}
+
+machine run_split<'back, 'slot>(
+    work: Work<'slot>,
+    permit: Permit<'slot>,
+    retained: @'back mutable [u8],
+    execution: @mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<Work<'slot>, u32, shared_worker, |task|::ActivationStorage::Split>(move work, retained) {
+        |activation|::ActivationPreparation::Ready { owner } -> step_first(move owner, move permit, execution),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+    machine step_first<'b, 's>(
+        ready: |activation|::ReadyActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Split>,
+        permit: Permit<'s>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_split::<Work<'s>, u32, shared_worker>(move ready, execution) {
+            |activation|::ActivationStep::Parked { owner } -> answer_and_finish(move owner, move permit, execution),
+            |activation|::ActivationStep::Returned { value, retained } -> failed()
+        }
+    }
+    machine answer_and_finish<'b, 's>(
+        parked: |activation|::SuspendedActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Split>,
+        permit: Permit<'s>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match |activation|::resume::<Work<'s>, u32, u32, shared_worker, |task|::ActivationStorage::Split>(move parked, move permit, 10u32) {
+            |activation|::ResumeAttempt::Ready { owner } -> step_second(move owner, execution),
+            |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
+        }
+    }
+    machine step_second<'b, 's>(
+        ready: |activation|::ReadyActivation<'b, Work<'s>, u32, shared_worker, |task|::ActivationStorage::Split>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_split::<Work<'s>, u32, shared_worker>(move ready, execution) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        }
+    }
+}
+
+machine verify_fixed_rejects_tight_retained<'back, 'slot>(
+    work: Work<'slot>,
+    retained: @'back mutable [u8]
+) -> bool crashes Trap {
+    match |activation|::prepare::<Work<'slot>, u32, shared_worker, |task|::ActivationStorage::Fixed>(move work, retained) {
+        |activation|::ActivationPreparation::Ready { owner } -> failed(),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> true
+    }
+}
+
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable fixed_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable split_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable tight_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let fixed_pair: |reply|::Pair<'_, u32> = |reply|::new_pair::<u32>(@mutable fixed_slot);
+    let split_pair: |reply|::Pair<'_, u32> = |reply|::new_pair::<u32>(@mutable split_slot);
+    let tight_pair: |reply|::Pair<'_, u32> = |reply|::new_pair::<u32>(@mutable tight_slot);
+
+    // Tight retained backing (48 bytes) covers shared_worker's parking frame
+    // alone, NOT deep_1 -> deep_2 -> deep_3 -> deep_4 (~120 bytes).
+    // Fixed must reject it; Split must accept it using separate execution backing.
+    let mutable fixed_stack: [u8; 4096];
+    let mutable tight_retained_for_fixed: [u8; 48];
+    let mutable tight_retained_for_split: [u8; 48];
+    let mutable split_execution: [u8; 4096];
+
+    let fixed_rejected: bool = verify_fixed_rejects_tight_retained(
+        Work { seed: 5u32, req: move tight_pair.request },
+        @mutable tight_retained_for_fixed[..]
+    );
+    expect(fixed_rejected);
+
+    let fixed_result: u32 = blocks? run_fixed(
+        Work { seed: 5u32, req: move fixed_pair.request },
+        move fixed_pair.permit,
+        @mutable fixed_stack[..]
+    );
+    let split_result: u32 = blocks? run_split(
+        Work { seed: 5u32, req: move split_pair.request },
+        move split_pair.permit,
+        @mutable tight_retained_for_split[..],
+        @mutable split_execution[..]
+    );
+    expect(fixed_result == split_result);
+}
+"#;
+    let (output, report) = program::invoke(source, &["run"]);
+    assert!(output.status.success(), "{report}");
+
+    // Negative twin: supplying an execution slice smaller than Split execution demand
+    // must reject explicitly instead of spilling into retained backing.
+    let too_small_exec = source.replace(
+        "let mutable split_execution: [u8; 4096];",
+        "let mutable split_execution: [u8; 4];",
+    );
+    let (output, report) = program::invoke(&too_small_exec, &["run"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("execution backing is smaller than execution demand"),
+        "{report}"
+    );
+}
+
+#[test]
+fn split_activation_storage_preserves_buffer_across_park_runs_child_fixed_and_enforces_budget_and_executor_plan() {
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/task.omg;
+
+data Packet { a: u32; b: u32; }
+
+data MutReq<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Packet>, u32>;
+data MutPermit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::MutableLease, Packet>, u32>;
+
+data SplitWork<'slot> {
+    seed: u32;
+    mut_req: MutReq<'slot>;
+}
+
+machine deep_leaf(x: u32) -> u32 reaches none { x +% 3u32 }
+machine deep_mid(x: u32) -> u32 reaches none { deep_leaf(x +% 2u32) }
+machine deep_top(x: u32) -> u32 reaches none { deep_mid(x +% 1u32) }
+
+machine child_fixed_worker(input: u32) -> u32 reaches none { input +% 100u32 }
+
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes Trap {
+    transition ok { true -> done(), false -> failed() }
+    machine done() {}
+}
+
+machine run_child_fixed(input: u32) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable child_stack: [u8; 4096];
+    match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, @mutable child_stack[..]) {
+        |activation|::ActivationPreparation::Ready { owner } -> finish_child(move owner),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+    machine finish_child<'b>(
+        ready: |activation|::ReadyActivation<'b, u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        }
+    }
+}
+
+// Split activation that:
+// 1. Calls a deep non-parking chain (on execution backing),
+// 2. Keeps a local buffer `packet` in its parking frame and lends it mutably across a park,
+// 3. Starts and completes a child Fixed activation from inside the Split activation.
+machine split_parent<'slot>(work: SplitWork<'slot>) -> u32
+blocks? crashes? Trap crashes? Abort suspends? terminates? {
+    let non_parking: u32 = deep_top(work.seed);
+    let mutable packet: Packet = Packet { a: non_parking, b: 10u32 };
+    let delta: u32 = suspends? |activation|::park_mutable::<Packet, u32>(move work.mut_req, @mutable packet);
+    let child_out: u32 = blocks? run_child_fixed(packet.a +% packet.b);
+    child_out +% delta
+}
+
+machine drive<'back, 'slot>(
+    slot: @'slot mutable |reply|::ReplySlot,
+    retained: @'back mutable [u8],
+    execution: @mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, u32> =
+        |reply|::new_lease_pair::<|reply|::MutableLease, Packet, u32>(slot);
+    match |activation|::prepare::<SplitWork<'slot>, u32, split_parent, |task|::ActivationStorage::Split>(
+        SplitWork { seed: 4u32, mut_req: move pair.request },
+        retained
+    ) {
+        |activation|::ActivationPreparation::Ready { owner } -> first_step(move owner, move pair.permit, execution),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+    machine first_step<'b, 's>(
+        ready: |activation|::ReadyActivation<'b, SplitWork<'s>, u32, split_parent, |task|::ActivationStorage::Split>,
+        permit: MutPermit<'s>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match blocks? |activation|::step_split::<SplitWork<'s>, u32, split_parent>(move ready, execution) {
+            |activation|::ActivationStep::Parked { owner } -> mutate_and_resume(move owner, move permit, execution),
+            |activation|::ActivationStep::Returned { value, retained } -> failed()
+        }
+    }
+    machine mutate_and_resume<'b, 's>(
+        parked: |activation|::SuspendedActivation<'b, SplitWork<'s>, u32, split_parent, |task|::ActivationStorage::Split>,
+        permit: MutPermit<'s>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        match |activation|::open_lease::<SplitWork<'s>, u32, |reply|::MutableLease, Packet, u32, split_parent, |task|::ActivationStorage::Split>(
+            move parked, move permit
+        ) {
+            |activation|::LeaseAttempt::Leased { lease } -> edit_and_finish(move lease, execution),
+            |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+        }
+    }
+    machine edit_and_finish<'b, 's>(
+        mutable lease: |activation|::SuspensionLease<'b, 's, SplitWork<'s>, u32, |reply|::MutableLease, Packet, u32, split_parent, |task|::ActivationStorage::Split>,
+        execution: @mutable [u8]
+    ) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+        let view: @mutable Packet = |activation|::lease_get_mutable::<SplitWork<'s>, u32, Packet, u32, split_parent, |task|::ActivationStorage::Split>(@mutable lease);
+        expect(view.a == 10u32 && view.b == 10u32);
+        view.b = 30u32;
+        let ready: |activation|::ReadyActivation<'b, SplitWork<'s>, u32, split_parent, |task|::ActivationStorage::Split> =
+            |activation|::resume_lease::<SplitWork<'s>, u32, |reply|::MutableLease, Packet, u32, split_parent, |task|::ActivationStorage::Split>(move lease, 5u32);
+        match blocks? |activation|::step_split::<SplitWork<'s>, u32, split_parent>(move ready, execution) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        }
+    }
+}
+
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable retained: [u8; 4096];
+    let mutable execution: [u8; 4096];
+    let out: u32 = blocks? drive(@mutable slot, @mutable retained[..], @mutable execution[..]);
+    // non_parking = 4+1+2+3 = 10; packet.b mutated to 30; child_out = (10+30)+100 = 140; + delta 5 = 145.
+    expect(out == 145u32);
+}
+"#;
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "split-activation-storage-stage3",
+        false,
+    )
+    .unwrap();
+    let psi_path = directory.path().join("split_stage3.psi");
+    let (output, report) = program::invoke(source, &["--emit-psi", psi_path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(&psi_path).unwrap();
+    let artifact = std::sync::Arc::new(
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap(),
+    );
+    let host = psi_authorization::HostProducerTrust::accept("split stage 3 test host");
+    let authorized =
+        psi_authorization::authorize_terminal_artifact(artifact, Some(&host)).unwrap();
+    let program = terminal_interpreter::TerminalProgram::from_authorized(&authorized).unwrap();
+    let entry = program
+        .entries()
+        .next()
+        .expect("main entry")
+        .machine();
+
+    // 1. Full run: buffer address preserved across park, child Fixed activation completes,
+    //    and non-parking calls execute on execution backing (peak >= 3 frames).
+    let mut full = program
+        .instantiate(
+            entry,
+            &[],
+            terminal_interpreter::TerminalStructuralInputs::default(),
+            None,
+        )
+        .unwrap();
+    assert!(matches!(
+        full.invoke(&mut terminal_work::WorkMeter::unbounded()),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(_))
+    ));
+    assert_eq!(full.active_execution_lease_count(), 0);
+    assert!(full.try_release_execution_backing().is_ok());
+    assert!(
+        full.last_split_peak_execution_frames() >= 3,
+        "expected deep_top -> deep_mid -> deep_leaf to run on execution backing, got peak {}",
+        full.last_split_peak_execution_frames()
+    );
+    assert_eq!(full.last_split_retained_frames(), 0);
+
+    // 2. Interpreter budget pause must NOT release execution backing: attempting to
+    //    release execution backing while paused on budget rejects, and resuming
+    //    continues on the same execution lease until completion.
+    let mut paused = program
+        .instantiate(
+            entry,
+            &[],
+            terminal_interpreter::TerminalStructuralInputs::default(),
+            None,
+        )
+        .unwrap();
+    let mut saw_budget_pause_with_lease = false;
+    for _ in 0..10_000 {
+        match paused
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::SponsorExhausted(_) => {
+                if paused.active_execution_lease_count() > 0 {
+                    saw_budget_pause_with_lease = true;
+                    let release_err = paused
+                        .try_release_execution_backing()
+                        .expect_err("budget pause must reject releasing execution backing");
+                    assert!(
+                        format!("{release_err:?}").contains("budget pause"),
+                        "unexpected error: {release_err:?}"
+                    );
+                    break;
+                }
+            }
+            terminal_interpreter::TerminalExecutionStatus::Complete(_) => break,
+            other => panic!("unexpected status while stepping budget: {other:?}"),
+        }
+    }
+    assert!(
+        saw_budget_pause_with_lease,
+        "expected to pause on budget while Split execution backing was leased"
+    );
+    assert!(matches!(
+        paused.invoke(&mut terminal_work::WorkMeter::unbounded()),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(_))
+    ));
+    assert_eq!(paused.active_execution_lease_count(), 0);
+    assert!(paused.try_release_execution_backing().is_ok());
+
+    // 3. Reject resuming an activation on an executor that lacks its plan.
+    let mut moved = program
+        .instantiate(
+            entry,
+            &[],
+            terminal_interpreter::TerminalStructuralInputs::default(),
+            None,
+        )
+        .unwrap();
+    let mut paused_split = false;
+    for _ in 0..10_000 {
+        match moved
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::SponsorExhausted(_) => {
+                if moved.active_execution_lease_count() > 0 {
+                    paused_split = true;
+                    break;
+                }
+            }
+            terminal_interpreter::TerminalExecutionStatus::Complete(_) => break,
+            other => panic!("unexpected status: {other:?}"),
+        }
+    }
+    assert!(paused_split, "expected to pause inside Split activation");
+    moved
+        .set_supported_activation_storage(
+            terminal_interpreter::SupportedActivationStoragePlans::fixed_only(),
+        )
+        .unwrap();
+    let resume_err = moved
+        .invoke(&mut terminal_work::WorkMeter::unbounded())
+        .expect_err("resuming Split on Fixed-only executor must reject");
+    assert!(
+        format!("{resume_err:?}").contains("lacks its storage plan"),
+        "unexpected error: {resume_err:?}"
+    );
+
+    // 4. Reject preparing Split on a Fixed-only executor without falling back to Fixed.
+    let mut fixed_only = program
+        .instantiate(
+            entry,
+            &[],
+            terminal_interpreter::TerminalStructuralInputs::default(),
+            None,
+        )
+        .unwrap();
+    fixed_only
+        .set_supported_activation_storage(
+            terminal_interpreter::SupportedActivationStoragePlans::fixed_only(),
+        )
+        .unwrap();
+    let prep_err = fixed_only
+        .invoke(&mut terminal_work::WorkMeter::unbounded())
+        .expect_err("preparing Split on Fixed-only executor must reject");
+    let prep_msg = format!("{prep_err:?}");
+    assert!(
+        prep_msg.contains("Split") && prep_msg.contains("Fixed is never substituted"),
+        "unexpected error: {prep_msg}"
+    );
+}
+

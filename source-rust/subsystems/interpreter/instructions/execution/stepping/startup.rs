@@ -218,6 +218,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             last_park: 0,
             owned_activations: crate::activation::OwnedActivations::new(account.as_ref()),
             owned_step: None,
+            supported_activation_storage: crate::activation::SupportedActivationStoragePlans::all(),
             result: None,
             returned_byte_sequence: None,
             returned_element_view: None,

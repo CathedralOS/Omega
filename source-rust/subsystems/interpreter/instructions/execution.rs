@@ -163,6 +163,7 @@ pub(crate) mod stepping {
         // supply another producer's pending answer at the same instruction.
         pub(crate) owned_activations: crate::activation::OwnedActivations,
         pub(crate) owned_step: Option<crate::activation::StepControl>,
+        pub(crate) supported_activation_storage: crate::activation::SupportedActivationStoragePlans,
         pub(crate) result: Option<TerminalExecutionResult>,
         pub(crate) returned_byte_sequence: Option<ByteSequenceBinding>,
         pub(crate) returned_element_view: Option<crate::storage::element_views::ElementView>,

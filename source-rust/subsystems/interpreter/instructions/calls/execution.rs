@@ -943,6 +943,12 @@ impl<'artifact> TerminalExecution<'artifact> {
         self.current_machine = callee_id;
         self.current = callee.entry;
         self.next_operation = 0;
+        let may_suspend = callee
+            .declaration
+            .as_ref()
+            .is_some_and(|d| d.published_may_suspend);
+        self.owned_activations
+            .record_split_frame_entry(self.call_stack.current(), may_suspend)?;
         Ok(OperationFlow::Redispatch)
     }
 }

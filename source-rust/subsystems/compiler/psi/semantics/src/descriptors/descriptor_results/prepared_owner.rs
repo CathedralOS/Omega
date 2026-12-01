@@ -27,7 +27,9 @@ impl Transfer {
             ActivationOperation::Prepare => {
                 owned_activation::prepare_shape(module, boundary).map(Self::Prepare)
             }
-            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
+            ActivationOperation::StepFixed
+            | ActivationOperation::StepFixedProgress
+            | ActivationOperation::StepSplit => {
                 owned_activation::step_shape(
                     module,
                     boundary,
@@ -207,7 +209,7 @@ pub(super) fn invocation(
             (Transfer::Resume(s), 2) => field(s.mismatch, s.mismatch_value),
             (Transfer::OpenLease(s), 0) => field(s.mismatch, s.mismatch_owner),
             (Transfer::OpenLease(s), 1) => field(s.mismatch, s.mismatch_permit),
-            (Transfer::Step(_), 0) | (Transfer::ResumeLease(_), 0 | 1) => continue,
+            (Transfer::Step(_), 0 | 1) | (Transfer::ResumeLease(_), 0 | 1) => continue,
             _ => return None,
         };
         let forward = |tail: Vec<DescriptorPathSegment>| {

@@ -151,6 +151,7 @@ wire_enum! {
         9 => LeaseGetMutable,
         10 => ResumeLease,
         11 => StepFixedProgress,
+        12 => StepSplit,
     }
     RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {

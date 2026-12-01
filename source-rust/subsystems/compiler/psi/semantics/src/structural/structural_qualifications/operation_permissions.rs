@@ -1291,7 +1291,7 @@ pub(super) fn validate(
     // Include their sites even when only the preparation's actual backing
     // carries a subject policy. Each row below authenticates the operation.
     use language_core::sealed_intrinsics::ActivationOperation::{
-        Prepare, StepFixed, StepFixedProgress,
+        Prepare, StepFixed, StepFixedProgress, StepSplit,
     };
     let activation_boundaries: std::collections::BTreeSet<_> = module
         .interfaces
@@ -1301,7 +1301,7 @@ pub(super) fn validate(
             matches!(
                 boundary.declaration.as_ref()?.execution,
                 terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                    Prepare | StepFixed | StepFixedProgress
+                    Prepare | StepFixed | StepFixedProgress | StepSplit
                 )
             )
             .then_some(boundary.id)

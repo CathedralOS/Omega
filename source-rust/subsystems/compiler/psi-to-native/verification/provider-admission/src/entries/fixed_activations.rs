@@ -242,6 +242,11 @@ fn action(
                 parked: case(geometry, s.result, s.parked, [s.owner])?,
             }
         }
+        ActivationOperation::StepSplit => {
+            return Err(
+                "activation storage plan Split has no native realization; Fixed is never substituted",
+            );
+        }
         ActivationOperation::Park => {
             let s = owned_activation::park_shape(module, boundary)?;
             A::Park {

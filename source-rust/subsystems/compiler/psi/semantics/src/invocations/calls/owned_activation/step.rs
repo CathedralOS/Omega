@@ -39,9 +39,6 @@ pub fn step_shape(
         .ok_or("step's preparation is absent")?;
     let prepared = super::prepare_shape(module, prepare)?;
     let selected = prepared.selected;
-    if selected.storage != TerminalActivationStorage::Fixed {
-        return Err("step_fixed cannot consume another storage plan");
-    }
     let checked = boundary
         .declaration
         .as_ref()
@@ -58,15 +55,38 @@ pub fn step_shape(
             .filter(|s| !s.is_empty())
             .ok_or("step has an absent identity")
     };
-    let (expected_owner, expected_entry, requires_progress) = match checked.execution {
+    let (expected_owner, expected_entry, requires_progress, expected_storage) = match checked
+        .execution
+    {
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepFixed) => {
-            ("step_fixed", "step_fixed::entry", false)
+            (
+                "step_fixed",
+                "step_fixed::entry",
+                false,
+                TerminalActivationStorage::Fixed,
+            )
         }
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
             ActivationOperation::StepFixedProgress,
-        ) => ("step_fixed_progress", "step_fixed_progress::entry", true),
+        ) => (
+            "step_fixed_progress",
+            "step_fixed_progress::entry",
+            true,
+            TerminalActivationStorage::Fixed,
+        ),
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepSplit) => {
+            (
+                "step_split",
+                "step_split::entry",
+                false,
+                TerminalActivationStorage::Split,
+            )
+        }
         _ => return Err("step differs from its sealed core declaration"),
     };
+    if selected.storage != expected_storage {
+        return Err("step operation cannot consume another storage plan");
+    }
     if boundary.kind != terminal_psi::BoundaryRequirementKind::Machine
         || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
         || boundary.owning_service.is_some()
@@ -109,13 +129,15 @@ pub fn step_shape(
     {
         return Err("step and preparation selected different applications");
     }
-    let [owner] = source.parameter_types.as_slice() else {
-        return Err("step needs the declared ready owner");
+    let owner = match (expected_storage, source.parameter_types.as_slice()) {
+        (TerminalActivationStorage::Fixed, [owner]) => *owner,
+        (TerminalActivationStorage::Split, [owner, _]) => *owner,
+        _ => return Err("step needs the declared ready owner"),
     };
     if !super::declares_worker(
         module,
         prepared.selected,
-        *owner,
+        owner,
         "ReadyActivation",
         1,
         None,
@@ -138,11 +160,33 @@ pub fn step_shape(
     if requires_progress {
         super::verify_per_step_progress(module, selected.entry_machine)?;
     }
-    let [input] = boundary.structural_parameters.as_slice() else {
-        return Err("step consumes one ready owner");
+    let input = match (expected_storage, boundary.structural_parameters.as_slice()) {
+        (TerminalActivationStorage::Fixed, [input])
+            if boundary.parameter_order == [BoundaryParameterKind::Structural] =>
+        {
+            input
+        }
+        (TerminalActivationStorage::Split, [input, execution])
+            if boundary.parameter_order
+                == [
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                ] =>
+        {
+            if execution.position != 1
+                || execution.access != StructuralAccess::MutableBorrow
+                || !execution.qualifications.is_empty()
+                || !execution.projected_qualifications.is_empty()
+                || !execution.additional_input_qualifications.is_empty()
+                || !is_mutable_byte_slice(module, execution.structural_type)
+            {
+                return Err("step_split requires a mutable byte slice for execution backing");
+            }
+            input
+        }
+        _ => return Err("step consumes one ready owner"),
     };
     if !boundary.scalar_parameters.is_empty()
-        || boundary.parameter_order != [BoundaryParameterKind::Structural]
         || input.position != 0
         || input.access != StructuralAccess::Owned
         || input.multiplicity != StructuralMultiplicity::Linear
@@ -305,4 +349,29 @@ fn effects_covered(
                         .contains(&terminal_psi::CrashRouteGuard::Truth)
             })
         })
+}
+
+fn is_mutable_byte_slice(module: &TerminalModule, ty_id: StructuralTypeId) -> bool {
+    let Some(ty) = module.structural_type(ty_id) else {
+        return false;
+    };
+    match &ty.shape {
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access,
+        }) => access.is_none_or(|a| a == StructuralAccess::MutableBorrow),
+        StructuralTypeShape::ElementView { element, access } => {
+            access.is_none_or(|a| a == StructuralAccess::MutableBorrow)
+                && module.structural_type(*element).is_some_and(|el| {
+                    matches!(
+                        el.shape,
+                        StructuralTypeShape::PrimitiveScalar(
+                            semantic_vocabulary::ScalarType::Integer(i)
+                        ) if !i.is_address()
+                            && i.bits() == Some(8)
+                            && i.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    )
+                })
+        }
+        _ => false,
+    }
 }

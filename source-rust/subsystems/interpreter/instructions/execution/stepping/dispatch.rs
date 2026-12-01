@@ -54,6 +54,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             Ok(())
         };
         let outcome = entry_capture
+            .and_then(|()| self.verify_running_activation_plans())
             .and_then(|()| self.resume_operations(meter, handler, components))
             .map_err(|error| {
                 let operation = self

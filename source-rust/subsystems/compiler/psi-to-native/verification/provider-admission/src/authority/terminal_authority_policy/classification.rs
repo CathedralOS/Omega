@@ -28,7 +28,7 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use super::UnclassifiedTerminalMechanism;
 
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 59;
+    let mut count = 60;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -68,6 +68,7 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
             Op::Prepare,
             Op::StepFixed,
             Op::StepFixedProgress,
+            Op::StepSplit,
             Op::Park,
             Op::Resume,
             Op::ParkShared,

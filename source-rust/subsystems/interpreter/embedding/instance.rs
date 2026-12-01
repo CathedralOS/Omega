@@ -582,6 +582,50 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .count()
     }
 
+    pub fn set_supported_activation_storage(
+        &mut self,
+        plans: crate::SupportedActivationStoragePlans,
+    ) -> Result<(), TerminalInstanceError> {
+        self.execution
+            .as_mut()
+            .ok_or(TerminalInstanceError::Closed)?
+            .supported_activation_storage = plans;
+        Ok(())
+    }
+
+    pub fn active_execution_lease_count(&self) -> usize {
+        self.execution
+            .as_ref()
+            .map(|execution| execution.owned_activations.active_execution_lease_count())
+            .unwrap_or(0)
+    }
+
+    pub fn last_split_peak_execution_frames(&self) -> usize {
+        self.execution
+            .as_ref()
+            .map(|execution| {
+                execution
+                    .owned_activations
+                    .last_split_peak_execution_frames()
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn last_split_retained_frames(&self) -> usize {
+        self.execution
+            .as_ref()
+            .map(|execution| execution.owned_activations.last_split_retained_frames())
+            .unwrap_or(0)
+    }
+
+    pub fn try_release_execution_backing(&mut self) -> Result<(), TerminalInstanceError> {
+        self.execution
+            .as_mut()
+            .ok_or(TerminalInstanceError::Closed)?
+            .try_release_execution_backing()
+            .map_err(TerminalInstanceError::Execution)
+    }
+
     pub fn effects(&self) -> &[TerminalEffect] {
         self.execution
             .as_ref()

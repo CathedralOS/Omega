@@ -69,12 +69,12 @@ fn toolchain_name(name: &str) -> String {
 /// These results transfer the original backing through distinct cases.
 pub const fn transfers_owner(execution: terminal_psi::CheckedBoundaryExecution) -> bool {
     use ActivationOperation::{
-        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress,
+        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress, StepSplit,
     };
     matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-            Prepare | StepFixed | StepFixedProgress | Resume | OpenLease | ResumeLease
+            Prepare | StepFixed | StepFixedProgress | StepSplit | Resume | OpenLease | ResumeLease
         )
     )
 }
@@ -476,6 +476,12 @@ fn same_preparation(
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
                             == Some(TerminalActivationStorage::Fixed))
+            }
+            (OwnedActivation(ActivationOperation::StepSplit), [a, r, w]) => {
+                (a, r, w) == (args, result, worker)
+                    && matches!(plan, ClosedReachArgument::Const(plan) if
+                        module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
+                            == Some(TerminalActivationStorage::Split))
             }
             (OwnedActivation(ActivationOperation::Resume), [a, r, _, w, p]) => {
                 (a, r, w, p) == (args, result, worker, plan)
