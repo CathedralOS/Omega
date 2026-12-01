@@ -20,7 +20,9 @@ use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject, Target
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
-use lowered_source_publication::provider_selections::{ProviderSchemaInput, ProviderSelectionInput};
+use lowered_source_publication::provider_selections::{
+    ProviderSchemaInput, ProviderSelectionInput,
+};
 
 type Slot = ((u32, u32), Option<String>);
 type Provider = ((u32, u32), Option<String>);
@@ -189,19 +191,23 @@ fn validate_operand_application(
     role: crate::declaration_selection::ProductOperandRole,
 ) -> Result<(), Vec<Diagnostic>> {
     if identity.applied {
-        if !typed.product_operand_applications.is_valid(
-            provider_choice_inputs::source_application(identity.application),
-        ) {
+        if !typed
+            .product_operand_applications
+            .is_valid(provider_choice_inputs::source_application(
+                identity.application,
+            ))
+        {
             return Err(diagnostic(
                 DriverRefusalKind::ProviderSelectionInvalid,
                 "provider policy lost its exact complete static application",
             ));
         }
-        let retained = typed
-            .product_operand_applications
-            .get(provider_choice_inputs::source_application(
-                identity.application,
-            ));
+        let retained =
+            typed
+                .product_operand_applications
+                .get(provider_choice_inputs::source_application(
+                    identity.application,
+                ));
         let actual = typed
             .product_operand_application_identity(provider_choice_inputs::source_application(
                 identity.application,
@@ -243,7 +249,12 @@ fn declaration<'a>(
             "provider default changed its exact source target",
         ));
     }
-    if !typed.symbols.symbols().nodes().is_valid(source.provider_type.symbol) {
+    if !typed
+        .symbols
+        .symbols()
+        .nodes()
+        .is_valid(source.provider_type.symbol)
+    {
         return Err(diagnostic(
             DriverRefusalKind::ProviderSelectionInvalid,
             "provider policy retains a missing or stale source declaration",
@@ -305,11 +316,14 @@ fn declaration<'a>(
                     "provider policy retains a missing or stale source declaration",
                 ));
             }
-            if !typed.machine_by_symbol(subject.symbol).is_some_and(|machine| {
-                !machine.body_is_present
-                    && machine.supply_mode
-                        == source_declarations::MachineSupplyMode::TopLevelRequirement
-            }) {
+            if !typed
+                .machine_by_symbol(subject.symbol)
+                .is_some_and(|machine| {
+                    !machine.body_is_present
+                        && machine.supply_mode
+                            == source_declarations::MachineSupplyMode::TopLevelRequirement
+                })
+            {
                 return Err(diagnostic(
                     DriverRefusalKind::ProviderSelectionInvalid,
                     "source provider choice needs an admitted standalone boundary requirement",
@@ -324,15 +338,17 @@ fn declaration<'a>(
                 slot: subject.symbol,
                 provider,
             };
-            supply.realization(typed, subject.symbol).map_err(|reason| {
-                diagnostic(
-                    DriverRefusalKind::ProviderCoverageIncomplete,
-                    format!(
-                        "provider `{}` cannot cover boundary requirement `{}`: {reason}",
-                        source.provider_type.authored_path, subject.authored_path,
-                    ),
-                )
-            })?;
+            supply
+                .realization(typed, subject.symbol)
+                .map_err(|reason| {
+                    diagnostic(
+                        DriverRefusalKind::ProviderCoverageIncomplete,
+                        format!(
+                            "provider `{}` cannot cover boundary requirement `{}`: {reason}",
+                            source.provider_type.authored_path, subject.authored_path,
+                        ),
+                    )
+                })?;
             Ok(SourceDeclaration {
                 source,
                 kind: SourceSubjectKind::StandaloneRequirement(subject.symbol),
