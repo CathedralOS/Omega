@@ -36,7 +36,12 @@ pub(crate) fn lower_native_callable(
         .map_err(crate::admit_providers::artifact_lowering_error)?;
     let input = input
         .bind_selected_provider_coordinates(artifact, execution.selection())
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]
+        })?;
     Ok((input, coverage))
 }
 
@@ -75,5 +80,10 @@ pub fn lower_native_execution(
         .map_err(crate::admit_providers::artifact_lowering_error)?;
     input
         .bind_selected_provider_coordinates(artifact, execution.selection())
-        .map_err(|reason| vec![Diagnostic::error(reason)])
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]
+        })
 }

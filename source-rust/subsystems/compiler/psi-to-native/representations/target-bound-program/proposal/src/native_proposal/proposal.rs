@@ -42,46 +42,52 @@ impl super::RetainedTerminalArtifact {
         let artifact = authorization.shared_artifact();
         let target_profile = request.target_profile;
         let body = project_terminal_native_body(artifact, target_profile, &request)?;
-        let root = match request.root {
-            NativeRootNomination::Program {
-                receipt,
-                entry,
-                bind_physical_adapter,
-            } => {
-                if entry.source().target_slot().owner != target_profile {
-                    return Err(vec![Diagnostic::error(
-                        "Terminal native proposal target, profile, and ProgramEntry disagree",
-                    )]);
-                }
-                let mut entry = crate::validate_native_program_entry_settlement(
-                    artifact,
+        let root =
+            match request.root {
+                NativeRootNomination::Program {
                     receipt,
-                    entry.with_checked_entry(receipt),
-                    target_profile.native_target(),
-                )
-                .map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "Terminal native proposal ProgramEntry settlement failed: {error}"
-                    ))]
-                })?;
-                if bind_physical_adapter {
-                    entry
-                        .bind_physical_adapter(
+                    entry,
+                    bind_physical_adapter,
+                } => {
+                    if entry.source().target_slot().owner != target_profile {
+                        return Err(vec![Diagnostic::error(
+                        "Terminal native proposal target, profile, and ProgramEntry disagree",
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
+                    }
+                    let mut entry =
+                        crate::validate_native_program_entry_settlement(
                             artifact,
-                            &body.providers.selection,
-                            &body.providers.checked_adapters,
+                            receipt,
+                            entry.with_checked_entry(receipt),
+                            target_profile.native_target(),
                         )
-                        .map_err(|error| vec![Diagnostic::error(error)])?;
+                        .map_err(|error| {
+                            vec![Diagnostic::error(format!(
+                        "Terminal native proposal ProgramEntry settlement failed: {error}"
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]
+                        })?;
+                    if bind_physical_adapter {
+                        entry
+                            .bind_physical_adapter(
+                                artifact,
+                                &body.providers.selection,
+                                &body.providers.checked_adapters,
+                            )
+                            .map_err(|error| {
+                                vec![Diagnostic::error(error).with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                                )]
+                            })?;
+                    }
+                    target_bound_program::NativeRoot::Program(entry)
                 }
-                target_bound_program::NativeRoot::Program(entry)
-            }
-            NativeRootNomination::Component(export) => {
-                target_bound_program::NativeRoot::Component {
-                    target: target_profile,
-                    export: export.clone(),
+                NativeRootNomination::Component(export) => {
+                    target_bound_program::NativeRoot::Component {
+                        target: target_profile,
+                        export: export.clone(),
+                    }
                 }
-            }
-        };
+            };
         let scope_source = target_bound_program::NativeScopeSource::admit(
             &authorization,
             root,
@@ -132,7 +138,12 @@ fn project_terminal_native_body(
         request.boundaries.selected_provider_plans.clone(),
         terminal_module,
     )
-    .map_err(|message| vec![Diagnostic::error(message)])?;
+    .map_err(|message| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let direct_boundary_leaves =
         bind_direct_boundary_leaves(terminal_module, &request.direct_boundary_leaves)?;
     let checked_adapters = crate::component_inputs::local_adapters(
@@ -142,13 +153,25 @@ fn project_terminal_native_body(
         &request.imports,
     )
     .and_then(|adapters| adapters.with_direct_checked_adapters(&direct_boundary_leaves))
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    provider_admission::validate_external_provider_owners(terminal_module, &selected)
-        .map_err(|message| vec![Diagnostic::error(message)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
+    provider_admission::validate_external_provider_owners(terminal_module, &selected).map_err(
+        |message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        },
+    )?;
     if selected.plans().len() != request.boundaries.selected_provider_provenance.len() {
-        return Err(vec![Diagnostic::error(
-            "native proposal lost selected intrinsic plan custody",
-        )]);
+        return Err(vec![
+            Diagnostic::error("native proposal lost selected intrinsic plan custody")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]);
     }
     let intrinsic_executions = selected
         .plans()
@@ -159,25 +182,37 @@ fn project_terminal_native_body(
                 || plan.rows.len() != retained.row_executions.len()
                 || plan.rows.len() != plan.row_numeric_realizations.len()
             {
-                return Err(vec![Diagnostic::error(
-                    "native proposal has mismatched intrinsic row custody",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("native proposal has mismatched intrinsic row custody")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
             }
             // The plan owns external declaration custody; only reviewed
             // execution meanings are additional provenance.
             Ok(retained.row_executions.to_vec())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let native_bindings =
-        native_binding_admission::RetainedNativeBindings::retain(request.native_bindings)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let native_bindings = native_binding_admission::RetainedNativeBindings::retain(
+        request.native_bindings,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let callback_placements = crate::settle_native_callback_placements(
         terminal_module,
         &selected,
         &native_bindings,
         &request.boundaries.calling_applications,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let mut callback_occurrences = project_callback_occurrences(
         &callback_placements,
         artifact,
@@ -196,9 +231,12 @@ fn project_terminal_native_body(
             let callback = terminal_module
                 .callback_application(occurrence.application_index())
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "callback occurrence lost its canonical application",
-                    )]
+                    vec![
+                        Diagnostic::error("callback occurrence lost its canonical application")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                    ]
                 })?;
             Ok(crate::CallbackRegistrarOccurrence {
                 placement_index: occurrence.placement_index(),
@@ -215,31 +253,43 @@ fn project_terminal_native_body(
         &request.boundaries.calling_applications,
         request.external_bindings,
     )
-    .map_err(|message| vec![Diagnostic::error(message)])?;
+    .map_err(|message| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let installed_placements =
         crate::settlement::callback_settlement::settle_installed_callback_placements(
             terminal_module,
             target_profile,
             &request.boundaries.calling_applications,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })?;
     let mut installed_interrupts = Vec::with_capacity(installed_placements.len());
     for (ordinal, placement) in installed_placements.into_iter().enumerate() {
         let placement_index = callback_placements
             .len()
             .checked_add(ordinal)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "installed callback placement index overflow",
-                )]
+                vec![
+                    Diagnostic::error("installed callback placement index overflow")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             })?;
         let occurrence = callback_occurrence(placement_index, &placement, artifact)?;
         let owner = terminal_module
             .callback_application(occurrence.application_index())
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "installed entry lost its exact callback occurrence",
-                )]
+                vec![
+                    Diagnostic::error("installed entry lost its exact callback occurrence")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             })?
             .registrar_machine;
         installed_interrupts.push(crate::InstalledInterruptNativeEntryProposal {
@@ -255,7 +305,12 @@ fn project_terminal_native_body(
         artifact.view(),
         &callback_occurrences,
     )
-    .map_err(|message| vec![Diagnostic::error(message)])?;
+    .map_err(|message| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     Ok(TerminalNativeBodyProposal {
         providers: TerminalNativeProviders {
             native_bindings,
@@ -288,10 +343,12 @@ fn bind_direct_boundary_leaves(
     let mut bound = Vec::new();
     for candidate in candidates {
         let mut leaf = (*candidate).clone();
-        if !leaf
-            .bind_to_terminal(module)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
-        {
+        if !leaf.bind_to_terminal(module).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })? {
             continue;
         }
         bound.push(leaf);
@@ -335,27 +392,33 @@ fn project_callback_occurrences(
         let operation = operations
             .find((application.registrar_machine, application.registrar))
             .map_err(|_| {
-                vec![Diagnostic::error(
-                    "callback application has no unique canonical registrar operation",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "callback application has no unique canonical registrar operation",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             })?;
         let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
-            return Err(vec![Diagnostic::error(
-                "callback application registrar is not a boundary operation",
-            )]);
+            return Err(vec![
+                Diagnostic::error("callback application registrar is not a boundary operation")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]);
         };
         let declaration = module.boundary_machine(boundary).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "callback registrar has no exact boundary declaration",
-            )]
+            vec![
+                Diagnostic::error("callback registrar has no exact boundary declaration")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
         })?;
         let requirement = module
             .identities
             .text(declaration.identity)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "callback registrar has no exact boundary identity",
-                )]
+                vec![
+                    Diagnostic::error("callback registrar has no exact boundary identity")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             })?;
         let Some((plan, row)) = selected.selected_requirement_row(requirement) else {
             if native_bindings
@@ -364,16 +427,20 @@ fn project_callback_occurrences(
                 .any(|row| row.boundary == boundary)
             {
                 if last - first != 1 {
-                    return Err(vec![Diagnostic::error(
-                        "Terminal callback application has no unique checked placement",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "Terminal callback application has no unique checked placement",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                    ]);
                 }
                 continue;
             }
             if last != first {
-                return Err(vec![Diagnostic::error(
-                    "unselected callback registrar retained a native placement",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("unselected callback registrar retained a native placement")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
             }
             continue;
         };
@@ -393,9 +460,12 @@ fn project_callback_occurrences(
                     },
                 );
             if machine.is_empty() {
-                return Err(vec![Diagnostic::error(
-                    "ordinary callback forwarding has no exact selected machine identity",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "ordinary callback forwarding has no exact selected machine identity",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
             }
             let mut adapters = checked_adapters.iter().filter(|adapter| {
                 adapter.requirement_identity == requirement
@@ -407,14 +477,15 @@ fn project_callback_occurrences(
             if adapters.next().is_none() || adapters.next().is_some() || last != first {
                 return Err(vec![Diagnostic::error(
                     "ordinary callback forwarding lacks its exact selected checked body or retains a native registrar placement",
-                )]);
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
             }
             continue;
         }
         if last - first != 1 {
-            return Err(vec![Diagnostic::error(
-                "Terminal callback application has no unique checked placement",
-            )]);
+            return Err(vec![
+                Diagnostic::error("Terminal callback application has no unique checked placement")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]);
         }
     }
     let occurrences = callback_placements
@@ -437,17 +508,21 @@ fn callback_occurrence(
     let application = module
         .callback_application(placement.application_index)
         .ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "callback placement {placement_index} has no Terminal application",
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "callback placement {placement_index} has no Terminal application",
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
         })?;
     if application.static_machine_ordinal != placement.static_machine_ordinal
         || application.requirement != placement.canonical_requirement_overload
         || application.body.contract != placement.contract_commitment
     {
-        return Err(vec![Diagnostic::error(
-            "callback placement disagrees with its checked Terminal application",
-        )]);
+        return Err(vec![
+            Diagnostic::error("callback placement disagrees with its checked Terminal application")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]);
     }
     let callback_thunk_identity = function_identity::MachineFunctionIdentity::callback_thunk(
         caller.identity(),
@@ -456,13 +531,18 @@ fn callback_occurrence(
     .ok_or_else(|| {
         vec![Diagnostic::error(format!(
             "callback placement {placement_index} cannot derive one valid callback-thunk identity",
-        ))]
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]
     })?;
     let callback_thunk_artifact = crate::TerminalCallbackThunkArtifact::for_application(
         std::sync::Arc::clone(artifact),
         placement.application_index,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     Ok(crate::TerminalCallbackOccurrenceProposal::new(
         placement_index,
         placement.application_index,

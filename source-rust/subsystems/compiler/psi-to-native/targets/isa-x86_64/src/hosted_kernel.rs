@@ -47,7 +47,10 @@ pub fn encode_darwin_read_byte_to_stack(
     let rel8 = |target: usize, end: usize| {
         i8::try_from(target as i128 - end as i128)
             .map(|value| value as u8)
-            .map_err(|_| Diagnostic::error("Darwin x86-64 read-byte branch is out of range"))
+            .map_err(|_| {
+                Diagnostic::error("Darwin x86-64 read-byte branch is out of range")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+            })
     };
     bytes[carry_branch + 1] = rel8(trap, carry_branch + 2)?;
     bytes[eof_branch + 1] = rel8(done, eof_branch + 2)?;
@@ -101,7 +104,10 @@ pub fn encode_linux_read_byte_to_stack(
     let rel8 = |target: usize, end: usize| {
         i8::try_from(target as i128 - end as i128)
             .map(|value| value as u8)
-            .map_err(|_| Diagnostic::error("Linux x86-64 read-byte branch is out of range"))
+            .map_err(|_| {
+                Diagnostic::error("Linux x86-64 read-byte branch is out of range")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+            })
     };
     bytes[eof_branch + 1] = rel8(done, eof_branch + 2)?;
     bytes[trap_branch + 1] = rel8(trap, trap_branch + 2)?;
@@ -116,7 +122,10 @@ pub fn encode_linux_write_line_literal(
         .len()
         .checked_add(1)
         .and_then(|len| u32::try_from(len).ok())
-        .ok_or_else(|| Diagnostic::error("Linux x86-64 write_line literal is too large"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("Linux x86-64 write_line literal is too large")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+        })?;
     let mut bytes = Vec::with_capacity(52 + payload_len as usize);
     bytes.extend_from_slice(&[0xbf, 1, 0, 0, 0]);
     let lea_offset = bytes.len();
@@ -145,7 +154,10 @@ pub fn encode_linux_write_line_literal(
     let relative = |target: usize, instruction_end: usize| -> Result<[u8; 4], Diagnostic> {
         i32::try_from(target as i128 - instruction_end as i128)
             .map(i32::to_le_bytes)
-            .map_err(|_| Diagnostic::error("Linux x86-64 write_line branch is out of range"))
+            .map_err(|_| {
+                Diagnostic::error("Linux x86-64 write_line branch is out of range")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+            })
     };
     bytes[lea_offset + 3..lea_offset + 7].copy_from_slice(&relative(data_offset, lea_offset + 7)?);
     bytes[trap_branch_offset + 2..trap_branch_offset + 6]

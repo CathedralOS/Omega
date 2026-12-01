@@ -63,9 +63,12 @@ fn require_helper_associations(
         .map_err(|reason| crate::realization_error("installed arrival call graph", reason))?;
         arrival_helpers::validate(input, request, entry_custody, &calls, reached).map_err(
             |reason| {
-                vec![Diagnostic::error(format!(
-                    "installed interrupt arrival: {reason}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("installed interrupt arrival: {reason}"))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                ]
             },
         )?
     };
@@ -98,7 +101,7 @@ fn require_helper_associations(
             return Err(vec![Diagnostic::error(format!(
                 "installed interrupt arrival: helper {:?} has no exact registered arrival association",
                 operation.id
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
     }
     Ok(uses)
@@ -114,9 +117,10 @@ pub(crate) fn admit(
     entry_custody: &crate::callback_entries::PreparedEntries<'_>,
 ) -> Result<AdmittedInstalledInterruptCohort, Vec<Diagnostic>> {
     let fail = |reason: String| {
-        vec![Diagnostic::error(format!(
-            "installed interrupt entry: {reason}"
-        ))]
+        vec![
+            Diagnostic::error(format!("installed interrupt entry: {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     };
     let helpers = require_helper_associations(
         reached,
@@ -354,9 +358,10 @@ pub(crate) fn settle<'execution>(
     Vec<Diagnostic>,
 > {
     let fail = |reason: &str| {
-        vec![Diagnostic::error(format!(
-            "installed interrupt execution: {reason}"
-        ))]
+        vec![
+            Diagnostic::error(format!("installed interrupt execution: {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     };
     if cohort.psi() != input.plan().psi {
         return Err(fail("cohort belongs to another Terminal program"));

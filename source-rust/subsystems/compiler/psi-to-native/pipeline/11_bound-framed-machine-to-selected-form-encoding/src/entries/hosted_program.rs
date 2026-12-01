@@ -14,7 +14,10 @@ pub fn encode_hosted_program_entry<Origin, Context>(
     Ok(EncodedHostedProgramEntry::from_encoding(
         encoded_body_issuer::ENCODER,
         context,
-        super::hosted_entry::encode_hosted_entry(entry).map_err(Diagnostic::error)?,
+        super::hosted_entry::encode_hosted_entry(entry).map_err(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+        })?,
         super::imports::encode_import_program(imports),
     ))
 }

@@ -1240,6 +1240,16 @@ pub enum NativeRefusalKind {
     TargetProviderInvalid,
     /// Provider correspondence, body grant, callback root, or intrinsic selection failed.
     ProviderCorrespondenceInvalid,
+    /// Native provider admission, authority, builtin binding, entry, or access lifecycle check failed.
+    ProviderAdmissionInvalid,
+    /// Target profile or explicit target set validation failed.
+    TargetProfileInvalid,
+    /// Target-specific instruction or hosted sequence encoding failed.
+    TargetSequenceEncodingFailed,
+    /// Native realization proposal, provider demand, or verified optimization input failed validation.
+    NativeProposalInvalid,
+    /// Physical entry planning, stack switching, encoding, or entry layout failed.
+    EntryPlanningFailed,
 }
 
 impl NativeRefusalKind {
@@ -1271,6 +1281,11 @@ impl NativeRefusalKind {
             Self::StageValidationFailed => "native:stage_validation_failed",
             Self::TargetProviderInvalid => "native:target_provider_invalid",
             Self::ProviderCorrespondenceInvalid => "native:provider_correspondence_invalid",
+            Self::ProviderAdmissionInvalid => "native:provider_admission_invalid",
+            Self::TargetProfileInvalid => "native:target_profile_invalid",
+            Self::TargetSequenceEncodingFailed => "native:target_sequence_encoding_failed",
+            Self::NativeProposalInvalid => "native:native_proposal_invalid",
+            Self::EntryPlanningFailed => "native:entry_planning_failed",
         }
     }
 }

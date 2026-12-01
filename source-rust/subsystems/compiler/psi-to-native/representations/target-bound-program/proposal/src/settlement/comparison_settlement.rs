@@ -47,10 +47,13 @@ pub fn settle_comparison_occurrences(
                 continue;
             }
             let fail = |reason: &str| {
-                vec![Diagnostic::error(format!(
-                    "Terminal comparison {}: {reason}",
-                    operation.id.get()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "Terminal comparison {}: {reason}",
+                        operation.id.get()
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             };
             let Ok(row_index) = realizations
                 .binary_search_by_key(&operation.id.get(), |row| row.terminal_operation().get())
@@ -156,6 +159,11 @@ pub fn settle_comparison_occurrences(
             execution_machines,
         )
     })
-    .map_err(|message| vec![Diagnostic::error(message)])?;
+    .map_err(|message| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     Ok(occurrences)
 }

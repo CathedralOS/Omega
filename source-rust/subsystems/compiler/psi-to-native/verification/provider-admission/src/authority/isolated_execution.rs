@@ -80,7 +80,8 @@ impl IsolatedExecutionGrant {
         if leaf.exercised().is_none() && scoped.is_none() {
             return Err(Diagnostic::error(format!(
                 "isolated execution cannot grant unclassified physical authority to `{subject}`"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
         // Both the installed provider and the receiving descriptor adapter can
         // require authority. Each must fit the resources supplied to this run.
@@ -92,7 +93,8 @@ impl IsolatedExecutionGrant {
         {
             return Err(Diagnostic::error(format!(
                 "isolated execution has no {missing:?} grant for `{subject}`"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
         if scoped.is_none()
             && !matches!(
@@ -103,7 +105,8 @@ impl IsolatedExecutionGrant {
         {
             return Err(Diagnostic::error(format!(
                 "isolated execution has no scoped host adapter for `{subject}`"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
         Ok(())
     }
@@ -445,9 +448,12 @@ impl AdmittedNativeProviders<'_> {
         grant: &IsolatedExecutionGrant,
     ) -> Result<(), Vec<Diagnostic>> {
         if !self.installed_interrupts.scopes().is_empty() {
-            return Err(vec![Diagnostic::error(
-                "isolated execution has no grant for host interrupt installation",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "isolated execution has no grant for host interrupt installation",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         }
         let review = self.terminal_authority_closure_review();
         for leaf in review.leaves() {

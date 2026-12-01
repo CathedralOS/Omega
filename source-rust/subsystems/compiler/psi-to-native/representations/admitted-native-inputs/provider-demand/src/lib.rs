@@ -80,9 +80,12 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
                 let has_bound_applications = artifact
                     .publication_metadata()
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "checked source lost its publication metadata",
-                        )]
+                        vec![
+                            Diagnostic::error("checked source lost its publication metadata")
+                                .with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                                ),
+                        ]
                     })?
                     .has_bound_applications();
                 let origins = ProviderExecutionOrigins::from_inputs(
@@ -105,9 +108,10 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
                 }
             }
             _ => {
-                return Err(vec![Diagnostic::error(
-                    "closed provider demand has a different deployment scope",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("closed provider demand has a different deployment scope")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
             }
         };
         Ok(Self::issue(publisher, inputs))
@@ -135,7 +139,12 @@ impl IssuedProviderDemand<()> {
         mut requested_boundaries: Vec<BoundaryMachineId>,
         installation: host_provider_inputs::TargetProviderInstallation,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        };
         let origins = installation
             .attach(Arc::clone(artifact), profile)
             .map_err(|reason| refuse(reason.into()))?;

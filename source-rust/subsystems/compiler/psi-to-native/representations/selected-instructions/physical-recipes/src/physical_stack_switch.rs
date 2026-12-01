@@ -4,6 +4,7 @@ use arena::Arena;
 use diagnostics::Diagnostic;
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalIncomingStackRequirement {

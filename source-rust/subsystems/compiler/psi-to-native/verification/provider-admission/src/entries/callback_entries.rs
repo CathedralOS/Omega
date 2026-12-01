@@ -71,9 +71,10 @@ pub fn project_native_callback_arguments(
 }
 
 fn callback_error(message: impl std::fmt::Display) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "Terminal callback custody: {message}"
-    ))]
+    vec![
+        Diagnostic::error(format!("Terminal callback custody: {message}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+    ]
 }
 
 pub(crate) fn admit_entries(

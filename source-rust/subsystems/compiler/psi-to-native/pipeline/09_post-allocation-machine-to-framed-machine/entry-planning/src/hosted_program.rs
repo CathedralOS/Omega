@@ -87,7 +87,7 @@ pub fn plan_hosted_program_entry(
     {
         return Err(Diagnostic::error(format!(
             "installed private entry RAM lost exact contract, storage, or entry custody for {target:?}"
-        )));
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
     }
     let receiver = input.receiver;
     let mode = if receiver.is_some() {
@@ -98,7 +98,8 @@ pub fn plan_hosted_program_entry(
         }) {
             return Err(Diagnostic::error(
                 "hosted native entry: requires the exact free Unit hosted program entry",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
         }
         check_loader_stack_supply(&input.demand)?;
         HostedEntryMode::LoaderStack
@@ -116,8 +117,11 @@ pub fn plan_hosted_program_entry(
             runtime_position: recipe.input().runtime_position,
         })
         .collect::<Vec<_>>();
-    let entry_program = crate::hosted_entry::plan_hosted_entry(target, mode, &storage)
-        .map_err(Diagnostic::error)?;
+    let entry_program =
+        crate::hosted_entry::plan_hosted_entry(target, mode, &storage).map_err(|message| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+        })?;
     let backing = if mode == HostedEntryMode::LoaderStack {
         HostedStackBacking::Loader
     } else {
@@ -148,7 +152,10 @@ pub fn plan_hosted_program_entry(
                 target,
                 entry_program.imports().iter().cloned().map(Into::into),
             )
-            .map_err(Diagnostic::error)?,
+            .map_err(|message| {
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+            })?,
             entry: entry_program,
         },
     ))
@@ -183,7 +190,8 @@ fn check_loader_stack_supply(demand: &StackDemand) -> Result<(), Diagnostic> {
          the {target} loader stack supplies {supply} bytes and keeps {HEADROOM} of them for \
          loader and host-call frames; shrink the large locals on that path, because the \
          build cannot choose a larger stack"
-    )))
+    ))
+    .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed))
 }
 
 fn plan_storage(
@@ -196,10 +204,12 @@ fn plan_storage(
         Diagnostic::error(format!(
             "hosted entry lost exact stack or auxiliary backing for {target:?}"
         ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
     };
     let stack_byte_count = finite_stack_bytes
         .ok_or_else(|| {
             Diagnostic::error("fixed hosted stack needs an admitted finite foreign-stack bound")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
         })?
         .max(16)
         .checked_add(call_overhead)

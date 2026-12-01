@@ -178,7 +178,7 @@ pub fn validate_retained_package_terminal_authority_permissions(
         if !seen.insert(coordinate) {
             diagnostics.push(Diagnostic::error(format!(
                 "retained Terminal package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
             continue;
         }
         match accepted.rows().iter().find(|row| {
@@ -189,10 +189,10 @@ pub fn validate_retained_package_terminal_authority_permissions(
             Some(row) if row.permitted() == permission.permitted() => {}
             Some(_) => diagnostics.push(Diagnostic::error(format!(
                 "retained Terminal package permission for `{requirement}` alters the accepted disposition",
-            ))),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)),
             None => diagnostics.push(Diagnostic::error(format!(
                 "retained Terminal package permission for `{requirement}` has no accepted package row",
-            ))),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)),
         }
     }
     for row in accepted.rows() {
@@ -203,7 +203,7 @@ pub fn validate_retained_package_terminal_authority_permissions(
         if !seen.contains(&(row.service_schema(), requirement.to_owned())) {
             diagnostics.push(Diagnostic::error(format!(
                 "accepted package terminal-authority permission for `{requirement}` was not retained",
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
     }
     if diagnostics.is_empty() {
@@ -211,7 +211,7 @@ pub fn validate_retained_package_terminal_authority_permissions(
     } else {
         let mut all = vec![Diagnostic::error(
             "retained Terminal package permissions differ from the independently accepted package policy",
-        )];
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)];
         all.append(&mut diagnostics);
         Err(all)
     }
@@ -225,9 +225,10 @@ pub fn admit_package_terminal_authority_permissions(
 ) -> Result<TerminalAuthorityPermissionPolicy, Vec<Diagnostic>> {
     validate_package_terminal_authority_permission_custody(permissions.iter(), &identities)?;
     terminal_authority_permission_policy_with_rows(permissions, identities).map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "{invalid_policy_context}: {error:?}"
-        ))]
+        vec![
+            Diagnostic::error(format!("{invalid_policy_context}: {error:?}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     })
 }
 
@@ -246,7 +247,7 @@ pub fn validate_package_terminal_authority_permission_custody<'a>(
         if !seen.insert(coordinate) {
             diagnostics.push(Diagnostic::error(format!(
                 "package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
     }
     if diagnostics.is_empty() {

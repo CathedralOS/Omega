@@ -35,7 +35,8 @@ fn stack_access(access: u32, address: u8, byte_offset: u32) -> Result<Vec<u32>, 
     if !byte_offset.is_multiple_of(8) {
         return Err(Diagnostic::error(format!(
             "AArch64 FPCR stack displacement `{byte_offset}` is not eight-byte aligned"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     if byte_offset / 8 <= 0xfff {
         return Ok(vec![access | ((byte_offset / 8) << 10) | (31 << 5)]);

@@ -31,6 +31,7 @@ fn encode_mxcsr_rsp_displacement(reg_field: u8, byte_offset: u32) -> Result<Vec<
         _ => {
             let displacement = i32::try_from(byte_offset).map_err(|_| {
                 Diagnostic::error("RSP-relative MXCSR frame offset exceeds positive disp32")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
             })?;
             bytes.push(reg_field | 0x84);
             bytes.push(0x24);

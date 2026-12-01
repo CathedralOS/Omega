@@ -37,7 +37,12 @@ pub fn settle(
     let demands = scope.reach().boundary_application_demands();
     demands
         .validate_for_terminal(artifact.manifest().semantic())
-        .map_err(|message| vec![Diagnostic::error(message)])?;
+        .map_err(|message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })?;
     let provenance = provenance
         .iter()
         .map(
@@ -66,9 +71,10 @@ pub fn settle(
         });
         let first = candidates.next();
         if candidates.next().is_some() {
-            return Err(vec![Diagnostic::error(
-                "native boundary application has competing receipts",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native boundary application has competing receipts")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]);
         }
         let Some(row) = first else {
             provider_demands.push(demand.clone());
@@ -78,26 +84,38 @@ pub fn settle(
             demand.application(),
             terminal_psi::BoundaryApplication::Empty
         ) {
-            return Err(vec![Diagnostic::error(
-                "native binding application needs its complete applied requirement",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "native binding application needs its complete applied requirement",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]);
         }
         let abi = module
             .calling_abi_identity(row.boundary)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
+            })?;
         let mut applications = calling.iter().filter(|application| application.abi == abi);
         let application = applications
             .next()
             .filter(|_| applications.next().is_none())
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "native boundary application has no unique calling application",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "native boundary application has no unique calling application",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
             })?;
         let profile = profile.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "native boundary application has no target",
-            )]
+            vec![
+                Diagnostic::error("native boundary application has no target")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
         })?;
         let execution = native_binding_admission::validate_native_binding_execution(
             row,
@@ -106,7 +124,12 @@ pub fn settle(
             profile,
             application,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })?;
         native_realizations.push(
             boundary_applications::BoundaryApplicationRealizationCompanion::native_binding(
                 demand.terminal_operation(),
@@ -114,14 +137,24 @@ pub fn settle(
                 execution.contract(),
                 execution.calling(),
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?,
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]
+            })?,
         );
     }
     let provider_demands = terminal_psi::TerminalBoundaryApplicationDemands::new(
         demands.terminal_psi(),
         provider_demands,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let provider_realizations = provider_correspondence::select_boundary_applications(
         &provenance,
         selected,
@@ -133,11 +166,26 @@ pub fn settle(
         demands,
         native_realizations,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+        ]
+    })?;
     let opaque_applications = project_opaque_applications(calling, artifact.semantic_module())
-        .map_err(|message| vec![Diagnostic::error(message)])?;
+        .map_err(|message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })?;
     boundary_applications::TerminalBoundaryApplicationCoverage::new(demands.clone(), realizations)
-        .map_err(|message| vec![Diagnostic::error(message)])
+        .map_err(|message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+            ]
+        })
         .map(|coverage| coverage.with_opaque_applications(opaque_applications))
 }
 

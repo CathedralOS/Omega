@@ -44,9 +44,12 @@ pub(crate) fn reached_builtins<'request>(
     }
     let subject = artifact.view().identity();
     if subject != input.plan().psi || subject != input.closed_module().identity() {
-        return Err(vec![Diagnostic::error(
-            "compiler builtin admission requires the same Psi artifact and lowered plan",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "compiler builtin admission requires the same Psi artifact and lowered plan",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     let mut boundaries: Vec<_> = input
         .plan()
@@ -58,16 +61,22 @@ pub(crate) fn reached_builtins<'request>(
     let mut reached = Vec::new();
     for builtin in request.compiler_builtins {
         if builtin.artifact() != subject {
-            return Err(vec![Diagnostic::error(format!(
-                "compiler builtin `{}` belongs to a different Psi artifact",
-                builtin.requirement()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "compiler builtin `{}` belongs to a different Psi artifact",
+                    builtin.requirement()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         }
         if !builtin.belongs_to(request.selected_provider_plans) {
-            return Err(vec![Diagnostic::error(format!(
-                "compiler builtin `{}` belongs to a different provider selection",
-                builtin.requirement()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "compiler builtin `{}` belongs to a different provider selection",
+                    builtin.requirement()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         }
         if boundaries.binary_search(&builtin.boundary()).is_ok() {
             reached.push(builtin);
@@ -116,11 +125,14 @@ pub(crate) fn settle_compiler_builtins<'request>(
     {
         let requirement = provider.requirement();
         let execution = settled.execution();
-        let boundary = input.plan().boundary_machine(provider.boundary()).ok_or_else(|| {
-            vec![Diagnostic::error(format!(
+        let boundary = input
+            .plan()
+            .boundary_machine(provider.boundary())
+            .ok_or_else(|| {
+                vec![Diagnostic::error(format!(
                 "compiler-builtin proposal for `{requirement}` names an absent Terminal boundary"
-            ))]
-        })?;
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
+            })?;
         if !boundary_contract_matches_selected_schema(
             input.module(),
             boundary,
@@ -130,14 +142,14 @@ pub(crate) fn settle_compiler_builtins<'request>(
             return Err(vec![Diagnostic::error(format!(
                 "compiler-builtin boundary {:?} for `{requirement}` disagrees with its exact selected requirement contract (completion {:?}, unconditional termination {})",
                 boundary.id, boundary.completion, boundary.unconditional_termination,
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
         let completion = compiler_builtin_completion(execution);
         if boundary.completion != completion {
             return Err(vec![Diagnostic::error(format!(
                 "compiler-builtin boundary {:?} for `{requirement}` declares completion {:?}, but its exact native mechanism requires {:?}",
                 boundary.id, boundary.completion, completion,
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
         let disposition = request
             .terminal_authority_policy
@@ -147,7 +159,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     "receiving terminal-authority policy version {} does not classify compiler intrinsic {:?} required by `{requirement}`",
                     request.terminal_authority_policy.identity().version(),
                     unclassified.mechanism(),
-                ))]
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
             })?;
         mechanisms.push(AdmittedTerminalMechanism {
             boundary: boundary.id,
@@ -160,27 +172,44 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 input.module(),
                 boundary,
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                    ),
+                ]
+            })?
             .is_none()
             {
-                return Err(vec![Diagnostic::error(
-                    "Windows process exit requires the exact checked core primitive",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "Windows process exit requires the exact checked core primitive",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]);
             }
-            let physical = crate::normalized_foreign_terminal_mechanism(
-                import.locator(),
-                import.entry_plan(),
-                None,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            let physical =
+                crate::normalized_foreign_terminal_mechanism(
+                    import.locator(),
+                    import.entry_plan(),
+                    None,
+                )
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                    )]
+                })?;
             if crate::terminal_authority_policy::reviewed_host_operation(physical)
                 .as_ref()
                 .map(|row| row.disposition())
                 != Some(&disposition)
             {
-                return Err(vec![Diagnostic::error(
-                    "Windows process exit import and primitive require different authority",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "Windows process exit import and primitive require different authority",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]);
             }
             admitted.push(AdmittedBoundarySettlement {
                 boundary: boundary.id,
@@ -194,21 +223,26 @@ pub(crate) fn settle_compiler_builtins<'request>(
         }
         let realization = match execution {
             CompilerBuiltinExecution::FixedActivation(_) => {
-                return Err(vec![Diagnostic::error(
+                return Err(
+                    vec![Diagnostic::error(
                     "fixed activation execution must be derived from its sealed source boundary",
-                )]);
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)],
+                );
             }
             CompilerBuiltinExecution::StaticInterrupt { .. } => {
                 return Err(vec![Diagnostic::error(
                     "static interrupt execution requires its exact installed occurrence; ordinary provider proposals cannot supply it",
-                )]);
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             CompilerBuiltinExecution::AccessLifecycle { .. }
             | CompilerBuiltinExecution::EmptyRunRelease
             | CompilerBuiltinExecution::RunPartition(_) => {
-                return Err(vec![Diagnostic::error(
-                    "private access lifecycle cannot be selected through a provider proposal",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "private access lifecycle cannot be selected through a provider proposal",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]);
             }
             CompilerBuiltinExecution::ProgramStorageEntry => {
                 let binding = input
@@ -220,27 +254,40 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     .ok_or_else(|| {
                         vec![Diagnostic::error(
                             "semantic-entry transport has no exact Build-selected continuation binding",
-                        )]
+                        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                     })?;
                 if input.plan().function(binding.entry()).is_none() {
-                    return Err(vec![Diagnostic::error(
-                        "semantic-entry continuation left its executable closure",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "semantic-entry continuation left its executable closure",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
                 }
                 continue;
             }
             CompilerBuiltinExecution::ProgramImageRetainedSuffixStart => {
                 let scalar = semantic_vocabulary::IntegerType::address(64)
                     .map(semantic_vocabulary::ScalarType::Integer)
-                    .map_err(|_| vec![Diagnostic::error("invalid target address carrier")])?;
+                    .map_err(|_| {
+                        vec![
+                            Diagnostic::error("invalid target address carrier").with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                        ]
+                    })?;
                 if request.profile != target::TargetProfile::UefiX64
                     || !boundary.scalar_parameters.is_empty()
                     || !boundary.structural_parameters.is_empty()
                     || boundary.result != terminal_psi::BoundaryMachineResult::Scalar(scalar.into())
                 {
-                    return Err(vec![Diagnostic::error(
+                    return Err(
+                        vec![Diagnostic::error(
                         "program image observation requires the exact UEFI address-result boundary",
-                    )]);
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)],
+                    );
                 }
                 target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
             }
@@ -258,7 +305,11 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     &module.interfaces.boundary_machines,
                     boundary.id,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                    )]
+                })?;
                 validate_access_schema(
                     input.closed_module(),
                     boundary,
@@ -266,14 +317,22 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     provider.semantic_schema(),
                     &demand,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                    )]
+                })?;
                 require_access_backing_origins(
                     input,
                     &access_origin_rows,
                     selected_provider_calls,
                     boundary.id,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                    )]
+                })?;
                 let compiler_operation = access_operation(operation);
                 if demand.placement_commitment != placement_commitment
                     || demand.access_slot != access_slot
@@ -288,7 +347,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 {
                     return Err(vec![Diagnostic::error(
                         "placed scalar execution substituted its sealed operation or requested unsupported destructive take",
-                    )]);
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
                 }
                 target_vocabulary::AccessorScalarAccessRealization { contract, demand }.into()
             }
@@ -301,7 +360,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 return Err(vec![Diagnostic::error(format!(
                     "local target catalog cannot realize hosted process exit for `{requirement}` on {:?}",
                     request.target()
-                ))]);
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             CompilerBuiltinExecution::HostedWriteByteI32
                 if HostedWriteByteI32Realization::supports_target(request.target()) =>
@@ -312,7 +371,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
                 return Err(vec![Diagnostic::error(format!(
                     "local target catalog cannot realize hosted write-byte for `{requirement}` on {:?}",
                     request.target()
-                ))]);
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             CompilerBuiltinExecution::HostedReadByte
                 if HostedReadByteRealization::supports_target(request.target()) =>
@@ -322,7 +381,7 @@ pub(crate) fn settle_compiler_builtins<'request>(
             CompilerBuiltinExecution::HostedReadByte => {
                 return Err(vec![Diagnostic::error(format!(
                     "sealed byte-read intrinsic for `{requirement}` is retired; use a checked byte-input provider"
-                ))]);
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
                 let x86_scalar_fma = request.x86_scalar_fma_provider.filter(|_| {
@@ -340,9 +399,14 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     input.module(),
                 )
                 .map_err(|reason| {
-                    vec![Diagnostic::error(format!(
-                        "compiler float arithmetic for `{requirement}` {reason}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "compiler float arithmetic for `{requirement}` {reason}"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]
                 })?
                 .into()
             }
@@ -371,6 +435,7 @@ impl<'a> ResolvedBuiltin<'a> {
                 provider.plan().name,
                 provider.requirement()
             ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)
         };
         let mechanism = provider
             .identity()
@@ -422,7 +487,7 @@ fn admit_x86_fma_features(
                 "selected x86 scalar FMA ProviderPlan `{}` requires explicit AVX+FMA3 admission for slot `{}`",
                 builtin.provider.plan().name,
                 slot.requirement_identity(),
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
             continue;
         };
         if provider.profile() != request.profile || !provider.admits(requirement, slot) {
@@ -430,7 +495,7 @@ fn admit_x86_fma_features(
                 "x86 scalar FMA admission does not match exact selected profile `{}` for slot `{}`",
                 request.profile.target_name(),
                 slot.requirement_identity(),
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
     }
     if diagnostics.is_empty() {

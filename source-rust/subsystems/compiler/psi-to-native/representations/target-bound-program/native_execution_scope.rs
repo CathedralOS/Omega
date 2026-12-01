@@ -73,34 +73,52 @@ impl NativeScopeSource {
         executions: &[Vec<Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>>],
     ) -> Result<Self, Vec<Diagnostic>> {
         let artifact = authorization.artifact();
-        adapters
-            .require_selection(&selection)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        adapters.require_selection(&selection).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]
+        })?;
         let entry_call = match &root {
             NativeRoot::Program(program) => {
                 if program.artifact_identity() != authorization.identity() {
-                    return Err(vec![Diagnostic::error(
-                        "native proposal belongs to another canonical artifact",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("native proposal belongs to another canonical artifact")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ExecutionScopeInvalid,
+                            ),
+                    ]);
                 }
                 if program
                     .physical_adapter()
                     .is_some_and(|entry| entry.provider_selection != adapters.selection_digest())
                 {
-                    return Err(vec![Diagnostic::error(
-                        "physical program entry belongs to another provider selection",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "physical program entry belongs to another provider selection",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+                    ]);
                 }
                 crate::entry_settlement::bind_selected_program_entry_call(
                     artifact, program, &selection, executions,
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ExecutionScopeInvalid,
+                        ),
+                    ]
+                })?
             }
             NativeRoot::Component { export, .. } => {
                 if export.provider() != artifact.view().identity() {
-                    return Err(vec![Diagnostic::error(
-                        "component export belongs to another supplier",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("component export belongs to another supplier")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ExecutionScopeInvalid,
+                            ),
+                    ]);
                 }
                 None
             }
@@ -125,9 +143,10 @@ impl NativeScopeSource {
         authorization: &'a psi_authorization::AdmittedTerminalArtifact,
     ) -> Result<NativeScopeBinding<'a>, Vec<Diagnostic>> {
         if self.artifact != authorization.identity() {
-            return Err(vec![Diagnostic::error(
-                "native proposal belongs to another canonical artifact",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native proposal belongs to another canonical artifact")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]);
         }
         NativeScopeBinding::checked(authorization.artifact(), self, self.root.callable(), None)
     }
@@ -163,7 +182,12 @@ impl<'a> NativeScopeBinding<'a> {
         let targets = psi_target_layouts::terminal_target_context(view, target.target_name());
         let entry = targets
             .entry(view.identity(), view.module(), root)
-            .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason.to_string())
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+                ]
+            })?;
         Ok(Self {
             artifact: view,
             entry,
@@ -345,14 +369,16 @@ impl NativeExecutionScope {
 
     pub fn require_source(&self, source: &Arc<NativeScopeSource>) -> Result<(), Vec<Diagnostic>> {
         if self.reach.target_context().target() != source.root.target().target_name() {
-            return Err(vec![Diagnostic::error(
-                "native execution belongs to another target",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native execution belongs to another target")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]);
         }
         if &self.source != source {
-            return Err(vec![Diagnostic::error(
-                "native execution belongs to another checked proposal context",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native execution belongs to another checked proposal context")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]);
         }
         Ok(())
     }
@@ -374,9 +400,10 @@ impl ScopedProviderSelection {
         verified: direct_boundary_bindings::VerifiedDirectProviderSelection<'_>,
     ) -> Result<Self, Vec<Diagnostic>> {
         if authorization.identity() != source.artifact {
-            return Err(vec![Diagnostic::error(
-                "native proposal belongs to another canonical artifact",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native proposal belongs to another canonical artifact")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]);
         }
         scope.require_source(source)?;
         let selection = verified
@@ -386,7 +413,12 @@ impl ScopedProviderSelection {
                 leaves,
                 scope.reach.emitted_reach(),
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+                ]
+            })?;
         scope.selected_provider_closure = *selection.identity_digest().as_bytes();
         Ok(Self {
             authorization: authorization.clone(),
@@ -413,7 +445,12 @@ impl ScopedProviderSelection {
     ) -> Result<NativeScopeBinding<'a>, Vec<Diagnostic>> {
         self.authorization
             .require_artifact(artifact)
-            .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason.to_string())
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+                ]
+            })?;
         self.scope.require_source(source)?;
         NativeScopeBinding::checked(artifact, source, entry, Some(&self.scope))
     }

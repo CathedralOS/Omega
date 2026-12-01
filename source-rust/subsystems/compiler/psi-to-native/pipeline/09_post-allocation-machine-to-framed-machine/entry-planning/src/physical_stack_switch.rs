@@ -8,6 +8,7 @@ pub use recipes::{PhysicalIncomingStackRequirement, StackTransfer};
 pub type StackSwitchPlan = recipes::StackSwitchPlan<crate::PhysicalRecipeOrigin>;
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
 }
 
 fn incoming_stack_piece(location: &ValueLocation) -> Option<(u32, u32)> {
