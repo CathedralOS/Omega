@@ -141,22 +141,22 @@ pub mod windows_gui {
     ) -> Result<i32, &'static str> {
         let hwnd = usize::try_from(hwnd).map_err(|_| "window handle exceeds usize")?;
         let mut aligned = [0u64; 6];
-        for (slot, chunk) in aligned.iter_mut().zip(msg.chunks_exact(8)) {
-            *slot = u64::from_le_bytes(chunk.try_into().unwrap());
+        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
+            *slot = u64::from_le_bytes(chunk);
         }
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         let result =
             unsafe { PeekMessageA(aligned.as_mut_ptr().cast::<u8>(), hwnd, min, max, remove) };
-        for (slot, chunk) in aligned.iter().zip(msg.chunks_exact_mut(8)) {
-            chunk.copy_from_slice(&slot.to_le_bytes());
+        for (slot, chunk) in aligned.iter().zip(msg.as_chunks_mut::<8>().0) {
+            *chunk = slot.to_le_bytes();
         }
         Ok(result)
     }
 
     pub fn translate_message(msg: &[u8; 48]) -> i32 {
         let mut aligned = [0u64; 6];
-        for (slot, chunk) in aligned.iter_mut().zip(msg.chunks_exact(8)) {
-            *slot = u64::from_le_bytes(chunk.try_into().unwrap());
+        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
+            *slot = u64::from_le_bytes(chunk);
         }
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { TranslateMessage(aligned.as_ptr().cast::<u8>()) }
@@ -164,8 +164,8 @@ pub mod windows_gui {
 
     pub fn dispatch_message_a(msg: &[u8; 48]) -> i64 {
         let mut aligned = [0u64; 6];
-        for (slot, chunk) in aligned.iter_mut().zip(msg.chunks_exact(8)) {
-            *slot = u64::from_le_bytes(chunk.try_into().unwrap());
+        for (slot, &chunk) in aligned.iter_mut().zip(msg.as_chunks::<8>().0) {
+            *slot = u64::from_le_bytes(chunk);
         }
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { DispatchMessageA(aligned.as_ptr().cast::<u8>()) as i64 }
@@ -178,14 +178,14 @@ pub mod windows_gui {
 
     pub fn adjust_window_rect_ex(rect: &mut [u8; 16], style: u32, menu: i32, ex_style: u32) -> i32 {
         let mut aligned = [0i32; 4];
-        for (slot, chunk) in aligned.iter_mut().zip(rect.chunks_exact(4)) {
-            *slot = i32::from_le_bytes(chunk.try_into().unwrap());
+        for (slot, &chunk) in aligned.iter_mut().zip(rect.as_chunks::<4>().0) {
+            *slot = i32::from_le_bytes(chunk);
         }
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.
         let result =
             unsafe { AdjustWindowRectEx(aligned.as_mut_ptr().cast::<u8>(), style, menu, ex_style) };
-        for (slot, chunk) in aligned.iter().zip(rect.chunks_exact_mut(4)) {
-            chunk.copy_from_slice(&slot.to_le_bytes());
+        for (slot, chunk) in aligned.iter().zip(rect.as_chunks_mut::<4>().0) {
+            *chunk = slot.to_le_bytes();
         }
         result
     }
@@ -206,13 +206,13 @@ pub mod windows_gui {
     pub fn get_client_rect(hwnd: u64, rect: &mut [u8; 16]) -> Result<i32, &'static str> {
         let hwnd = usize::try_from(hwnd).map_err(|_| "window handle exceeds usize")?;
         let mut aligned = [0i32; 4];
-        for (slot, chunk) in aligned.iter_mut().zip(rect.chunks_exact(4)) {
-            *slot = i32::from_le_bytes(chunk.try_into().unwrap());
+        for (slot, &chunk) in aligned.iter_mut().zip(rect.as_chunks::<4>().0) {
+            *slot = i32::from_le_bytes(chunk);
         }
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.
         let result = unsafe { GetClientRect(hwnd, aligned.as_mut_ptr().cast::<u8>()) };
-        for (slot, chunk) in aligned.iter().zip(rect.chunks_exact_mut(4)) {
-            chunk.copy_from_slice(&slot.to_le_bytes());
+        for (slot, chunk) in aligned.iter().zip(rect.as_chunks_mut::<4>().0) {
+            *chunk = slot.to_le_bytes();
         }
         Ok(result)
     }
@@ -266,12 +266,18 @@ pub mod windows_gui {
         }
         // Copy into 4-byte-aligned buffers before passing to GDI.
         let info_words: Vec<u32> = info
-            .chunks_exact(4)
-            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
             .collect();
         let pixel_words: Vec<u32> = pixels
-            .chunks_exact(4)
-            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
             .collect();
         // SAFETY: `pixel_words` covers the full `width * height * 4` 32bpp bitmap
         // and `info_words` covers the validated BITMAPINFOHEADER.
